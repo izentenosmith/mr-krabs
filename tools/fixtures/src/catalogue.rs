@@ -3,7 +3,8 @@
 use crate::layouts::{self, STATEMENTS, WORKBOOKS};
 use crate::statement::Table;
 use crate::{
-    Expected, Fixture, Layout, StatementLayout, WorkbookLayout, household, invented, month, spoiled,
+    Currency, Expected, Fixture, Installment, Layout, Movement, StatementLayout, WorkbookLayout,
+    household, invented, month, spoiled,
 };
 
 /// Small files are built with the catalogue; the large ones only when asked for.
@@ -24,11 +25,30 @@ pub(crate) fn all(seed: u64) -> Vec<Fixture> {
 
 fn plain_statements(seed: u64) -> Vec<Fixture> {
     let fixture = |(name, layout): &(&'static str, &'static StatementLayout)| {
-        let movements = invented::movements(seed, 40, layout.currency);
+        let movements = match *name {
+            "card-sections-xls" => sections(seed),
+            _ => invented::movements(seed, 40, layout.currency),
+        };
         let table = Table::new(layout, &movements);
         Fixture::statement(name, layouts::purpose(name), layout, &table)
     };
     STATEMENTS.iter().map(fixture).collect()
+}
+
+/// 21 charges in no order of date. One not bought in cuotas says 01/01.
+fn sections(seed: u64) -> Vec<Movement> {
+    let charges = invented::movements(seed, 40, Currency::CLP)
+        .into_iter()
+        .filter(|m| m.amount_minor < 0);
+    let mut movements: Vec<Movement> = charges.take(21).collect();
+    for movement in &mut movements {
+        let whole = Installment { number: 1, of: 1 };
+        movement.installment.get_or_insert(whole);
+    }
+    // Every fifth one, then the ones after them, and so on.
+    (0..5)
+        .flat_map(|first| movements.iter().skip(first).step_by(5).cloned())
+        .collect()
 }
 
 fn workbooks(seed: u64) -> Vec<Fixture> {

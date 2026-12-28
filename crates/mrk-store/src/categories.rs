@@ -94,7 +94,13 @@ pub struct CategoryMergeWrite {
     pub move_budget_lines: Vec<String>,
     /// `(target line id, new amount in minor units, absorbed line id)`.
     pub sum_budget_lines: Vec<(String, i64, String)>,
+    /// Rows under review whose suggestion is, once merged, one the user turned off.
+    pub clear_suggestions: Vec<String>,
 }
+
+/// The category an import row took from its recurring item. SQLite fails the whole statement on
+/// malformed JSON, and one damaged row must not stop every category change.
+const ITEM_CATEGORY: &str = "CASE WHEN json_valid(item_json) THEN item_json ->> '$.categoryId' END";
 
 const CATEGORY_COLS: &str =
     "id, parent_id, kind, name, name_key, icon, is_archived, sort_order, deleted";
@@ -180,18 +186,19 @@ impl Store {
     /// under review follow a merge but never ask for one (`delete_category` resets them).
     /// Zero means the category can be deleted without a merge target.
     pub fn category_reference_count(&self, id: &str) -> Result<i64> {
-        Ok(self.conn.query_row(
+        let sql = format!(
             "SELECT (SELECT count(*) FROM posting                WHERE category_id = ?1)
                   + (SELECT count(*) FROM recurring_rule_posting WHERE category_id = ?1)
                   + (SELECT count(*) FROM payee                  WHERE default_category_id = ?1)
                   + (SELECT count(*) FROM rule_action             WHERE deleted = 0 AND category_id = ?1)
                   + (SELECT count(*) FROM import_category_mapping WHERE deleted = 0 AND category_id = ?1)
-                  + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id))
+                  + (SELECT count(*) FROM import_row WHERE ?1 IN (category_id, interest_category_id,
+                                                                  {ITEM_CATEGORY}))
+                  + (SELECT count(*) FROM import_name WHERE category_id = ?1)
                   + (SELECT count(*) FROM budget_line WHERE deleted = 0 AND category_id = ?1)
-                  + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)",
-            [id],
-            |r| r.get(0),
-        )?)
+                  + (SELECT count(*) FROM category    WHERE deleted = 0 AND parent_id   = ?1)"
+        );
+        Ok(self.conn.query_row(&sql, [id], |r| r.get(0))?)
     }
 
     /// Soft-deletes a category nothing live references, and logs it.
@@ -294,6 +301,12 @@ impl Store {
                 set_as(visibility_of(private), &tx, table, column, &id, &m.into)?;
             }
         }
+        for row in &m.clear_suggestions {
+            tx.execute(
+                "UPDATE import_row SET category_id = NULL, category_source = NULL WHERE id = ?1",
+                [row],
+            )?;
+        }
         // The tables of an import under review and the ignored suggestions are local-only and
         // carry no sync columns: not logged.
         for (table, column) in [
@@ -301,12 +314,21 @@ impl Store {
             ("import_row", "interest_category_id"),
             ("import_label", "category_id"),
             ("import_budget_row", "category_id"),
+            ("import_name", "category_id"),
         ] {
             tx.execute(
                 &format!("UPDATE {table} SET {column} = ?2 WHERE {column} = ?1"),
                 params![m.from, m.into],
             )?;
         }
+        // What a row took from its recurring item is one too.
+        tx.execute(
+            &format!(
+                "UPDATE import_row SET item_json = json_set(item_json, '$.categoryId', ?2)
+                 WHERE {ITEM_CATEGORY} = ?1"
+            ),
+            params![m.from, m.into],
+        )?;
         // A text ignored for both categories stays ignored once.
         tx.execute(
             "DELETE FROM ignored_suggestion WHERE category_id = ?1 AND text_key IN

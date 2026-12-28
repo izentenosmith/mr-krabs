@@ -124,6 +124,7 @@ impl App {
                 memo: c.memo,
                 recurring_rule_id: None,
                 recurring_date: None,
+                import_batch_id: None,
                 // The debtor: who paid it (DEC-201 Q4).
                 payer_member_id: from.owner_member_id.clone(),
                 attributed_member_id: None,
@@ -183,6 +184,7 @@ impl App {
                 memo: String::new(),
                 recurring_rule_id: None,
                 recurring_date: None,
+                import_batch_id: None,
                 payer_member_id: None,
                 attributed_member_id: None,
                 deleted: false,

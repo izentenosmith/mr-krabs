@@ -47,11 +47,11 @@ describe("I1 · counts and other non-money numbers follow the active language (I
   const keys = [
     ...new Set(
       [...esLeaves]
-        .filter(([k, v]) => /\{\{(count|n)(,[^}]*)?\}\}/.test(v) && !NOT_A_QUANTITY.has(k))
+        .filter(([k, v]) => /\{\{(count|n|m)(,[^}]*)?\}\}/.test(v) && !NOT_A_QUANTITY.has(k))
         .map(([k]) => k.replace(PLURAL, "")),
     ),
   ];
-  const vars = new Proxy({ count: 12345, n: 12345 } as Record<string, unknown>, {
+  const vars = new Proxy({ count: 12345, n: 12345, m: 12345 } as Record<string, unknown>, {
     get: (t, p: string) => (p in t ? t[p] : "x"),
     has: () => true,
   });
@@ -62,7 +62,10 @@ describe("I1 · counts and other non-money numbers follow the active language (I
   ])("in %s, every count renders as %s", (lng, grouped) => {
     expect(keys.length).toBeGreaterThan(10);
     const t = i18n.getFixedT(lng);
-    const ungrouped = keys.filter((k) => !(t(k as "shell.brand", { ...vars, count: 12345, n: 12345 }) as string).includes(grouped));
+    const ungrouped = keys.filter((k) => {
+      const text = t(k as "shell.brand", { ...vars, count: 12345, n: 12345 }) as string;
+      return !text.includes(grouped) || text.includes("12345");
+    });
     expect(ungrouped).toEqual([]);
   });
 });

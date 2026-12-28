@@ -1,5 +1,6 @@
 //! I1 acceptance (REQ-907, DEC-903 Q9): every i18n key the core can emit has copy in both
-//! UI catalogues. The emitted set is the core's own (`FieldReason::ALL`, `ErrorCode::ALL`);
+//! UI catalogues. The emitted set is the core's own (`FieldReason::ALL`, `ErrorCode::ALL`,
+//! `IMPORT_REFUSAL_KEYS`);
 //! the catalogues are read as text, each on its own (`apps/desktop/src/i18n/*.ts`).
 //! One test per brief criterion (`.workflow/brief.md`, Acceptance tests).
 
@@ -7,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use mr_krabs_core::commands::dispatch;
-use mr_krabs_core::{App, ErrorCode, FieldReason};
+use mr_krabs_core::{App, ErrorCode, FieldReason, IMPORT_REFUSAL_KEYS};
 use serde_json::json;
 
 fn catalogue(file: &str) -> String {
@@ -61,12 +62,13 @@ fn emitted() -> BTreeSet<String> {
         .iter()
         .map(|r| r.key())
         .chain(ErrorCode::ALL.iter().map(|c| code_key(*c)))
+        .chain(IMPORT_REFUSAL_KEYS.iter().map(|k| (*k).to_owned()))
         .collect()
 }
 
 fn missing_in(file: &str) -> Vec<String> {
     let source = catalogue(file);
-    let known: BTreeSet<String> = ["field", "code"]
+    let known: BTreeSet<String> = ["field", "code", "import"]
         .iter()
         .flat_map(|s| section_keys(&source, s))
         .collect();

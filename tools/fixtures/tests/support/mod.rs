@@ -1,5 +1,6 @@
 //! Readers written for these tests from the layouts' documentation, sharing nothing with the
-//! generator: a CSV reader, `calamine` and `zip` for XLSX, and a text-to-minor-units parser.
+//! generator: a CSV reader, `calamine` and `zip` for XLSX, `cfb` and a list of records for `.xls`,
+//! and a text-to-minor-units parser.
 
 use std::io::{Cursor, Read};
 
@@ -12,7 +13,7 @@ pub const SEED: u64 = 20_261_224;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cell {
     Text(String),
-    /// A number cell, as `calamine` prints it.
+    /// A number cell: as `calamine` prints it, or to 15 significant digits in an `.xls`.
     Number(String),
     Date(Date),
     Empty,
@@ -236,6 +237,201 @@ pub fn unpacked_sizes(bytes: &[u8]) -> (u64, u64) {
     (declared, real)
 }
 
+// --- XLS -----------------------------------------------------------------------------------
+
+pub struct Xls {
+    /// In the file's order, each from A1.
+    pub sheets: Vec<(String, Vec<Vec<Cell>>)>,
+    /// First and last row, first and last column, of every sheet together.
+    pub merged: Vec<[u16; 4]>,
+    /// Row and column of the formulas of every sheet together.
+    pub formulas: Vec<(u16, u16)>,
+}
+
+fn u16_at(data: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
+}
+
+fn u32_at(data: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+/// The workbook inside the container.
+pub fn xls_stream(bytes: &[u8]) -> Vec<u8> {
+    let mut container = cfb::CompoundFile::open_strict(Cursor::new(bytes)).expect("a container");
+    let mut stream = Vec::new();
+    let mut workbook = container.open_stream("Workbook").expect("a workbook");
+    workbook.read_to_end(&mut stream).unwrap();
+    stream
+}
+
+/// Kind and content of each record from `at` to the end of its part.
+pub fn xls_records(stream: &[u8], mut at: usize) -> Vec<(u16, &[u8])> {
+    let mut records = Vec::new();
+    loop {
+        let (kind, length) = (u16_at(stream, at), usize::from(u16_at(stream, at + 2)));
+        records.push((kind, &stream[at + 4..at + 4 + length]));
+        at += 4 + length;
+        if kind == 0x000A {
+            return records;
+        }
+    }
+}
+
+pub fn read_xls(bytes: &[u8]) -> Xls {
+    let stream = xls_stream(bytes);
+    let start = xls_records(&stream, 0);
+    let mut book = Xls {
+        sheets: Vec::new(),
+        merged: Vec::new(),
+        formulas: Vec::new(),
+    };
+    let mut from_1904 = false;
+    let mut date_formats = Vec::new();
+    let mut texts = Vec::new();
+    for (index, (kind, data)) in start.iter().enumerate() {
+        match kind {
+            0x0809 if index == 0 => assert_eq!((u16_at(data, 0), u16_at(data, 2)), (0x0600, 5)),
+            0x0022 => from_1904 = u16_at(data, 0) == 1,
+            0x00E0 => date_formats.push(u16_at(data, 2) == 14),
+            0x00FC => {
+                let more = start[index + 1..].iter().take_while(|(k, _)| *k == 0x003C);
+                let pieces: Vec<&[u8]> = [*data].into_iter().chain(more.map(|m| m.1)).collect();
+                texts = shared_texts(&pieces);
+            }
+            _ => {}
+        }
+    }
+    for (_, sheet) in start.iter().filter(|(kind, _)| *kind == 0x0085) {
+        assert_eq!((sheet[4], sheet[5], sheet[7]), (0, 0, 0), "a visible sheet");
+        let name = String::from_utf8(sheet[8..].to_vec()).unwrap();
+        assert_eq!(name.len(), usize::from(sheet[6]));
+        let records = xls_records(&stream, u32_at(sheet, 0) as usize);
+        assert_eq!((records[0].0, u16_at(records[0].1, 2)), (0x0809, 0x0010));
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        for (kind, data) in records {
+            let number = |text: String| {
+                if date_formats[usize::from(u16_at(data, 4))] {
+                    let start = if from_1904 {
+                        (1904, 1, 1)
+                    } else {
+                        (1899, 12, 30)
+                    };
+                    let days: i64 = text.parse().expect("a whole day");
+                    let day = date(start.0, start.1, start.2).unwrap();
+                    Cell::Date(day + jiff::Span::new().days(days))
+                } else {
+                    Cell::Number(text)
+                }
+            };
+            let cell = match kind {
+                0x00FD => Cell::Text(texts[u32_at(data, 6) as usize].clone()),
+                0x027E => number(small_number(u32_at(data, 6))),
+                0x0203 => number(fifteen_digits(data[6..14].try_into().unwrap())),
+                0x0006 => {
+                    book.formulas.push((u16_at(data, 0), u16_at(data, 2)));
+                    if data[12..14] == [0xFF, 0xFF] {
+                        Cell::Empty
+                    } else {
+                        number(fifteen_digits(data[6..14].try_into().unwrap()))
+                    }
+                }
+                0x00E5 => {
+                    assert_eq!(data.len(), 2 + 8 * usize::from(u16_at(data, 0)));
+                    let areas = data[2..].chunks(8);
+                    book.merged
+                        .extend(areas.map(|a| [0, 2, 4, 6].map(|at| u16_at(a, at))));
+                    continue;
+                }
+                0x0809 | 0x0200 | 0x000A => continue,
+                other => panic!("a record nobody expects: {other:#x}"),
+            };
+            let (row, column) = (usize::from(u16_at(data, 0)), usize::from(u16_at(data, 2)));
+            rows.resize(rows.len().max(row + 1), Vec::new());
+            let line = &mut rows[row];
+            line.resize(line.len().max(column + 1), Cell::Empty);
+            line[column] = cell;
+        }
+        book.sheets.push((name, rows));
+    }
+    book
+}
+
+fn shared_texts(pieces: &[&[u8]]) -> Vec<String> {
+    let count = u32_at(pieces[0], 4);
+    let (mut piece, mut at) = (0, 8);
+    let mut texts = Vec::new();
+    for _ in 0..count {
+        if at == pieces[piece].len() {
+            (piece, at) = (piece + 1, 0);
+        }
+        let mut left = u16_at(pieces[piece], at);
+        let mut wide = pieces[piece][at + 2] == 1;
+        at += 3;
+        let mut letters = Vec::new();
+        while left > 0 {
+            if at == pieces[piece].len() {
+                (piece, at) = (piece + 1, 1);
+                wide = pieces[piece][0] == 1;
+            }
+            if wide {
+                letters.push(u16_at(pieces[piece], at));
+                at += 2;
+            } else {
+                letters.push(u16::from(pieces[piece][at]));
+                at += 1;
+            }
+            left -= 1;
+        }
+        texts.push(String::from_utf16(&letters).unwrap());
+    }
+    assert_eq!((piece + 1, at), (pieces.len(), pieces[piece].len()));
+    texts
+}
+
+fn small_number(raw: u32) -> String {
+    let whole = raw.cast_signed() >> 2;
+    match raw & 3 {
+        2 => whole.to_string(),
+        3 => decimal(whole < 0, whole.unsigned_abs().into(), 2),
+        kind => panic!("a small number of kind {kind}"),
+    }
+}
+
+/// A 64-bit binary number, rounded to 15 significant digits.
+fn fifteen_digits(raw: [u8; 8]) -> String {
+    let bits = u64::from_le_bytes(raw);
+    if bits << 1 == 0 {
+        return "0".into();
+    }
+    let exponent = i32::try_from(bits >> 52 & 0x7FF).unwrap() - 1023 - 52;
+    let fraction = u128::from(bits & ((1 << 52) - 1) | 1 << 52);
+    // Tens until 15 digits are whole, then the nearest whole number.
+    for places in 0..=18u32 {
+        let scaled = fraction * 10u128.pow(places);
+        let whole = if exponent >= 0 {
+            scaled << exponent
+        } else {
+            let shift = exponent.unsigned_abs();
+            (scaled + (1 << (shift - 1))) >> shift
+        };
+        if whole >= 10u128.pow(14) || places == 18 {
+            return decimal(bits >> 63 == 1, whole, places as usize);
+        }
+    }
+    unreachable!()
+}
+
+/// Without zeros at the end.
+fn decimal(is_negative: bool, digits: u128, places: usize) -> String {
+    let text = format!("{digits:0>width$}", width = places + 1);
+    let (whole, decimals) = text.split_at(text.len() - places);
+    let decimals = decimals.trim_end_matches('0');
+    let sign = if is_negative { "-" } else { "" };
+    let mark = if decimals.is_empty() { "" } else { "." };
+    format!("{sign}{whole}{mark}{decimals}")
+}
+
 // --- Rows ----------------------------------------------------------------------------------
 
 /// Every line of a statement as cells, title and footer lines included.
@@ -249,6 +445,11 @@ pub fn lines(layout: &StatementLayout, bytes: &[u8]) -> Vec<Vec<Cell>> {
             .map(|record| record.into_iter().map(Cell::Text).collect())
             .collect(),
         Format::Xlsx { sheet, .. } => sheet_rows(bytes, sheet),
+        Format::Xls { sheet, .. } => {
+            let (name, rows) = read_xls(bytes).sheets.remove(0);
+            assert_eq!(name, sheet);
+            rows
+        }
     }
 }
 

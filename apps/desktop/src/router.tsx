@@ -5,9 +5,11 @@ import { calendarRoute } from "@/routes/calendar";
 import { cardRoute } from "@/routes/cards";
 import { categoriesRoute } from "@/routes/categories";
 import { homeRoute } from "@/routes/home";
+import { importColumnsRoute, importReviewRoute, importRoute } from "@/routes/import";
 import { netWorthRoute } from "@/routes/net-worth";
 import { ratesRoute } from "@/routes/rates";
 import { recurringRoute } from "@/routes/recurring";
+import { rulesRoute } from "@/routes/rules";
 import { settingsRoute } from "@/routes/settings";
 import { settleUpRoute } from "@/routes/settle-up";
 import { transactionsRoute } from "@/routes/transactions";
@@ -23,6 +25,10 @@ const appChildRoutes = [
   budgetRoute,
   calendarRoute,
   categoriesRoute,
+  rulesRoute,
+  importRoute,
+  importColumnsRoute,
+  importReviewRoute,
   recurringRoute,
   cardRoute,
   netWorthRoute,

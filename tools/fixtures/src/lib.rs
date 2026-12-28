@@ -16,10 +16,14 @@ mod household;
 mod invented;
 mod layout;
 mod month;
+mod pdf;
+mod pdf_aes;
+mod pdf_statement;
 mod random;
 mod spoiled;
 mod statement;
 mod text;
+mod xls;
 mod xlsx;
 
 use std::io;
@@ -30,6 +34,8 @@ pub use mrk_money::Currency;
 
 pub use layout::*;
 pub use month::*;
+pub use pdf::{PDF_OWNER, PdfLock, PdfObject, pdf_of};
+pub use pdf_statement::*;
 
 use catalogue::Content;
 use statement::Table;
@@ -145,7 +151,8 @@ pub struct ExpectedRow {
     pub installment: Option<Installment>,
     pub category: Option<String>,
     pub issues: Vec<RowIssue>,
-    /// After the last line with a readable date: it arrives already skipped (DEC-519).
+    /// After the last line with a readable date: it arrives already skipped (DEC-519), unless
+    /// it has an amount and its own balance (DEC-545).
     pub is_skipped: bool,
     /// The matching rule this row is here for; only in [`month`]'s files.
     pub case: Option<Case>,

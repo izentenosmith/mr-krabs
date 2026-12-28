@@ -73,7 +73,7 @@ Importar                                              [Reglas]  [Elegir archivo]
 
 ## Choosing a file
 
-- "Elegir archivo" opens the shell's file dialog (`.csv`, `.txt`, `.xlsx`; in the browser, the dev path
+- "Elegir archivo" opens the shell's file dialog (`.csv`, `.txt`, `.xlsx`, `.xls`, `.pdf`; in the browser, the dev path
   prompt of `pages/settings.md`). Cancelling it does nothing.
 - Then `import_detect` runs with the progress block (below), and leads to one of:
 
@@ -83,6 +83,8 @@ Importar                                              [Reglas]  [Elegir archivo]
 | One matches and no live account was used with it before | Asociar columnas, already filled in, with only "Cuenta" to choose |
 | Several match | Asociar columnas, with "Formato" listing them and the most recently used one chosen |
 | None matches | Asociar columnas with Rust's suggestions |
+| A PDF (REQ-521) | Never Asociar columnas: it has no columns to choose. Its layout's format and account are kept by the app after the first import (DEC-550), so it goes straight to the review; the first time, only "Cuenta" is chosen |
+| A PDF with a password | The password is asked for (below) |
 | The household workbook | `importar-planilla.md` |
 | The same file is already under review | That review opens, with a notice above the others: "Ya tenías este archivo en revisión." (`Info`, `muted-foreground`, `role="status"`; gone when the user leaves). A file with several sheets adds "Para leer otra hoja, termina o descarta esta revisión." *(DEC-513)* |
 | The file is refused | Importar stays, with the refusal (below) |
@@ -118,11 +120,34 @@ The text says what is wrong and what to do; it never quotes the file (DEC-504 Q1
 | over 100 MB unpacked | El archivo ocupa más de 100 MB al abrirlo. Exporta un período más corto. | The file takes over 100 MB once opened. Export a shorter period. |
 | over 20,000 rows | El archivo tiene más de 20.000 filas. Exporta un período más corto. | The file has over 20,000 rows. Export a shorter period. |
 | damaged | El archivo está dañado y no se puede leer. Descárgalo de nuevo. | The file is damaged and can't be read. Download it again. |
-| password | El archivo tiene contraseña. Guarda una copia sin contraseña y elígela. | The file has a password. Save a copy without one and choose it. |
-| type mismatch | El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV o XLSX. | The content doesn't match the file type. Download it again as CSV or XLSX. |
-| old Excel | Los archivos .xls no se pueden leer. Guárdalo como .xlsx. | .xls files can't be read. Save it as .xlsx. |
+| password, Excel | El archivo tiene contraseña. Guarda una copia sin contraseña y elígela. | The file has a password. Save a copy without one and choose it. |
+| type mismatch | El contenido no corresponde al tipo de archivo. Descárgalo de nuevo como CSV, XLSX, XLS o PDF. | The content doesn't match the file type. Download it again as CSV, XLSX, XLS or PDF. |
+| old Excel | El archivo es de una versión muy antigua de Excel. Ábrelo y guárdalo como .xlsx. | The file is from a very old version of Excel. Open it and save it as .xlsx. |
+| not a list | El archivo no parece una lista de movimientos. Revisa que sea el correcto. | The file doesn't look like a list of transactions. Check that it's the right one. |
+| no dates | No pudimos leer ninguna fecha. Revisa la columna y el formato de la fecha. | We couldn't read any date. Check the date column and its format. |
 | no rows | No encontramos movimientos en el archivo. | We found no transactions in the file. |
+| PDF, password needed | El archivo tiene contraseña. Escríbela para abrirlo. | The file has a password. Enter it to open the file. |
+| PDF, wrong password | La contraseña no es correcta. Escríbela de nuevo. | The password isn't correct. Enter it again. |
+| PDF, another lock | No podemos abrir este tipo de contraseña. Guarda una copia sin contraseña y elígela. | We can't open this type of password. Save a copy without one and choose it. |
+| PDF, no text | El PDF no tiene texto que podamos leer. Descarga los movimientos como Excel o CSV. | The PDF has no text we can read. Download the transactions as Excel or CSV. |
+| PDF, unknown layout | Todavía no leemos este tipo de PDF. Descarga los movimientos como Excel o CSV. | We don't read this type of PDF yet. Download the transactions as Excel or CSV. |
 | can't open | No se pudo abrir el archivo. Elige otro. | The file couldn't be opened. Choose another. |
+
+A PDF over one of its own limits (docs/06) gives "not a list".
+
+### The password of a PDF
+
+*(DEC-551.)* With the first two reasons, the user can enter it:
+
+| Where | es-CL | en |
+|---|---|---|
+| Field | Contraseña del archivo | File password |
+| Under it | La usamos solo para abrir el archivo. No la guardamos. | We only use it to open the file. We don't keep it. |
+| Button | Abrir archivo | Open file |
+
+- The page keeps it in memory until the review is ready, so it is asked once per file. It is never in a URL, in storage or in
+  a log, and it is forgotten when the review is ready or the user leaves.
+- It is asked in a dialog ("The two dialogs of a PDF").
 
 ## Progress and cancelling
 
@@ -151,6 +176,8 @@ Buscando duplicados…
 - **Cancelar** (outline) calls `import_cancel`. It works until saving starts (DEC-505 Q13). From "Guardando…"
   on, and during "Deshaciendo…", the button stays in place, `aria-disabled`, with the line "Ya no se puede
   cancelar: se está guardando." or "Deshacer no se puede cancelar."
+  - It is the only one on the page: while the block shows on Asociar columnas, the header's "Cancelar" isn't there, because it
+    leaves the page and lets the import go on. It comes back when the block goes *(DEC-553)*.
   - Cancelled while a new file is read: nothing is kept, the format included; the user stays where the reading started
     (Importar, or Asociar columnas with its fields) with "Importación cancelada." (toast). If they had left Asociar columnas,
     they stay where they are and its fields are not kept.
@@ -174,6 +201,32 @@ Buscando duplicados…
   being read must be chosen again.
 - Only one import runs at a time: meanwhile "Elegir archivo", "Continuar", "Descartar…" and "Deshacer…" are
   `aria-disabled`, described by the step's name.
+
+---
+
+# The two dialogs of a PDF
+
+*(DEC-553.)* A PDF never opens Asociar columnas. What it lacks is asked in a `Dialog` (`sm:max-w-md`) over Importar, one at a time and only
+when needed: first its password, then its account.
+
+- **"Abrir archivo con contraseña"** — when the file needs one, or the one given is wrong. The body is the reason for needing it; then
+  the field, a password input with its hint under it, "Cancelar" and the primary "Abrir archivo". The field has the focus. A wrong password comes
+  back with its text under the field, which is empty again. Empty, the field says it is required and nothing is sent.
+- **"Elegir cuenta"** — the first time a layout is seen, or when the account it was last used with is no longer live. "Cuenta", with the same
+  list as Asociar columnas, "Cancelar" and the primary "Preparar revisión". None chosen: "Elige una cuenta." An account that isn't in
+  pesos: "Este PDF está en pesos. Elige una cuenta en pesos." under the field, which keeps the choice. A known account that is
+  refused opens this dialog too, with the reason under the field.
+- **While Rust answers,** the dialog is locked (R4). If the progress block shows, the dialog gives it its place, so the import can be cancelled there; it
+  comes back only if Rust asks for something again. *(DEC-554.)*
+- **"Cancelar" or Esc** leaves Importar as it was, with focus on "Elegir archivo", and forgets the file and its password.
+- **If the user leaves while the file is being read,** the import goes on with its password and nothing else keeps it. If it still needs something, that is the
+  step Importar opens when they go back ("It ends while the user is elsewhere"), and a locked file asks for its password again. *(DEC-554.)*
+
+| Where | es-CL | en |
+|---|---|---|
+| Password dialog title | Abrir archivo con contraseña | Open a file with a password |
+| Account dialog title | Elegir cuenta | Choose account |
+| Account not in pesos | Este PDF está en pesos. Elige una cuenta en pesos. | This PDF is in pesos. Choose an account in pesos. |
 
 ---
 
@@ -227,17 +280,19 @@ come first in reading and tab order.
   una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas." (`TriangleAlert`, `warning`,
   `role="status"`). It does not block (DEC-509). For a saved format whose fields were changed, two radios: "Actualizar
   «{nombre}»" (preset) or "Guardar como otro".
-- **Vista previa**: "Archivo" shows the first 20 lines as they come, in `font-mono`, with their line numbers;
-  the title row is `font-medium` and a chosen column carries its use under its title ("Fecha", "Cargo").
+- **Vista previa**: "Archivo" shows the lines as they come, from the first to 20 after the titles *(DEC-534)*, in `font-mono`, with their line numbers;
+  the title row is `font-medium`, with "Títulos" under its number, and a chosen column carries its use under its title ("Fecha", "Cargo").
   "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs),
-  category; a line that fails shows its reason (as Bad rows, below). While Fecha, Descripción or Montos has no column, "Archivo" still
+  category; a line that fails shows its reason (as Bad rows, below), and one that will arrive omitted says "Se omitirá" *(DEC-553)*. While Fecha, its Formato, Descripción or Montos is not chosen, "Archivo" still
   follows Hoja, Fila de títulos, Separador and Texto, the column lists come from it, and "Resultado" reads "Elige las columnas de fecha,
-  descripción y monto."; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
-  both axes.
+  descripción y monto, y el formato de la fecha." *(DEC-541)*; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
+  both axes. A long cell is cut at 320px, with its full text in the usual tooltip *(DEC-553)*.
 - **Preparar revisión** (primary) calls `import_stage`; the format is saved only once the review is ready, so a cancelled
   or refused reading leaves no format behind. "Actualizar «{nombre}»" sends the saved format's id with the changed columns, and a refused
   reading leaves that format as it was. Enter in a field presses it. A missing field gets "Elige una
-  columna." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second.
+  columna.", "Elige un formato." or "Elige una cuenta."; the same column chosen twice is Rust's `VALIDATION` under the second,
+  "Ya usaste esta columna en otro campo." Rust also refuses, each under its field, a title row without titles, a column of dates or of amounts where
+  nothing can be read, and a name that is taken; a format deleted meanwhile is said above the fields (texts in Copy) *(DEC-553)*.
 
 ---
 
@@ -282,11 +337,22 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **Summary line** (`text-sm text-muted-foreground`): file name · account · period. The account line's
   "Cambiar" (ghost, small) opens a dialog with "Cuenta" and the warning "La revisión se prepara de nuevo y se
   pierde lo que elegiste." (DEC-508), with "Cancelar" and the primary "Preparar revisión". With the same account chosen it closes
-  and sends nothing. A file name truncates (DEC-247).
+  and sends nothing. A file name truncates (DEC-247). An account in another currency is refused under "Cuenta": "Elige una cuenta en
+  {moneda}: los montos de esta revisión están en esa moneda." *(DEC-551)*
+- **While a review is open,** its account can't change its currency or its kind; Cuentas says so under the field: "No se puede
+  cambiar: la cuenta tiene una importación en revisión." *(DEC-551)*
 - **Closing balance** (DEC-503 Q7): shown when the file has one, never blocks. Agreeing: "El saldo final
   coincide: {saldo}." (`Check`, `muted-foreground`). Not agreeing: the line above (`TriangleAlert`,
   `warning`). "Quedaría" is the account's balance on the period's last day with this import counted, from
   Rust; it is asked again after each change to a row, keeping the old line `aria-busy` (R9 a).
+- **A PDF's own sums** (DEC-548, DEC-551): Rust's `checks`. Each kind that doesn't match has its line, "El archivo no cuadra en
+  {qué}: dice {archivo} y leímos {leído}. Revisa si falta o sobra algún movimiento." (`TriangleAlert`, `warning`), and of the days'
+  balances only the first. `null` reads "No encontramos los totales del archivo, así que no pudimos comprobar los movimientos."
+  When every one matches, and for a file that isn't a PDF (an empty list), none of these lines shows. It never blocks. They compare the file with what was read
+  from it, so they don't change when the user changes a row.
+- **A card's PDF** (DEC-553): always, whatever `checks` says, "Los totales del archivo no incluyen los pagos. Revisa que estén todos." /
+  "The file's totals don't include payments. Check that they're all here." It never blocks. It is a card's when `checks` has the kind
+  `billed`, or is `null` and the import's account is a credit card.
 - **Workbook warning** (DEC-503 Q8): "{mes} ya vino de la planilla. Revisa los duplicados antes de importar."
   (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. …". It never blocks.
 - **Rows before the opening balance:** "{n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya
@@ -374,8 +440,8 @@ truncating with the tooltip of DEC-247.
 | `installment_purchase` | Compra en cuotas | "{total} cuotas" |
 | `installment_rest` | Cuotas que faltan | "{n} cuotas" |
 | `in_opening_balance` | Ya está en el saldo inicial | — |
-| `skip` | Omitir | "Ya importada" when that is why |
-| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
+| `skip` | Omitir | "Ya importada" when that is why; "No parece un movimiento." on a closing line (DEC-519) or one of $0, which has no "No omitir" (DEC-553) |
+| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", "¿Compra o pago?", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
 | a cell failed | Con error (`CircleAlert`, `destructive`) | the reason (Bad rows) |
 
 Rows to omit or already recorded are `text-muted-foreground`, words included, so they read as "nothing will
@@ -422,17 +488,23 @@ movimiento nuevo"; they are drawn here to place them.
 
 ### Duplicates (DEC-501 Q3)
 
-- Candidates are listed best first with date, description, category, amount and "{puntaje} de 100". One
-  candidate at 80 or more arrives chosen; below 80, or with several, nothing is chosen and the row is
-  unresolved. A line imported before arrives as "Omitir", "Ya importada".
+- Candidates are listed best first with date, description, category, amount and "{puntaje} de 100". A
+  candidate at 80 or more arrives chosen when it and the row are clearly each other's best match, also when
+  either has others; below 80, or on a tie, nothing is chosen and the row is unresolved *(DEC-524)*. A recorded
+  transfer between two of your accounts has one more condition, under Transfers. A line imported before arrives as
+  "Omitir", "Ya importada".
 - Under "Unir": "Se conserva el movimiento que ya tienes; solo pasa a Liquidado." Its category, text, date and
   split stay, so those fields do not show.
 - Two rows can match one recorded transaction. When only one of them scores best, it takes it; when they tie, neither
   is chosen on arrival and both are unresolved. A row whose only candidate was taken is unresolved too, never "Nuevo" on its
-  own: it may be a second purchase *(DEC-513)*.
+  own: it may be a second purchase *(DEC-513)*. Two rows of
+  the same kind of file (bank or workbook) that could be the same side of a recorded transfer both stay unresolved,
+  whatever they score, unless one of them joins a purchase *(DEC-530)*.
 - A merge never marks a recurring item as paid (DEC-501 Q3: it only marks the transaction "Liquidado"); that is done from
   Recurrentes.
-- A recorded transaction taken by another row is listed `aria-disabled` with "Ya lo usa la fila del {fecha}."
+- A recorded transaction taken by another row is listed `aria-disabled` with "Ya lo usa la fila del {fecha}."; one taken by a row of
+  another open review, with "Ya lo usa otra revisión abierta."; one an earlier import used, with "Ya lo usa una importación
+  anterior." *(DEC-551)*
 
 ### Transfers (DEC-504 Q10)
 
@@ -444,9 +516,15 @@ movimiento nuevo"; they are drawn here to place them.
   When one side is committed, the transfer is recorded once and the other row becomes "Unir" with it. When one side's review is
   discarded or its row is omitted, the other row goes back to "Por resolver". Both reviews' counts follow
   *(DEC-513)*.
-- The other side is already a recorded transfer: that is a duplicate, "Unir".
+- The other side is already a recorded transfer: that is a duplicate, "Unir". It arrives chosen only when no other
+  transfer of that amount could be involved. Otherwise the rows in question are unresolved, with their
+  candidates listed, none chosen and none shown as taken; a row on the other side that fits only this transfer can
+  still arrive chosen *(DEC-530)*. Omitting one of those rows, or marking it "Nuevo", doesn't
+  choose for the others; joining it or pairing it does *(DEC-532)*.
 - The other side was saved as an expense or income: "Convertir en transferencia", never chosen on arrival, with
   "«{descripción}» del {fecha} deja de ser un {gasto|ingreso}. Si deshaces la importación, vuelve a como estaba."
+- One that can't be converted is listed `aria-disabled` with the reason, "No se puede convertir en transferencia: es un gasto
+  compartido.", and the row waits for the user *(DEC-524, DEC-551)*.
 - Several matches: the user chooses. Two currencies are never proposed. A transfer to the partner's account is
   a plain transfer: "No salda cuentas entre ustedes; para eso está Liquidar cuentas." shows when Otra cuenta is
   the other member's.
@@ -457,9 +535,12 @@ movimiento nuevo"; they are drawn here to place them.
 |---|---|
 | A cuota of a recorded purchase | "Ya registrada: {compra}, cuota {n} de {total}. No se escribe nada." |
 | Cuota 1 of an unknown purchase | "Crear la compra en {total} cuotas" |
+| Cuota 1 of a purchase recorded by hand as one expense | **none chosen**, and any other match stays listed: "Parece la primera cuota de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas la compra, se contará dos veces." *(DEC-529, DEC-544)* |
+| A later cuota of a purchase recorded as one expense, by hand or by an earlier import | **none chosen**, with the options of the line below, and any other match stays listed: "Parece la cuota {n} de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas las cuotas que faltan, se contarán dos veces." It asks again each month. *(DEC-550)* |
 | A later cuota of an unknown purchase | **none chosen:** "Crear las {n} cuotas que faltan" · "Ya está en el saldo inicial" ("No se escribe nada.") |
 | A card payment already recorded | "Unir" with the transfer |
 | A card payment not recorded | "Es el pago de la tarjeta", with "Cuenta que pagó" empty: unresolved until chosen |
+| A charge that reads like the card's payment | **none chosen:** "Es una compra" · "Es el pago de la tarjeta", under "Puede ser el pago de la tarjeta: el archivo lo trae como un cargo." The table says "¿Compra o pago?" *(DEC-548, DEC-549, DEC-551)* |
 | Fits an unpaid recurring item | "Registrar y marcar como pagado: {recurrente}, {fecha}" · "Crear un movimiento nuevo" |
 
 - Creating a purchase shows Categoría, "Precio al contado" (optional, preset to cuotas × valor) and, when Rust
@@ -476,7 +557,7 @@ movimiento nuevo"; they are drawn here to place them.
     pays another item, the item's split goes if the user did not touch it, and "Compartido" with it; the user's stays, under the rules below.
     After "Dejar de compartir" the row stays unshared, also when that choice comes back.
   - Commit records the split the review has, also when the item's own changed in Recurrentes meanwhile.
-  - After a correction the item's split is taken again. It counts as lost only when the user had set or removed it and the row ends otherwise. From then on it is the item's again.
+  - After a correction the item's split is taken again. It counts as lost only when the user had set another and the row ends otherwise. From then on it is the item's again. One the user removed stays removed *(DEC-551)*.
 - "Compartir…" (row menu, selection bar) opens a `Dialog` with M3's split editor
   (`pages/transactions.md`) and "Guardar" / "Cancelar"; a shared row adds "Dejar de compartir".
 - **One row** (also a selection of one), titled "Compartir fila": the editor as specified there, with the row's account and amount.
@@ -492,7 +573,13 @@ movimiento nuevo"; they are drawn here to place them.
 - **Who paid** each one is its account's owner. With rows of both members' accounts the editor shows "Pagó" as "Según la cuenta de
   cada fila" and lists the members in the household's order. It opens on "Partes iguales" with both members, whatever the rows had.
   "Dejar de compartir" shows when any selected row is shared.
-- **Changing what to do with a row never loses a split the user set, nor brings back one they removed; only a correction does, and says so.** While the row can't use it (for example omitted, merged, a transfer, or a purchase in
+- **Usual split** *(DEC-550)*: the dialog has the tick "Usar siempre para {cuenta}", on when the batch's `hasUsualSplit` is true.
+  Saved with it on (`isUsual: true`), the account's next imports arrive shared like this; turned off (`false`), they arrive as
+  before. It is sent only when the user changed the tick, or changed the split with it on. It can't be on with "Montos fijos",
+  with somebody typed by name, or for "Dejar de compartir": Rust refuses it on `isUsual`. No other open review changes.
+- When the batch has an `arrivedSplit`, the review says "Las compras de {cuenta} llegan compartidas. Revisa las que no lo son."
+  Each row is changed like any other.
+- **Changing what to do with a row never loses a split the user set, nor brings back one they removed.** A correction drops one the user set, and says so *(DEC-551)*. While the row can't use it (for example omitted, merged, a transfer, or a purchase in
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
   comes back, before any split of a recurring item, with a choice that can use it, "No omitir" included.
 - For one row that can't be shared the menu item is `aria-disabled` with "Solo se comparten gastos nuevos de una
@@ -545,12 +632,13 @@ movimiento nuevo"; they are drawn here to place them.
 | both columns | tiene cargo y abono a la vez | it has both a charge and a credit |
 | formula | la fórmula no trae un resultado guardado | the formula has no saved result |
 | cuota | la cuota no se entiende | the installment can't be read |
+| other table | Esta fila parece ser de otra tabla. | This row seems to belong to another table. |
 
 ## The row menu
 
-"Compartir…", "Crear regla…" (`pages/reglas.md`), "No sugerir más esta categoría" (only on "Sugerida";
+"Compartir…", "Cambiar a abono" or "Cambiar a cargo" (turns the row's sign, DEC-548), "Crear regla…" (`pages/reglas.md`), "No sugerir más esta categoría" (only on "Sugerida";
 `suggestion_ignore`; the category is removed from the row), "Omitir" or "No omitir". "No omitir" goes back to what Rust first
-proposed; when that was to omit (an "Ya importada" line), the row is left unresolved, "Elige qué hacer". After the user picks a
+proposed; when that was to omit (an "Ya importada" line), the row is left unresolved, "Elige qué hacer". A line of $0 has no "No omitir" (DEC-553). After the user picks a
 category, the source line reads "Elegida por ti" and "Crear regla…" is the way to keep it for next time.
 
 ## Commit
@@ -620,8 +708,8 @@ Las categorías, formatos y reglas creados se quedan.
 
 - **Loading:** "Cargando…" with `aria-busy` in each card, and in the review's table; the review's header shows
   at once with the primary `aria-disabled`.
-- **Empty, Importar** (nothing unfinished and no imports): in place of those two cards, the `Inbox` block "Importa tu primera cartola. Elige un archivo CSV o XLSX de tu banco, o
-  la planilla del hogar." Formatos guardados still shows when there are any. With something unfinished and no imports yet,
+- **Empty, Importar** (nothing unfinished and no imports): in place of those two cards, the `Inbox` block "Importa tu primera cartola. Elige un archivo CSV, Excel o PDF de tu banco, o
+  la planilla del hogar." *(DEC-553)* Formatos guardados still shows when there are any. With something unfinished and no imports yet,
   Importaciones is not rendered.
 - **Empty, a filter:** "Por resolver": "Todo resuelto. Míralo en «Todas» o importa." (`Check`,
   `muted-foreground`; an override of §7.2's `Inbox`, because nothing is missing); the others: "No hay filas con este filtro."
@@ -693,13 +781,23 @@ Strings already given in both languages above are not repeated.
 | not in file | No viene | Not in the file |
 | account | Cuenta | Account |
 | preview | Vista previa: Archivo / Resultado | Preview: File / Result |
-| no result yet | Elige las columnas de fecha, descripción y monto. | Choose the date, description and amount columns. |
+| no result yet | Elige las columnas de fecha, descripción y monto, y el formato de la fecha. | Choose the date, description and amount columns, and the date format. |
 | save format | Guardar este formato | Save this format |
 | name / scope | Nombre / Alcance | Name / Scope |
 | update format | Actualizar «{nombre}» | Update “{name}” |
 | save as other | Guardar como otro | Save as another |
 | pick column | Elige una columna. | Choose a column. |
+| pick date format | Elige un formato. | Choose a format. |
 | pick account | Elige una cuenta. | Choose an account. |
+| one column's amount | Monto | Amount |
+| no titles there | En esa fila no están los títulos. Revisa el número; usa 0 si el archivo no trae títulos. | The titles aren't in that row. Check the number; use 0 if the file has no titles. |
+| no dates in the column | No pudimos leer fechas en esta columna. Revisa la columna y el formato. | We couldn't read any dates in this column. Check the column and its format. |
+| no amounts in the column | No pudimos leer montos en esta columna. Elige otra o revisa los decimales. | We couldn't read any amounts in this column. Choose another or check the decimals. |
+| column used twice | Ya usaste esta columna en otro campo. | You already used this column in another field. |
+| format name taken | Ya hay un formato con ese nombre. Si no aparece en la lista, usa otro nombre. | There is already a format with that name. If it isn't in the list, use another name. |
+| format gone | Ese formato ya no existe. | That format no longer exists. |
+| preview, title line | Títulos | Titles |
+| preview, omitted line | Se omitirá | Will be skipped |
 | no accounts | Crea una cuenta para importar. | Create an account to import. |
 | review title | Revisar importación | Review import |
 | commit | Importar {n} en {cuenta} | Import {n} into {account} |
@@ -724,9 +822,18 @@ Strings already given in both languages above are not repeated.
 | more actions | Más acciones | More actions |
 | other columns | Usar otras columnas… | Use other columns… |
 | change account | Cambiar | Change |
+| account in another currency | Elige una cuenta en {moneda}: los montos de esta revisión están en esa moneda. | Choose an account in {currency}: this review's amounts are in that currency. |
+| account under review | No se puede cambiar: la cuenta tiene una importación en revisión. | *(not approved yet)* |
 | change account warning | La revisión se prepara de nuevo y se pierde lo que elegiste. | The review is prepared again and your choices are lost. |
 | balance agrees | El saldo final coincide: {saldo}. | The closing balance matches: {balance}. |
 | balance differs | El saldo final no coincide: el archivo dice {archivo} y en Mr Krabs quedaría {app}. | The closing balance doesn't match: the file says {file} and Mr Krabs would have {app}. |
+| sum differs | El archivo no cuadra en {qué}: dice {archivo} y leímos {leído}. Revisa si falta o sobra algún movimiento. | The file doesn't add up in {what}: it says {file} and we read {read}. Check for a missing or extra transaction. |
+| {qué}, `billed` | el total facturado | the total billed |
+| {qué}, `charges` | los cargos | the charges |
+| {qué}, `credits` | los abonos | the credits |
+| {qué}, `closing` | el saldo final | the closing balance |
+| {qué}, `day_balance` | el saldo del {fecha} | the balance on {date} |
+| no sums | No encontramos los totales del archivo, así que no pudimos comprobar los movimientos. | We couldn't find the file's totals, so we couldn't check the transactions. |
 | workbook months | {meses} ya vinieron de la planilla. Revisa los duplicados antes de importar. | {months} already came from the workbook. Check the duplicates before importing. |
 | workbook month | {mes} ya vino de la planilla. Revisa los duplicados antes de importar. | {month} already came from the workbook. Check the duplicates before importing. |
 | suggested count | {n} categorías sugeridas | {n} suggested categories |
@@ -769,6 +876,10 @@ Strings already given in both languages above are not repeated.
 | score | {puntaje} de 100 | {score} out of 100 |
 | merge hint | Se conserva el movimiento que ya tienes; solo pasa a Liquidado. | The one you already have is kept; it only becomes Cleared. |
 | candidate taken | Ya lo usa la fila del {fecha}. | Already used by the row of {date}. |
+| taken by another review | Ya lo usa otra revisión abierta. | Already used by another open review. |
+| taken by an earlier import | Ya lo usa una importación anterior. | Already used by an earlier import. |
+| can't convert | No se puede convertir en transferencia: {motivo} | It can't be turned into a transfer: {reason} |
+| can't convert, reasons | es un gasto compartido. / es una devolución. / es una compra en cuotas. / está conciliado. / paga un recurrente. | it is a shared expense. / it is a refund. / it is a purchase in installments. / it is reconciled. / it pays a recurring item. |
 | note / status | Nota / Estado | Note / Status |
 | refund group | Devolución de un gasto | Refund of an expense |
 | refund hint | Se registra como devolución. | It is recorded as a refund. |
@@ -782,15 +893,24 @@ Strings already given in both languages above are not repeated.
 | partner transfer | No salda cuentas entre ustedes; para eso está Liquidar cuentas. | It doesn't settle what you owe each other; use Settle up for that. |
 | known cuota | Ya registrada: {compra}, cuota {n} de {total}. No se escribe nada. | Already recorded: {purchase}, installment {n} of {total}. Nothing is written. |
 | do purchase | Crear la compra en {total} cuotas | Create the purchase in {total} installments |
+| purchase by hand | Parece la primera cuota de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas la compra, se contará dos veces. | This looks like the first installment of "{description}" ({amount}, {date}), which you already recorded as a single expense. If you create the purchase, it will count twice. |
+| later cuota by hand | Parece la cuota {n} de «{descripción}» ({monto}, {fecha}), que ya registraste como un solo gasto. Si creas las cuotas que faltan, se contarán dos veces. | This looks like installment {n} of "{description}" ({amount}, {date}), which you already recorded as a single expense. If you create the remaining installments, they will count twice. |
 | do rest | Crear las {n} cuotas que faltan | Create the {n} remaining installments |
 | rest hint | En Mr Krabs se cuentan desde la 1: «1 de {n}». | In Mr Krabs they count from 1: “1 of {n}”. |
 | writes nothing | No se escribe nada. | Nothing is written. |
 | do card payment | Es el pago de la tarjeta | It is the card payment |
+| purchase or payment | ¿Compra o pago? | Purchase or payment? |
+| purchase or payment hint | Puede ser el pago de la tarjeta: el archivo lo trae como un cargo. | This may be the card payment: the file has it as a charge. |
+| do card purchase | Es una compra | It is a purchase |
+| turn a row | Cambiar a abono / Cambiar a cargo | Change to credit / Change to charge |
+| closing line | No parece un movimiento. | It doesn't look like a transaction. |
 | paying account | Cuenta que pagó | Paying account |
 | do recurring | Registrar y marcar como pagado: {recurrente}, {fecha} | Record and mark as paid: {recurring}, {date} |
 | cash price | Precio al contado | Cash price |
 | interest category | Categoría de intereses | Interest category |
 | stop sharing | Dejar de compartir | Stop sharing |
+| usual split | Usar siempre para {cuenta} | Always use for {account} |
+| arrived shared | Las compras de {cuenta} llegan compartidas. Revisa las que no lo son. | Purchases on {account} arrive shared. Check the ones that aren't. |
 | fixed disabled | Para varias filas usa partes iguales o porcentaje. | For several rows use equal parts or a percentage. |
 | split each | Cada movimiento se reparte por separado. | Each transaction is split on its own. |
 | shared toast | Compartidos {n}. {m} quedaron igual: solo se comparten gastos nuevos de una cuenta personal. | {n} shared. {m} left as they were: only new expenses from a personal account can be shared. |
@@ -818,7 +938,7 @@ Strings already given in both languages above are not repeated.
 | blocked help | Se deshace todo o nada. | It is undone whole or not at all. |
 | undo changed | Algo cambió; revisa de nuevo. | Something changed; check again. |
 | close | Cerrar | Close |
-| empty | Importa tu primera cartola. Elige un archivo CSV o XLSX de tu banco, o la planilla del hogar. | Import your first statement. Choose a CSV or XLSX file from your bank, or the household workbook. |
+| empty | Importa tu primera cartola. Elige un archivo CSV, Excel o PDF de tu banco, o la planilla del hogar. | Import your first statement. Choose a CSV, Excel or PDF file from your bank, or the household workbook. |
 | all resolved, blocked | Todo resuelto. | All resolved. |
 | all resolved | Todo resuelto. Míralo en «Todas» o importa. | All resolved. See it in “All”, or import. |
 | filter empty | No hay filas con este filtro. | No rows match this filter. |

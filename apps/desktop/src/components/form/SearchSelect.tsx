@@ -1,8 +1,8 @@
-import { useState, type ComponentPropsWithoutRef } from "react";
+import { useState, type ComponentProps } from "react";
 import { CheckIcon, ChevronsUpDownIcon } from "lucide-react";
 
 import { CUT_ROW, CutText } from "@/components/CutText";
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
@@ -11,10 +11,12 @@ import { controlClass } from "./Field";
 export interface SearchSelectOption {
   value: string;
   label: string;
+  /** The heading it is listed under; options of one group come together. */
+  group?: string;
 }
 
 export interface SearchSelectProps
-  extends Omit<ComponentPropsWithoutRef<"button">, "value" | "onChange" | "children"> {
+  extends Omit<ComponentProps<"button">, "value" | "onChange" | "children"> {
   value: string;
   onChange: (value: string) => void;
   options: SearchSelectOption[];
@@ -40,6 +42,21 @@ export function SearchSelect({
 }: SearchSelectProps) {
   const [open, setOpen] = useState(false);
   const selected = options.find((o) => o.value === value);
+  const item = (o: SearchSelectOption) => (
+    <CommandItem
+      key={o.value}
+      value={o.value}
+      keywords={[o.label]}
+      onSelect={() => {
+        onChange(o.value);
+        setOpen(false);
+      }}
+    >
+      <CheckIcon aria-hidden className={cn("size-4", o.value === value ? "opacity-100" : "opacity-0")} />
+      {o.label}
+    </CommandItem>
+  );
+  const groups = [...new Set(options.flatMap((o) => o.group ?? []))];
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -60,19 +77,11 @@ export function SearchSelect({
           <CommandInput placeholder={searchPlaceholder} />
           <CommandList>
             <CommandEmpty>{emptyText}</CommandEmpty>
-            {options.map((o) => (
-              <CommandItem
-                key={o.value}
-                value={o.value}
-                keywords={[o.label]}
-                onSelect={() => {
-                  onChange(o.value);
-                  setOpen(false);
-                }}
-              >
-                <CheckIcon aria-hidden className={cn("size-4", o.value === value ? "opacity-100" : "opacity-0")} />
-                {o.label}
-              </CommandItem>
+            {options.filter((o) => o.group === undefined).map(item)}
+            {groups.map((group) => (
+              <CommandGroup key={group} heading={group}>
+                {options.filter((o) => o.group === group).map(item)}
+              </CommandGroup>
             ))}
           </CommandList>
         </Command>

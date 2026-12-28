@@ -24,7 +24,7 @@ function periodNames(t: TFunction, lng: string) {
   const month = (ym: string) => String(monthParts(ym).month) as MonthKey;
   const year = (ym: string) => yearFormat.format(Date.UTC(monthParts(ym).year, 0, 1));
   const dayNumber = (d: number) => dayFormat.format(Date.UTC(2000, 0, d));
-  return {
+  const names = {
     /** "Noviembre 2026" (stepper label). */
     label: (ym: string) => t("period.label", { month: t(`period.month.${month(ym)}`), year: year(ym) }),
     /** "noviembre 2026" (inside a sentence). */
@@ -61,7 +61,16 @@ function periodNames(t: TFunction, lng: string) {
         month: t(`period.monthShort.${month(monthOf(day))}`),
         year: year(monthOf(day)),
       }),
+    /** "1 – 31 dic 2026", "26 oct – 25 nov 2026" or "28 dic 2026 – 27 ene 2027" (Importar). */
+    range: (from: string, to: string) => {
+      if (from === to) return names.dayShortYear(from);
+      if (year(monthOf(from)) !== year(monthOf(to))) return t("period.range", { from: names.dayShortYear(from), to: names.dayShortYear(to) });
+      const inYear = { year: year(monthOf(to)) };
+      if (monthOf(from) !== monthOf(to)) return t("period.rangeInYear", { ...inYear, from: names.dayShort(from), to: names.dayShort(to) });
+      return t("period.rangeInMonth", { ...inYear, from: dayNumber(Number(from.slice(8))), to: dayNumber(Number(to.slice(8))), month: names.short(monthOf(to)) });
+    },
     /** "L" for a weekday 0–6 (Sunday first). */
     weekdayInitial: (weekday: number) => t(`period.weekdayInitial.${String(weekday) as WeekdayKey}`),
   };
+  return names;
 }

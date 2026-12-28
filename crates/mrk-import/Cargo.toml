@@ -9,12 +9,28 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+aes.workspace = true
+calamine.workspace = true
+cbc.workspace = true
+cfb.workspace = true
+encoding_rs.workspace = true
+flate2.workspace = true
+md-5.workspace = true
+quick-xml.workspace = true
+rust_decimal.workspace = true
 mrk-domain.workspace = true
 mrk-money.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
+log.workspace = true
+mrk-fixtures.workspace = true
+pretty_assertions.workspace = true
 proptest.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

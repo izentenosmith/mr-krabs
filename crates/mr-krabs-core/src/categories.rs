@@ -7,6 +7,7 @@
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 
+use mrk_domain::suggest::text_key;
 use mrk_domain::{
     BudgetLineRow, CategoryError, CategoryNode, CategoryTree, ReportCategory, move_position,
     normalize_name, plan_merge, sibling_key, tree_parents, validate_parent,
@@ -178,6 +179,7 @@ impl App {
             if row.is_archived != archived {
                 row.is_archived = archived;
                 self.store.write(|w| w.update_category(&row))?;
+                self.rematch_reviews();
             }
             self.category_dto(id)
         })
@@ -206,7 +208,7 @@ impl App {
                         ErrorCode::Validation,
                         "mergeIntoId",
                         FieldReason::MergeRequired,
-                        "the category has transactions, budgets or sub-categories: choose a category to merge it into",
+                        "the category is used by transactions, budgets, sub-categories, rules or imports: choose a category to merge it into",
                     ));
                 }
                 return Ok(self.store.delete_category(id)?);
@@ -249,6 +251,7 @@ impl App {
                 .cloned()
                 .collect();
             let write = CategoryMergeWrite {
+                clear_suggestions: self.suggestions_ignored_once_merged(&plan.from, &plan.into)?,
                 from: plan.from,
                 into: plan.into,
                 reparent: plan.reparent,
@@ -260,8 +263,27 @@ impl App {
                     .map(|s| (s.target_id, s.amount.minor, s.absorbed_id))
                     .collect(),
             };
-            Ok(self.store.apply_category_merge(&write)?)
+            self.store.apply_category_merge(&write)?;
+            self.rematch_reviews();
+            Ok(())
         })
+    }
+
+    /// What is ignored for either category is ignored for the merged one.
+    fn suggestions_ignored_once_merged(
+        &self,
+        from: &str,
+        into: &str,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut ignored = self.store.ignored_suggestions()?;
+        ignored.retain(|s| s.category_id == from || s.category_id == into);
+        let mut rows = self.store.suggested_rows(from)?;
+        rows.extend(self.store.suggested_rows(into)?);
+        rows.retain(|r| {
+            let key = text_key(r.description.as_deref().unwrap_or_default());
+            ignored.iter().any(|s| s.text_key == key)
+        });
+        Ok(rows.into_iter().map(|r| r.id).collect())
     }
 
     /// Whether `id` is archived in effect: it or one of its ancestors is (REQ-18).
@@ -303,7 +325,7 @@ pub(crate) fn nodes_of(rows: &[CategoryRow]) -> Result<Vec<CategoryNode>, ApiErr
 }
 
 /// A stored kind code as the domain's kind.
-fn domain_kind(code: &str) -> Result<mrk_domain::CategoryKind, ApiError> {
+pub(crate) fn domain_kind(code: &str) -> Result<mrk_domain::CategoryKind, ApiError> {
     match code {
         "income" => Ok(mrk_domain::CategoryKind::Income),
         "expense" => Ok(mrk_domain::CategoryKind::Expense),

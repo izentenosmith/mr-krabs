@@ -27,6 +27,7 @@ macro_rules! field_reasons {
 field_reasons! {
     Required => "required",
     TooLong => "tooLong",
+    TooMany => "tooMany",
     Invalid => "invalid",
     InvalidAmount => "invalidAmount",
     InvalidDate => "invalidDate",

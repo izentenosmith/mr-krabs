@@ -39,7 +39,7 @@ fn is_civil_date(date: &str) -> bool {
 /// Days in `month` (1–12) of the proleptic Gregorian `year`; `None` for any other month.
 /// Leap years are divisible by 4, except centuries not divisible by 400.
 pub(crate) fn days_in_month(year: u32, month: u32) -> Option<u32> {
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
         4 | 6 | 9 | 11 => Some(30),

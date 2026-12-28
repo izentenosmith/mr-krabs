@@ -213,7 +213,7 @@ impl Store {
 }
 
 /// The highest stamp in the log, from any device (`ix_change_log_hlc`).
-fn max_logged_hlc(conn: &rusqlite::Connection) -> Result<Hlc> {
+pub(crate) fn max_logged_hlc(conn: &rusqlite::Connection) -> Result<Hlc> {
     let max: Option<i64> = conn.query_row("SELECT max(hlc) FROM change_log", [], |r| r.get(0))?;
     Ok(Hlc::from_u64(
         max.and_then(|m| u64::try_from(m).ok()).unwrap_or(0),

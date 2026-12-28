@@ -16,9 +16,14 @@ mod change_log;
 mod entries;
 mod fx_rates;
 mod households;
+mod import_commit;
+mod import_match;
+mod import_profiles;
+mod import_review;
 mod installments;
 mod recurring;
 mod reports;
+mod rules;
 mod shares;
 mod write;
 
@@ -26,9 +31,20 @@ pub use accounts::{AccountLegRow, AccountRow};
 pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
+pub use import_commit::ImportChangeRow;
+pub use import_match::{EarlierLineRow, LabelRow, StagedLineRow, UsedSideRow};
+pub use import_profiles::{ImportProfileRow, ProfileUseRow};
+pub use import_review::{
+    ImportBatchRow, ImportCandidateRow, ImportNameRow, ImportOutcome, ImportRowRow,
+    ImportRowShareRow,
+};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
+pub use rules::{
+    IgnoredSuggestionRow, ImportMappingRow, LabelAccountRow, ReviewRow, RuleActionRow,
+    RuleConditionRow, RuleRow,
+};
 pub use shares::ParticipantRow;
 pub use write::Write;
 
@@ -56,6 +72,22 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0006_entry_recurring_date",
         include_str!("../migrations/0006_entry_recurring_date.sql"),
+    ),
+    (
+        "0007_import_review",
+        include_str!("../migrations/0007_import_review.sql"),
+    ),
+    (
+        "0008_usual_split",
+        include_str!("../migrations/0008_usual_split.sql"),
+    ),
+    (
+        "0009_import_checks",
+        include_str!("../migrations/0009_import_checks.sql"),
+    ),
+    (
+        "0010_import_row_item",
+        include_str!("../migrations/0010_import_row_item.sql"),
     ),
 ];
 
@@ -160,12 +192,24 @@ impl Store {
 
     fn configure(conn: Connection, path: Option<PathBuf>) -> Result<Self> {
         conn.busy_timeout(Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        // Deleted text is written over with zeros (DEC-549).
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
         Ok(Self {
             conn,
             path,
             local: None,
         })
+    }
+
+    /// Moves everything in the write-ahead log to the database and leaves the log empty. While
+    /// somebody else reads the database it can't, and the log is emptied another time.
+    pub fn empty_log(&self) -> Result<()> {
+        let sql = "PRAGMA wal_checkpoint(TRUNCATE)";
+        let is_busy: bool = self.conn.query_row(sql, [], |r| r.get(0))?;
+        if is_busy {
+            tracing::warn!("the write-ahead log is in use and was not emptied");
+        }
+        Ok(())
     }
 
     pub fn path(&self) -> Option<&Path> {

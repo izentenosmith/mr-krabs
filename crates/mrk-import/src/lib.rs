@@ -4,6 +4,7 @@
 //! M4 adds the exchange-rate CSV parser ([`parse_rate_csv`]).
 
 mod rate_csv;
+pub mod statement;
 
 pub use rate_csv::{
     MAX_RATE_CSV_BYTES, MAX_RATE_CSV_ROWS, RateCsvError, RateCsvProblem, RateRow, parse_rate_csv,

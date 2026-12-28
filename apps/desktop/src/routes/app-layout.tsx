@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Settings } from "lucide-react";
 
 import { AccountsSidebarContainer } from "@/features/accounts/AccountsSidebarContainer";
+import { ImportProvider } from "@/features/import/ImportProvider";
 import { LaunchBanner } from "@/features/recurring/LaunchBanner";
 import { LensSwitcher } from "@/features/lens/LensSwitcher";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
@@ -105,7 +106,10 @@ export function AppLayout() {
       >
         {/* Above every page's header row; Recurrentes hides it (pages/recurring.md). */}
         <LaunchBanner />
-        <Outlet />
+        {/* Above the pages: an import goes on wherever the user goes (pages/importar.md). */}
+        <ImportProvider>
+          <Outlet />
+        </ImportProvider>
       </main>
     </div>
   );
