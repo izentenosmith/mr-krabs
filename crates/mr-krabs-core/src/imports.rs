@@ -11,6 +11,7 @@ use mrk_import::statement::{
 use mrk_money::Currency;
 use mrk_store::ImportProfileRow;
 
+use crate::FieldReason;
 use crate::api::{
     ColumnMapping, ImportAccountSetInput, ImportBatchDto, ImportCategoryResolveInput,
     ImportCommitDto, ImportDetectDto, ImportDetectInput, ImportField, ImportIssueCode,
@@ -109,7 +110,12 @@ pub(crate) fn check_currency(file: &ImportFile, currency: Currency) -> Result<()
     }
     let message = "a PDF's amounts are pesos";
     let code = ErrorCode::CurrencyMismatch;
-    Err(field_error(code, "accountId", "currencyMismatch", message))
+    Err(field_error(
+        code,
+        "accountId",
+        FieldReason::CurrencyMismatch,
+        message,
+    ))
 }
 
 pub(crate) fn built_in(code: &str) -> Result<Currency, ApiError> {
@@ -265,7 +271,12 @@ impl App {
                 if input.mapping.is_some() {
                     let message = "a PDF has no columns to choose";
                     let code = ErrorCode::Validation;
-                    return Err(field_error(code, "mapping", "notAllowed", message));
+                    return Err(field_error(
+                        code,
+                        "mapping",
+                        FieldReason::NotAllowed,
+                        message,
+                    ));
                 }
                 if let Some(currency) = self.currency_of(&input)? {
                     check_currency(&file, currency)?;
@@ -274,7 +285,12 @@ impl App {
             }
             let mapping = input.mapping.as_ref().ok_or_else(|| {
                 let message = "the file needs its columns";
-                field_error(ErrorCode::Validation, "mapping", "required", message)
+                field_error(
+                    ErrorCode::Validation,
+                    "mapping",
+                    FieldReason::Required,
+                    message,
+                )
             })?;
             if file.format() != mapping.format {
                 let message = "the file has another format";
@@ -282,7 +298,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     field,
-                    "notAllowed",
+                    FieldReason::NotAllowed,
                     message,
                 ));
             }
@@ -344,14 +360,14 @@ impl App {
             let mut row = self.new_profile(&mut f, saved, &input.name, input.scope)?;
             match (&input.mapping, &input.path) {
                 (None, path) if input.id.is_none() || path.is_some() => {
-                    f.add("mapping", "required")
+                    f.add("mapping", FieldReason::Required)
                 }
-                (Some(_), None) => f.add("path", "required"),
+                (Some(_), None) => f.add("path", FieldReason::Required),
                 _ => {}
             }
             match &input.mapping {
                 Some(mapping) if has_columns => check_mapping(&mut f, mapping),
-                Some(_) => f.add("mapping", "notAllowed"),
+                Some(_) => f.add("mapping", FieldReason::NotAllowed),
                 None => {}
             }
             f.finish()?;

@@ -4,6 +4,7 @@
 use mrk_domain::suggest::{text_key, text_without_numbers};
 use mrk_store::{IgnoredSuggestionRow, ImportMappingRow, ReviewRow};
 
+use crate::FieldReason;
 use crate::api::{
     IgnoredSuggestionDto, ImportMappingDto, ImportMappingUpdateInput, ImportTarget,
     SuggestionIgnoreInput,
@@ -57,14 +58,14 @@ impl App {
             let description = f.name("description", &input.description, DESCRIPTION_MAX);
             let key = text_key(&description);
             if !description.is_empty() && key.is_empty() {
-                f.add("description", "required");
+                f.add("description", FieldReason::Required);
             }
             f.finish()?;
             if self.categories()?.is_income(&input.category_id).is_none() {
                 return Err(field_error(
                     ErrorCode::NotFound,
                     "categoryId",
-                    "notFound",
+                    FieldReason::NotFound,
                     "no such category",
                 ));
             }
@@ -147,20 +148,20 @@ impl App {
                 };
                 let reason = categories
                     .refusal(category_id)
-                    .or((!fits).then_some("wrongKind"));
+                    .or((!fits).then_some(FieldReason::WrongKind));
                 ("target.categoryId", reason)
             }
             ImportTarget::Account { account_id } => {
                 let account = self.store.account(account_id)?;
                 let reason = match account {
-                    None => Some("notFound"),
-                    Some(_) if row.account_id.is_none() => Some("wrongKind"),
-                    Some(a) if a.is_archived => Some("archived"),
+                    None => Some(FieldReason::NotFound),
+                    Some(_) if row.account_id.is_none() => Some(FieldReason::WrongKind),
+                    Some(a) if a.is_archived => Some(FieldReason::Archived),
                     Some(a) if !["savings", "investment"].contains(&a.kind.as_str()) => {
-                        Some("wrongKind")
+                        Some(FieldReason::WrongKind)
                     }
                     Some(a) if row.scope == "household" && a.visibility != "shared_full" => {
-                        Some("notAllowed")
+                        Some(FieldReason::NotAllowed)
                     }
                     Some(_) => None,
                 };

@@ -157,6 +157,16 @@ function MatchColumns({ matching }: { matching: Matching }) {
       </select>
     </Field>
   );
+  const columnFields = {
+    date: columnSelect("date", t("import.columns.date")),
+    description: columnSelect("description", t("import.columns.description")),
+    debit: columnSelect("debit", t("import.columns.debit")),
+    credit: columnSelect("credit", t("import.columns.credit")),
+    single: columnSelect("single", t("import.columns.amount")),
+    category: columnSelect("category", t("import.columns.category"), true),
+    installment: columnSelect("installment", t("import.columns.installment"), true),
+    balance: columnSelect("balance", t("import.columns.balance"), true),
+  };
   const uses = useMemo(() => {
     const byColumn = new Map<number, string[]>();
     for (const field of usedFields(form)) {
@@ -260,31 +270,31 @@ function MatchColumns({ matching }: { matching: Matching }) {
                     options={[["utf8", "UTF-8"], ["windows1252", "Windows-1252"]]} />
                 </>
               )}
-              {columnSelect("date", t("import.columns.date"))}
+              {columnFields.date}
               <Choice label={t("import.columns.dateFormat")} error={errorOf("dateFormat")} value={form.dateFormat} onChange={(dateFormat) => set({ dateFormat })}
                 placeholder={t("import.columns.chooseOne")}
                 options={[["dd/mm/yyyy", t("import.columns.dmy")], ["mm/dd/yyyy", t("import.columns.mdy")], ["yyyy-mm-dd", t("import.columns.ymd")]]} />
-              {columnSelect("description", t("import.columns.description"))}
+              {columnFields.description}
               <Radios label={t("import.columns.amounts")} error={errorOf("amounts")} value={form.amounts} onChange={(amounts) => set({ amounts })}
                 options={[["two", t("import.columns.two")], ["one", t("import.columns.one")]]} />
               {form.amounts === "two" && (
                 <>
-                  {columnSelect("debit", t("import.columns.debit"))}
-                  {columnSelect("credit", t("import.columns.credit"))}
+                  {columnFields.debit}
+                  {columnFields.credit}
                 </>
               )}
               {form.amounts === "one" && (
                 <>
-                  {columnSelect("single", t("import.columns.amount"))}
+                  {columnFields.single}
                   <Radios label={t("import.columns.signs")} error={errorOf("charges")} value={form.charges} onChange={(charges) => set({ charges })}
                     options={[["negative", t("import.columns.negative")], ["positive", t("import.columns.positive")]]} />
                 </>
               )}
               <Choice label={t("import.columns.decimals")} value={form.decimal} onChange={(decimal) => set({ decimal })}
                 options={[[",", t("import.columns.comma")], [".", t("import.columns.point")]]} />
-              {columnSelect("category", t("import.columns.category"), true)}
-              {columnSelect("installment", t("import.columns.installment"), true)}
-              {columnSelect("balance", t("import.columns.balance"), true)}
+              {columnFields.category}
+              {columnFields.installment}
+              {columnFields.balance}
               <AccountField accounts={accounts} noneId={noAccountId} primary={primary} error={errorOf("accountId")} onChange={pickAccount} />
             </Section>
             <PreviewPanel

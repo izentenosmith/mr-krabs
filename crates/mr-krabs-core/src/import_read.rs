@@ -21,6 +21,7 @@ use mrk_store::{ImportProfileRow, Write};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::FieldReason;
 use crate::api::{
     AmountColumns, ChargeSign, ColumnMapping, ColumnMappingDraft, DateFormat, DecimalSeparator,
     Delimiter, ImportFormat, ImportPassword, ImportProfileChoice, ShareScope, TextEncoding,
@@ -107,27 +108,41 @@ pub(crate) fn open_import_file(
     })
 }
 
-pub(crate) fn refused(reason: Refusal) -> ApiError {
-    let name = match reason {
-        Refusal::CannotOpen => "cannotOpen",
-        Refusal::TooLarge => "tooLarge",
-        Refusal::TooLargeUnpacked => "tooLargeUnpacked",
-        Refusal::TooManyRows => "tooManyRows",
-        Refusal::Damaged => "damaged",
-        Refusal::Password => "password",
-        Refusal::TypeMismatch => "typeMismatch",
-        Refusal::OldExcel => "oldExcel",
-        Refusal::NotATable => "notATable",
-        Refusal::NoDates => "noDates",
-        Refusal::NoRows => "noRows",
-        Refusal::PasswordNeeded => "passwordNeeded",
-        Refusal::PasswordWrong => "passwordWrong",
-        Refusal::LockUnsupported => "lockUnsupported",
-        Refusal::NoText => "noText",
-        Refusal::UnknownLayout => "unknownLayout",
+macro_rules! refusal_keys {
+    ($($refusal:ident => $name:literal,)*) => {
+        /// Every key `refused` puts under `file`; each needs copy in both UI catalogues.
+        pub const IMPORT_REFUSAL_KEYS: &[&str] = &[$(concat!("errors.import.", $name),)*];
+
+        fn refusal_key(reason: Refusal) -> &'static str {
+            match reason {
+                $(Refusal::$refusal => concat!("errors.import.", $name),)*
+            }
+        }
     };
+}
+
+refusal_keys! {
+    CannotOpen => "cannotOpen",
+    TooLarge => "tooLarge",
+    TooLargeUnpacked => "tooLargeUnpacked",
+    TooManyRows => "tooManyRows",
+    Damaged => "damaged",
+    Password => "password",
+    TypeMismatch => "typeMismatch",
+    OldExcel => "oldExcel",
+    NotATable => "notATable",
+    NoDates => "noDates",
+    NoRows => "noRows",
+    PasswordNeeded => "passwordNeeded",
+    PasswordWrong => "passwordWrong",
+    LockUnsupported => "lockUnsupported",
+    NoText => "noText",
+    UnknownLayout => "unknownLayout",
+}
+
+pub(crate) fn refused(reason: Refusal) -> ApiError {
     ApiError::new(ErrorCode::ImportParse, reason.to_string())
-        .with_field("file", format!("errors.import.{name}"))
+        .with_detail("file", refusal_key(reason))
 }
 
 /// What `import_profile.mapping_json` holds: the columns, and the titles that recognise a file.
@@ -243,12 +258,12 @@ impl ImportFile {
             Err(field_error(ErrorCode::Validation, field, reason, message))
         };
         if self.format() != mapping.format {
-            return refuse("mapping.format", "notAllowed");
+            return refuse("mapping.format", FieldReason::NotAllowed);
         }
         if let Some(sheet) = &mapping.sheet
             && !self.sheets().contains(sheet)
         {
-            return refuse("mapping.sheet", "notFound");
+            return refuse("mapping.sheet", FieldReason::NotFound);
         }
         let (columns, spent) = (mapping_of(mapping), &mut Spent::default());
         // A movement's texts would be kept as titles, and shared with the format.
@@ -259,9 +274,9 @@ impl ImportFile {
         };
         match self.source.misfit(&columns, spent).map_err(refused)? {
             None => {}
-            Some(Misfit::HeaderRow) => return refuse("mapping.headerRow", "invalid"),
-            Some(Misfit::Column(column)) => return refuse(field_of(column), "notFound"),
-            Some(Misfit::Unread(column)) => return refuse(field_of(column), "invalid"),
+            Some(Misfit::HeaderRow) => return refuse("mapping.headerRow", FieldReason::Invalid),
+            Some(Misfit::Column(column)) => return refuse(field_of(column), FieldReason::NotFound),
+            Some(Misfit::Unread(column)) => return refuse(field_of(column), FieldReason::Invalid),
         }
         let titles = self.source.titles(&columns, spent).map_err(refused)?;
         let stored = Stored {
@@ -369,7 +384,7 @@ impl App {
                 .iter()
                 .any(|p| p.id != row.id && normalize_name(&p.name) == key)
         {
-            f.add("name", "duplicate");
+            f.add("name", FieldReason::Duplicate);
         }
         row.name = name;
         row.scope = wire(scope);
@@ -441,10 +456,18 @@ impl App {
                 let row = self.live_profile(id).map_err(not_found_on("profile"))?;
                 if let Some(layout) = stored_layout(&row) {
                     if mapping.is_some() {
-                        return refuse("mapping", "notAllowed", "a PDF has no columns to choose");
+                        return refuse(
+                            "mapping",
+                            FieldReason::NotAllowed,
+                            "a PDF has no columns to choose",
+                        );
                     }
                     if file.layout() != Some(layout) {
-                        return refuse("profile", "invalid", "the file is not in this format");
+                        return refuse(
+                            "profile",
+                            FieldReason::Invalid,
+                            "the file is not in this format",
+                        );
                     }
                     return Ok(ReadFormat {
                         row,
@@ -462,7 +485,12 @@ impl App {
                     None => {
                         let mapping = file.recognise(&row).ok_or_else(|| {
                             let message = "the file is not in this format";
-                            field_error(ErrorCode::Validation, "profile", "invalid", message)
+                            field_error(
+                                ErrorCode::Validation,
+                                "profile",
+                                FieldReason::Invalid,
+                                message,
+                            )
                         })?;
                         return Ok(ReadFormat {
                             row,
@@ -485,7 +513,11 @@ impl App {
             ImportProfileChoice::BuiltIn => {
                 return match file.layout() {
                     Some(layout) => self.built_in_format(layout, account_name),
-                    None => refuse("profile", "notAllowed", "the file needs its columns"),
+                    None => refuse(
+                        "profile",
+                        FieldReason::NotAllowed,
+                        "the file needs its columns",
+                    ),
                 };
             }
         };
@@ -517,7 +549,7 @@ impl App {
 pub(crate) fn check_mapping(f: &mut Fields, mapping: &ColumnMapping) {
     // A PDF has no columns to choose.
     if mapping.format == ImportFormat::Pdf {
-        return f.add("mapping.format", "notAllowed");
+        return f.add("mapping.format", FieldReason::NotAllowed);
     }
     let is_csv = mapping.format == ImportFormat::Csv;
     for (field, is_given, belongs) in [
@@ -526,15 +558,15 @@ pub(crate) fn check_mapping(f: &mut Fields, mapping: &ColumnMapping) {
         ("mapping.delimiter", mapping.delimiter.is_some(), is_csv),
     ] {
         match (is_given, belongs) {
-            (true, false) => f.add(field, "notAllowed"),
-            (false, true) => f.add(field, "required"),
+            (true, false) => f.add(field, FieldReason::NotAllowed),
+            (false, true) => f.add(field, FieldReason::Required),
             _ => {}
         }
     }
     let mut used = Vec::new();
     for (field, column) in columns_of(mapping) {
         if used.contains(&column) {
-            f.add(field, "duplicate");
+            f.add(field, FieldReason::Duplicate);
         }
         used.push(column);
     }

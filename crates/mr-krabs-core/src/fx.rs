@@ -13,6 +13,7 @@ use mrk_money::{
 };
 use mrk_store::{FxRateFilter, FxRateRow};
 
+use crate::FieldReason;
 use crate::api::{
     FxImportInput, FxImportResultDto, FxRateDto, FxRateInput, FxRateQuery, FxRateSource,
 };
@@ -46,7 +47,7 @@ impl App {
                     .as_deref()
                     .is_some_and(|d| validate_civil_date(d).is_err())
                 {
-                    f.add(field, "invalidDate");
+                    f.add(field, FieldReason::InvalidDate);
                 }
             }
             f.finish()?;
@@ -68,11 +69,11 @@ impl App {
             let mut f = Fields::default();
             let pair = check_pair(&mut f, &input.base, &input.quote);
             if validate_civil_date(&input.date).is_err() {
-                f.add("date", "invalidDate");
+                f.add("date", FieldReason::InvalidDate);
             }
             let value = parse_rate_es_cl(&input.rate).ok();
             if value.is_none() {
-                f.add("rate", "invalidRate");
+                f.add("rate", FieldReason::InvalidRate);
             }
             f.finish()?;
             let ((base, quote), value) = pair
@@ -184,7 +185,7 @@ fn check_pair<'a>(f: &mut Fields, base: &'a str, quote: &'a str) -> Option<(&'a 
     let b = f.currency("base", base);
     let q = f.currency("quote", quote);
     if b.is_some() && base == quote {
-        f.add("quote", "sameCurrency");
+        f.add("quote", FieldReason::SameCurrency);
         return None;
     }
     b.zip(q).map(|_| (base, quote))
@@ -215,9 +216,9 @@ fn rate_dto(row: &FxRateRow) -> Result<FxRateDto, ApiError> {
 /// A rejected file (DEC-114 wire shape, agreed with U3): `VALIDATION` with
 /// `fields {file: <reasonKey>, line: "<n>"}`; `line` only for a reason on one line.
 fn import_error(reason: &str, line: Option<usize>, message: String) -> ApiError {
-    let e = ApiError::new(ErrorCode::Validation, message).with_field("file", reason);
+    let e = ApiError::new(ErrorCode::Validation, message).with_detail("file", reason);
     match line {
-        Some(n) => e.with_field("line", n.to_string()),
+        Some(n) => e.with_detail("line", n.to_string()),
         None => e,
     }
 }

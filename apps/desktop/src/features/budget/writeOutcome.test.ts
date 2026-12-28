@@ -49,7 +49,8 @@ describe("copiedMessage: the copy-month toast", () => {
     expect(copiedMessage(t, 4, "Octubre 2026")).toBe("Se copiaron 4 montos de Octubre 2026");
     expect(copiedMessage(t, 1, "Octubre 2026")).toBe("Se copió 1 monto de Octubre 2026");
     expect(copiedMessage(t, 0, "Octubre 2026")).toBe("No había montos nuevos para copiar");
-    expect(copiedMessage(t, 1000000, "Octubre 2026")).toBe("Se copiaron 1000000 montos de Octubre 2026");
+    // Counts follow the language through Intl (DEC-903 Q9): es-CL groups thousands with ".".
+    expect(copiedMessage(t, 1000000, "Octubre 2026")).toBe("Se copiaron 1.000.000 montos de Octubre 2026");
   });
 
   it("speaks English", async () => {
