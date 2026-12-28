@@ -3,7 +3,7 @@
 
 use mrk_store::{Merged, Store, Visibility};
 use mrk_sync::wire::{Payload, Row, Value};
-use mrk_sync::{Batch, MAX_BATCH_ROWS, Position, SyncError};
+use mrk_sync::{Batch, Hlc, MAX_BATCH_ROWS, Position, SyncError};
 
 const T0: u64 = 1_800_000_000_000;
 
@@ -169,6 +169,13 @@ fn a_merge_logs_one_row_per_change_of_the_author_and_holds_it() {
     let last = a.int("SELECT max(hlc) FROM change_log");
     assert_eq!(b.int("SELECT max_hlc FROM peer_state"), last);
     assert_eq!(b.int("SELECT hlc FROM journal_entry"), last);
+    // A deletion is logged as one, with what was there before.
+    a.set("journal_entry", "e", "deleted = 1");
+    b.merge(&a.payload(&b)).unwrap();
+    let deleted = "SELECT op || fields_json FROM change_log ORDER BY hlc DESC LIMIT 1";
+    assert_eq!(b.text(deleted), a.text(deleted));
+    assert!(b.text(deleted).starts_with("delete{"));
+    let last = a.int("SELECT max(hlc) FROM change_log");
     // This Mac's next change comes after what it took.
     b.set("journal_entry", "e", "description = 'queso'");
     assert!(b.int("SELECT hlc FROM journal_entry") > last);
@@ -201,6 +208,89 @@ fn a_withheld_column_is_neither_sent_nor_touched_nor_hinted_at() {
     b.merge(&payload).unwrap();
     let kept = "SELECT name || usual_split_json FROM account WHERE id = 'open'";
     assert_eq!(b.text(kept), "Otra{}");
+}
+
+/// An entry, its postings and its shares travel without their withheld columns, and a change of
+/// nothing else is not even in what the sender says it has seen.
+#[test]
+fn the_withheld_columns_of_an_entry_are_not_sent_nor_hinted_at() {
+    let (a, b) = pair();
+    a.expense("e", "open");
+    a.write(
+        "entry_share",
+        "s",
+        "INSERT INTO entry_share (id,entry_id,member_id,amount_minor,currency_code,hlc,hlc_device) \
+         VALUES ('s','e','m1',1000,'CLP',0,'')",
+    );
+    let shown = a.int("SELECT max(hlc) FROM change_log");
+    a.set(
+        "journal_entry",
+        "e",
+        "fingerprint = 'HUELLA', recurring_date = '2026-10-31'",
+    );
+    let hidden = a.int("SELECT max(hlc) FROM change_log");
+    assert!(hidden > shown);
+    let payload = a.payload(&b);
+    let withheld = [
+        "payee_id",
+        "recurring_rule_id",
+        "recurring_date",
+        "import_batch_id",
+        "installment_plan_id",
+        "fingerprint",
+        "reconciliation_id",
+        "settled_entry_id",
+    ];
+    assert_eq!(ids(&payload.groups[0].rows), ["e", "e-a", "e-c", "s"]);
+    for field in payload.rows().flat_map(|r| r.fields.keys()) {
+        assert!(!withheld.contains(&field.as_str()), "{field}");
+    }
+    let bytes = String::from_utf8(payload.encode().unwrap()).unwrap();
+    assert!(!bytes.contains("HUELLA") && !bytes.contains(&hidden.to_string()));
+    b.merge(&payload).unwrap();
+    assert_eq!(b.int("SELECT max(hlc) FROM change_log"), shown);
+}
+
+/// The app deletes an entry and then its postings; the friend's leg was deleted long before.
+#[test]
+fn a_deleted_entry_is_announced_unless_a_private_posting_died_with_it() {
+    let delete = |mac: &Mac, rows: &[(&str, &str)]| {
+        for (entity, id) in rows {
+            mac.set(entity, id, "deleted = 1");
+        }
+    };
+    let entry = ("journal_entry", "e");
+    let (account, category, old) = (("posting", "e-a"), ("posting", "e-c"), ("posting", "e-old"));
+    let with_an_old_leg = || {
+        let (a, b) = pair();
+        a.expense("e", "open");
+        a.leg("e-old", "e", Some("closed"), -1_000);
+        (a, b)
+    };
+    let (a, b) = with_an_old_leg();
+    delete(&a, &[old, entry, account, category]);
+    assert_eq!(ids(&a.payload(&b).groups[0].rows), ["e", "e-a", "e-c"]);
+    let (a, b) = with_an_old_leg();
+    delete(&a, &[entry, account, category, old]);
+    assert_eq!(a.batch(&b), None);
+    // Nothing died after the entry, so it can't be told when the private one did.
+    let (a, b) = with_an_old_leg();
+    delete(&a, &[old, account, category, entry]);
+    assert_eq!(a.batch(&b), None);
+}
+
+/// What a friend owes is private by itself, wherever the money went.
+#[test]
+fn a_live_share_of_a_friend_keeps_the_entry_here() {
+    let (a, b) = pair();
+    a.expense("e", "open");
+    a.write(
+        "entry_share",
+        "s",
+        "INSERT INTO entry_share (id,entry_id,participant_id,amount_minor,currency_code,hlc,hlc_device) \
+         VALUES ('s','e','friend',500,'CLP',0,'')",
+    );
+    assert_eq!(a.batch(&b), None);
 }
 
 /// Its postings are deleted with it, so none is live to say where it was.
@@ -301,7 +391,18 @@ fn a_group_is_one_entry_with_its_own_parts_or_one_row() {
     let mut in_catalogue = good.clone();
     let rows = in_catalogue.groups.remove(0).rows;
     in_catalogue.catalogue.extend(rows);
-    for wrong in [mixed, headless, empty, in_catalogue] {
+    // A row that goes by itself can't bring an entry's rows past the checks of an entry.
+    a.write(
+        "fx_rate",
+        "r",
+        "INSERT INTO fx_rate (id,base_code,quote_code,rate_date,rate,source,hlc,hlc_device) \
+         VALUES ('r','USD','CLP','2026-11-05','950','manual',0,'')",
+    );
+    let rate = a.payload(&b).groups.pop().unwrap();
+    assert_eq!(ids(&rate.rows), ["r"]);
+    let mut followed = good.clone();
+    followed.groups[0].rows.insert(0, rate.rows[0].clone());
+    for wrong in [mixed, headless, empty, in_catalogue, followed] {
         assert_eq!(b.merge(&wrong), Err(SyncError::Malformed));
     }
     assert_eq!(b.int("SELECT count(*) FROM journal_entry"), 0);
@@ -330,6 +431,34 @@ fn values_a_column_cannot_hold_are_malformed() {
     let mut short = good.clone();
     row(&mut short, "e").fields.remove("memo");
     assert_eq!(b.merge(&short), Err(SyncError::Malformed));
+}
+
+/// Also when this Mac has the row, as long as nothing here has a part in it.
+#[test]
+fn a_bad_value_for_a_row_this_mac_has_is_malformed_too() {
+    let (a, b) = pair();
+    a.set("account", "open", "is_archived = 1");
+    let mut payload = a.payload(&b);
+    let fields = &mut row(&mut payload, "open").fields;
+    fields.get_mut("is_archived").unwrap().value = Value::Int(7);
+    assert_eq!(b.merge(&payload), Err(SyncError::Malformed));
+}
+
+#[test]
+fn a_household_or_a_member_that_is_deleted_is_malformed() {
+    let (a, b) = pair();
+    a.set("household", "h", "name = 'Hogar'");
+    a.set("member", "m1", "display_name = 'Anita'");
+    let good = a.payload(&b);
+    for (id, renamed) in [("h", "name"), ("m1", "display_name")] {
+        let mut wrong = good.clone();
+        let fields = &mut row(&mut wrong, id).fields;
+        let mut deleted = fields[renamed].clone();
+        deleted.value = Value::Int(1);
+        fields.insert("deleted".into(), deleted);
+        assert_eq!(b.merge(&wrong), Err(SyncError::Malformed), "{id}");
+    }
+    assert_eq!(b.merge(&good).unwrap().changed, 2);
 }
 
 /// Each Mac's change is right; together they break a rule. Nobody sent a wrong batch.
@@ -373,10 +502,13 @@ fn the_position_counter_moves_with_the_log_and_passes_to_the_next_store() {
     b.merge(&a.payload(&b)).unwrap();
     moved("a merge");
     let mut next = Mac::new(3);
+    next.store.set_now_ms(None);
     next.store.continue_from(&b.store);
     moved("another store in its place");
     next.set("category", "food", "icon = 'y'");
     moved("a change there");
+    let written = next.int("SELECT max(hlc) FROM change_log");
+    assert_eq!(Hlc::from_u64(written as u64).millis(), T0, "the test clock");
     assert_eq!(a.batch(&b), None);
 }
 
@@ -442,4 +574,34 @@ fn a_position_never_goes_back() {
     assert_ne!(held, Position::default());
     assert_eq!(b.merge(&first).unwrap(), Merged::default());
     assert_eq!(b.store.held().unwrap(), held);
+}
+
+/// A batch may name this Mac's own changes in what it reaches; this Mac knows them itself.
+#[test]
+fn a_mac_keeps_no_position_of_itself() {
+    let (a, b) = pair();
+    a.expense("e", "open");
+    let mut payload = a.payload(&b);
+    payload.to.raise(&b.device, Hlc::new(T0, 9));
+    b.merge(&payload).unwrap();
+    assert_eq!(b.int("SELECT count(*) FROM peer_state"), 1);
+    assert_eq!(b.store.held().unwrap().get(&b.device), None);
+}
+
+#[test]
+fn a_change_is_stamped_with_the_time_of_this_mac() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let mut mac = Mac::new(1);
+    mac.store.set_now_ms(None);
+    let before = now();
+    mac.set("category", "food", "icon = 'x'");
+    let after = now();
+    let stamp = Hlc::from_u64(mac.int("SELECT max(hlc) FROM change_log") as u64);
+    assert!((before..=after).contains(&stamp.millis()), "{stamp:?}");
 }

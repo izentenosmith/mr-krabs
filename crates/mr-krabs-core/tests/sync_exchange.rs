@@ -4,8 +4,9 @@
 //! whose database was changed behind the app's back, or by replacing a word in a good one.
 //! Names and amounts are synthetic.
 
+use std::cell::Cell;
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::Duration;
 
 use mr_krabs_core::seed::seed_id;
@@ -40,10 +41,29 @@ fn replaced(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
     text.replace(from, to).into_bytes()
 }
 
+/// Whether something panicked on this thread since the last call. The engine catches its own and
+/// answers `Storage`, like a refusal.
+fn panicked() -> bool {
+    thread_local! {
+        static PANICKED: Cell<bool> = const { Cell::new(false) };
+    }
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            PANICKED.set(true);
+            before(info);
+        }));
+    });
+    PANICKED.replace(false)
+}
+
 /// `apply` refuses with `error` and `to` stays exactly as it was.
 fn assert_refused(from: &Mac, to: &Mac, batch: &[u8], error: &SyncError) {
     let before = to.everything();
+    panicked();
     let answer = to.engine.apply(&from.peer(), batch);
+    assert!(!panicked());
     assert_eq!(answer.as_ref().map(|a| a.changed), Err(error));
     assert_eq!(to.everything(), before);
 }
@@ -245,26 +265,49 @@ fn a_batch_cut_anywhere_applies() {
     let merged = a.category("Por fusionar");
     let moved = a.spend(&account, &merged, "2000", "se mueve");
     sync(&a, &b);
-    // After each step one entry fills a batch, so every step falls in another one.
+    // An entry that fills a batch is always waiting, and only one batch goes after each step. So
+    // every step arrives by itself, with the older entries, as things were between two steps.
+    let steps: [&dyn Fn(); 5] = [
+        &|| a.rename_category(&one, "Uno provisorio"),
+        &|| a.rename_category(&two, "Uno"),
+        &|| a.rename_category(&one, "Dos"),
+        &|| {
+            a.ok(
+                "account_update",
+                json!({ "id": trips, "input": opening("USD", "60") }),
+            );
+        },
+        &|| {
+            a.ok(
+                "category_delete",
+                json!({ "input": { "id": merged, "mergeIntoId": two } }),
+            );
+        },
+    ];
+    let names = format!("SELECT name FROM category WHERE id IN ('{one}', '{two}') ORDER BY name");
+    let mut arrived = Vec::new();
     fill_a_batch(&a, &account);
-    a.rename_category(&one, "Uno provisorio");
-    fill_a_batch(&a, &account);
-    a.rename_category(&two, "Uno");
-    fill_a_batch(&a, &account);
-    a.rename_category(&one, "Dos");
-    fill_a_batch(&a, &account);
-    a.ok(
-        "account_update",
-        json!({ "id": trips, "input": opening("USD", "60") }),
+    for step in steps {
+        step();
+        fill_a_batch(&a, &account);
+        let batch = a.batch_for(&b, &b.hello_for(&a)).unwrap();
+        assert!(batch.remaining > 0);
+        b.take(&a, &batch).unwrap();
+        assert_eq!(b.broken(), Vec::<String>::new());
+        arrived.push(b.lines(&names).join(", "));
+    }
+    assert_eq!(
+        arrived,
+        [
+            "Dos, Uno provisorio",
+            "Uno, Uno provisorio",
+            "Dos, Uno",
+            "Dos, Uno",
+            "Dos, Uno"
+        ]
     );
-    fill_a_batch(&a, &account);
-    a.ok(
-        "category_delete",
-        json!({ "input": { "id": merged, "mergeIntoId": two } }),
-    );
-    fill_a_batch(&a, &account);
     a.spend(&account, &two, "3000", "en la fusionada");
-    assert!(push(&a, &b) >= 6, "each batch applied on its own");
+    assert!(push(&a, &b) >= 1);
     assert_eq!(a.shared(), b.shared());
     let category = b.ok("tx_get", json!({ "id": moved }))["categoryId"].clone();
     assert_eq!(category, json!(two));
@@ -1111,7 +1154,9 @@ fn a_wrong_batch_is_refused_whole() {
 #[test]
 fn bytes_that_cannot_be_read_are_malformed_and_never_a_panic() {
     let (a, b) = couple("bytes-fuzz");
-    a.category("Mascotas");
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    a.edit(&entry, json!({ "split": a.halves() }));
     let state = b.hello_for(&a);
     let batch = a.batch_for(&b, &state).unwrap().bytes;
     let before = b.everything();
@@ -1139,11 +1184,13 @@ fn bytes_that_cannot_be_read_are_malformed_and_never_a_panic() {
         let (mut wrong, mut wrong_state) = (batch.clone(), state.clone());
         let i = at.index(wrong_state.len());
         wrong_state[i] = byte;
+        panicked();
         let _ = a.engine.next_batch(&b.peer(), &wrong_state);
         let i = at.index(wrong.len());
         wrong[i] = byte;
         let twin = b.twin("bytes-fuzz");
         let _ = twin.engine.apply(&a.peer(), &wrong);
+        prop_assert!(!panicked());
         prop_assert_eq!(twin.broken(), Vec::<String>::new());
     });
     // Over the caps, by one byte, with bytes that are otherwise good.
@@ -1252,28 +1299,37 @@ fn info_log(f: impl FnOnce() + Send) -> String {
 
 #[test]
 fn no_name_description_or_amount_is_logged_or_in_an_error() {
-    let (a, b) = couple("log");
-    let account = a.account("RESERVADO cuenta", "shared_full");
-    let entry = a.spend(&account, &food(), "7654321", "RESERVADO gasto");
     let mut errors = Vec::new();
     let log = info_log(|| {
+        // Its money changed on both.
+        let (a, b) = couple("log-money");
+        let account = a.account("RESERVADO cuenta", "shared_full");
+        let entry = a.spend(&account, &food(), "7654321", "RESERVADO gasto");
         sync(&a, &b);
-        a.edit(
-            &entry,
-            json!({ "amount": { "amount": "7654322", "currency": "CLP" } }),
-        );
-        b.edit(
-            &entry,
-            json!({ "amount": { "amount": "7654323", "currency": "CLP" } }),
-        );
+        for (mac, amount) in [(&a, "7654322"), (&b, "7654323")] {
+            mac.edit(
+                &entry,
+                json!({ "amount": { "amount": amount, "currency": "CLP" } }),
+            );
+        }
         errors.push(offer(&a, &b).unwrap_err());
+        // One name on both: the database refuses it.
+        let (a, b) = couple("log-name");
         a.category("RESERVADO nombre");
         b.category("RESERVADO nombre");
         errors.push(offer(&b, &a).unwrap_err());
+        // An entry that doesn't balance.
+        let (a, b) = couple("log-balance");
+        let account = b.account("RESERVADO cuenta", "shared_full");
+        b.spend(&account, &food(), "7654321", "RESERVADO gasto");
         b.exec("UPDATE posting SET amount_minor = amount_minor + 1 WHERE leg = 'category'");
         errors.push(offer(&b, &a).unwrap_err());
     });
-    assert_eq!(errors.len(), 3);
+    assert_eq!(
+        errors,
+        [SyncError::Storage, SyncError::Storage, SyncError::Malformed]
+    );
+    assert!(log.contains("sync stopped by the database"), "{log}");
     for text in errors.iter().map(|e| format!("{e} {e:?}")).chain([log]) {
         for secret in ["RESERVADO", "765432"] {
             assert!(!text.contains(secret), "{text}");

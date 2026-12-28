@@ -281,6 +281,33 @@ mod tests {
         );
     }
 
+    /// They are never cut, so no small group is to blame for their size.
+    #[test]
+    fn a_catalogue_over_the_caps_is_named_and_not_the_group_after_it() {
+        let named = |refused: Result<Option<Batch>, SyncError>, over_the_bytes: bool| {
+            let Err(SyncError::TooLarge { id, bytes }) = refused else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(id, "h1");
+            assert_eq!(bytes > MAX_BATCH_BYTES as u64, over_the_bytes);
+        };
+        let start = |count: u64, size: usize| {
+            let names = run("a", 1..count + 1);
+            let start = payload(Position::default(), rows(&names, size));
+            Filling::new(start, &names, MAX_BATCH_ROWS)
+        };
+        let too_many = MAX_BATCH_ROWS as u64 + 1;
+        named(start(too_many, 1).and_then(Filling::finish), false);
+        named(start(1, MAX_BATCH_BYTES).and_then(Filling::finish), true);
+        let small = [(run("a", 2_000..2_002), 1)];
+        named(start(too_many, 1).and_then(|f| fill(f, &small)), false);
+        named(start(too_many - 2, 1).and_then(|f| fill(f, &small)), false);
+        // Both have a part in it, and the group would not fit by itself either.
+        let large = [(run("a", 2_000..3_001), 1)];
+        let refused = start(1, 1).and_then(|f| fill(f, &large));
+        assert!(matches!(refused, Err(SyncError::TooLarge { id, .. }) if id == "g"));
+    }
+
     #[test]
     fn nothing_to_send_is_no_batch() {
         assert_eq!(filling(MAX_BATCH_ROWS).finish(), Ok(None));
