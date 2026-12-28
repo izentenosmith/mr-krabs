@@ -1,6 +1,6 @@
 //! The boundary between the sync engine and the network that carries its bytes.
 //!
-//! The network authenticates the other Mac, then runs this loop against [`SyncEngine`]:
+//! The network authenticates the other Mac and checks that it is paired, then runs this loop against [`SyncEngine`]:
 //!
 //! 1. The Mac that opened the connection sends its [`hello`](SyncEngine::hello); the other
 //!    answers with its own. The hello received is the first `peer_state`.
@@ -13,7 +13,7 @@
 //! The same receipt followed by the same batch means no progress: the network stops with an
 //! error. After a dropped connection both sides start again at `hello`.
 //!
-//! All the bytes are opaque to the network, which frames, compresses and encrypts them. They hold
+//! All the bytes are opaque to the network, which frames, tags, compresses and encrypts them. They hold
 //! private household data: never log them.
 
 use std::fmt;
@@ -34,18 +34,24 @@ pub const MAX_RECEIPT_BYTES: usize = 64 * 1024;
 /// let peer: mrk_sync::PeerId = mrk_sync::PeerId::from_device_id(device_id);
 /// ```
 ///
-/// Ids are plain strings elsewhere, so nothing else converts into one: a member's id can't be
-/// passed by mistake.
+/// Ids are plain strings elsewhere, so nothing converts into one by itself: whoever builds it says
+/// that the text is a device's id, not a member's.
 ///
 /// ```compile_fail
 /// let member_id = "0193a000-0000-7000-8000-000000000001";
+/// let peer: mrk_sync::PeerId = member_id.into();
+/// ```
+///
+/// ```compile_fail
+/// let member_id = String::from("0193a000-0000-7000-8000-000000000001");
 /// let peer: mrk_sync::PeerId = member_id.into();
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PeerId(String);
 
 impl PeerId {
-    /// Any text is accepted: an id that is not paired is [`SyncError::UnknownPeer`] when used.
+    /// Any text is accepted: [`next_batch`](SyncEngine::next_batch) and
+    /// [`apply`](SyncEngine::apply) answer [`SyncError::UnknownPeer`] to an id that is not paired.
     pub fn from_device_id(id: impl Into<String>) -> Self {
         Self(id.into())
     }
@@ -54,7 +60,7 @@ impl PeerId {
     }
 }
 
-/// Rows for the other Mac. An entry and its parts are never split between two batches.
+/// Rows the other Mac lacks and may see. An entry and its parts are never split between two batches.
 ///
 /// `Debug` shows the size of the bytes, not the bytes.
 #[derive(Clone, PartialEq, Eq)]
@@ -119,19 +125,21 @@ pub enum SyncError {
     /// retry.
     #[error("the other Mac is not paired with this one")]
     UnknownPeer,
-    /// The other Mac's stamps are more than [`MAX_DRIFT_MS`](crate::hlc::MAX_DRIFT_MS) ahead.
-    /// Retry at the next connection.
-    #[error("the other Mac's clock is over 24 hours ahead")]
+    /// The other Mac's stamps are more than [`MAX_DRIFT_MS`](crate::hlc::MAX_DRIFT_MS) ahead
+    /// of this Mac's clock; either clock may be the wrong one. Retry at the next connection.
+    #[error("the clocks of the two Macs are over 24 hours apart")]
     ClockAhead,
     /// One group of rows this Mac has to send is over the caps by itself; `id` names it and
-    /// `bytes` is its size. It is never skipped, so the sync stops. Don't retry.
+    /// `bytes` is its size, which is under the byte cap when the group has too many rows. It is
+    /// never skipped, so the sync stops. Don't retry.
     #[error("{id} is too large to send: {bytes} bytes")]
     TooLarge { id: String, bytes: u64 },
     /// The bytes received can't be read, or are over the caps. Don't retry.
-    #[error("the bytes received can't be read")]
+    #[error("the bytes received can't be read or are too many")]
     Malformed,
-    /// The database failed, or a call panicked. May be retried.
-    #[error("the database failed")]
+    /// The database failed, a call panicked, or a panic left the app's lock poisoned. May be
+    /// retried.
+    #[error("this Mac's data could not be used")]
     Storage,
 }
 
@@ -139,6 +147,9 @@ pub enum SyncError {
 ///
 /// Except for [`position`](Self::position), calls block, and each is one database transaction.
 /// The engine remembers nothing between calls, so any call may follow any other.
+///
+/// The other Mac is always the `peer` given. The engine trusts nothing the bytes say about who sent
+/// them.
 pub trait SyncEngine: Send + Sync {
     /// What this Mac already holds, for `peer`. Works before this Mac has a household.
     fn hello(&self, peer: &PeerId) -> Result<Vec<u8>, SyncError>;
@@ -158,7 +169,8 @@ pub trait SyncEngine: Send + Sync {
     /// household: the first batch brings it, with its members.
     fn apply(&self, peer: &PeerId, batch: &[u8]) -> Result<Applied, SyncError>;
     /// A number that changes after every commit that logged a change; only whether it differs
-    /// means something. Never waits for another call.
+    /// means something. Never waits for the lock that the app's commands and the other calls
+    /// take.
     ///
     /// Read it before [`next_batch`](Self::next_batch), so a change made meanwhile is not missed.
     /// When it moves, `next_batch` may still give `None`: private changes move it too.

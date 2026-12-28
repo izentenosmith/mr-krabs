@@ -166,6 +166,12 @@ fn two_macs_on_two_threads_exchange_everything_through_the_trait() {
 }
 
 #[test]
+fn an_engine_can_be_moved_to_and_shared_between_threads() {
+    fn moved_and_shared<T: Send + Sync + ?Sized>() {}
+    moved_and_shared::<dyn SyncEngine>();
+}
+
+#[test]
 fn the_caps_are_the_agreed_ones() {
     assert_eq!(MAX_BATCH_ROWS, 1_000);
     assert_eq!(MAX_BATCH_BYTES, 4_194_304);
@@ -198,7 +204,7 @@ fn every_error_says_what_is_wrong_with_ids_and_sizes_only() {
         ),
         (
             SyncError::ClockAhead,
-            "the other Mac's clock is over 24 hours ahead",
+            "the clocks of the two Macs are over 24 hours apart",
         ),
         (
             SyncError::TooLarge {
@@ -207,8 +213,11 @@ fn every_error_says_what_is_wrong_with_ids_and_sizes_only() {
             },
             "0193a000-0000-7000-8000-000000000001 is too large to send: 4194305 bytes",
         ),
-        (SyncError::Malformed, "the bytes received can't be read"),
-        (SyncError::Storage, "the database failed"),
+        (
+            SyncError::Malformed,
+            "the bytes received can't be read or are too many",
+        ),
+        (SyncError::Storage, "this Mac's data could not be used"),
     ];
     for (error, message) in cases {
         let error: Box<dyn std::error::Error> = Box::new(error);
