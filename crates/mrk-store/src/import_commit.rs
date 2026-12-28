@@ -88,7 +88,8 @@ impl Write<'_> {
                 .to_owned(),
             format!("DELETE FROM import_row_candidate WHERE row_id IN {ROWS}"),
             "DELETE FROM import_name WHERE batch_id = ?1".to_owned(),
-            "UPDATE import_batch_local SET arrived_split_json = NULL WHERE batch_id = ?1"
+            "UPDATE import_batch_local SET arrived_split_json = NULL, checks_json = NULL \
+                 WHERE batch_id = ?1"
                 .to_owned(),
         ] {
             self.tx().execute(&sql, [batch_id])?;
