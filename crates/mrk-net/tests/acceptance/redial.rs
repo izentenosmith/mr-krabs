@@ -176,5 +176,6 @@ fn closing_the_dialler_ends_an_attempt_to_connect() {
     });
     let start = Instant::now();
     assert_eq!(dialer.next(address).err(), Some(NetError::Closed));
-    assert!(start.elapsed() < PATIENCE / 2);
+    // macOS itself gives up after some 8 seconds.
+    assert!(start.elapsed() < ms(5_000));
 }
