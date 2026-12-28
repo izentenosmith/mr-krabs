@@ -255,19 +255,26 @@ impl<'a> File<'a> {
 
     /// The key of the file's streams, when it is locked.
     fn unlock(&self, password: Option<&Password>) -> Result<Option<Key>, Refusal> {
-        let lock = match self.resolve(self.trailer.get("Encrypt"))? {
-            Object::Null => return Ok(None),
-            Object::Dict(lock) => lock,
-            _ => return Err(Refusal::Damaged),
+        let named = self.trailer.get("Encrypt");
+        if matches!(named, Object::Null) {
+            return Ok(None);
+        }
+        // One that isn't in the file is damage: without it, what is locked would be read as it is.
+        let Object::Dict(lock) = self.resolve(named)? else {
+            return Err(Refusal::Damaged);
         };
-        let id = match self.resolve(self.trailer.get("ID"))? {
+        Key::of(lock, || self.first_id(), password).map(Some)
+    }
+
+    /// Empty when the file has none.
+    fn first_id(&self) -> Result<&[u8], Refusal> {
+        Ok(match self.resolve(self.trailer.get("ID"))? {
             Object::List(ids) => match ids.first() {
-                Some(Object::Text(id)) => &**id,
+                Some(Object::Text(id)) => id,
                 _ => &[],
             },
             _ => &[],
-        };
-        Key::of(lock, id, password).map(Some)
+        })
     }
 
     /// What `object` is, or what it names; `Null` when that isn't in the file.

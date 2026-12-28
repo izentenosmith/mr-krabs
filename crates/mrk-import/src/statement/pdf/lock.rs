@@ -30,14 +30,19 @@ pub(super) enum Key {
 }
 
 impl Key {
-    /// The key that `password` gives, by what the file says of its lock and its first `ID`.
-    pub(super) fn of(lock: &Dict, id: &[u8], password: Option<&Password>) -> Result<Self, Refusal> {
+    /// The key that `password` gives, by what the file says of its lock. Its first `ID` is only
+    /// looked for when the lock uses it.
+    pub(super) fn of<'a>(
+        lock: &Dict,
+        id: impl FnOnce() -> Result<&'a [u8], Refusal>,
+        password: Option<&Password>,
+    ) -> Result<Self, Refusal> {
         if !lock.get("Filter").is_name("Standard") {
             return Err(Refusal::LockUnsupported);
         }
         let typed = password.map_or("", |p| p.0.as_str());
         let key = match (lock.get("V").whole(), lock.get("R").whole()) {
-            (Some(1), Some(2)) => rc4_key(lock, id, typed)?,
+            (Some(1), Some(2)) => rc4_key(lock, id()?, typed)?,
             (Some(5), Some(6)) if locks_streams_with_aes256(lock) => aes256_key(lock, typed)?,
             _ => return Err(Refusal::LockUnsupported),
         };
@@ -111,11 +116,14 @@ fn locks_streams_with_aes256(lock: &Dict) -> bool {
     let (Object::Dict(methods), Object::Name(name)) = (lock.get("CF"), lock.get("StmF")) else {
         return false;
     };
+    // The format's name for no lock at all, which the list can't change.
+    if **name == *b"Identity" {
+        return false;
+    }
     matches!(methods.at(name), Object::Dict(method) if method.get("CFM").is_name("AESV3"))
 }
 
-/// `None` when `typed` doesn't open the file, neither as its user nor as its owner. The key doesn't
-/// depend on the file's `ID`.
+/// `None` when `typed` doesn't open the file, neither as its user nor as its owner.
 fn aes256_key(lock: &Dict, typed: &str) -> Result<Option<Key>, Refusal> {
     let typed = typed.as_bytes();
     let typed = &typed[..typed.len().min(MAX_PASSWORD_BYTES)];

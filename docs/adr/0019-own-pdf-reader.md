@@ -31,8 +31,8 @@ makes them do, which every other imported file is held to (DEC-504).
 ## Amendment (2026-12-28)
 One of the banks now locks its statements with the newest lock, V5 R6 (AES with 256 bits), and the reader refused them (DEC-559).
 
-The reader opens this lock too, with the user's password or the owner's. Its AES comes from `aes` and `cbc`, and its sums from `sha2`, all of the RustCrypto family that `md-5` is from; none of it is our own. Every other lock is still refused.
+The reader opens this lock too, with the user's password or the owner's. Its AES comes from `aes` and `cbc`, and its sums from `sha2`, all of the RustCrypto family that `md-5` is from. How the password is mixed into a key is our own code, since no package here does it. The reader is now about 2,900 lines, its unit tests included. Every other lock is still refused.
 
 - ✅ What the lock makes the reader do is bounded: a password is mixed in at most 287 rounds, three times for a file, and what is unlocked counts in the bytes gone through.
 - ❌ Five more entries in `Cargo.lock`, two of them second versions of what `age` already brings (`cipher`, `inout`).
-- ❌ The password is used as it is typed, without the format's preparation of its text (SASLprep). One that needs it is told that it's wrong.
+- ❌ The password is used as it is typed, without the format's preparation of its text (SASLprep). One that needs it is told that it's wrong, and so is one of more than 127 characters.

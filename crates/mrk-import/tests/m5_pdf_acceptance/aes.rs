@@ -62,7 +62,8 @@ fn ac01_a_file_locked_with_aes_gives_the_rows_of_its_open_twin() {
     }
 }
 
-/// So that the generator's lock and the reader can't share a mistake.
+/// So that the generator's lock and the reader can't share a mistake. Of the many that program
+/// wrote, it is one whose password stops being mixed right on the limit (`last byte + 32 = round`).
 #[test]
 fn ac02_a_file_locked_by_another_program_is_read() {
     let bytes = from_hex(include_str!("locked_elsewhere_aes256.hex"));
@@ -125,7 +126,9 @@ fn ac06_what_the_lock_says_beside_its_key_changes_nothing() {
         long("O"),
         long("U"),
     ] {
-        assert_eq!(opened(&bytes, PASSWORD), Ok(open_twin(ACCOUNT_TWO)));
+        for key in [PASSWORD, PDF_OWNER] {
+            assert_eq!(opened(&bytes, key), Ok(open_twin(ACCOUNT_TWO)));
+        }
     }
 }
 
@@ -165,6 +168,11 @@ fn ac08_a_missing_password_is_not_a_wrong_one() {
             );
         }
     }
+    // Locked only against changes: it asks for nothing.
+    let bytes = pdf_statement(LAYOUTS[ACCOUNT_TWO].0, &aes("")).bytes;
+    let read = read_with(&bytes, None).0;
+    let rows = read.map(|(_, statement)| seen(&statement));
+    assert_eq!(rows, Ok(open_twin(ACCOUNT_TWO)));
 }
 
 #[test]
@@ -178,6 +186,11 @@ fn ac09_any_other_lock_is_not_supported() {
         ("/V 5 /R 6", ""),
         ("/Filter /Standard", "/Filter /Otro"),
         ("/StmF /StdCF", "/StmF /Identity"),
+        // The name is the format's, whatever the file says it is.
+        (
+            "/CF <</StdCF <</CFM /AESV3 /AuthEvent /DocOpen /Length 32>>>> /StmF /StdCF",
+            "/CF <</Identity <</CFM /AESV3>>>> /StmF /Identity",
+        ),
         ("/StmF /StdCF", "/StmF /Otro"),
         ("/StmF /StdCF", ""),
         ("/CFM /AESV3", "/CFM /AESV2"),
@@ -218,6 +231,42 @@ fn drawn_by(times: usize, content: PdfObject) -> Vec<u8> {
         .to_vec();
     objects.push(content);
     pdf_of(&objects, Some((PdfLock::Aes256, PASSWORD)))
+}
+
+/// A file of one empty page whose trailer says `new` instead of `old`. Its object 5 names itself.
+fn trailer_saying(lock: PdfLock, old: &str, new: &str) -> Vec<u8> {
+    let objects = [
+        PdfObject::plain("<</Pages 2 0 R>>"),
+        PdfObject::plain("<</Kids [3 0 R]>>"),
+        PdfObject::plain("<</Contents 4 0 R>>"),
+        PdfObject::uncompressed("", " "),
+        PdfObject::plain("5 0 R"),
+    ];
+    let mut file = pdf_of(&objects, Some((lock, PASSWORD)));
+    let at = find(&file, old);
+    file.splice(at..at + old.len(), new.bytes());
+    file
+}
+
+#[test]
+fn a_bad_id_matters_only_to_the_lock_that_uses_it() {
+    let reason = |lock| {
+        let file = trailer_saying(lock, "/ID [", "/ID 5 0 R /Id [");
+        refusal(&file, Some(&password(PASSWORD)))
+    };
+    assert_eq!(reason(PdfLock::Aes256), Some(Refusal::NoText));
+    assert_eq!(reason(PdfLock::SaysV4), Some(Refusal::LockUnsupported));
+    assert_eq!(reason(PdfLock::Rc4With40Bits), Some(Refusal::Damaged));
+}
+
+#[test]
+fn a_lock_that_is_not_in_the_file_is_damaged() {
+    let reason = |new| {
+        let file = trailer_saying(PdfLock::Aes256, "/Encrypt 6 0 R", new);
+        refusal(&file, None)
+    };
+    assert_eq!(reason("/Encrypt 6 0 R"), Some(Refusal::PasswordNeeded));
+    assert_eq!(reason("/Encrypt 99 0 R"), Some(Refusal::Damaged));
 }
 
 #[test]
