@@ -24,7 +24,7 @@ use super::period::{DateRange, Month, day_of};
 use super::share::{AccountLeg, Portion};
 use super::{
     BudgetMode, CategoryTree, ReportAccount, ReportData, ReportError, ReportPlan, ReportPosting,
-    ReportShare, Scope, Viewer,
+    ReportShare, Viewer,
 };
 use crate::category::CategoryKind;
 use crate::date::validate_civil_date;
