@@ -161,7 +161,10 @@ impl App {
                 Ok(RecordedCuota {
                     is_used: used.contains(&i.id),
                     installment_id: i.id,
-                    account_id: plan.account_id.clone(),
+                    account_id: plan
+                        .account_id
+                        .clone()
+                        .ok_or_else(|| ApiError::internal("a card's plan with no card"))?,
                     amount: Money::new(i.amount_minor, currency_code(&plan.currency_code)?),
                     number: u8::try_from(i.number).map_err(ApiError::internal)?,
                     total: u8::try_from(plan.installments).map_err(ApiError::internal)?,

@@ -91,6 +91,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0010_import_row_item",
         include_str!("../migrations/0010_import_row_item.sql"),
     ),
+    (
+        "pending_hidden-accounts__hidden_leg",
+        include_str!("../migrations/pending_hidden-accounts__hidden_leg.sql"),
+    ),
 ];
 
 #[derive(Debug)]

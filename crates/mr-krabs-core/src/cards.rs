@@ -324,7 +324,7 @@ impl App {
 
         let plan = InstallmentPlanRow {
             id: new_id(),
-            account_id: c.card.id.clone(),
+            account_id: Some(c.card.id.clone()),
             purchase_date: input.date.clone(),
             total_minor: c.plan.total.minor,
             currency_code: c.card.currency_code.clone(),
@@ -589,7 +589,11 @@ impl App {
             if cycle.due.as_str() <= end && left.minor > 0 {
                 list(cycle, left, false)?;
             }
-            for (plan, entry_id) in book.plans.iter().filter(|(p, _)| p.account_id == card.id) {
+            for (plan, entry_id) in book
+                .plans
+                .iter()
+                .filter(|(p, _)| p.account_id.as_deref() == Some(card.id.as_str()))
+            {
                 let mut due = Vec::new();
                 for i in book.installments.iter().filter(|i| i.plan_id == plan.id) {
                     let date = days.due_in(&i.due_month).map_err(ApiError::internal)?;
@@ -853,7 +857,7 @@ impl CardBook {
     fn due_of(&self, account: &str) -> Result<Vec<DueInstallment>, ApiError> {
         self.plans
             .iter()
-            .filter(|(p, _)| p.account_id == account)
+            .filter(|(p, _)| p.account_id.as_deref() == Some(account))
             .flat_map(|(p, _)| {
                 self.installments
                     .iter()
@@ -974,7 +978,10 @@ impl CardBook {
                 .ok_or_else(|| ApiError::internal("missing purchase entry"))?;
             out.push(CardPlanDto {
                 entry_id: entry_id.clone(),
-                account_id: plan.account_id.clone(),
+                account_id: plan
+                    .account_id
+                    .clone()
+                    .ok_or_else(|| ApiError::internal("a card's plan with no card"))?,
                 description: entry.description,
                 purchase_date: plan.purchase_date.clone(),
                 category_id: InstallmentLegs::of(&legs)?.price.category_id.clone(),
