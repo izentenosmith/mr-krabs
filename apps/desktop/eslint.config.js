@@ -4,15 +4,45 @@ import i18next from "eslint-plugin-i18next";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
-/** An attribute a person reads or hears. */
-const COPY_ATTRIBUTE = "JSXAttribute[name.name=/^(aria-(label|description|roledescription|placeholder|valuetext)|title|placeholder|alt|label)$/]";
-const TEMPLATE_TEXT = "JSXExpressionContainer > TemplateLiteral > TemplateElement[value.raw=/\\p{L}/u]";
-const COPY_SELECTORS = [
-  `${COPY_ATTRIBUTE} > Literal[value=/\\p{L}/u]`,
-  `${COPY_ATTRIBUTE} > JSXExpressionContainer > Literal[value=/\\p{L}/u]`,
-  `${COPY_ATTRIBUTE} > ${TEMPLATE_TEXT}`,
-  `:matches(JSXElement, JSXFragment) > ${TEMPLATE_TEXT}`,
-];
+/** The attributes a person reads or hears. */
+const COPY_ATTRIBUTES = ["aria-label", "aria-description", "aria-roledescription", "aria-placeholder", "aria-valuetext", "title", "placeholder", "alt", "label"];
+
+/** The literal texts an expression can evaluate to. Conditions and call arguments are not values. */
+function literalTexts(node) {
+  switch (node?.type) {
+    case "Literal":
+      return typeof node.value === "string" && /\p{L}/u.test(node.value) ? [node] : [];
+    case "TemplateLiteral":
+      return [...node.quasis.filter((q) => /\p{L}/u.test(q.value.cooked)), ...node.expressions.flatMap(literalTexts)];
+    case "ConditionalExpression":
+      return [node.consequent, node.alternate].flatMap(literalTexts);
+    case "LogicalExpression":
+      return (node.operator === "&&" ? [node.right] : [node.left, node.right]).flatMap(literalTexts);
+    case "BinaryExpression":
+      return node.operator === "+" ? [node.left, node.right].flatMap(literalTexts) : [];
+    case "JSXExpressionContainer":
+    case "TSAsExpression":
+    case "TSNonNullExpression":
+      return literalTexts(node.expression);
+    default:
+      return [];
+  }
+}
+
+/**
+ * What `i18next/no-literal-string` misses: the attributes above on native and SVG elements
+ * (its `isAllowedDOMAttr`), and template literals.
+ */
+const noLiteralCopy = {
+  meta: { type: "problem", schema: [], messages: { literal: "UI copy lives in src/i18n (es-CL and en), never inline." } },
+  create(context) {
+    const report = (value) => literalTexts(value).forEach((node) => context.report({ node, messageId: "literal" }));
+    return {
+      JSXAttribute: (node) => COPY_ATTRIBUTES.includes(node.name.name) && report(node.value),
+      ":matches(JSXElement, JSXFragment) > JSXExpressionContainer": report,
+    };
+  },
+};
 
 export default tseslint.config(
   { ignores: ["dist", "src-tauri", "node_modules"] },
@@ -20,7 +50,7 @@ export default tseslint.config(
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],
     languageOptions: { ecmaVersion: 2022, globals: globals.browser },
-    plugins: { "react-hooks": reactHooks, i18next },
+    plugins: { "react-hooks": reactHooks, i18next, mrk: { rules: { "no-literal-copy": noLiteralCopy } } },
     rules: {
       ...reactHooks.configs.recommended.rules,
       // UI copy lives in src/i18n (es-CL and en), never inline (DEC-903 Q9): JSX text and
@@ -37,13 +67,11 @@ export default tseslint.config(
           // Router paths (`to: "/cards/$accountId"`), not copy; constants stay exempt as by default.
           "object-properties": { exclude: ["to", "[A-Z_-]+"] },
           "jsx-attributes": {
-            include: ["aria-label", "aria-description", "aria-roledescription", "aria-placeholder", "aria-valuetext", "title", "placeholder", "alt", "label"],
+            include: COPY_ATTRIBUTES,
           },
         },
       ],
-      // What the plugin misses: these attributes on native and SVG elements (its
-      // `isAllowedDOMAttr`), and template literals.
-      "no-restricted-syntax": ["error", ...COPY_SELECTORS.map((selector) => ({ selector, message: "UI copy lives in src/i18n (es-CL and en), never inline." }))],
+      "mrk/no-literal-copy": "error",
       // Architecture guardrail (docs/02-architecture.md): only @mr-krabs/api-client may
       // talk to Tauri. Components get data through the typed client.
       "no-restricted-imports": [
@@ -61,6 +89,6 @@ export default tseslint.config(
   },
   {
     files: ["**/*.test.{ts,tsx}", "src/test/**"],
-    rules: { "i18next/no-literal-string": "off", "no-restricted-syntax": "off" },
+    rules: { "i18next/no-literal-string": "off", "mrk/no-literal-copy": "off" },
   },
 );

@@ -8,14 +8,16 @@ import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 
 const appDir = path.resolve(__dirname, "../..");
-/** The plugin's rule, and ours for the attributes it skips. */
-const RULES = ["i18next/no-literal-string", "no-restricted-syntax"];
+/** The plugin's rule, and ours for what it skips. */
+const PLUGIN = "i18next/no-literal-string";
+const OURS = "mrk/no-literal-copy";
+const RULES = [PLUGIN, OURS];
 const eslint = new ESLint({ cwd: appDir });
 
-async function literalHits(code: string, file = "src/features/fixture/Fixture.tsx") {
+async function literalHits(code: string, file = "src/features/fixture/Fixture.tsx", rules = RULES) {
   const [result] = await eslint.lintText(code, { filePath: path.join(appDir, file) });
   // Lines, once each: both rules may report the same literal.
-  return [...new Set((result?.messages ?? []).filter((m) => RULES.includes(m.ruleId ?? "")).map((m) => m.line))];
+  return [...new Set((result?.messages ?? []).filter((m) => rules.includes(m.ruleId ?? "")).map((m) => m.line))];
 }
 
 describe("I1 · the literal-string lint", () => {
@@ -27,7 +29,9 @@ describe("I1 · the literal-string lint", () => {
       "  >Guardar</button>",
       ");",
     ].join("\n");
-    expect(await literalHits(flagged)).toEqual([3, 4]);
+    // Each rule on its own, so neither can hide a gap in the other's configuration.
+    expect(await literalHits(flagged, undefined, [PLUGIN])).toEqual([3, 4]);
+    expect(await literalHits(flagged, undefined, [OURS])).toEqual([3]);
 
     const allowed = [
       "export const Allowed = () => (",
@@ -51,8 +55,24 @@ describe("I1 · the literal-string lint", () => {
     ["a braced attribute", '<optgroup label={"Hogar"} />'],
     ["a template text", "<p>{`Hola mundo`}</p>"],
     ["a template attribute", "<div aria-valuetext={`Fila ${1}`} />"],
+    ["a conditional attribute", '<div aria-valuetext={x ? "Uno" : t("dos")} />'],
+    ["the other branch", '<optgroup label={x ? t("uno") : "Dos"} />'],
+    ["a conditional svg name", '<svg aria-label={x ? "Uno" : "Dos"} />'],
+    ["a template behind &&", "<p>{x && `Texto`}</p>"],
+    ["a nested template attribute", "<div aria-label={x ? (y ? `Uno` : t(`b`)) : t(`c`)} />"],
+    ["a fallback", '<svg aria-label={x ?? "Gráfico"} />'],
+    ["a joined text", '<svg aria-label={"Fila " + x} />'],
   ])("flags a literal in %s", async (_, jsx) => {
     expect(await literalHits(`export const Flagged = () => ${jsx};`)).not.toEqual([]);
+  });
+
+  it.each([
+    ["a key", '<svg aria-label={t("a.b")} />'],
+    ["a condition", '<svg aria-label={x === "uno" ? t("a") : t("b")} />'],
+    ["a number with its unit", "<p>{`${x} %`}</p>"],
+    ["an id", "<svg aria-labelledby={`${x}-title`} />"],
+  ])("does not flag %s", async (_, jsx) => {
+    expect(await literalHits(`export const Allowed = () => ${jsx};`)).toEqual([]);
   });
 
   it("does not apply to test files", async () => {

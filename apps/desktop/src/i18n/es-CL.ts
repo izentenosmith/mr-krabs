@@ -439,7 +439,7 @@ export const esCL = {
       cycle: "No puede quedar dentro de sí misma ni de una de sus subcategorías; elige otra.",
       notEditable: "Esta transacción no se puede editar.",
       unknownMember: "Esta persona ya no está en el hogar; elige otra.",
-      sameCurrency: "Las monedas deben ser distintas; elige otra opción.",
+      sameCurrency: "Las monedas deben ser distintas.",
       invalidName: "Revisa el nombre: no puede quedar vacío ni ser demasiado largo.",
       externalZero: "Quita a esta persona o asígnale un monto.",
       alreadyLinked: "Ya tiene un vínculo; elige otra opción.",

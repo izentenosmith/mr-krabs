@@ -30,9 +30,10 @@ fn section_keys(source: &str, section: &str) -> BTreeSet<String> {
             let l = l.trim_start();
             let end = l.find(':')?;
             let key = l[..end].trim_matches('"');
-            // Copy, not an empty text or a nested block.
-            let value = l[end + 1..].trim().trim_end_matches(',');
-            let has_copy = value.len() > 2 && value.starts_with('"');
+            // Copy, not a blank text or a nested block.
+            let text = l[end + 1..].trim_start().strip_prefix('"');
+            let has_copy =
+                text.is_some_and(|t| t.split('"').next().is_some_and(|t| !t.trim().is_empty()));
             (has_copy
                 && !key.is_empty()
                 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
@@ -153,7 +154,12 @@ fn i1_c7_each_catalogue_is_checked_on_its_own() {
         let source = catalogue(file);
         let at = source.find("\n      required: ").expect("the key") + 1;
         let line = &source[at..at + source[at..].find('\n').unwrap()];
-        for broken in ["      requiredGone: \"x\",", "      required: \"\","] {
+        for broken in [
+            "      requiredGone: \"x\",",
+            "      required: \"\",",
+            "      required: \" \",",
+            "      required: \"\", // later",
+        ] {
             assert_eq!(
                 missing_in(&source.replacen(line, broken, 1)),
                 required,

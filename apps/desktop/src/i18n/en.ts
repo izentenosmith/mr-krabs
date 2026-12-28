@@ -437,7 +437,7 @@ export const en: Messages<typeof esCL> = {
       cycle: "It can't go inside itself or one of its subcategories; choose another.",
       notEditable: "This transaction can't be edited.",
       unknownMember: "This person is no longer in the household; choose someone else.",
-      sameCurrency: "The currencies must be different; choose another option.",
+      sameCurrency: "The currencies must be different.",
       invalidName: "Check the name: it can't be empty or too long.",
       externalZero: "Remove this person or give them an amount.",
       alreadyLinked: "Already linked; choose another option.",
