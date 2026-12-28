@@ -395,7 +395,7 @@ and the problems, with their icons and texts, are MASTER §5.6's.
 - **"Sin conexión"** shows MASTER §5.6's sentence for it, `text-xs text-muted-foreground`. After a "Sincronizar ahora" that found nothing, the help is a list: Mr Krabs open there; the same network, not the guest Wi-Fi; a VPN or the
   local network permission, together (X-803); and that it may have been unpaired or restored from a backup there, which this Mac isn't always told (X-806).
 - **First sync not finished** (the other Mac is still copying, or its copy was interrupted): "Primera sincronización sin terminar" in the place of the last sync, here and in the footer's popover.
-- **Pair again** (this Mac went back to an earlier copy): the card has the reason, "Volver a vincular…" (`pages/vincular.md`, it types a code) and "Vincular otro Mac…", for when the other Mac is the one that will type it.
+- **Pair again** (this Mac went back to an earlier copy): the card names no Mac (MASTER §5.6); it has the reason, "Volver a vincular…" (`pages/vincular.md`, it types a code) and "Vincular otro Mac…", for when the other Mac is the one that will type it.
   "Desvincular…" is third, for who no longer wants to sync: it ends the notice, and the card shows "not paired".
 - **A second Mac:** while one is paired neither pairing button shows, and the line "Solo puede haber uno…" says why (DEC-810).
 - **Hogar card:** "Aún sin Mac vinculado" beside the partner goes while their Mac is paired, and comes back after unpairing.

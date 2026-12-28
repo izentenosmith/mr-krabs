@@ -1,6 +1,6 @@
 # Page: Vincular (pairing two Macs and joining a household)
 
-> **Status:** approved, M8/DEC-822 (the plan, M8/DEC-819 to DEC-821), not built; the two texts marked *proposed* wait for the owner. What pairing does was ruled before:
+> **Status:** approved, M8/DEC-822 (the plan, M8/DEC-819 to DEC-821), not built; the texts marked *proposed* wait for the owner. What pairing does was ruled before:
 > ADR-0015, M8/DEC-805 to DEC-813, M8/DEC-823, M7/DEC-706 Q9, M7/DEC-708 Q12.
 > Builder: U1 `feat/ui-sync`; its data comes from N2, C1, N4 and C2 ("What the build has to provide", at the end).
 
@@ -8,7 +8,7 @@ Overrides and extends [MASTER.md](../MASTER.md). Two Macs are paired once, with 
 while both are open on the same network. It is not a route: the steps are a `Dialog` opened from Ajustes → Otro Mac (`pages/settings.md`), and on a Mac with no household yet
 they are the first-run card (MASTER §5.2).
 
-Words used here: the **first Mac** has the household and shows the code; the **new Mac** types it and joins. {nombre} is always the other member's name, and {yo} the name of the person whose Mac this is.
+Words used here: the **first Mac** has the household and shows the code; the **new Mac** types it and joins. {nombre} is always the other member's name, and {yo} the name of the person whose Mac this is; on the new Mac, the member it joins as.
 
 - **Why the first Mac shows the code:** whoever reads it is standing at the Mac that has the data. When both already have the household, the button pressed decides: "Vincular otro Mac…"
   shows a code, "Escribir un código…" or "Volver a vincular…" types it.
@@ -142,7 +142,7 @@ Shown before the code (DEC-820), and only when at least one of the partner's acc
 | This Mac can't use the network | `CircleAlert` in `warning`: macOS or a VPN is blocking it. It is one text for both, because the app can't tell them apart (X-803). It keeps trying |
 | Wrong code | Field error, with the tries left. The field keeps its text, selected |
 | Expired, used up or cancelled there | Form-level message: ask for another code on the other Mac. The field empties and the list goes on |
-| Connection lost while the code is checked | Form-level message: nothing was paired; the same code may still work. It has used up a try |
+| Connection lost while the code is checked | Form-level message: nothing was paired, and the first Mac tells if the code still works: if it was right, or that was the last try, it is gone there. It has used up a try |
 
 **Help when none is found,** a list with a title, in this order: the code has to be on screen on the other Mac; both on the same network, not one on the guest Wi-Fi; a VPN, off on both while pairing; the local network permission, with its place in
 Ajustes del Sistema; and a Mac that already has another one paired has to unpair it first. There is no field to type an address (DEC-812).
@@ -177,9 +177,9 @@ Only now, with the code proved, do the household's name and the member's show he
 
 - "Reemplazar y unirme" is `destructive`. It stays enabled; with another text it shows the field error. Capitals and spaces at the ends don't matter.
 - If the copy can't be saved, nothing is replaced: form-level message, and the dialog stays.
-- **This same household, but as {nombre}** (DEC-823): this Mac once restored {nombre}'s backup, or it is {nombre}'s own second Mac. The app can't tell which, so the screen is the same one, with the household's name typed. Two things change:
+- **This same household, but as {nombre}** (DEC-823): this Mac once restored {nombre}'s backup, or it is one of {nombre}'s own Macs. The app can't tell which, so the screen is the same one, with the household's name typed. Two things change:
   - The body says whose data this Mac has, and the advice speaks of keeping what is here, because both households have the same name.
-  - Under the body, "¿No eres {yo}? Cancela: cada persona usa su propio Mac." (`text-muted-foreground`, as in a). Whoever isn't {yo} cancels; that pairs nothing and changes nothing on either Mac.
+  - Under the body, `text-muted-foreground` as in a: whoever isn't {yo} cancels, which pairs nothing and changes nothing on either Mac. It also says what to do when this is {nombre}'s real Mac and the copy is on the other one: show the code here instead.
   - It always joins as {yo}: two Macs are never paired as the same person's.
 
 **c. This same household, as {yo}** (a Mac that went back to an earlier copy, X-801). Title "Volver a vincular este Mac". "Este Mac ya tiene «{hogar}». No se reemplaza: sigue con sus datos y recibe lo que le falta." Primary "Vincular". It never sees b, nor the waiting screen.
@@ -188,7 +188,9 @@ An earlier copy can also hold whole accounts of the partner's: then the texts an
 **Refused**, on both Macs, as a form-level message with only "Cerrar". Nothing is paired and the code is spent:
 
 - The versions differ: which of the two to update. Each Mac says it from its side.
-- This Mac couldn't save its pairing key: MASTER §5.6's last problem, its remedy open.
+- One of the Macs couldn't save its pairing key: each says which one. The remedy is open, as in MASTER §5.6's last problem.
+- This same household, but this Mac's member is one the first Mac doesn't know. It happens when the first Mac restored a backup from before the partner was added, and step 1 added them again. Pairing would leave three members or replace the wrong data, so it is
+  refused, and the first Mac says the way out.
 
 **Other endings of this step,** back on "Buscar y escribir el código" with a form-level message: cancelled on the first Mac, or the connection was lost (both need another code). If it is lost just as this Mac confirms, it can't know whether the first one heard: the
 message says to unpair there if it shows as paired.
@@ -209,10 +211,11 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 
 - **The number** is in `text-sm tabular-nums`. It is the lowest seen so far: it can stand still, never go up (X-804). Before the first number: "Conectando…". At 0 and not finished: "Terminando…". There is no bar and no estimate of time.
 - **Connection lost:** `Unplug` in `muted-foreground` and "Se cortó la conexión con el Mac de {nombre}. La copia sigue sola cuando los dos estén abiertos en la misma red." The number stays. Ten seconds later, the network part of the help above.
-- **A problem that needs a person,** in the same place: updating, the clocks, this Mac's data or a problem on the other Mac have MASTER §5.6's texts. Any other one can't be solved here, because this Mac has no Ajustes yet: "La copia no puede seguir…", which says to cancel.
+- **A problem that needs a person,** in the same place: updating, the clocks or a problem on the other Mac have MASTER §5.6's texts, and this Mac's data its own, because there is no "Sincronizar ahora" here. Any other one can't be solved here, because this Mac has no Ajustes yet: "La copia no puede seguir…", which says to cancel.
 - **The app is closed and opened again:** it comes back to this screen and goes on.
 - **"Cancelar"** asks first: "¿Cancelar la copia?", with "Seguir esperando" (`outline`, initial focus) and "Cancelar la copia" (`destructive`). This Mac is then as it was before: first run, or its former household and data. The other Mac stops
   listing it, when they are connected; if they aren't, the question says that it has to be unpaired there first.
+- **It never ends under the question:** while "¿Cancelar la copia?" is open, this Mac doesn't save that it stays, nor says so to the other one, so "Cancelar la copia" always does what it says. "Seguir esperando" lets it end. While that is being saved, "Cancelar" is locked (R4).
 - **When it ends:** Resumen, in Todo, as the partner. From then on it can't be cancelled, only unpaired.
 
 ## Copy (es-CL / en)
@@ -263,7 +266,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | continue / checking | Continuar / Comprobando… | Continue / Checking… |
 | wrong code one / other | El código no corresponde a ese Mac. Queda {n} intento. / El código no corresponde a ese Mac. Quedan {n} intentos. | The code doesn't match that Mac. {n} try left. / The code doesn't match that Mac. {n} tries left. |
 | code no longer works | Ese código ya no sirve. Crea otro en el otro Mac y escríbelo aquí. | That code no longer works. Create another on the other Mac and type it here. |
-| lost while checking | Se cortó la conexión y no se vinculó nada. Inténtalo de nuevo con el código que se ve en el otro Mac. | The connection was lost and nothing was paired. Try again with the code shown on the other Mac. |
+| lost while checking *(proposed)* | Se cortó la conexión y no se vinculó nada. Si el otro Mac todavía muestra un código, escríbelo aquí; si no, crea otro allá. | The connection was lost and nothing was paired. If the other Mac still shows a code, type it here; if not, create another there. |
 | other cancelled, new Mac | Se canceló en el otro Mac y no se vinculó nada. Para seguir, crea otro código allá. | It was cancelled on the other Mac and nothing was paired. To go on, create another code there. |
 | lost after the code, first Mac | Se cortó la conexión y no se vinculó nada. | The connection was lost and nothing was paired. |
 | lost after the code, new Mac | Se cortó la conexión y no se vinculó nada. Crea otro código en el otro Mac y escríbelo aquí. | The connection was lost and nothing was paired. Create another code on the other Mac and type it here. |
@@ -284,6 +287,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | replace copy | Antes se guarda una copia en la carpeta de la aplicación, pero desde Mr Krabs no se puede abrir. Si quieres poder volver a este hogar, cancela y crea primero un respaldo en Ajustes → Respaldo. | A copy is saved first in the app's folder, but Mr Krabs can't open it. If you want to be able to come back to this household, cancel and create a backup first in Settings → Backup. |
 | replace body, {nombre}'s data *(proposed)* | Este Mac tiene los datos de {nombre} en este mismo hogar. Entrarás a «{hogar}» como {yo}: lo que hay en este Mac se reemplaza por completo, y lo que solo está aquí no se junta con lo del otro, ni se envía. | This Mac has {name}'s data, in this same household. You will join “{household}” as {me}: what is on this Mac is replaced completely, and what is only here isn't combined with the other's, or sent. |
 | replace copy, {nombre}'s data *(proposed)* | Antes se guarda una copia en la carpeta de la aplicación, pero desde Mr Krabs no se puede abrir. Si quieres conservar lo que hay en este Mac, cancela y crea primero un respaldo en Ajustes → Respaldo. | A copy is saved first in the app's folder, but Mr Krabs can't open it. If you want to keep what is on this Mac, cancel and create a backup first in Settings → Backup. |
+| replace not you, {nombre}'s data *(proposed)* | ¿No eres {yo}? Cancela. Si este es el Mac de {nombre}, muestra aquí el código y escríbelo en el de {yo}: se vincula un Mac de cada persona. | Not {me}? Cancel. If this is {name}'s Mac, show the code here and type it on {me}'s: one Mac of each person is paired. |
 | replace field | Escribe «{actual}» para confirmar | Type “{current}” to confirm |
 | replace mismatch | No es el nombre del hogar de este Mac. | That isn't the name of this Mac's household. |
 | replace action | Reemplazar y unirme | Replace and join |
@@ -293,13 +297,18 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | same action | Vincular | Pair |
 | pairing, update here | Este Mac tiene una versión anterior de Mr Krabs. Actualízalo aquí y vincula de nuevo. | This Mac has an earlier version of Mr Krabs. Update it here and pair again. |
 | pairing, update there | El otro Mac tiene una versión anterior de Mr Krabs. Actualízalo allá y vincula de nuevo. | The other Mac has an earlier version of Mr Krabs. Update it there and pair again. |
+| key not saved, this Mac *(proposed)* | Este Mac no pudo guardar la clave para conectarse con el otro, y no se vinculó nada. **What to do: open** | This Mac couldn't save the key to connect with the other one, and nothing was paired. **What to do: open** |
+| key not saved, the other Mac *(proposed)* | El otro Mac no pudo guardar su clave, y no se vinculó nada. | The other Mac couldn't save its key, and nothing was paired. |
+| other members, new Mac *(proposed)* | Este Mac ya tiene «{hogar}», pero con otros miembros, así que no se vinculó nada. El otro Mac dice qué hacer. | This Mac already has “{household}”, but with other members, so nothing was paired. The other Mac says what to do. |
+| other members, first Mac *(proposed)* | El otro Mac ya tiene este hogar, pero con otros miembros, así que no se vinculó nada. Restaura aquí el respaldo de nuevo y, sin agregar a nadie, elige «Escribir un código…» con un código del otro Mac. | The other Mac already has this household, but with other members, so nothing was paired. Restore the backup here again and, without adding anyone, choose “Type a code…” with a code from the other Mac. |
 | first sync title | Copiando «{hogar}» a este Mac | Copying “{household}” to this Mac |
 | first sync left one / other | Queda {n} dato / Quedan {n} datos | {n} item left / {n} items left |
 | first sync connecting / ending | Conectando… / Terminando… | Connecting… / Finishing… |
 | first sync body | Deja Mr Krabs abierto en los dos Mac. Cuando termine, se abre solo. | Keep Mr Krabs open on both Macs. It opens by itself when it's done. |
 | first sync lost | Se cortó la conexión con el Mac de {nombre}. La copia sigue sola cuando los dos estén abiertos en la misma red. | The connection with {name}'s Mac was lost. The copy goes on by itself when both are open on the same network. |
 | first sync back (hidden) | Volvió la conexión. | The connection is back. |
-| first sync stopped | La copia no puede seguir: este Mac ya no está vinculado con el de {nombre}, o lo que llegó no se pudo leer. Cancela y vincúlalos de nuevo con otro código. | The copy can't go on: this Mac is no longer paired with {name}'s, or what arrived couldn't be read. Cancel and pair them again with another code. |
+| first sync stopped *(proposed)* | La copia no puede seguir. Cancela y vincula los dos Mac de nuevo con otro código. | The copy can't go on. Cancel and pair both Macs again with another code. |
+| first sync, this Mac's data *(proposed)* | No se pudieron guardar los datos en este Mac. Revisa que quede espacio en el disco; después cierra y abre Mr Krabs, y la copia sigue. | The data couldn't be saved on this Mac. Check that there is space on the disk; then close and open Mr Krabs, and the copy goes on. |
 | first sync done (hidden) | Listo: la copia terminó. | Done: the copy has finished. |
 | stop title | ¿Cancelar la copia? | Cancel the copy? |
 | stop body | Este Mac queda como estaba antes de vincularlo. Para intentarlo de nuevo necesitarás otro código. | This Mac goes back to how it was before pairing. To try again you will need another code. |
@@ -319,7 +328,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 - **Each new step:** its title (`tabIndex=-1`), so an Enter pressed twice never confirms what wasn't read. Exceptions: step 1 of the first Mac goes to Nombre; "¿Reemplazar…?" and "¿Cancelar la copia?" go to their safe button.
 - **Buscar:** opens on the title. The first Mac found doesn't move the focus: the list and the field appear below, and it is announced.
 - **Wrong code:** the field. **Expired, used up, cancelled, connection lost:** the field on the new Mac, "Crear otro código" on the first; after pressing it, the title, and the new code is announced.
-- **Refused:** the message, then "Cerrar".
+- **Refused:** the message, then "Cerrar". **The copy couldn't be saved** before replacing: the message, with the dialog as it was.
 - **Closed without pairing:** the button that opened it (R11 b); on first run, "Unirme a un hogar". **"Listo":** the card's "Sincronizar ahora" (`pages/settings.md`), because the opener is gone (R11 a); if that isn't shown, the page title (R11 d).
 - **First sync:** its title. When it ends, Resumen's title (R13). Cancelled: first run's title or, with a household, Ajustes' title.
 
@@ -330,6 +339,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 ## Late results
 
 - **What the other Mac does arrives by itself**: a try, a cancel, the confirmation. Each one changes the step only if its dialog is still open for that same code; anything about an earlier code is dropped (R9).
+- **The copy ends while "¿Cancelar la copia?" is open:** it waits for the answer (step 5).
 - **Both act at once:** a code proved as it expires counts as proved. "Cancelar" pressed as the other Mac confirms: the first Mac decides, because the pairing counts when it answers. If it had answered, its dialog shows "Vinculado" and Ajustes can unpair; if not, the new Mac says it was cancelled.
 - **While a step is being sent,** its buttons are locked and it can't be closed (R4).
 - **The screen locks or the Mac sleeps:** the 2 minutes go on.
@@ -355,4 +365,6 @@ Not for the reader of the screens: what each slice has to make true for the text
 | C2 | during the first sync, the former household stays until the copy is complete, so "Cancelar" can go back to it; closing the app doesn't lose what arrived |
 | M7, C2 | **the first Mac removes nothing until the new Mac's first sync has finished and it can no longer cancel** (X-807, M7/N-710), even for an account already confirmed. Then C2 calls M7's function for that peer; it is safe to call twice |
 | C2, N4 | the new Mac first saves for good that it stays, and only then sends "first sync finished"; it repeats it at every connection until the first Mac confirms it. A Mac that keeps its data (4c) sends it too, once it has what it lacked |
+| C2, N4 | **in 4c the new Mac may remove too** (an earlier copy with the partner's accounts whole), so the first Mac sends it the same signal once it has received what it lacked. Without it nothing is ever removed there |
+| C2 | a Mac of this same household whose member the first Mac doesn't know is told apart from b and c, and refused before anything changes |
 | N4 | how much is left on the receiving Mac |
