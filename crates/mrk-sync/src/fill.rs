@@ -286,7 +286,9 @@ mod tests {
             let mut held = Position::default();
             let mut got = std::collections::BTreeSet::new();
             for round in 0.. {
-                prop_assert!(round <= all.len());
+                // A group with an early and a late change may go twice, but each batch moves the
+                // receipt by one change or more.
+                prop_assert!(round <= owners.len());
                 let mut lacking: Vec<(Vec<Stamp>, usize)> = all
                     .iter()
                     .filter(|g| g.iter().any(|s| !held.holds(s)))
