@@ -19,5 +19,6 @@
 | [0015](0015-one-household-create-per-household.md) | One `household_create` per household; later devices join and link to an existing member | Accepted (DEC-200, DEC-219) |
 | [0016](0016-shared-and-settlement-entries-are-household-data.md) | Shared and settlement entries are household data for sync; account leg only if `shared_full` (amends 0012) | Accepted (DEC-202, DEC-219) |
 | [0017](0017-backup-file-format.md) | Backup file format v1: age/scrypt passphrase stream behind a versioned header, read forever | Proposed (DEC-902, DEC-903, DEC-907) |
+| [0019](0019-own-pdf-reader.md) | Bank PDFs are read by a small reader of our own | Accepted (DEC-548, DEC-549, DEC-550) |
 
 Template: Context → Decision → Consequences.

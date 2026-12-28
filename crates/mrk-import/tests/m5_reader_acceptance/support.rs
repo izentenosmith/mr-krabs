@@ -172,7 +172,7 @@ pub fn seen(statement: &Statement) -> Vec<Row> {
 
 pub fn open_bytes(bytes: &[u8], extension: &str, spent: &mut Spent) -> Result<SourceFile, Refusal> {
     crate::privacy::listen();
-    open(&mut Cursor::new(bytes), extension, spent)
+    open(&mut Cursor::new(bytes), extension, None, spent)
 }
 
 /// Opens and reads a whole file.

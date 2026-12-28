@@ -51,15 +51,14 @@ fn accounts_and_reviews_keep_everything_and_have_no_split() {
     s.migrate().unwrap();
     for (table, before) in tables.into_iter().zip(before) {
         assert!(!before.is_empty());
-        let with_no_split = before.into_iter().map(|mut row| {
-            row.push(Value::Null);
+        // A later migration can add columns too: they are empty as well.
+        let after = rows(&s, table);
+        let with_nothing_new = before.into_iter().zip(&after).map(|(mut row, after)| {
+            assert!(after.len() > row.len(), "{table}");
+            row.resize(after.len(), Value::Null);
             row
         });
-        assert_eq!(
-            rows(&s, table),
-            with_no_split.collect::<Vec<_>>(),
-            "{table}"
-        );
+        assert_eq!(after, with_nothing_new.collect::<Vec<_>>(), "{table}");
     }
     assert_eq!(s.foreign_key_violations().unwrap(), 0);
 }

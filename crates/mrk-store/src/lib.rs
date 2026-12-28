@@ -79,6 +79,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0008_usual_split",
         include_str!("../migrations/0008_usual_split.sql"),
     ),
+    (
+        "0009_import_checks",
+        include_str!("../migrations/0009_import_checks.sql"),
+    ),
 ];
 
 #[derive(Debug)]
