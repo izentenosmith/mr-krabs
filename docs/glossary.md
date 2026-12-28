@@ -17,7 +17,6 @@
 | Emergency fund | Fondo de emergencia | Savings goal; contributions are transfers, not expenses. |
 | Household | Hogar | The two members and their shared finances. |
 | Scope | Ámbito | `personal` or `household`. |
-| Settle-up | Saldar cuentas | Balancing who owes whom for shared expenses. |
 | Journal entry | Asiento | A transaction with ≥2 postings. |
 | Posting | Movimiento / línea | One leg of an entry (account or category). |
 | HLC | Reloj lógico híbrido | Clock used to order sync changes. |
@@ -38,12 +37,13 @@
 | Converted | Convertido | A posting or balance in another currency counted in a report after conversion with the latest rate on or before its date, rounded half to even (DEC-100 Q3, ADR-0014). Its opposite is *sin convertir* (the UI's wording; the reason, no rate on or before the date, is *sin tasa*): left out of totals. |
 | FX exchange | Cambio de moneda | A transfer between two accounts in different currencies (`kind = fx_exchange`, four legs): an amount leaves one and another arrives in the other; never income or expense (DEC-104 Q10). |
 | Share | Parte | One person's amount of a shared expense (`entry_share`): a member's or an external participant's; the parts sum exactly to the amount paid from the paying account — the category legs plus any "Por cobrar" leg (DEC-200 Q3, docs/03). *(approved, DEC-219)* |
-| Receivable | Por cobrar | A system `other_asset` account per owner and currency (`system_role = receivable`) holding what external participants owe; created by core on first need (DEC-201 Q5). *(approved, DEC-219)* |
+| Usual split | "Usar siempre para {cuenta}" | How the purchases imported into a personal account arrive shared (`account.usual_split_json`, M5/DEC-550). The Spanish is the control's text; it has no name of its own yet. |
+| Receivable | Por cobrar | A system `other_asset` account per owner and currency (`system_role = receivable`) holding what external participants owe; created by core on first need (DEC-201 Q5, [ADR-0020](adr/0020-por-cobrar-system-account.md)). *(approved, DEC-219)* |
 | External participant | Participante externo | A person outside the household (a friend) who takes a share of an expense; their share goes to the payer's Por cobrar until reimbursed (DEC-201 Q5). *(approved, DEC-219)* |
 | Lens (view) | Vista (Mío / Hogar / Todo) | Which money a screen counts: Personal, Household or Combined; chosen with the sidebar switcher, per window (DEC-200 Q2, DEC-203 Q10). *(approved, DEC-219)* |
 | Attribution | Atribución | A label naming the member an unshared expense is for; feeds the member filter, never changes a view (DEC-201 Q6). *(approved, DEC-219)* |
 | Settlement | Pago entre miembros | A transfer from the debtor member's personal account to the creditor's that lowers the settle-up balance (`kind = settlement`); never an expense (DEC-201 Q4). *(approved, DEC-219)* |
-| Settle up | Liquidar cuentas | The page and the per-currency running balance of what one member owes the other (DEC-203 Q11). *(approved, DEC-219)* |
+| Settle up | Liquidar cuentas | The page and the per-currency running balance of what one member owes the other; a row's button is "Saldar" (DEC-203 Q11). *(approved, DEC-219)* |
 | Net worth | Patrimonio | Assets − liabilities at a month end (today for the current month), each balance converted at that date; cards include future installments (DEC-103 Q9). |
 | Refund | Devolución | Money that comes back on an expense category. Worked out from the entry, never stored; it lowers what was spent there and is not income (DEC-501, ADR-0009). |
 | Import (batch) | Importación | One file brought in through staging: committed whole and undone whole (DEC-502, DEC-505). |

@@ -2,6 +2,8 @@
 
 Two Mr Krabs instances in the same household converge over the home LAN — no server, no cloud relay.
 
+**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)). Everything else here is design: merging and conflicts are M7; discovery, pairing and transport are M8.
+
 ## Goals & non-goals
 - ✅ Offline-first: each device is fully functional alone; sync is opportunistic.
 - ✅ Deterministic convergence: same set of changes ⇒ same state on both devices, regardless of order.
@@ -15,12 +17,14 @@ Two Mr Krabs instances in the same household converge over the home LAN — no s
 flowchart TB
     subgraph mrk-sync
       HLC[HLC clock]
-      CL[ChangeLog writer<br/>same SQL tx as mutation]
       Disc[mDNS advertiser/browser<br/>_mrkrabs._tcp]
       Pair[Pairing<br/>SPAKE2 + key exchange]
       Tr[Transport<br/>Noise XX over TCP]
       Proto[Protocol<br/>version vectors + batches]
       Merge[Merger<br/>per-field LWW + invariants]
+    end
+    subgraph mrk-store
+      CL[Change-log writer<br/>same SQL tx as mutation]
     end
     Svc[core services] --> CL --> DB[(SQLite)]
     Disc --> Tr --> Proto --> Merge --> DB
@@ -30,8 +34,8 @@ flowchart TB
 ```
 
 ## Identity & keys
-- On first run each device generates a **static X25519 keypair** (Noise) stored in the **macOS Keychain**; the public key is in `device.public_key`.
-- Device ID = UUIDv7; the household ID is created by the first device and adopted by the second during pairing.
+- At pairing (M8) each device generates a **static X25519 keypair** (Noise) stored in the **macOS Keychain**; the public key goes in `device.public_key`, which is empty until then ([ADR-0010](adr/0010-change-log-from-m1.md)).
+- Device ID = UUIDv7, given at first launch; the household ID is created by the first device and adopted by the second during pairing.
 
 ## Discovery (mDNS / Bonjour)
 - Service type `_mrkrabs._tcp.local`, random high TCP port.
@@ -77,16 +81,19 @@ Every local mutation, **in the same SQLite transaction**, appends one row per en
 ```json
 { "change_id": "0193…", "hlc": 113553309184000017, "device_id": "A",
   "entity": "posting", "entity_id": "0193…", "op": "upsert",
-  "fields": { "amount_minor": -45000, "category_id": "0192…" },
+  "fields_json": { "amount_minor": { "old": -40000, "new": -45000 },
+                   "category_id": { "old": null, "new": "0192…" } },
   "visibility": "household" }
 ```
 
-and updates `field_clock(entity, entity_id, field) = (hlc, device)` for each changed field. `journal_entry.recurring_date` (DEC-525) is logged like any other field, in the same change as the link when the two change together, with the entry's visibility; it says nothing without `recurring_rule_id`, so M7 sends or withholds both together (ADR-0016). Deletes are `op = "delete"` and set the tombstone `deleted = 1` (rows are never hard-deleted while any peer may still need them; compaction after all paired peers acknowledge).
+`fields_json` holds only the fields that changed, each with its old and new value.
+
+The same write updates `field_clock(entity, entity_id, field) = (hlc, device)` for each changed field. `journal_entry.recurring_date` (DEC-525) is logged like any other field, in the same change as the link when the two change together, with the entry's visibility; it says nothing without `recurring_rule_id`, so M7 sends or withholds both together (ADR-0016). Deletes are `op = "delete"` and set the tombstone `deleted = 1` (rows are never hard-deleted while any peer may still need them; compaction after all paired peers acknowledge).
 
 ### Visibility filtering
-`visibility = "private"` is assigned by core for: entities of accounts with `visibility = private` (their entries, postings, reconciliations, import batches) and local-only tables. For `shared_summary` accounts, core emits **balance snapshots** (`account_balance_snapshot` change type) instead of the underlying postings. Private changes are **never sent**.
+`visibility = "private"` is assigned by core for: entities of accounts with `visibility = private` (their entries, postings and reconciliations). An import's record has its own rule, under "Amended for M5" below. Local-only tables, such as `device` and the rows of an import under review, never enter the change log. For `shared_summary` accounts, the partner gets **balance snapshots** instead of the underlying postings. Snapshots do not exist yet: M7 designs them, and `change_log.op` only allows `upsert` and `delete` today. Private changes are **never sent**.
 
-**The stored label is a write-time hint, not the rule** ([ADR-0012](adr/0012-sync-visibility-decided-at-send-time.md)). An account's visibility can change after its rows were logged, so the sender re-derives every change's visibility when it sends, from the row's **current** account and scope: postings, entries and reconciliations of `private` and `shared_summary` accounts never leave the device (a `shared_summary` account sends only balance snapshots), and `scope = personal` budget lines follow their member's account visibility. From M1, the change-log writer labels rows of private accounts `private` and everything else `household`. From M5, rules and import formats have a scope of their own (DEC-504): one with `scope = device`, and its conditions, actions and remembered names, which have no scope column and follow it, are labelled `private` and never leave this Mac.
+**The stored label is a write-time hint, not the rule** ([ADR-0012](adr/0012-sync-visibility-decided-at-send-time.md)). An account's visibility can change after its rows were logged, so the sender re-derives every change's visibility when it sends, from the row's **current** account and scope: postings, entries and reconciliations of `private` and `shared_summary` accounts never leave the device (a `shared_summary` account sends only balance snapshots), and `scope = personal` budget lines follow their member's account visibility. From M1, the change-log writer labels rows of private accounts `private` and everything else `household`. From M5, rules and import formats have a scope of their own (DEC-504): one with `scope = device`, and its conditions, actions and remembered names, which have no scope column and follow it, are labelled `private` and never leave this Mac. An import's record is labelled `private` too, unless the account it was made for and every account it wrote to are `shared_full`; and also when one of its lines was merged with a recorded transfer to or from a `private` account.
 
 **Amended for M5** *(DEC-513)*: a rule or import profile with `scope = device` ("Solo en este Mac", DEC-504 Q11), its conditions, actions and remembered categories are labelled `private` and never sent, whatever accounts they name. A `household` profile never stores a name from an import whose account is not `shared_full`; a `device` one may, and changing it to "Hogar" warns whenever it remembers any name (DEC-509). Names are remembered at Commit, by the account the import has then. Changed to "Hogar", the whole rule or profile is sent as it is then. What the other Mac keeps when one goes back from "Hogar" to "Solo en este Mac", and what it does with a "Hogar" one that names an account it cannot see, is M7's to decide. An import's record (`import_batch`) enters the change log whole at Commit, never while under review or when discarded (N-500; the one exception to ADR-0010's rule). It is sent only when the account it was made for and every account it wrote to are `shared_full`, because it carries the file's name and counts; one that wrote nothing is judged by the account it was made for, and a workbook's personal budgets count by the visibility their lines have. Its undo logs only `status` and `reverted_at`: `household` when the record was and the account it was made for still is `shared_full`, wherever its transactions were moved since, and otherwise `private`. Otherwise it stays, and any of its entries that are sent, such as a shared one, go without their import reference. A record that is sent leaves out its format when that format is `device` *(DEC-513)*.
 
@@ -118,13 +125,13 @@ sequenceDiagram
 
 1. **Per-field last-writer-wins**: incoming field wins iff `(hlc, device_id) > field_clock` for that field. Edits to different fields of the same row both survive.
 2. **Tombstones win over older edits**; an edit with higher HLC than the delete **does not resurrect** silently — it creates a `sync_conflict(kind = edit_vs_delete)` for the user.
-3. **Entries are atomic for invariants**: a journal entry and its postings are sent in the same batch with a shared `group_id`; after applying, core re-validates the entry (balanced per currency). If merging produced an unbalanced entry (concurrent edits of different legs), core keeps the LWW result **and** raises `sync_conflict(kind = unbalanced_entry)`; reports exclude it until resolved.
+3. **Entries are atomic for invariants**: a journal entry and its postings are sent in the same batch, marked as one group (M7 decides how: `change_log` has no column for it); after applying, core re-validates the entry (balanced per currency). If merging produced an unbalanced entry (concurrent edits of different legs), core keeps the LWW result **and** raises `sync_conflict(kind = unbalanced_entry)`; reports exclude it until resolved.
 4. **Reconciled entries are protected**: a remote edit of an entry that is `reconciled` locally produces a conflict instead of applying silently.
 5. **Semantic duplicates**: two devices importing the same bank statement produce different IDs; after merge, core looks for duplicates by DEC-501's rule ([docs/06](06-statement-ingestion.md#matching)) and raises `possible_duplicate` conflicts — or, if both rows came from imports of the same `file_sha256`, merges automatically keeping the lower UUID. M7 must settle what undoing an import does after such a merge: an import is undone only on the Mac that made it, and nothing merges unseen while importing (DEC-501, DEC-504).
 6. **Derived data is never synced.** Balances and reports are recomputed locally, so they cannot conflict.
 7. **Constraints during apply**: a batch is applied in one transaction with `PRAGMA defer_foreign_keys = ON`, so parents and children may arrive in any order; foreign keys are checked at commit.
 8. **Duplicate names**: a remote row that breaks a name key (live sibling categories with the same `name_key`; tags, payees or import profiles with the same name) is still applied. The row with the **higher id** is renamed `"<name> (2)"` (then 3, …) by a local write, and `sync_conflict(kind = duplicate_name)` lets the user merge them. Both devices pick the same row.
-9. **Category cycles**: concurrent moves can form a cycle no single device wrote. After a batch, the merger walks the `parent_id` chain of every category whose parent changed. On a cycle, it makes the member with the highest `parent_id` field clock `(hlc, device)` a root of its kind, and raises `sync_conflict(kind = tree_cycle)`. Both devices hold the same field clocks, so they detach the same node.
+9. **Category cycles**: concurrent moves can form a cycle no single device wrote. After a batch, the merger walks the `parent_id` chain of every category whose parent changed. On a cycle, it makes the member with the highest `parent_id` field clock `(hlc, device)` a root of its kind, and raises `sync_conflict(kind = tree_cycle)`. Both devices hold the same field clocks, so they detach the same node. The table does not accept this kind yet: M7 needs a migration that adds `tree_cycle` to the `CHECK` of `sync_conflict.kind`.
 10. **Merged categories**: a row that arrives referencing a category deleted by merge (`merged_into_id` set) is re-pointed, by a local write, to the end of the `merged_into_id` chain. A chain ending in a category deleted without a merge raises `edit_vs_delete`.
 11. **Seeded rows are not changes**: rows written by the seeder (`hlc = 0`, `hlc_device = 'seed'`, [ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)) are never in `change_log`. Each device seeds them itself, with identical ids.
 12. **Rows with a natural key** (X-104): `fx_rate` (base, quote, date) and `budget_line` (period, category, scope, member) allow one live row per key, so two devices that each create the same rate or budget line hold two ids for one fact. The merger looks for the key before it writes, never relying on the index's error, and treats those ids as one **group**:
@@ -133,6 +140,11 @@ sequenceDiagram
     - **Deletes:** a delete the user makes applies to every id its device has in the group, one logged change per id. An id with such a delete leaves its group; a group with none left is deleted. So a delete does not remove the row of a device it had not synced with, and a rate deleted and entered again (a new id) is not revived as the old one.
     - **Not a change:** the survivor's merged values and the other rows' tombstones are derived. They are never logged, so both devices compute them from the same changes, in any order, and get the same row. No conflict is raised, as in rule 1.
     - **Open for M7:** two budget lines can also meet when rule 10 re-points one to a merged category. Merging categories on one device sums such lines; whether sync does too is not decided. This rule does not cover it.
+
+## Open for M7
+- **Restoring a backup on a paired Mac** takes that Mac's clock and change log back to the backup's. Changes made afterwards could reuse stamps the other Mac already has, and be lost. M7 decides the rule ([ADR-0017](adr/0017-backup-file-format.md#consequences)).
+- **Two "Por cobrar" for one owner and currency**, when each Mac made one before they synced. Their ids are random and rule 12 doesn't cover them ([ADR-0020](adr/0020-por-cobrar-system-account.md#consequences)).
+- The points marked M7 above: snapshots, groups, `tree_cycle`, and budget lines that meet through rule 10.
 
 ## Testing strategy
 - Property tests: random interleavings of operations on 2–3 simulated peers with random partitions ⇒ all peers converge to identical tables (excluding local-only), and every non-conflicted entry is balanced.

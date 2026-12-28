@@ -1,6 +1,6 @@
 # ADR-0010 · Change log written from M1
 
-**Status:** Accepted (2026-11-21, from the M1 design review)
+**Status:** Accepted (2026-11-21, from the M1 design review) · amended 2026-12-28, see [Amendment](#amendment-2026-12-28)
 
 ## Context
 docs/05 needs every replicated change in `change_log` and `field_clock`, written in the same SQL transaction as the mutation. M1 is the first milestone that writes user data: households, accounts and journal entries. Sync itself only arrives in M7/M8. Today `category_delete` takes a caller-supplied `Stamp` and writes no change log. `device.public_key` is `NOT NULL`, but the Noise keypair is created at pairing (M8).
@@ -20,3 +20,6 @@ docs/05 needs every replicated change in `change_log` and `field_clock`, written
 - ❌ The `fields_json` format is frozen into existing rows from M1. Changing it later means M7 reads two formats or migrates the log.
 - ❌ Every repository write must call the writer. A test asserts that each mutating command leaves change-log rows.
 - What would change our mind: the household choosing not to use M1 for real data before M7.
+
+## Amendment (2026-12-28)
+An import has one exception to "every mutation" (M5/DEC-504 Q11). While it is under review, or when it is discarded, neither its record (`import_batch`) nor its rows are in the change log. The record enters it whole at Commit, with the transactions; the rows never do ([docs/05](../05-sync.md#visibility-filtering)).
