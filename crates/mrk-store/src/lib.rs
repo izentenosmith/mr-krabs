@@ -745,6 +745,92 @@ mod tests {
         }
     }
 
+    /// Every value of every row of `table`, in id order.
+    fn rows(s: &Store, table: &str) -> Vec<Vec<rusqlite::types::Value>> {
+        let sql = format!("SELECT * FROM {table} ORDER BY id");
+        let mut stmt = s.connection().prepare(&sql).unwrap();
+        let columns = stmt.column_count();
+        stmt.query_map([], |r| (0..columns).map(|i| r.get(i)).collect())
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    /// REQ-704: the migration that lets a leg hide its account rebuilds `posting` and
+    /// `installment_plan`, so everything they hold, deleted rows included, must survive.
+    #[test]
+    fn hidden_leg_migration_carries_every_posting_and_plan() {
+        let at = MIGRATIONS
+            .iter()
+            .position(|(name, _)| name.ends_with("hidden_leg"))
+            .expect("no migration adds the hidden leg");
+        let mut s = at_version(at as u32);
+        s.connection()
+            .execute_batch(
+                "
+            INSERT INTO household (id,name,base_currency_code,hlc,hlc_device) VALUES ('h','Casa','CLP',1,'a');
+            INSERT INTO member (id,household_id,display_name,hlc,hlc_device) VALUES ('m','h','A',1,'a');
+            INSERT INTO account (id,name,kind,currency_code,scope,owner_member_id,visibility,hlc,hlc_device)
+                VALUES ('chk','Cuenta','checking','CLP','personal','m','private',1,'a'),
+                       ('card','Tarjeta','credit_card','CLP','personal','m','private',1,'a');
+            INSERT INTO category (id,kind,name,name_key,hlc,hlc_device) VALUES ('food','expense','Comida','comida',1,'a');
+            INSERT INTO reconciliation (id,account_id,statement_date,statement_balance_minor,status,hlc,hlc_device)
+                VALUES ('r','chk','2026-11-30',0,'open',1,'a');
+            INSERT INTO installment_plan (id,account_id,purchase_date,total_minor,currency_code,installments,interest_rate,first_due_month,budget_mode,hlc,hlc_device,deleted)
+                VALUES ('ip1','card','2026-11-01',600,'CLP',3,'1.5','2026-12','at_purchase',7,'a',0),
+                       ('ip2','card','2026-11-02',900,'CLP',2,'0','2027-01','per_installment',8,'b',1);
+            INSERT INTO installment (id,plan_id,number,due_month,amount_minor,hlc,hlc_device) VALUES ('in1','ip1',1,'2026-12',200,1,'a');
+            INSERT INTO journal_entry (id,entry_date,hlc,hlc_device,deleted)
+                VALUES ('e1','2026-11-01',1,'a',0),('e2','2026-11-02',1,'a',1);
+            INSERT INTO journal_entry (id,entry_date,kind,installment_plan_id,hlc,hlc_device)
+                VALUES ('e3','2026-11-01','installment_purchase','ip1',1,'a');
+            INSERT INTO posting (id,entry_id,leg,account_id,category_id,amount_minor,currency_code,memo,status,reconciliation_id,hlc,hlc_device,deleted)
+                VALUES ('p1','e1','account','chk',NULL,-100,'CLP','nota','reconciled','r',3,'a',0),
+                       ('p2','e1','category',NULL,'food',100,'CLP','',NULL,NULL,4,'b',0),
+                       ('p3','e2','account','chk',NULL,-5,'CLP','','pending',NULL,5,'a',1),
+                       ('p4','e2','category',NULL,'food',5,'CLP','',NULL,NULL,5,'a',1),
+                       ('p5','e1','fx',NULL,NULL,5,'USD','',NULL,NULL,6,'a',0),
+                       ('p6','e2','fx',NULL,NULL,-5,'USD','',NULL,NULL,6,'a',1),
+                       ('p7','e3','account','card',NULL,-600,'CLP','','cleared',NULL,7,'a',0),
+                       ('p8','e3','category',NULL,'food',600,'CLP','',NULL,NULL,7,'a',0);
+            ",
+            )
+            .unwrap();
+        let tables = [
+            "posting",
+            "installment_plan",
+            "installment",
+            "journal_entry",
+        ];
+        let before = tables.map(|t| rows(&s, t));
+        assert_eq!(before.each_ref().map(Vec::len), [8, 2, 1, 3]);
+
+        assert_eq!(s.migrate_to(at as u32 + 1).unwrap(), at as u32 + 1);
+        for (table, before) in tables.iter().zip(before) {
+            assert_eq!(rows(&s, table), before, "{table}");
+        }
+        assert_eq!(s.foreign_key_violations().unwrap(), 0);
+        assert!(foreign_keys_on(&s));
+
+        // What it is for: a leg and a plan that don't say which account they use.
+        let plan = |id: &str, currency: &str| {
+            format!(
+                "INSERT INTO installment_plan (id,account_id,purchase_date,total_minor,currency_code,installments,first_due_month,hlc,hlc_device) \
+                 VALUES ('{id}',NULL,'2026-11-03',600,'{currency}',3,'2026-12',1,'a')"
+            )
+        };
+        s.connection().execute(&plan("ip3", "CLP"), []).unwrap();
+        s.connection()
+            .execute(
+                "INSERT INTO posting (id,entry_id,leg,amount_minor,currency_code,hlc,hlc_device) \
+                 VALUES ('p9','e1','hidden',-100,'CLP',1,'a')",
+                [],
+            )
+            .unwrap();
+        // Without an account, the plan's currency still has to be one the app knows.
+        assert!(s.connection().execute(&plan("ip4", "XXX"), []).is_err());
+    }
+
     /// One rejected write per constraint 0002 adds (design: negative-tests.sql, schema.sql part).
     #[test]
     fn schema_v2_rejects_invalid_rows() {
