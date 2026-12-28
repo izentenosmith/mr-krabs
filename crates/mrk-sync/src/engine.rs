@@ -11,8 +11,8 @@
 //!    for its receipt.
 //! 4. `None` means there is nothing more to send, until [`position`](SyncEngine::position) moves.
 //!
-//! The same receipt followed by the same batch means no progress: the network stops with an
-//! error. After a dropped connection both sides start again at `hello`.
+//! The same receipt followed by a batch with the same bytes means no progress: the network stops
+//! with an error. After a dropped connection both sides start again at `hello`.
 //!
 //! All the bytes are opaque to the network, which frames, tags, compresses and encrypts them.
 //! They hold private household data: never log them.
@@ -156,7 +156,9 @@ pub trait SyncEngine: Send + Sync {
     /// What this Mac already holds, for `peer`. Works before this Mac has a household.
     fn hello(&self, peer: &PeerId) -> Result<Vec<u8>, SyncError>;
     /// The next rows `peer` lacks and may see, or `None` when there are none. `peer_state` is its
-    /// hello or its last receipt.
+    /// hello or its last receipt. A Mac with no household yet has nothing to send: `None`.
+    ///
+    /// While nothing changes on this Mac, the same `peer_state` gives the same bytes.
     ///
     /// Checks in its own transaction that `peer` is still paired. A group of rows that fits in no
     /// batch is [`SyncError::TooLarge`].
