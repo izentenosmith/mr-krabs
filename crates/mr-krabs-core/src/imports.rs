@@ -454,16 +454,12 @@ impl App {
     }
 
     /// What undoing an import would do.
-    pub fn import_undo_preview(&self, _id: String) -> Result<ImportUndoPreviewDto, ApiError> {
-        command("import_undo_preview", || {
-            Err(ApiError::not_implemented("import_undo_preview"))
-        })
+    pub fn import_undo_preview(&self, id: String) -> Result<ImportUndoPreviewDto, ApiError> {
+        command("import_undo_preview", || self.undo_preview(&id))
     }
 
     /// Undoes an import, if its preview still holds.
-    pub fn import_undo(&mut self, _input: ImportUndoInput) -> Result<ImportUndoDto, ApiError> {
-        command("import_undo", || {
-            Err(ApiError::not_implemented("import_undo"))
-        })
+    pub fn import_undo(&mut self, input: ImportUndoInput) -> Result<ImportUndoDto, ApiError> {
+        command("import_undo", || self.undo_import(&input))
     }
 }
