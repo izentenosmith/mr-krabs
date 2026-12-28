@@ -6,7 +6,6 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { api, bare, candidate, clp, db, FILE, ID, load, resetReview, review, row, unread, warning } from "./m5-review-fixtures";
-import { open } from "./m5-import-screen";
 import { button, check, filter, focused, grid, layOut, openReview, openTable, press, primary, rowOf, scroller, shows, title } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -169,9 +168,9 @@ describe("C4: what each row says", () => {
   });
 
   it("links a rule by the row's name, and reads in English", async () => {
-    await i18n.changeLanguage("en");
     load([row(9, "LINEA", { categorySource: "rule", ruleId: "r-1" })]);
-    open(`/import/${ID}`);
+    await openTable();
+    await act(async () => void (await i18n.changeLanguage("en")));
     await title("Review import");
     expect(await screen.findByRole("link", { name: "Rule of LINEA" })).toHaveAttribute("href", expect.stringContaining("/rules?rule=r-1"));
     expect(await button("Import 1 into Visa Hogar")).toBeInTheDocument();

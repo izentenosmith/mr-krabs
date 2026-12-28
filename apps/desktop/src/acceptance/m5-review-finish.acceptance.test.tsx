@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { api, bare, change, db, deferred, FILE, ID, load, record, report, resetReview, review, row, step, undoPreview, warning } from "./m5-review-fixtures";
-import { button, dialog, dialogGone, expectLocked, filter, focused, openTable, pickNative, press, primary, rowOf, title, undoKey } from "./m5-review-screen";
+import { button, dialog, dialogGone, expectLocked, filter, focused, openReview, openTable, pickNative, press, primary, rowOf, title, undoKey } from "./m5-review-screen";
 import { go, menuItem, open } from "./m5-import-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -124,7 +124,7 @@ describe("C23: while it is saved, and how it ends", () => {
   it("waits, with the reason, while another import runs", async () => {
     load(two);
     db.progress = step({ step: "matching", done: 1, total: 9 });
-    await openTable();
+    await openReview();
     expect(await alone("Hay otra importación en curso. Esta revisión sigue cuando termine.")).toBeInTheDocument();
     const el = await primary();
     expect(el).toHaveAttribute("aria-disabled", "true");

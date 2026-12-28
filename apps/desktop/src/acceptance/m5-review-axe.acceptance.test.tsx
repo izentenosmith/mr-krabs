@@ -1,5 +1,5 @@
 // REQ-516, criterion 26 of `.workflow/brief.md` (U2): axe on every state of the review PR 1 has (M9/DEC-903 Q8).
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError } from "@mr-krabs/api-client";
 
@@ -7,8 +7,8 @@ import i18n from "@/i18n";
 
 import { expectNoAxeViolations } from "@/test/axe";
 
-import { api, bare, candidate, clp, db, doubtful, load, report, resetReview, row, step, unknown, unread, warning, type Row } from "./m5-review-fixtures";
-import { button, checkAll, choose, dialog, filter, openRow, openTable, press, rowOf } from "./m5-review-screen";
+import { api, bare, candidate, clp, db, doubtful, load, resetReview, row, step, unknown, unread, warning, type Row } from "./m5-review-fixtures";
+import { button, checkAll, choose, dialog, filter, openReview, openRow, openTable, press, rowOf } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -83,7 +83,7 @@ describe("C26: axe finds nothing on the review", () => {
 
   it("after the data changed, while another import runs, and on changing the account", async () => {
     load([row(9, "CINE")]);
-    await openTable();
+    const view = await openTable();
     api.import.commit.mockResolvedValueOnce({ type: "needs_review", rowIds: [], budgetsChanged: false });
     await press("Importar 1 en Visa Hogar");
     await screen.findByText(/^No se importó nada\./);
@@ -92,8 +92,9 @@ describe("C26: axe finds nothing on the review", () => {
     const d = await dialog("Cambiar cuenta");
     await expectNoAxeViolations();
     fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    view.unmount();
     db.progress = step({ step: "matching" });
-    await act(async () => report(db.progress));
+    await openReview();
     await screen.findByText(/^Hay otra importación en curso\./);
     await expectNoAxeViolations();
   });
@@ -103,7 +104,7 @@ describe("C26: axe finds nothing on the review", () => {
     ["new", {}, "Crear un movimiento nuevo"],
     ["join", { ...doubtful(9, "LINEA") }, "Unir con uno que ya existe"],
     ["transfer", {}, "Es una transferencia"],
-    ["convert", { decision: "pending", options: ["create", "convert", "transfer", "skip"], candidates: [candidate({ kind: "convertible" })] }, "Convertir en transferencia"],
+    ["convert", { decision: "pending", options: ["create", "convert", "transfer", "skip"], candidates: [candidate({ kind: "convertible" }), candidate({ kind: "convertible", entryId: "e-2" })] }, "Convertir en transferencia"],
     ["first cuota", { ...cuota, installment: { number: 1, total: 12 }, needsFirstDueMonth: true, hasInterest: true, decision: "pending", options: ["installment_purchase", "skip"] }, "Crear la compra en 12 cuotas"],
     ["later cuota", { ...cuota, restCount: 10, decision: "pending", options: ["installment_rest", "in_opening_balance", "skip"] }, "Crear las 10 cuotas que faltan"],
     ["a cell that failed", { ...unread(9, "LINEA") }, null],
@@ -116,7 +117,7 @@ describe("C26: axe finds nothing on the review", () => {
     if (answer) choose(d, answer);
     await expectNoAxeViolations();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    if (answer) await d.findByText(/^Elige /);
+    if (answer) await d.findAllByText(/^Elige /);
     await expectNoAxeViolations();
   });
 });

@@ -18,11 +18,8 @@ export async function openTable(search = "") {
   return app;
 }
 export const grid = () => screen.findByRole("treegrid");
-/** A row by the text of its description. */
-export const rowOf = async (text: string) => {
-  const cell = await within(await grid()).findByText(text);
-  return cell.closest<HTMLElement>('[role="row"]')!;
-};
+/** A row by the text of its description. Each filter has its own table, so it looks for both again. */
+export const rowOf = (text: string) => waitFor(() => within(screen.getByRole("treegrid")).getByText(text).closest<HTMLElement>('[role="row"]')!);
 export const shows = async (text: string, ...parts: (string | RegExp)[]) => {
   const el = await rowOf(text);
   for (const part of parts) expect(el).toHaveTextContent(part);
