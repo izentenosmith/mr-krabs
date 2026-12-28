@@ -28,7 +28,8 @@ mod timed;
 #[doc(hidden)] // For the tests that fuzz it, not for callers.
 pub mod wire;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 pub use dialer::{Dialer, DialerCloser};
 pub use error::NetError;
@@ -48,4 +49,15 @@ pub type Trust = Arc<dyn Fn(&PublicKey) -> bool + Send + Sync>;
 /// Nothing here leaves a lock's contents half changed, so a panic elsewhere doesn't spoil them.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Waits on `changed` while `is_waiting` holds, but no longer than `most`.
+fn wait_while<'a, T>(
+    changed: &Condvar,
+    shared: &'a Mutex<T>,
+    most: Duration,
+    is_waiting: impl FnMut(&mut T) -> bool,
+) -> MutexGuard<'a, T> {
+    let waited = changed.wait_timeout_while(lock(shared), most, is_waiting);
+    waited.unwrap_or_else(PoisonError::into_inner).0
 }

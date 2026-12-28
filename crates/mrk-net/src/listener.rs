@@ -1,13 +1,13 @@
 use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use tracing::{debug, warn};
 
-use crate::{Closer, Limits, NetError, Session, StaticKey, Trust, handshake, lock};
+use crate::{Closer, Limits, NetError, Session, StaticKey, Trust, handshake, lock, wait_while};
 
 /// Between looks at an empty queue of connections, and after a failure to accept one.
 const PAUSE: Duration = Duration::from_millis(100);
@@ -147,10 +147,7 @@ impl Shared {
         most: Duration,
         is_waiting: impl FnMut(&mut State) -> bool,
     ) -> MutexGuard<'_, State> {
-        let waited = self
-            .changed
-            .wait_timeout_while(lock(&self.state), most, is_waiting);
-        waited.unwrap_or_else(PoisonError::into_inner).0
+        wait_while(&self.changed, &self.state, most, is_waiting)
     }
 
     /// Until the listener closes, and then until every handshake has ended.

@@ -1,12 +1,12 @@
 use std::io;
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tracing::debug;
 
-use crate::{Limits, NetError, Session, StaticKey, Trust, handshake, lock};
+use crate::{Limits, NetError, Session, StaticKey, Trust, handshake, lock, wait_while};
 
 /// Dials the paired Mac. Calling [`Dialer::next`] in a loop is the reconnection.
 pub struct Dialer {
@@ -104,11 +104,7 @@ impl Dialer {
 
 impl Shared {
     fn wait(&self, most: Duration) -> Result<(), NetError> {
-        let state = lock(&self.state);
-        let waited = self
-            .changed
-            .wait_timeout_while(state, most, |state| !state.is_closed);
-        let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        let state = wait_while(&self.changed, &self.state, most, |state| !state.is_closed);
         state.check_open()
     }
 

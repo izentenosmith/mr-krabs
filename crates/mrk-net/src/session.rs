@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::Instant;
 
@@ -10,7 +10,7 @@ use tracing::info;
 use crate::handshake::Agreed;
 use crate::timed::Timed;
 use crate::wire::{FrameDecoder, Message, Stage, TAG, encode, read_record, record};
-use crate::{Frame, Limits, NetError, PublicKey, lock};
+use crate::{Frame, Limits, NetError, PublicKey, lock, wait_while};
 
 /// The connection, shared by both halves and whoever may close it.
 struct Link {
@@ -65,11 +65,7 @@ impl Link {
         let every = self.limits.ping_every;
         let mut left = every;
         loop {
-            let ended = lock(&self.ended);
-            let (ended, _) = self
-                .has_ended
-                .wait_timeout_while(ended, left, |ended| ended.is_none())
-                .unwrap_or_else(PoisonError::into_inner);
+            let ended = wait_while(&self.has_ended, &self.ended, left, |ended| ended.is_none());
             if ended.is_some() {
                 return;
             }
