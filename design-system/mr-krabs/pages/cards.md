@@ -101,9 +101,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
   near threshold is 90 % of the limit, computed in Rust.)*
 - **Sección en dólares** (only when a USD section is linked): one `Card` with its own Facturado
   and Ciclo actual (`display` in USD), and one note line chosen by the section's state on
-  `card_summary` (a requirement on C0/K1; DEC-102 Q4): **not included** (before FX conversion
-  lands) "No está incluida en el cupo utilizado hasta que haya conversión de monedas.";
-  **included** "Incluida en el cupo utilizado, convertida con la última tasa hasta hoy." (DEC-102
+  `card_summary` (a requirement on C0/K1; DEC-102 Q4): **included** "Incluida en el cupo utilizado, convertida con la última tasa hasta hoy." (DEC-102
   Q4's today's rate is the latest rate on or before today, DEC-100 Q3); **no rate** "Sin tasa
   hasta hoy: no está incluida en el cupo utilizado." + "Agregar tasas" link (budget.md
   notes). The UI never infers the state from amounts.
@@ -163,7 +161,6 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 | of limit | de {cupo} | of {limit} |
 | near limit | Cerca del límite | Near the limit |
 | over limit | Sobre el cupo | Over the limit |
-| usd not included | No está incluida en el cupo utilizado hasta que haya conversión de monedas. | Not included in the limit used until currency conversion is available. |
 | usd included | Incluida en el cupo utilizado, convertida con la última tasa hasta hoy. | Included in the limit used, converted at the latest rate up to today. |
 | usd no rate | Sin tasa hasta hoy: no está incluida en el cupo utilizado. | No rate up to today: not included in the limit used. |
 | installments | Cuotas pendientes | Pending installments |
@@ -239,11 +236,11 @@ the result, unless the user moved focus meanwhile, R10; a cancel returns to the 
   the lens. Its movement rows show the shared and attributed markers of `pages/transactions.md`;
   a shared purchase counts at full amount on the card (the card owes all of it). With two
   members, the page title is followed by the owner's member dot and name (`text-sm
-  text-muted-foreground`). *(proposed, DEC-203)*
-- **Focus (M3):** *(proposed, DEC-203)* a lens switch changes nothing on a card page
+  text-muted-foreground`). *(approved, M3/DEC-219)*
+- **Focus (M3):** *(approved, M3/DEC-219)* a lens switch changes nothing on a card page
   (lens-independent): focus stays where it was, except on a sidebar row the switch removes,
   where MASTER §5.1 sends it to the page title.
-- **Scrolling (M3):** *(proposed, DEC-203)* unchanged; a lens switch scrolls nothing.
-- **Late results (M3):** *(proposed, DEC-203)* no card read is dropped on a lens switch (it does not read the lens).
-- **Accessibility (axe, M3):** *(proposed, DEC-203)* the card page's Vitest tests include an axe check with a shared
+- **Scrolling (M3):** *(approved, M3/DEC-219)* unchanged; a lens switch scrolls nothing.
+- **Late results (M3):** *(approved, M3/DEC-219)* no card read is dropped on a lens switch (it does not read the lens).
+- **Accessibility (axe, M3):** *(approved, M3/DEC-219)* the card page's Vitest tests include an axe check with a shared
   and an attributed movement row and the owner's dot (M9/DEC-903 Q8).

@@ -29,7 +29,7 @@ Patrimonio                                            ‹ Noviembre 2026 ›
 - **Header row** (MASTER §5.4) with the period stepper (months; the shared shown month, default
   the current month). No primary button.
 - **Lens (M3):** the page reads the lens (MASTER §5.1) as `report_net_worth {view}`
-  *(proposed, DEC-203)*: net worth counts the accounts in view at full balance (DEC-202 Q7) —
+  *(approved, M3/DEC-219)*: net worth counts the accounts in view at full balance (DEC-202 Q7) —
   Mío: my personal accounts, my "Por cobrar" included; Hogar: household accounts; Todo: every
   account, both members' "Por cobrar" included. What one member owes the other is not net worth
   in any lens: it lives on Liquidar cuentas (`pages/settle-up.md`). A lens switch follows MASTER
@@ -43,7 +43,8 @@ Patrimonio                                            ‹ Noviembre 2026 ›
   `foreground`, `display` as received. Liabilities arrive as Rust signs them; the UI adds no sign.
   A negative net worth is shown as received in `foreground` (it is a fact, not an error: MASTER
   §1.2).
-- **Chart card** "Patrimonio neto · {mes inicial} – {mes final}" with the "Gráfico | Tabla"
+- **Chart card** "Patrimonio neto · {mes inicial} – {mes final}", the period in `text-sm
+  text-muted-foreground` as on Resumen's cards *(approved, Design/DEC-1016)*, with the "Gráfico | Tabla"
   `ToggleGroup` (the page's view switcher; per window).
   - **Plot:** one line, Patrimonio neto, `chart-1`, 2px, 8px markers with a 2px `card` ring
     (MASTER §8 net worth → line). A single series: no legend (§8 exemption; the card title names

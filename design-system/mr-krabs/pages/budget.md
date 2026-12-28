@@ -36,10 +36,8 @@ formats them, sign included.)
 - **Header row:** MASTER §5.4. Controls: the mode `ToggleGroup` "Mes | Año", the period
   stepper, and in month mode the outline button "Copiar mes anterior". This page has no
   primary button (MASTER §5).
-- **View and scope.** The page reads `view: "combined"` (as MASTER §5.1) and in-cell edits
-  write `scope: "household"`. M2 has no way to write a personal line, so in M2 every planned
-  cell equals the household line it edits. From M3 the page reads the lens (MASTER §5.1) and
-  edits the lens's own lines: see "Per lens (M3)" *(proposed, DEC-203)*.
+- **View and scope.** The page reads the lens (MASTER §5.1) and edits the lens's own lines: see
+  "Per lens (M3)".
 - The matrix scrolls inside its own region (both axes); the header row and the notice stay put.
 
 ## Report grid (shared)
@@ -64,7 +62,7 @@ formats them, sign included.)
   (`ChevronDown` / `ChevronRight`, 16px) is decorative (`aria-hidden`); clicking it or the
   row header cell toggles.
 - **Indentation:** `12px + 16px × (aria-level − 1)` in the row header cell; min width 240px;
-  the name truncates with the full name in `title`.
+  the name truncates and shows in full in MASTER §5.1's tooltip.
 - **Sticky:** the header row and the first column, z 10 (`border-r` on the column); the
   corner cell z 11. A sticky cell takes its row's background (`bg-card`, or `bg-muted` on a
   group row). The scroll container sets `scroll-padding` to the sticky header height, first
@@ -89,7 +87,7 @@ formats them, sign included.)
   day cell, Total) — and any expense total (calendar "Gastos del día", "Total gastos" actuals,
   the dashboard's Gastos tile and group rows) — whose `minor` is negative (refunds larger than
   spending) shows its `display` followed by a visible
-  `text-xs text-muted-foreground` "crédito", with the tooltip "Las devoluciones superaron los gastos".
+  `text-xs text-muted-foreground` "crédito", with the hint "Las devoluciones superaron los gastos" (MASTER §5.1 "Explanatory hints").
   It is neither `success` nor `destructive`: nothing is wrong and it is not income. In an
   income row a negative actual is shown as received, with no label. Planificado and Diferencia
   never take it: a negative Diferencia is `VarianceCell`'s "excedido".
@@ -123,13 +121,10 @@ formats them, sign included.)
 
 ### Other currencies: converted and no-rate notes (shared; DEC-100 Q3, ADR-0014)
 
-**M2 meaning (DEC-29 Q8), live until F2 lands:** reports total the base currency only; every
-non-base posting is left out and counted in `excluded`. **M4 meaning (from F2):** every non-base
-posting is converted with the latest rate on or before its date, then summed (ADR-0014);
-`excluded` now counts only those with **no rate** on or before their date, and `converted`
+Every non-base posting is converted with the latest rate on or before its date, then summed
+(ADR-0014). `excluded` counts only those with **no rate** on or before their date, and `converted`
 counts the ones converted. Both lists are `{currency, count}`; `count` is a number of
-**movimientos** as Transacciones lists them (entries, not legs: a cross-slice requirement on F2's
-counting). Before F2, `converted` is always empty.
+**movimientos** as Transacciones lists them (entries, not legs).
 
 One notice block above the region it covers, at most two lines, each Lucide `Info` (14px) +
 `text-xs text-muted-foreground`, entries for several currencies joined with " · ", then the
@@ -140,14 +135,11 @@ period the DTO covers ("en noviembre 2026", "en 2026", "de dic 2025 a nov 2026")
 | Not converted *(corrected to the shipped M2 string, X-105, DEC-127)* | `excluded` not empty | "{n} movimientos en {moneda} sin convertir en {período} · No se incluyen en los totales." + link "Agregar tasas" | "{n} entries in {currency} not converted in {period} · Not included in the totals." + link "Add rates" |
 | Converted | `converted` not empty | "{n} movimientos en {moneda} convertidos a {base} con la última tasa a su fecha {período}." | "{n} entries in {currency} converted to {base} at the latest rate on or before their date {period}." |
 
-- The not-converted wording is M2's and stays true in both meanings (before F2 nothing is
-  converted; after F2 what is left out has no rate), so the kit ships one string and nothing
-  switches when F2 lands. Singular: "1 movimiento … sin convertir", "1 movimiento … convertido".
+- Singular: "1 movimiento … sin convertir", "1 movimiento … convertido".
   `{base}` is the household's base currency code as `settings_get` returns it.
 - "Agregar tasas" is a TanStack `Link` to Tasas de cambio (`pages/rates.md`) with the currency
   preselected (`/rates?currency={moneda}`; the first currency when several), `text-foreground`,
-  underlined, no extra name. Before F2 it leads to a page where rates can be entered but do not
-  yet change the totals; that interim exists only on `dev`, since M4 is released with F2.
+  underlined, no extra name.
 - Both lines are information, never `warning` or `destructive`. The not-converted line comes
   first.
 - No live region: the notice is read in order above the region.
@@ -231,8 +223,9 @@ stepper steps months; default the current month. Real cells drill down (`month`)
 
 ### Year mode ("Año")
 
-- Columns: Categoría · Ene … Dic · Total — **actuals only** (DEC-30 Q11), 112px per month,
-  Total 128px `font-medium`. Short month names from the i18n catalogue, with the full name as
+- Columns: Categoría · ene … dic · Total — **actuals only** (DEC-30 Q11), 112px per month,
+  Total 128px `font-medium`. Short month names from the i18n catalogue, in lower case
+  *(approved, Design/DEC-1011)*, with the full name as
   the column header's `aria-label`. Total is `rows[i].year.actual` (summary rows: `summary.<row>.year.actual`), from Rust (X-17);
   the UI never adds months.
 - The stepper steps years and keeps the shared month (MASTER §5.4): the year shown is that
@@ -285,12 +278,12 @@ follow-up for the nexus.
 
 ## Per lens (M3)
 
-*(proposed, DEC-203)* — ruled by DEC-202 Q7 (each lens edits its own lines; Todo's planned cells
+*(approved, M3/DEC-219)* — ruled by DEC-202 Q7 (each lens edits its own lines; Todo's planned cells
 are read-only sums) on M2/DEC-30 Q9's views. Builder: U1 `feat/ui-lens-members` (DEC-204).
 
 - **Two groups, two names** (X-205): the sidebar's lens switcher keeps the accessible name "Vista"
   (MASTER §5.1); this page's "Mes | Año" mode `ToggleGroup` is renamed "Periodo" ("Period"), so a
-  screen reader never hears two "Vista" groups on Presupuesto *(proposed, DEC-203)*.
+  screen reader never hears two "Vista" groups on Presupuesto *(approved, M3/DEC-219)*.
 Everything not stated here is the matrix as above.
 
 - **Reads:** `budget_matrix {year, view}` with the lens's view: Mío → `personal`, Hogar →
@@ -315,21 +308,14 @@ Everything not stated here is the matrix as above.
   {mes}…", in Hogar the M2 sentence, in Todo the M2 sentence without "Escribe un monto en
   Planificado" (nothing is editable there): "Aún no hay presupuesto para {mes}. Cambia a Mío u
   Hogar para escribir montos o copiar el mes anterior."
-- **Copiar mes anterior** depends on C0b's `BudgetCopyInput.view` (Q-m3-design-system-4 → A;
-  the merged contract has no such field and would drop it silently):
-  - **Until C0b merges**, the page sends no `view` and keeps M2's Copiar as it is in Mío and
-    Hogar: it copies household lines and my personal lines, and its toast counts every copied
-    line (M2's text).
-  - **Once C0b merges**, it copies only the lens's own lines (DEC-202 Q7: each lens edits its own
-    lines), in Mío my personal lines, in Hogar household lines, sending `budget_copy_month
-    {view}`, and its toast counts the lens's copied lines. If Rust answers `NOT_IMPLEMENTED`
-    (C0b merged, K1 not yet), the not-available toast shows (MASTER §7.2) and nothing is copied. In Todo, where
+- **Copiar mes anterior** copies only the lens's own lines (DEC-202 Q7): in Mío my personal lines,
+  in Hogar household lines, with `budget_copy_month {view}`; its toast counts them. In Todo, where
   nothing is editable, it is `aria-disabled` (R4: never native `disabled`), described by
   (`aria-describedby`, MASTER §5.1 "Disabled with a reason") a visible `text-xs
   text-muted-foreground` reason line, "Cambia a Mío u Hogar para copiar." The line sits on its own
   row under the header row, its end aligned with Copiar's end edge, on one line
   (`whitespace-nowrap`): beside the button it wrapped to three lines at 1024 wide. Nothing in the
-  header row moves when the line appears (DEC-223) *(proposed, DEC-203)*.
+  header row moves when the line appears (DEC-223) *(approved, M3/DEC-225)*.
 - **Diferencia** in each lens is Rust's `diff` for that view, rendered by the table below.
 
 #### Focus (MASTER §7.3)
@@ -337,7 +323,7 @@ Everything not stated here is the matrix as above.
 - A lens switch from the switcher keeps focus on the switcher (MASTER §5.1). A ⌘1–3 press from
   a Planificado or Real cell: the matrix swaps to "Cargando…" (R9 c), so focus moves to the page
   title (MASTER §5.1, "⌘1–3 with focus inside a region that swaps") and the cell is not restored
-  *(proposed, DEC-203)*.
+  *(approved, M3/DEC-219)*.
 - **An edit open when the lens switches:** a click on the switcher blurs the input, which
   commits in the lens it was opened in (blur commit, as above); ⌘1–3 inside the input do nothing
   (the input holds the keys, MASTER §5.1). The commit's answer follows Late results.
@@ -352,7 +338,7 @@ Everything not stated here is the matrix as above.
 - A matrix answer for the previous lens is dropped (MASTER §5.1, R9); the region shows
   "Cargando…" until the current lens answers (R9 c: changed from a control outside it).
   The lens is part of the cell identity R7 uses: an answer to a `budget_set` sent in another lens never
-  lands on a cell of the current lens, even when category and month match *(proposed, DEC-203)*.
+  lands on a cell of the current lens, even when category and month match *(approved, M3/DEC-219)*.
 - A `budget_set` committed by the blur of a lens switch answers after the matrix it came from is
   gone: R7 — success changes nothing but the refetch (in the new lens); `VALIDATION` shows its
   field message as `toast.error` and no input reopens; focus does not move.
@@ -400,7 +386,7 @@ icon, a sign or a label besides color (MASTER §1.3).
 
 Outline button, month mode only: `budget_copy_month {from: <previous month>, to: <shown
 month>, overwrite: false}` (the previous month comes from the period helper). It fills only
-empty slots, so no confirmation (DEC-30 Q9). While running: disabled with `aria-busy`. The
+empty slots, so no confirmation (DEC-30 Q9). While running: MASTER §7.3 R4. The
 command answers the number of lines written; Sonner default toast (no undo in M2): "Se
 copiaron {n} montos de {mes anterior}" (singular "Se copió 1 monto…"), or "No había montos
 nuevos para copiar" for 0. `NOT_IMPLEMENTED` → the not-available toast; other errors →

@@ -5,8 +5,8 @@
 
 Overrides and extends [MASTER.md](../MASTER.md) for household settings (DEC-104 Q11, DEC-100 Q2,
 ADR-0013). Data: `settings_get` → `SettingsDto` (`budgetMode` and the household's base currency),
-`settings_update` (C0's patch shape). M4 has one setting to change; the page is built so later
-milestones add sections, not pages.
+`settings_update` (C0's patch shape). The page has three cards: Presupuesto, Hogar (its members in
+"M3: Hogar — miembros") and Respaldo ("M9: Respaldo"). Later settings add sections, not pages.
 
 ## Layout
 
@@ -23,6 +23,10 @@ Ajustes
 └────────────────────────────────────────────────────────────────────────┘
 ┌ Hogar ─────────────────────────────────────────────────────────────────┐
 │ Moneda base   CLP — peso chileno                                       │
+│ (members, below)                                                       │
+└────────────────────────────────────────────────────────────────────────┘
+┌ Respaldo ──────────────────────────────────────────────────────────────┐
+│ (below)                                                                │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -85,7 +89,7 @@ Ajustes
 
 ## Scrolling
 
-- Window scroll (R1). Two short cards: nothing scrolls inside.
+- Window scroll (R1). Three short cards: nothing scrolls inside.
 
 ## Late results
 
@@ -98,7 +102,7 @@ Ajustes
 
 # M3: Hogar — miembros
 
-*(proposed, DEC-203)* — ruled by DEC-200 Q1 (the partner is added on my Mac with no device;
+*(approved, M3/DEC-219)* — ruled by DEC-200 Q1 (the partner is added on my Mac with no device;
 exactly two members; add only while there is one; name and colour editable; no delete in M3) and
 DEC-203 Q10/Q11. Data: `app_bootstrap` → `members`, `me` (refetched after each write);
 `member_add {input: {displayName, color}}`, `member_update {input: {id, displayName?, color?}}`
@@ -106,7 +110,7 @@ DEC-203 Q10/Q11. Data: `app_bootstrap` → `members`, `me` (refetched after each
 and any added by other milestones) are unchanged; this adds rows to the existing "Hogar" card.
 
 - **Lens (M3):** lens-independent — Ajustes shows the household and its members whatever the lens;
-  a lens switch does nothing here *(proposed, DEC-203)*.
+  a lens switch does nothing here *(approved, M3/DEC-219)*.
 
 ## Layout
 
@@ -140,7 +144,8 @@ and any added by other milestones) are unchanged; this adds rows to the existing
     member dot at 12px plus its name: "Magenta" (`member_a`, token `member-a`) and "Azul pizarra" (`member_b`, token
     `member-b`).
     Adding the partner presets the colour me does not hold (`member_b` when me is `member_a` or
-    `null`), and the colour me holds is `aria-disabled`, described by (MASTER "Disabled with a
+    `null`), and the colour me holds is `aria-disabled`, dimmed to 50% opacity
+    *(approved, Design/DEC-1011)* and described by (MASTER "Disabled with a
     reason") a `text-xs text-muted-foreground` line "{yo} ya usa este color." (Q-m3-design-system-6
     Q-6 b = Q-m3-contract-2-3: `member_add` with a colour in use is `VALIDATION`). Editing presets
     the member's own colour.
@@ -164,7 +169,7 @@ and any added by other milestones) are unchanged; this adds rows to the existing
 - **`CONFLICT`** on add (a third member — another window or a sync added the partner meanwhile,
   DEC-203 Q11.5): form-level message "El hogar ya tiene dos miembros." with `CircleAlert`; the
   members refetch behind the dialog; Guardar is no longer rendered (a retry always fails), and
-  "Cerrar" replaces "Cancelar" *(proposed, DEC-203)*.
+  "Cerrar" replaces "Cancelar" *(approved, M3/DEC-219)*.
 - **`NOT_IMPLEMENTED`:** the dialog's form-level "Aún no disponible" message (Hourglass), as the
   transaction dialog.
 
@@ -206,17 +211,17 @@ and any added by other milestones) are unchanged; this adds rows to the existing
   id Rust returned). After an add, the opener "Agregar miembro" is still rendered while the
   dialog closes, so focus rests on it; it unmounts in the same render that shows the partner's
   row, and focus moves in that render to the new row's "Editar" — R6 as written, no override. If
-  the refetch fails the opener stays and keeps focus *(proposed, DEC-203)*.
+  the refetch fails the opener stays and keeps focus *(approved, M3/DEC-219)*.
 - `VALIDATION`: focus goes to the first field Rust names; `CONFLICT`: focus stays on Guardar,
   and the form-level message is announced (`role="alert"`) — except the add `CONFLICT`, where
   Guardar unmounts, so focus moves to "Cerrar" (R11 a: the dialog's own next control) and Enter
-  in Nombre no longer submits *(proposed, DEC-203)*. After the add `CONFLICT` every close
+  in Nombre no longer submits *(approved, M3/DEC-219)*. After the add `CONFLICT` every close
   ("Cerrar", Esc, overlay) sends focus to the page title (R11 d: the opener is gone)
-  *(proposed, DEC-203)*.
+  *(approved, M3/DEC-219)*.
 - Arriving from Liquidar cuentas' empty-state link: R13 — the page title takes focus with
   `preventScroll`, then the "Hogar" card is scrolled into view (`/settings?section=hogar`: a
   search param, since the app uses hash history; the param is removed after scrolling, replacing
-  history, R12) *(proposed, DEC-203)*.
+  history, R12) *(approved, M3/DEC-219)*.
 
 ## Scrolling
 
@@ -276,11 +281,11 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
 2. Dialog "Crear respaldo" contains, in order:
    - the chosen folder's last path segment, as read-only text ("Carpeta: Respaldos");
    - **Contraseña** and **Repetir contraseña** (`type="password"`, `autocomplete="new-password"`);
-   - a warning `Alert` with a `TriangleAlert` icon, in `text-sm`: "Si olvidas esta contraseña no hay forma de recuperar el respaldo. Nadie puede restablecerla.";
-   - footer: "Cancelar" (ghost) and "Crear respaldo" (default).
+   - a warning paragraph with a `TriangleAlert` icon, in `text-sm`: "Si olvidas esta contraseña no hay forma de recuperar el respaldo. Nadie puede restablecerla.";
+   - footer: "Cancelar" (`outline`, MASTER §7.4; Design/DEC-1006 replaces DEC-908's ghost) and "Crear respaldo" (default).
 3. Validation (form shape, zod): both fields are required. On submit, a mismatch shows "Las contraseñas no coinciden." under the second field. A rule Rust rejects (`VALIDATION`) shows its i18n message under the first field.
 4. While submitting:
-   - the button shows a spinner and "Cifrando…";
+   - the button reads "Cifrando…", with no spinner;
    - fields and buttons are `aria-disabled` and ignore input, and the form has `aria-busy`. They are never native `disabled`, which drops focus (MASTER §7.3 R4). Focus stays where it was;
    - Esc and an overlay click do not close the dialog (R4).
 5. On success the dialog closes, both fields are cleared, the result line shows, and focus returns to "Crear respaldo…".
@@ -289,13 +294,13 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
 ## Restaurar (destructive confirmation dialog)
 
 1. Clicking opens the shell's file picker, filtered to `*.mrkbackup`. On cancel nothing happens and focus goes back to the button.
-2. A `Dialog` with `role="alertdialog"` (the app has no separate AlertDialog component) titled "¿Restaurar este respaldo?" contains, in order:
+2. A `Dialog` with `role="alertdialog"` titled "¿Restaurar este respaldo?" contains, in order:
    - "Se reemplazarán todos los datos actuales por los del respaldo {archivo}. Se guardará una copia de los datos actuales en la carpeta de la aplicación.";
    - **Contraseña** (`autocomplete="current-password"`);
    - the same can't-be-recovered note, in `text-xs text-muted-foreground`;
-   - footer: "Cancelar" (ghost, with initial focus, per the destructive-dialog rule) and "Restaurar" (`destructive`).
+   - footer: "Cancelar" (`outline`, with initial focus, per the destructive-dialog rule) and "Restaurar" (`destructive`).
 3. While submitting: "Restaurando…". The field and buttons are `aria-disabled` and ignore input, and the form has `aria-busy`. They are never native `disabled` (MASTER §7.3 R4). Esc and an overlay click do not close the dialog.
-4. On success the dialog closes and every query is reset and refetched, so the whole app shows the restored data at once. `toast.success` says "Datos restaurados desde el respaldo." and focus goes to "Restaurar…".
+4. On success the dialog closes and every query is reset and refetched, so the whole app shows the restored data at once. A plain toast (MASTER §7.2) says "Datos restaurados desde el respaldo." and focus goes to "Restaurar…".
 5. Errors stay in the dialog as an `ErrorAlert`, and the data on screen does not change:
    - `BACKUP_PASSPHRASE`: "La contraseña no es correcta o el archivo está dañado."
    - `BACKUP_TOO_NEW`: "Este respaldo es de una versión más nueva de Mr Krabs. Actualiza la aplicación para restaurarlo."
