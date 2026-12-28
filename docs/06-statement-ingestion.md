@@ -22,11 +22,11 @@ flowchart LR
 ```
 
 ### Stages
-1. **Detect** — by extension and magic bytes; a CSV, XLSX or `.xls` is then recognised by its titles, whatever their case, accents and line, against the saved profiles, never by bank (DEC-501). For a new one it suggests the columns, but never the amount ([Suggesting the columns](#suggesting-the-columns), DEC-541). Text fingerprints (bank names, RUT of the bank) are for PDFs (M6).
+1. **Detect** — by extension and magic bytes; a CSV, XLSX or `.xls` is then recognised by its titles, whatever their case, accents and line, against the saved profiles, never by bank (DEC-501). For a new one it suggests the columns, but never the amount ([Suggesting the columns](#suggesting-the-columns), DEC-541). A PDF is recognised by its titles, as one of four layouts ([PDF statements](#pdf-statements)).
 2. **Extract**
    - *Mapping* (CSV with a parser of our own in `mrk-import`; XLSX and `.xls` via `calamine`): profile defines columns (date, description, debit, credit / signed amount, optional category, cuota and balance), sheet, encoding, column separator, header row, date format (`dd/mm/yyyy`), decimal separator (`,`) and which sign is a charge. Works for any transaction table, not only bank exports.
    - *Household workbook* (XLSX via `calamine`, FR-IM-06): reads the twelve monthly sheets (category rows × day columns 1–31) and *Resumen*. Each non-empty day cell becomes a row dated `year-month-day` with the row label as its category; planned values become budget lines. Totals rows are recognized and skipped, and each month's rows must sum to that sheet's monthly total or the batch is flagged.
-   - *Built-in PDF* (`pdf-extract`/`lopdf` text layer): per-bank parsers with golden-file tests. Initial targets are decided by which banks the household uses.
+   - *Built-in PDF* (a reader of our own, [ADR-0019](adr/0019-own-pdf-reader.md)): four layouts, with no columns to choose ([PDF statements](#pdf-statements)).
    - *AI* (optional): see below.
 3. **Normalize** — dates, amounts and `Cuota 3/12` parsed exactly in Rust from the cell's text. An XLSX number is taken as text and never goes through float arithmetic (X-501). When it has more decimals than its currency, in a statement or in the workbook, it is rounded as the spreadsheet shows it: first to 15 significant digits, then to the currency's decimals, an exact half away from zero, so 1234.5 is $1.235 (DEC-516). It is not a bad row. A CSV amount is never rounded: one with too many decimals is a bad row. Only `,00` in pesos is read, since nothing is lost. An amount with two signs is unreadable. A cell that fails marks its row as bad and does not stop the file. With separate cargo and abono columns, a 0 is an empty cell; a minus in cargo is still money out, and one in abono marks the row for the user. With one column of charges without a sign, a minus is money in (DEC-533).
 4. **Validate** — the file's closing balance, when it has one, is compared with the account's balance on the period's last day, this import counted, and shown; it never blocks (DEC-503). Rows from before the account's opening balance are counted in a warning that can select them, to skip them together; it blocks nothing and changes no balance (DEC-508). Reconciling a statement is a separate, later item (FR-AC-06). For the workbook, each month's rows are compared with its sheet's total.
@@ -43,18 +43,56 @@ Imported files are untrusted input.
 
 | Rule | Value |
 |---|---|
-| Formats | CSV, XLSX and `.xls` (Excel 97 to 2003), through one mapping engine with user-made profiles and no bank-specific code (DEC-501, DEC-531). `.xls` is read for statements only; an older Excel file is refused |
+| Formats | PDF of four layouts ([below](#pdf-statements)); CSV, XLSX and `.xls` (Excel 97 to 2003), through one mapping engine with user-made profiles and no bank-specific code (DEC-501, DEC-531). `.xls` is read for statements only; an older Excel file is refused |
 | Limits | 10 MB per file, 100 MB unpacked, 20,000 rows. Sizes are checked before the content is held in memory; rows, and the bytes really unpacked, are counted as they are read, so a file that declares a smaller size is still stopped. Memory is never reserved from a size the file declares. No line has more than 256 columns, and no cell more than 100,000 characters. In an XLSX, what is neither its sheets nor its shared texts unpacks to 20 MB at the most, and its styles are counted before the library copies them, up to 200 MB, and so are its shared texts, up to 5,120,000 (every cell of a full sheet). No more cells than that are read either. A file that repeats one relationship target over many sheets, one `.xls` record in over 10,000 pieces, or so many pieces that joining them moves over 2 GB, is refused. To choose a sheet, up to 200 MB are gone through, a sheet that many names share as many times as it is named |
 | Memory | Bounded by the limits and given back after the reading. 20,000 rows of 24 long texts take about 133 MB; a file made to sit just under every limit at once takes about 600 MB, 732 MB at the worst measured (2026-12-24, release build), which is accepted |
 | Encoding | UTF-8 first, then Windows-1252, shown in a preview |
 | Formula cells | The result saved in the file, never calculated; with none saved, the row is bad. A balance is the exception: it is left empty, and the closing balance may then not be compared (DEC-534) |
 | Long texts in an `.xls` | A formula's result, or a text written in the cell itself, is read up to what its record holds: 8,221 characters, or 4,110 when it has one outside Latin-1. The rest is left out without a mark. Shared texts, which is how Excel writes ordinary ones, are read whole. A transaction's description is cut at 500 characters anyway |
 | Quoted text in a CSV | One that holds a line break and, on a later line, a date of its own beside the separator is read as separate lines, which show as bad rows. Read whole, a stray quote could take a transaction with it unseen |
-| Refused | Damaged, password-protected, over a limit, from an Excel older than 97, with content that does not match the file type, that is not a list of movements, without a date that can be read, or without movements. A sheet that can't be read doesn't refuse a file whose movements are in another; without movements in another, its reason is given |
+| Refused | Damaged, password-protected (a PDF asks for its password instead), over a limit, from an Excel older than 97, with content that does not match the file type, that is not a list of movements, without a date that can be read, or without movements. A sheet that can't be read doesn't refuse a file whose movements are in another; without movements in another, its reason is given |
 | Bad rows | Marked; each is fixed or skipped before Commit |
 | Closing lines | The lines after the last one with a readable date, such as a total or a note, are rows that arrive already set to skip, with their issues: always the date, and any other. They are visible, don't hold up Commit, and the user can bring one back. The rows of another table never do (DEC-543). Nor does a line with an amount and a balance other than the last one, whether its date is empty or can't be read: it is a movement, so it is a bad row, and the closing balance is empty (DEC-545, DEC-546). A file with closing lines and no movements is refused as having no rows (DEC-519) |
-| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history, undo and later matching need, each row's day included |
+| Lines of $0 | A line whose amount is 0 arrives already set to skip, and can only be skipped: the ledger takes no transaction of 0. Correcting its date doesn't change that, and "No omitir" is refused, on a closing line of $0 too (DEC-553). With separate cargo and abono columns a 0 is an empty cell, so a line with nothing else there is a bad row |
+| What is kept | No copy of the file. Discarding deletes the staged rows. Commit deletes the rows', the workbook labels' and the staged budgets' text and keeps what history, undo and later matching need, each row's day, category, split and links included; the amounts and a typed cash price go too |
 | Logs and errors | Never contain the file's content, name or path, nor a rule's text or expression |
+
+## PDF statements
+
+A PDF is read by the place of its letters (REQ-521, [ADR-0019](adr/0019-own-pdf-reader.md)). Four layouts are known, two of credit cards and two of accounts. All amounts are pesos, so it only goes to an account in CLP.
+
+| Layout | Recognised by | Amount | Sums compared |
+|---|---|---|---|
+| Card one | "Estado de cuenta en moneda nacional de tarjeta de crédito" | The month's, which for a purchase in cuotas is the cuota. A payment stands in the column of the original amount, with a minus | The total billed |
+| Card two | "Estado de cuenta" and "Total operaciones nacionales" | The month's. Several columns can come as one text, so it is cut where each starts. A payment says "Monto cancelado" | The total billed |
+| Account one | "Detalle de movimientos" and "Saldos diarios" | Cargos and abonos, told apart by where each amount ends | Charges, credits, closing balance and each balance printed |
+| Account two | "Detalle de transacción" and "Saldo" | The same | The same |
+
+- **Movements:** the lines below the titles, over every page. In an account, a day without its year takes it from the period, or the nearest day to it. A card's coupons, footnotes and list of coming cuotas are no movements.
+- **Bad rows:** a line whose date or amount can't be read is a row with its issue. On top of a page without titles, or after a gap, such a line of a card is one only when it has a date with "/", a description and an amount with a digit, or says "Monto cancelado" with something as its amount and a date or a minus.
+- **Sums:** each printed sum is shown beside what the movements give. A difference warns and never blocks (DEC-548). What was left owing on a card counts as read only when it explains the whole difference. Without its sums, a file says that it couldn't be checked. The review keeps them, on this Mac only, and they go when it is discarded. Ones that can't be read back count as not found.
+- **The format kept:** the first import keeps one for its layout, named after the account, with no column, bank or part of an account's number. The account last chosen for it is suggested the next time, also after its review is moved ("Cambiar") or discarded (DEC-549, DEC-550). Two cards of one layout share it.
+- **Password:** asked for when the file has one. It opens the file and is then forgotten: it is in no table, log or error. Two locks are known: the oldest, RC4 with 40 bits (V1 R2), and the newest, AES with 256 bits (V5 R6, DEC-559), which its owner's password opens too.
+- **Limits**, besides the 10 MB and the 20,000 rows: 50 pages, 100,000 objects, 1,000,000 values, lists 32 deep, 20 MB unpacked, 50 MB gone through, 1,000,000 letters and 1,000 texts in a line. Refusing a file made to sit under them takes under 1 s and 100 MB (2026-12-26, release build); a statement of 5 pages is read in under 0.01 s. A file that makes the newest lock unlock up to a limit takes about 0.02 s and 43 MB (two tried, 2026-12-28, release build).
+- **Refused, each with its reason:** scanned (no text), another layout, another lock, damaged, over a limit, and a file whose letters its fonts don't explain.
+
+Known limits:
+
+- **A password is used as it is typed.** With the newest lock, one with an accent written apart from its letter, or a sign such as "º", may be told that it's wrong, when the bank's program prepared it as the format asks (SASLprep). So is one of more than 127 characters.
+- **A file that names a lock it doesn't hold** is refused as damaged, even if nothing in it is locked.
+- **Text in a form inside the page** (`Do`) isn't read, nor is turned text. A layout has none.
+- **A description drawn word by word** that ends right where the next column starts takes in that column's text.
+- **A letter that the font doesn't explain** shows as "�" in the description. In a date or an amount it is a bad row.
+- **A page's header** with a date, words in the description's column and a number in an amount's shows as a bad row, on a card's page without titles. So does a coupon's "Monto cancelado" when the coupon has no title, with the lines right below it.
+- **A card's payment can be left out**, and no sum would differ, since none has it, when its page isn't printed as the layout is. The owner accepted it (DEC-553): the review of every card's PDF is to say that the totals don't include payments, once U2 builds that line. On top of a page without titles, or after a gap:
+  - With neither a date nor a minus: a coupon's "Monto cancelado" looks the same.
+  - With nothing as its amount.
+  - On card one, with other words and an amount that can't be read, unless its date has a "/" and its amount a digit.
+  - On card two, when its place, date and words are one text and the date has no "/" or isn't there.
+  - On card two, when its words are drawn apart, or cut by a date that isn't ten letters long, and its date or its amount can't be read.
+
+  With a card's number ("****") on its line, the first two are left out inside the table too.
+- **A balance of a day that can't be read** isn't compared. The other three sums still are.
 
 ## Suggesting the columns
 
@@ -87,6 +125,7 @@ Known limits:
 - **A new column without a title:** when the amount is in a column without a title after the last one, and the bank adds another such column before it, the new one is read as the amount. **Wrong amounts with no warning**.
 - **Very unusual titles:** none over the dates, three lines of them, or one more on a later page. The rows are marked as another table's, so it shows *(accepted, DEC-545)*.
 - **"Saldo" only in the first of two lines of titles:** the balance isn't suggested. Unless the user chooses it, a last movement without its date arrives skipped, as in any file without a balance. It shows as "Omitir", with no other warning *(accepted, DEC-546)*.
+- **A heading of three texts above movements without titles**, with the amount in the third column, can be kept as titles, a holder's name included, unless the user puts 0 as the titles' line.
 - **Dates that Excel changed:** opening a file with the month first in an Excel with the day first turns some dates into others. The file no longer says so.
 
 ## Matching
@@ -101,7 +140,7 @@ Known limits:
 | No candidate | New |
 | No candidate, and a charge on a card reads like its payment: its text has "monto cancelado", "pago recibido", "su pago", "pago tarjeta", "pago de tarjeta", "pago TC", "payment received" or "payment thank you" *(DEC-549)* | Nothing: the user says whether it is a purchase or the payment. Any other wording is a purchase until the user changes it |
 
-A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. A recorded transfer between two of the household's accounts, a card payment included, matches at most one bank line and one workbook row per account side, so the account's line and the card's line can both join it (DEC-519). Every other recorded transaction matches at most one bank line and one workbook row, whichever was imported first *(DEC-526)*. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512). When a correction changes the amount or the number of cuotas, the user is asked to check a cash price they had typed (DEC-513).
+A merge keeps the recorded category, text, date and split, and only marks the transaction `cleared`. A recorded transfer between two of the household's accounts, a card payment included, matches at most one bank line and one workbook row per account side, so the account's line and the card's line can both join it (DEC-519). Every other recorded transaction matches at most one bank line and one workbook row, whichever was imported first *(DEC-526)*. Commit looks again, inside its own transaction, for matches recorded since the review was prepared, by hand or by another import; a row that has one the user was not already shown goes back to the user and nothing is written. So does a row that uses something that changed: a transaction edited or deleted, a cuota or recurring date already paid, or a category, account or friend that is gone. A row that pays a recurring item keeps the category and the split the item had when the row started to pay it, also when the item changes meanwhile (N-549); after a correction it takes them again. Whose the row is comes from its account when the review is recorded: if nobody owns it any more, a shared row goes back without its split. A line that would be a new transaction also goes back as soon as another review that brings it is recorded; a row sent back waits for the user: the app may still match it with something else, but doesn't make it a new transaction by itself. When a save changes the date, amount or cuota of a row, the row starts again as if the file had said that all along: it is prepared again, and any earlier choice of what to do with it is dropped, one sent in the same save included (DEC-511). How the row was shared is dropped too; everything else the user entered stays while it still fits, and the user is told what was lost (DEC-512). When a correction changes the amount or the number of cuotas, the user is asked to check a cash price they had typed (DEC-513).
 
 In detail:
 
@@ -129,7 +168,7 @@ In the first case only that row waits, and a row on the other side that fits a s
 - One transfer's rows are in the bank's file and the other's in the workbook, since a transaction can match one of each *(DEC-526)*.
 - One row of each is in review, on opposite sides and at most 1 day apart.
 
-The rows of earlier imports count too: Commit keeps each row's day, and one without it can't show that the other side is near, so that side waits. A workbook's savings row that fits a recorded transfer waits like any other beside an opposite row in review, although it only lists what is recorded. Two kinds of row put nothing in question: a line already imported that the user omits again, and an opposite row that the user already joined to something else. One that converts another transaction this row fits does, unless that one is already taken by another row or an earlier import: it is one more transfer of that amount.
+The rows of earlier imports count too: Commit keeps each row's day, and one without it can't show that the other side is near, so that side waits. A workbook's savings row that fits a recorded transfer waits like any other beside an opposite row in review, although it only lists what is recorded. Two kinds of row put nothing in question: a line already imported that the user omits again, and an opposite row that the user already joined to something else. One that converts another transaction this row fits does, unless that one is already taken by another row or an earlier import: it is one more transfer of that amount. So a row also waits when the converted expense is its best match and a similar transfer is recorded, and a workbook's savings row when it fits another transaction too *(DEC-552)*.
 
 A recurring payment whose stored date is a day that doesn't exist stops the proposals while it may be near the file, or its item may still have been open then. Only its month or its year is known, so it may be any day of it. Without the error, its line would be proposed as new and counted twice.
 
@@ -161,7 +200,7 @@ A purchase and a transfer of the same amount also wait together when the transfe
 ## Owner, sharing and what syncs
 
 - The owner comes from the account. Rows start unshared, except one that records and pays a shared recurring item: it takes that item's split, shown in the review and changeable (DEC-513). Selected ones can be shared during the review (DEC-502). Changing what to do with a row never loses a split the user set, nor brings back one they removed. A correction drops a split the user set, and says so; one they removed stays removed *(DEC-551)*.
-- Discarding a review keeps only the saved column format: its rows, the choices and the names resolved in it go *(DEC-549)*.
+- Discarding a review keeps only the saved column format and the account's usual split: its rows, the choices and the names resolved in it go *(DEC-549, DEC-551)*.
 - An account can have a usual split, equal parts or percentages, set when rows are shared ("Usar siempre para {cuenta}"). The purchases of its next imports arrive with it and the review says so; each can be changed. A shared recurring item's split comes first. A review keeps the one it arrived with, whatever the account says later. When it no longer holds, because somebody in it is gone or the account isn't personal any more, they arrive unshared; so does a purchase in cuotas when a friend has a part *(DEC-550)*.
 - Rules and profiles, with their remembered categories, are "Hogar" (sync) or "Solo en este Mac". One made from a personal account, or that names a private one, starts as "Solo en este Mac", and choosing "Hogar" warns; for a format, whenever it remembers any name (DEC-509). A "Hogar" profile does not remember the names of an import whose account is not fully shared: they serve that import only. Names are remembered at Commit, by the account the import has then. The record of each import is sent only when the account it was made for and every account it wrote to are fully shared ([docs/05](05-sync.md#visibility-filtering)). Staged rows, candidates, staged budgets, undo data and ignored suggestions stay on the Mac (DEC-504).
 
@@ -177,12 +216,12 @@ All or nothing, after a preview, on the Mac that made the import:
 |---|---|
 | Created by the import | Deleted, also when edited since (counted apart) |
 | Created by it, and merged since by a later import | Deleted, after a warning that names that import's file |
-| Already existed and merged or converted | Kept; only what the import changed goes back, unless it changed since |
-| Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link |
+| Already existed and merged or converted | Kept; only what the import changed goes back, unless it changed since. A conversion goes back whole or not at all: to the category its own was merged into, and not when a later import joined the transfer *(DEC-553)* or it pays a recurring item since, or its category is gone. The preview counts only those that go back |
+| Reconciled, or with a friend's share already paid back | Blocks the undo, listed with a link. One that the import only merged blocks only when it is reconciled on another account: on its own, its status changed since, so nothing of it goes back |
 | Shared, with a settlement since | Deleted, after a warning that who owes whom will change |
 | Opening balances | The amount this import moved is given back, whatever changed since, so today's balance stays right in any order of undoing. A result of zero removes it (DEC-509). The date moves back toward the original one, but never past the first movement of a workbook import that stays; with none left, it is the original date (DEC-510). It only knows the workbook imports made on this Mac |
 | Budgets | Go back, unless they changed since |
-| A recurring item it marked paid | Unpaid again, unless it was paid or skipped later |
+| A recurring item it marked paid | Unpaid again, and so are the later dates that this import's transactions paid, even one deleted or unlinked by hand since. A date that something else paid or skipped since stays so, with those before it. Nothing moves when the item is gone. When its schedule changed since, the undo goes back by the new one: past a date it no longer has, even one paid, and no further than one that this import didn't pay |
 | Categories, profiles and rules made along the way | Stay |
 
 The same file can be imported again afterwards.

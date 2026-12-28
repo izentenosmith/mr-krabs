@@ -22,6 +22,8 @@ pub struct EntryRow {
     pub payer_member_id: Option<String>,
     /// Whose expense an unshared expense is (DEC-201 Q6).
     pub attributed_member_id: Option<String>,
+    /// The import that created it (REQ-512).
+    pub import_batch_id: Option<String>,
     pub deleted: bool,
 }
 
@@ -71,11 +73,11 @@ pub struct ScopeFilter {
     pub owner_member_id: Option<String>,
 }
 
-const ENTRY_COLS: &str = "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted, \
+pub(crate) const ENTRY_COLS: &str = "e.id, e.entry_date, e.kind, e.description, e.memo, e.deleted, \
                           e.recurring_rule_id, e.payer_member_id, e.attributed_member_id, \
-                          e.recurring_date";
+                          e.recurring_date, e.import_batch_id";
 
-fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
+pub(crate) fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
     Ok(EntryRow {
         id: r.get(0)?,
         entry_date: r.get(1)?,
@@ -87,6 +89,7 @@ fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
         payer_member_id: r.get(7)?,
         attributed_member_id: r.get(8)?,
         recurring_date: r.get(9)?,
+        import_batch_id: r.get(10)?,
     })
 }
 
@@ -103,7 +106,7 @@ pub(crate) fn entries_paying(conn: &rusqlite::Connection, rule_id: &str) -> Resu
     Ok(rows)
 }
 
-const POSTING_COLS: &str = "id, entry_id, leg, account_id, category_id, amount_minor, \
+pub(crate) const POSTING_COLS: &str = "id, entry_id, leg, account_id, category_id, amount_minor, \
                             currency_code, status, deleted";
 
 pub(crate) fn posting_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PostingRow> {
@@ -350,7 +353,7 @@ impl Write<'_> {
     }
 }
 
-pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 10] {
+pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 11] {
     [
         ("id", &e.id),
         ("entry_date", &e.entry_date),
@@ -362,6 +365,7 @@ pub(crate) fn entry_cols(e: &EntryRow) -> [crate::write::Col<'_>; 10] {
         ("payer_member_id", &e.payer_member_id),
         ("attributed_member_id", &e.attributed_member_id),
         ("recurring_date", &e.recurring_date),
+        ("import_batch_id", &e.import_batch_id),
     ]
 }
 

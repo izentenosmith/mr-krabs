@@ -10,7 +10,7 @@ use mrk_domain::{
     fold_receivable, fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
 use mrk_money::{Currency, Money};
-use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility};
+use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility, Write};
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
@@ -24,7 +24,7 @@ use crate::shares::{
 };
 use crate::support::{
     Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
-    posting_row, stored_leg,
+    posting_row, stored_leg, wire,
 };
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
@@ -61,6 +61,37 @@ pub(crate) struct PreparedTx {
     vis: Visibility,
     link: Option<RuleWrite>,
     part: HouseholdPart,
+}
+
+impl PreparedTx {
+    /// As an import brings it: its bank confirms the leg on `account_id`, or not yet.
+    pub(crate) fn imported(
+        mut self,
+        batch_id: &str,
+        account_id: &str,
+        status: api::LegStatus,
+    ) -> Self {
+        self.row.import_batch_id = Some(batch_id.to_owned());
+        for leg in &mut self.legs {
+            if leg.account_id.as_deref() == Some(account_id) {
+                leg.status = Some(wire(status));
+            }
+        }
+        self
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.row.id
+    }
+
+    pub(crate) fn visibility(&self) -> Visibility {
+        self.vis
+    }
+
+    pub(crate) fn accounts(&self) -> Vec<String> {
+        let accounts = self.legs.iter().filter_map(|l| l.account_id.clone());
+        accounts.collect()
+    }
 }
 
 impl App {
@@ -126,6 +157,7 @@ impl App {
                 .map(|date| date.to_string()),
             payer_member_id: part.payer.clone(),
             attributed_member_id: part.attributed.clone(),
+            import_batch_id: None,
             deleted: false,
         };
         self.prepare_tx(Some(input), row, &c.entry, link, part)
@@ -491,6 +523,7 @@ impl App {
             // An FX exchange pays no recurring rule (R1: no link on its input).
             recurring_rule_id: None,
             recurring_date: None,
+            import_batch_id: None,
         };
         let rows: Vec<PostingRow> = postings
             .iter()
@@ -557,25 +590,7 @@ impl App {
             }
         }
         self.store.write(|w| {
-            w.update_entry(
-                &EntryRow {
-                    deleted,
-                    ..entry.clone()
-                },
-                vis,
-            )?;
-            for p in &rows {
-                w.update_posting(
-                    &PostingRow {
-                        deleted,
-                        ..p.clone()
-                    },
-                    vis,
-                )?;
-            }
-            if entry.kind == INSTALLMENT_PURCHASE {
-                self.set_plan_deleted(w, &entry.id, deleted, vis)?;
-            }
+            self.write_deleted(w, entry, &rows, deleted, vis)?;
             for (share, v) in &share_vis {
                 w.set_share_settled(share, None, *v)?;
             }
@@ -590,6 +605,33 @@ impl App {
             self.ensure_balances(false)
         })?;
         tracing::debug!(entry = %entry.id, deleted, "transaction deleted flag set");
+        Ok(())
+    }
+
+    /// The entry, these postings and its plan, inside a write.
+    pub(crate) fn write_deleted(
+        &self,
+        w: &Write<'_>,
+        entry: &EntryRow,
+        rows: &[PostingRow],
+        deleted: bool,
+        vis: Visibility,
+    ) -> Result<(), ApiError> {
+        let entry = EntryRow {
+            deleted,
+            ..entry.clone()
+        };
+        w.update_entry(&entry, vis)?;
+        for p in rows {
+            let p = PostingRow {
+                deleted,
+                ..p.clone()
+            };
+            w.update_posting(&p, vis)?;
+        }
+        if entry.kind == INSTALLMENT_PURCHASE {
+            self.set_plan_deleted(w, &entry.id, deleted, vis)?;
+        }
         Ok(())
     }
 
@@ -1746,6 +1788,7 @@ mod tests {
             deleted: false,
             recurring_rule_id: None,
             recurring_date: None,
+            import_batch_id: None,
         };
         let before = (
             count(&app, "journal_entry"),

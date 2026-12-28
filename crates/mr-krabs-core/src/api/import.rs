@@ -22,6 +22,7 @@ macro_rules! redacted {
 redacted!(
     ColumnMapping,
     ColumnMappingDraft,
+    ImportPassword,
     ImportDetectInput,
     ImportPreviewInput,
     ImportProfileSaveInput,
@@ -42,6 +43,7 @@ redacted!(
     ImportPreviewDto,
     ImportPreviewLineDto,
     ImportPreviewRowDto,
+    ImportCheckDto,
     ImportIssueDto,
     ImportProfileDto,
     ImportBatchDto,
@@ -90,6 +92,7 @@ pub enum ImportFormat {
     Csv,
     Xlsx,
     Xls,
+    Pdf,
 }
 
 /// One account's statement, or the household's workbook of a whole year.
@@ -217,10 +220,26 @@ pub struct ColumnMappingDraft {
     pub balance_column: Option<u32>,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// Opens a locked PDF (DEC-548). It only comes in: it is never kept, sent back, logged or shown.
+#[derive(Clone, PartialEq, Eq, Type)]
+pub struct ImportPassword(pub(crate) String);
+
+/// Of another type, it isn't repeated: serde's own error would, and the desktop shell answers it.
+impl<'de> Deserialize<'de> for ImportPassword {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(from);
+        text.map(Self)
+            .map_err(|_| serde::de::Error::custom("the password is not a text"))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportDetectInput {
     pub path: String,
+    /// Only a locked PDF needs it.
+    #[specta(optional)]
+    pub password: Option<ImportPassword>,
 }
 
 /// What Rust makes of a file before anything is kept. A refused file is `IMPORT_PARSE`, with
@@ -233,7 +252,8 @@ pub struct ImportDetectDto {
     pub format: ImportFormat,
     /// The sheets in the file's order; empty for a CSV.
     pub sheets: Vec<String>,
-    /// Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook.
+    /// Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook or
+    /// a PDF.
     pub mapping: Option<ColumnMappingDraft>,
     pub preview: ImportPreviewDto,
     /// The saved formats that fit, the last one used first.
@@ -246,11 +266,16 @@ pub struct ImportDetectDto {
 
 /// `import_preview`: the file read again with a changed mapping. Without all of its date,
 /// description and amounts it answers the lines with no `rows`.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportPreviewInput {
     pub path: String,
-    pub mapping: ColumnMappingDraft,
+    /// Only a locked PDF needs it.
+    #[specta(optional)]
+    pub password: Option<ImportPassword>,
+    /// Every file but a PDF needs it.
+    #[specta(optional)]
+    pub mapping: Option<ColumnMappingDraft>,
     /// Gives the amounts their currency; omitted = the household's.
     #[specta(optional)]
     pub account_id: Option<String>,
@@ -260,11 +285,40 @@ pub struct ImportPreviewInput {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreviewDto {
-    /// The title of each column; `null` where it has none.
+    /// The title of each column; `null` where it has none. A PDF has no columns to choose, so it
+    /// brings neither these nor `lines`.
     pub columns: Vec<Option<String>>,
     pub lines: Vec<ImportPreviewLineDto>,
     /// Empty while the mapping lacks its date, description or amounts.
     pub rows: Vec<ImportPreviewRowDto>,
+    /// A PDF's own sums beside those of its rows: `null` when they were not found, empty for
+    /// another file.
+    pub checks: Option<Vec<ImportCheckDto>>,
+}
+
+/// A difference is a warning and never blocks (DEC-548).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportCheckDto {
+    pub kind: ImportCheckKind,
+    /// Of `day_balance` only.
+    pub date: Option<String>,
+    /// Both as the file prints them: on a card, positive is owed.
+    pub file: MoneyDto,
+    pub read: MoneyDto,
+    pub matches: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportCheckKind {
+    /// A card's total billed.
+    Billed,
+    Charges,
+    Credits,
+    Closing,
+    /// A day's balance, from the one printed before it.
+    DayBalance,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -284,8 +338,8 @@ pub struct ImportPreviewRowDto {
     pub amount: Option<MoneyDto>,
     pub category: Option<String>,
     pub issues: Vec<ImportIssueDto>,
-    /// It will arrive set to be omitted: a closing line, or one above the titles (DEC-519,
-    /// DEC-543).
+    /// It will arrive set to be omitted: a closing line, one above the titles, or one of 0
+    /// (DEC-519, DEC-543, DEC-553).
     pub is_skipped: bool,
 }
 
@@ -340,7 +394,7 @@ pub struct ImportProfileDto {
     pub name: String,
     pub scope: ShareScope,
     pub kind: ImportKind,
-    /// `null` for the workbook, whose layout is fixed.
+    /// `null` for a workbook or a PDF, whose layout is fixed.
     pub mapping: Option<ColumnMapping>,
     /// The live account it was last used with (DEC-508); `null` when there is none.
     pub last_account_id: Option<String>,
@@ -384,16 +438,22 @@ pub enum ImportProfileChoice {
         scope: ShareScope,
         mapping: ColumnMapping,
     },
+    /// A PDF's own layout. The app keeps one format for each by itself, on this Mac, so that the
+    /// next file goes straight to its last account (DEC-550).
+    BuiltIn,
 }
 
 // ───────────────────────────── the review ─────────────────────────────
 
 /// Reads a statement into a review. A read that fails or is cancelled keeps nothing, and leaves
 /// the review it was going to replace as it was.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportStageInput {
     pub path: String,
+    /// Only a locked PDF needs it.
+    #[specta(optional)]
+    pub password: Option<ImportPassword>,
     pub account_id: String,
     pub profile: ImportProfileChoice,
     /// The review of this same file it takes the place of.
@@ -485,6 +545,10 @@ pub struct ImportBatchDto {
     pub skipped_count: u32,
     /// `null` when the file has no closing balance; always `null` in `import_list`.
     pub closing: Option<ImportClosingDto>,
+    /// A PDF's own sums beside those of the rows read from it, whatever the user changed since:
+    /// `null` when they were not found, empty for another file. Always empty in `import_list` and
+    /// once it is no longer under review.
+    pub checks: Option<Vec<ImportCheckDto>>,
     /// Always empty in `import_list`.
     pub warnings: Vec<ImportWarningDto>,
 }
@@ -754,7 +818,7 @@ pub enum ImportRowChoice {
         recurring_rule_id: Option<String>,
     },
     Skip {},
-    /// Back to what Rust proposed first ("No omitir").
+    /// Back to what Rust proposed first ("No omitir"). Refused on a line of 0 (DEC-553).
     Restore {},
     Merge {
         entry_id: String,
@@ -1541,6 +1605,32 @@ mod tests {
         format!("{:?}", serde_json::from_value::<T>(v).unwrap())
     }
 
+    /// The desktop shell answers what serde says, before any of our code runs.
+    #[test]
+    fn a_password_of_another_type_is_never_repeated() {
+        for password in [
+            "481352",
+            "4813.52",
+            "true",
+            "[481352]",
+            r#"{"a":481352}"#,
+            "-481352",
+        ] {
+            let more = r#""accountId":"a","profile":{"type":"built_in"}"#;
+            let short = format!(r#"{{"path":"a.pdf","password":{password}}}"#);
+            let long = format!(r#"{{"path":"a.pdf","password":{password},{more}}}"#);
+            let said = [
+                serde_json::from_str::<ImportDetectInput>(&short).err(),
+                serde_json::from_str::<ImportPreviewInput>(&short).err(),
+                serde_json::from_str::<ImportStageInput>(&long).err(),
+            ];
+            for error in said {
+                let error = error.expect("it is no text").to_string();
+                assert!(error.starts_with("the password is not a text"), "{error}");
+            }
+        }
+    }
+
     /// DEC-504 Q12: what a user's file says, or where it is, can't reach a log through `{:?}`.
     #[test]
     fn debug_of_a_type_with_a_path_or_bank_text_shows_none_of_it() {
@@ -1671,7 +1761,8 @@ mod tests {
         let mapping = json!({ "format": "csv", "headerRow": 1, "dateFormat": "dd/mm/yyyy", "decimalSeparator": "," });
         let input = json!({ "path": "/x.csv", "mapping": mapping });
         let preview: ImportPreviewInput = serde_json::from_value(input).unwrap();
-        assert!(preview.mapping.date_column.is_none() && preview.mapping.amount.is_none());
+        let mapping = preview.mapping.unwrap();
+        assert!(mapping.date_column.is_none() && mapping.amount.is_none());
         let profile = json!({ "type": "new", "name": "X", "scope": "device", "mapping": mapping });
         assert!(serde_json::from_value::<ImportProfileChoice>(profile).is_err());
         let save = json!({ "name": "X", "scope": "device", "mapping": mapping });

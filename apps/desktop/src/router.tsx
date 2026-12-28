@@ -5,6 +5,7 @@ import { calendarRoute } from "@/routes/calendar";
 import { cardRoute } from "@/routes/cards";
 import { categoriesRoute } from "@/routes/categories";
 import { homeRoute } from "@/routes/home";
+import { importColumnsRoute, importReviewRoute, importRoute } from "@/routes/import";
 import { netWorthRoute } from "@/routes/net-worth";
 import { ratesRoute } from "@/routes/rates";
 import { recurringRoute } from "@/routes/recurring";
@@ -25,6 +26,9 @@ const appChildRoutes = [
   calendarRoute,
   categoriesRoute,
   rulesRoute,
+  importRoute,
+  importColumnsRoute,
+  importReviewRoute,
   recurringRoute,
   cardRoute,
   netWorthRoute,

@@ -18,7 +18,8 @@ use mrk_domain::recurring::{
 use mrk_domain::{Leg, Participant, Posting, StoredLeg, is_equal_weights, roles};
 use mrk_money::{Money, format_percent_es_cl};
 use mrk_store::{
-    EntryFilter, EntryRow, RecurringRuleRow, RuleShareRow, TemplateLegRow, Visibility,
+    EntryFilter, EntryRow, ImportPayment, RecurringRuleRow, RuleShareRow, TemplateLegRow,
+    Visibility,
 };
 
 use crate::api::{
@@ -64,6 +65,22 @@ pub(crate) struct Payment {
     /// Of a date it paid that can't be read, the last one it may be.
     pub item: PaidItem,
     pub is_item_readable: bool,
+}
+
+/// What a row under review took from the recurring item it pays, when it started to (N-549).
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemTaken {
+    pub rule_id: String,
+    pub category_id: Option<String>,
+    pub split: Option<SplitInput>,
+}
+
+impl ItemTaken {
+    /// The error quotes what is stored: never show it.
+    pub(crate) fn from_json(json: Option<&str>) -> serde_json::Result<Option<Self>> {
+        json.map(serde_json::from_str).transpose()
+    }
 }
 
 /// What a line that pays a recurring item takes from it, and how the item is shown.
@@ -881,6 +898,14 @@ impl App {
         self.advance(&rule)
     }
 
+    /// What an imported line that pays `rule_id` writes to it, and the date it pays, the oldest
+    /// unpaid one. The review showed the line's category, the item's or another one (N-531), so it
+    /// isn't compared with the template.
+    pub(crate) fn pay_item(&self, rule_id: &str) -> Result<(RuleWrite, String), ApiError> {
+        let rule = self.live_rule(rule_id, "recurringLink")?;
+        Ok((self.advance(&rule)?, rule.next.to_string()))
+    }
+
     /// What an expense that becomes a refund writes to the rule it paid: its next date moved
     /// back to the one before, when `entry` paid that one; nothing for an older date (DEC-523).
     /// Nothing either while another live entry is known to have paid that date. Among entries with
@@ -913,14 +938,64 @@ impl App {
         }) {
             return Ok(None);
         }
-        Ok(Some(RuleWrite {
+        self.moved_back(rule, previous).map(Some)
+    }
+
+    /// What the undo of an import writes to an item it paid: its last dates are due again while it
+    /// was the import's transactions that paid them, whatever became of these since. `payments` are
+    /// all that they paid, and `deleted` those that the undo deletes. `None` when nothing moves, or
+    /// the item is gone.
+    pub(crate) fn unpay_item(
+        &self,
+        rule_id: &str,
+        payments: &[ImportPayment],
+        deleted: &[String],
+    ) -> Result<Option<RuleWrite>, ApiError> {
+        let row = self.store.recurring_rule(rule_id)?;
+        let Some(row) = row.filter(|r| !r.deleted) else {
+            return Ok(None);
+        };
+        let rule = self.rule_of(row)?;
+        // A link made by `tx_update` stores no date (DEC-525), so it gives way to one that does.
+        let (mut guessed, mut stored) = (Vec::new(), Vec::new());
+        for entry in self.store.entries_paying(rule_id)? {
+            match &entry.recurring_date {
+                Some(date) => stored.push(date.clone()),
+                None if deleted.contains(&entry.id) => guessed.push(rule.paid_date(&entry)?),
+                None => {}
+            }
+        }
+        let mut due = rule.next;
+        while let Some(previous) = rule.rec.step(due, -1) {
+            let date = previous.to_string();
+            let paid = payments
+                .iter()
+                .find(|p| p.rule_id == rule_id && p.date == date);
+            // Due again since, it was paid or skipped by something else.
+            let is_free = match paid {
+                Some(p) => !self.store.was_due_since(rule_id, &date, p.hlc)?,
+                None => false,
+            };
+            if !is_free && (stored.contains(&date) || !guessed.contains(&previous)) {
+                break;
+            }
+            due = previous;
+        }
+        if due == rule.next {
+            return Ok(None);
+        }
+        self.moved_back(rule, due).map(Some)
+    }
+
+    fn moved_back(&self, rule: Rule, previous: Date) -> Result<RuleWrite, ApiError> {
+        Ok(RuleWrite {
             pays: None,
-            vis: self.legs_visibility(&[rule.source.clone(), rule.dest.clone()])?,
+            vis: self.legs_visibility(&[rule.source, rule.dest])?,
             rule: RecurringRuleRow {
                 next_date: previous.to_string(),
                 ..rule.row
             },
-        }))
+        })
     }
 
     /// An entry keeping its link to `rule_id` may change legs only onto the rule's template;
@@ -1003,11 +1078,14 @@ impl App {
                 continue;
             }
             let rule = self.rule_of(row)?;
-            let split = if rule.shares.is_empty() {
-                None
-            } else {
-                let payer = self.payer_of_account(rule.account_id())?;
-                Some(posting_split(payer.as_deref(), rule.weights()?)?)
+            // With nobody to pay, what it says of a split isn't one.
+            let payer = match rule.shares.is_empty() {
+                true => None,
+                false => self.payer_of_account(rule.account_id())?,
+            };
+            let split = match payer {
+                Some(payer) => Some(posting_split(Some(&payer), rule.weights()?)?),
+                None => None,
             };
             let is_income = rule.source.account_id.is_none();
             let amount = match rule.expectation {

@@ -14,6 +14,21 @@ use mrk_domain::recurring::Date;
 use mrk_money::{Currency, Money};
 
 use grid::Grid;
+pub use pdf::{
+    Check, CheckKind, MAX_DEPTH, MAX_LETTERS, MAX_OBJECTS, MAX_PAGES, MAX_PDF_UNPACKED_BYTES,
+    MAX_VALUES, Password, PdfLayout, Totals,
+};
+
+/// `Debug` that shows only the type's name.
+macro_rules! redacted {
+    ($($t:ident),+ $(,)?) => {$(
+        impl fmt::Debug for $t {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(concat!(stringify!($t), " { .. }"))
+            }
+        }
+    )+};
+}
 
 pub use cells::installment;
 
@@ -21,6 +36,7 @@ mod cells;
 mod csv;
 mod grid;
 mod package;
+mod pdf;
 mod quiet;
 mod rows;
 mod spreadsheet;
@@ -58,17 +74,6 @@ pub fn recorded_description(text: &str) -> &str {
     end.map_or(text, |(end, _)| &text[..end])
 }
 
-/// `Debug` that shows only the type's name.
-macro_rules! redacted {
-    ($($t:ident),+ $(,)?) => {$(
-        impl fmt::Debug for $t {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(concat!(stringify!($t), " { .. }"))
-            }
-        }
-    )+};
-}
-
 redacted!(
     SourceFile,
     Head,
@@ -84,6 +89,7 @@ pub enum FileFormat {
     Csv,
     Xlsx,
     Xls,
+    Pdf,
 }
 
 /// Most cells: 20,000 rows of 256 columns.
@@ -114,6 +120,16 @@ pub enum Refusal {
     NoDates,
     #[error("the file has no movements")]
     NoRows,
+    #[error("the PDF asks for its password")]
+    PasswordNeeded,
+    #[error("the password doesn't open the PDF")]
+    PasswordWrong,
+    #[error("the PDF is locked in a way that can't be opened")]
+    LockUnsupported,
+    #[error("the PDF has no text")]
+    NoText,
+    #[error("the PDF is not in a known layout")]
+    UnknownLayout,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -140,6 +156,11 @@ pub struct Spent {
     pub moved_bytes: u64,
     /// Bytes gone through to choose a sheet, one that is refused included.
     pub searched_bytes: u64,
+    /// Of a PDF, as the next three.
+    pub pages: u64,
+    pub objects: u64,
+    pub values: u64,
+    pub letters: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,12 +321,21 @@ pub struct StatementRow {
     pub is_skipped: bool,
 }
 
+impl StatementRow {
+    /// Whether it moves no money, so it can't be a transaction (DEC-553).
+    pub fn is_zero(&self) -> bool {
+        self.amount.is_some_and(|a| a.minor == 0)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Statement {
     /// In the file's order.
     pub rows: Vec<StatementRow>,
     /// The balance on the last movement in time; `None` when the dates follow no order.
     pub closing_balance: Option<Money>,
+    /// Whether the rows give the file's own sums.
+    pub totals: Totals,
 }
 
 /// Why a mapping gives nothing useful for a file.
@@ -334,6 +364,7 @@ enum Source {
     Csv(Vec<u8>),
     Xlsx(xlsx::Book),
     Xls(xls::Book),
+    Pdf(pdf::Document),
 }
 
 /// One way of reading a file into lines.
@@ -354,11 +385,13 @@ pub struct Head {
     pub rows: Vec<StatementRow>,
 }
 
-/// Reads a file named with `extension` (`csv`, `txt`, `xlsx` or `xls`, in any case), taking no
-/// more from `source` than it takes to know that it is too large.
+/// Reads a file named with `extension` (`csv`, `txt`, `xlsx`, `xls` or `pdf`, in any case), taking
+/// no more from `source` than it takes to know that it is too large. Only a locked PDF uses
+/// `password`.
 pub fn open(
     source: &mut dyn Read,
     extension: &str,
+    password: Option<&Password>,
     spent: &mut Spent,
 ) -> Result<SourceFile, Refusal> {
     let mut bytes = Vec::new();
@@ -387,6 +420,12 @@ pub fn open(
             let opened = xls::open(bytes, spent)?;
             Ok(opened.into_file(FileFormat::Xls, Source::Xls))
         }),
+        "pdf" => Ok(SourceFile {
+            format: FileFormat::Pdf,
+            source: Source::Pdf(pdf::Document::open(&bytes, password, spent)?),
+            sheets: Vec::new(),
+            first: (View::Sheet(0), Grid::default()),
+        }),
         _ => Err(Refusal::TypeMismatch),
     }
 }
@@ -414,7 +453,10 @@ impl Source {
             (Self::Xls(book), View::Sheet(sheet)) => {
                 quiet::while_reading(|| book.lines(sheet, spent).map(|(_, grid)| grid))
             }
-            (Self::Csv(_), View::Sheet(_)) | (_, View::Csv(..)) => Err(Refusal::NoRows),
+            // A PDF has no lines of cells: its layout says where everything is.
+            (Self::Pdf(_) | Self::Csv(_), View::Sheet(_)) | (_, View::Csv(..)) => {
+                Err(Refusal::NoRows)
+            }
         }
     }
 }
@@ -422,6 +464,14 @@ impl Source {
 impl SourceFile {
     pub fn format(&self) -> FileFormat {
         self.format
+    }
+
+    /// `None` when it is not a PDF.
+    pub fn layout(&self) -> Option<PdfLayout> {
+        match &self.source {
+            Source::Pdf(document) => Some(document.layout()),
+            _ => None,
+        }
     }
 
     /// In the file's order; empty for a CSV.
@@ -464,6 +514,19 @@ impl SourceFile {
         self.with_lines(view, spent, |grid| {
             rows::read(grid, mapping, currency, on_row)
         })?
+    }
+
+    /// As [`Self::read`], for a PDF: its layout says where everything is, and its amounts are
+    /// pesos. A row's line is its place among the movements.
+    pub fn read_pdf(
+        &self,
+        spent: &mut Spent,
+        on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+    ) -> Result<Statement, ReadError> {
+        match &self.source {
+            Source::Pdf(document) => document.read(spent, on_row),
+            _ => Err(Refusal::TypeMismatch.into()),
+        }
     }
 
     /// The lines from 1 to `last`. Unlike [`Self::read`], it doesn't refuse a mapping that reads

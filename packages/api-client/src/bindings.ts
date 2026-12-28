@@ -887,6 +887,12 @@ export type ImportBatchDto = {
 	skippedCount: number,
 	/**  `null` when the file has no closing balance; always `null` in `import_list`. */
 	closing: ImportClosingDto | null,
+	/**
+	 *  A PDF's own sums beside those of the rows read from it, whatever the user changed since:
+	 *  `null` when they were not found, empty for another file. Always empty in `import_list` and
+	 *  once it is no longer under review.
+	 */
+	checks: ImportCheckDto[] | null,
 	/**  Always empty in `import_list`. */
 	warnings: ImportWarningDto[],
 };
@@ -961,6 +967,23 @@ export type ImportCategoryResolveInput = {
 	target: ImportTarget,
 };
 
+/**  A difference is a warning and never blocks (DEC-548). */
+export type ImportCheckDto = {
+	kind: ImportCheckKind,
+	/**  Of `day_balance` only. */
+	date: string | null,
+	/**  Both as the file prints them: on a card, positive is owed. */
+	file: MoneyDto,
+	read: MoneyDto,
+	matches: boolean,
+};
+
+export type ImportCheckKind = 
+/**  A card's total billed. */
+"billed" | "charges" | "credits" | "closing" | 
+/**  A day's balance, from the one printed before it. */
+"day_balance";
+
 /**  The file's closing balance beside the app's that day, this import counted (DEC-503 Q7). */
 export type ImportClosingDto = {
 	/**  The period's last day. */
@@ -1008,7 +1031,10 @@ export type ImportDetectDto = {
 	format: ImportFormat,
 	/**  The sheets in the file's order; empty for a CSV. */
 	sheets: string[],
-	/**  Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook. */
+	/**
+	 *  Rust's suggestion, `null` in the columns it could not tell; `null` itself for a workbook or
+	 *  a PDF.
+	 */
 	mapping: ColumnMappingDraft | null,
 	preview: ImportPreviewDto,
 	/**  The saved formats that fit, the last one used first. */
@@ -1021,6 +1047,8 @@ export type ImportDetectDto = {
 
 export type ImportDetectInput = {
 	path: string,
+	/**  Only a locked PDF needs it. */
+	password?: ImportPassword | null,
 };
 
 /**  Which way a line's money goes. */
@@ -1044,7 +1072,7 @@ export type ImportField = "date" | "description" | "amount" | "installment" |
 
 export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" | "all";
 
-export type ImportFormat = "csv" | "xlsx" | "xls";
+export type ImportFormat = "csv" | "xlsx" | "xls" | "pdf";
 
 /**  Why a cell could not be read (DEC-504 Q12). */
 export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable" | 
@@ -1146,6 +1174,9 @@ export type ImportNotConvertible = "shared" |
 /**  Money back in an expense category. */
 "refund" | "installment_purchase" | "reconciled" | "pays_recurring";
 
+/**  Opens a locked PDF (DEC-548). It only comes in: it is never kept, sent back, logged or shown. */
+export type ImportPassword = string;
+
 /**  What an unresolved row lacks. A row with a failed cell says so in `issues`. */
 export type ImportPendingReason = "category_missing" | "choose_match" | "account_missing" | "choose_installment" | "first_due_missing" | 
 /**  A charge on a card that may be its payment. */
@@ -1160,11 +1191,19 @@ export type ImportPlannedSavingsDto = {
 
 /**  The first lines of a file, as they come and as they are read. */
 export type ImportPreviewDto = {
-	/**  The title of each column; `null` where it has none. */
+	/**
+	 *  The title of each column; `null` where it has none. A PDF has no columns to choose, so it
+	 *  brings neither these nor `lines`.
+	 */
 	columns: (string | null)[],
 	lines: ImportPreviewLineDto[],
 	/**  Empty while the mapping lacks its date, description or amounts. */
 	rows: ImportPreviewRowDto[],
+	/**
+	 *  A PDF's own sums beside those of its rows: `null` when they were not found, empty for
+	 *  another file.
+	 */
+	checks: ImportCheckDto[] | null,
 };
 
 /**
@@ -1173,7 +1212,10 @@ export type ImportPreviewDto = {
  */
 export type ImportPreviewInput = {
 	path: string,
-	mapping: ColumnMappingDraft,
+	/**  Only a locked PDF needs it. */
+	password?: ImportPassword | null,
+	/**  Every file but a PDF needs it. */
+	mapping?: ColumnMappingDraft | null,
 	/**  Gives the amounts their currency; omitted = the household's. */
 	accountId?: string | null,
 };
@@ -1192,8 +1234,8 @@ export type ImportPreviewRowDto = {
 	category: string | null,
 	issues: ImportIssueDto[],
 	/**
-	 *  It will arrive set to be omitted: a closing line, or one above the titles (DEC-519,
-	 *  DEC-543).
+	 *  It will arrive set to be omitted: a closing line, one above the titles, or one of 0
+	 *  (DEC-519, DEC-543, DEC-553).
 	 */
 	isSkipped: boolean,
 };
@@ -1204,14 +1246,19 @@ export type ImportPreviewRowDto = {
  */
 export type ImportProfileChoice = { type: "saved"; id: string; 
 /**  Replaces the format's columns; omitted = as saved. */
-mapping?: ColumnMapping } | { type: "new"; name: string; scope: ShareScope; mapping: ColumnMapping };
+mapping?: ColumnMapping } | { type: "new"; name: string; scope: ShareScope; mapping: ColumnMapping } | 
+/**
+ *  A PDF's own layout. The app keeps one format for each by itself, on this Mac, so that the
+ *  next file goes straight to its last account (DEC-550).
+ */
+{ type: "built_in" };
 
 export type ImportProfileDto = {
 	id: string,
 	name: string,
 	scope: ShareScope,
 	kind: ImportKind,
-	/**  `null` for the workbook, whose layout is fixed. */
+	/**  `null` for a workbook or a PDF, whose layout is fixed. */
 	mapping: ColumnMapping | null,
 	/**  The live account it was last used with (DEC-508); `null` when there is none. */
 	lastAccountId: string | null,
@@ -1240,7 +1287,7 @@ export type ImportProgressDto = {
 export type ImportRowChoice = { type: "create"; 
 /**  Also marks this recurring item as paid. */
 recurringRuleId?: string | null } | { type: "skip" } | 
-/**  Back to what Rust proposed first ("No omitir"). */
+/**  Back to what Rust proposed first ("No omitir"). Refused on a line of 0 (DEC-553). */
 { type: "restore" } | { type: "merge"; entryId: string } | { type: "convert"; entryId: string } | { type: "transfer"; accountId: string; 
 /**  The other side, when it is a row under review. */
 rowId?: string | null } | { type: "installment_known"; installmentId: string } | { type: "installment_purchase" } | { type: "installment_rest" } | { type: "in_opening_balance" };
@@ -1398,6 +1445,8 @@ export type ImportSides = "charges" | "credits" | "both";
  */
 export type ImportStageInput = {
 	path: string,
+	/**  Only a locked PDF needs it. */
+	password?: ImportPassword | null,
 	accountId: string,
 	profile: ImportProfileChoice,
 	/**  The review of this same file it takes the place of. */

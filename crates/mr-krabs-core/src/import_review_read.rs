@@ -13,15 +13,16 @@ use mrk_store::{
 };
 
 use crate::api::{
-    CategoryKind, CategorySource, ImportBatchDto, ImportCandidateDto, ImportClosingDto,
+    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCheckDto, ImportClosingDto,
     ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind, ImportPendingReason,
     ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus, ImportWarningCode,
     ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
 };
+use crate::import_checks::stored_checks;
 use crate::import_edit::OpenReview;
-use crate::import_row::{RowPurchase, has_interest, is_unread, options, row_issues};
+use crate::import_row::{RowPurchase, has_interest, is_unread, is_zero, options, row_issues};
 use crate::import_split::{is_card, stored_split};
-use crate::recurring::ItemFacts;
+use crate::recurring::{ItemFacts, ItemTaken};
 use crate::rules::Categories;
 use crate::support::{Fields, check_id, currency_code, from_wire, wire};
 use crate::{ApiError, App, ErrorCode};
@@ -33,27 +34,31 @@ const LIMIT_MAX: u32 = 500;
 pub(crate) struct Shown<'a> {
     pub row: &'a ImportRowRow,
     /// Of the live item it pays.
-    item: Option<&'a ItemFacts>,
+    item: Option<&'a ItemTaken>,
     pub category_id: Option<&'a str>,
-    category_source: Option<CategorySource>,
+    pub category_source: Option<CategorySource>,
     pub decision: ImportDecision,
-    pending_reason: Option<ImportPendingReason>,
+    pub pending_reason: Option<ImportPendingReason>,
     needs_first_due_month: bool,
     issues: Vec<ImportIssueDto>,
-    is_unread: bool,
+    pub is_unread: bool,
     /// What it would create on a card.
-    purchase: Option<RowPurchase>,
+    pub purchase: Option<RowPurchase>,
     /// A new expense from a personal account.
     can_share: bool,
-    split: Option<&'a SplitInput>,
+    pub split: Option<&'a SplitInput>,
+    /// It has a split, and its account is nobody's now.
+    pub has_lost_split: bool,
+    /// A credit in an expense category, which pays no item.
+    pub is_refund: bool,
 }
 
 type Items = HashMap<String, ItemFacts>;
 
 /// What the rows of a review need to be shown, besides themselves.
 pub(crate) struct Context {
-    /// The recurring items they pay.
-    items: Items,
+    /// What each row took from the item it pays.
+    items: HashMap<String, ItemTaken>,
     pub is_card: bool,
     /// The first month of a purchase can be worked out from the card's days.
     pub has_card_days: bool,
@@ -69,21 +74,54 @@ pub(crate) struct Context {
     pub categories: Option<Categories>,
 }
 
+/// What each row took from the item it pays, while the item is there. One that hasn't been matched
+/// since this is kept shows the item's.
+fn taken_items(rows: &[ImportRowRow], items: Items) -> HashMap<String, ItemTaken> {
+    let mut out = HashMap::new();
+    for row in rows {
+        let paid = row.outcome.recurring_rule_id.as_ref();
+        let Some((id, item)) = paid.and_then(|id| items.get_key_value(id)) else {
+            continue;
+        };
+        let taken = match ItemTaken::from_json(row.item_json.as_deref()) {
+            Ok(Some(taken)) if taken.rule_id == *id => taken,
+            Ok(_) => ItemTaken {
+                rule_id: id.clone(),
+                category_id: item.category_id.clone(),
+                split: item.split.clone(),
+            },
+            // It can't be read: nothing, until matching sends the row back.
+            Err(_) => ItemTaken {
+                rule_id: id.clone(),
+                category_id: None,
+                split: None,
+            },
+        };
+        out.insert(row.id.clone(), taken);
+    }
+    out
+}
+
 fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, ApiError> {
     use ImportDecision as D;
     let source: Option<CategorySource> =
         row.category_source.as_deref().map(from_wire).transpose()?;
     let paid = row.outcome.recurring_rule_id.as_ref();
-    let item = paid.and_then(|id| context.items.get(id));
+    let item = paid.and_then(|_| context.items.get(&row.id));
     let open = context.categories.as_ref();
     let is_usable = |id: &&str| open.is_none_or(|c| c.refusal(id).is_none());
     let items = item.and_then(|i| i.category_id.as_deref());
     let own = row.category_id.as_deref().filter(is_usable);
-    // The item's, unless the user chose another.
-    let (category_id, category_source) = match items.filter(is_usable) {
-        Some(id) if source != Some(CategorySource::User) => (Some(id), None),
+    // The item's, unless the user chose another. What was committed keeps the one it had.
+    let items = items.filter(|_| open.is_some());
+    let (category_id, category_source) = match items {
+        // One that is gone is missing: another one isn't what the user saw.
+        Some(id) if source != Some(CategorySource::User) => (Some(id).filter(is_usable), None),
         _ => (own, source.filter(|_| own.is_some())),
     };
+    let is_income = category_id.and_then(|id| open?.is_income(id));
+    let is_refund = is_income == Some(false) && row.amount_minor.is_some_and(|minor| minor > 0);
+    let item = item.filter(|_| !is_refund);
     let stored = from_wire(&row.outcome.decision)?;
     let issues = row_issues(row)?;
     let is_unread = is_unread(row, &issues);
@@ -116,8 +154,9 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
             arrived.filter(|_| row.share_mode.is_some())
         }),
     };
+    let has_lost_split = split.is_some() && is_new && !context.has_payer;
     // Kept aside while the row can't use it.
-    let split = split.filter(|_| can_share);
+    let split = split.filter(|_| can_share || open.is_none());
     Ok(Shown {
         row,
         item,
@@ -131,6 +170,8 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         purchase,
         can_share,
         split,
+        has_lost_split,
+        is_refund,
     })
 }
 
@@ -160,6 +201,7 @@ impl App {
         let mut dto = batch_dto(&batch, &context, &shown)?;
         if dto.status == ImportStatus::Staged {
             dto.closing = self.closing(&batch, &shown)?;
+            dto.checks = self.checks(&batch)?;
             dto.warnings = self.warnings(&batch, &shown)?;
             let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
             dto.can_commit &= !dto.warnings.iter().any(is_archived);
@@ -187,6 +229,24 @@ impl App {
         self.store
             .import_batch(id)?
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no import {id}")))
+    }
+
+    /// The file's own sums, `None` when a PDF has none to show (DEC-548).
+    fn checks(&self, batch: &ImportBatchRow) -> Result<Option<Vec<ImportCheckDto>>, ApiError> {
+        let account = match &batch.account_id {
+            Some(id) => self.store.account(id)?,
+            None => None,
+        };
+        let Some(account) = account else {
+            return Ok(Some(Vec::new()));
+        };
+        let currency = currency_code(&account.currency_code)?;
+        Ok(match &batch.checks_json {
+            Some(json) => stored_checks(json, currency),
+            // Of a PDF, it is from before they were kept.
+            None if batch.extractor == "builtin" => None,
+            None => Some(Vec::new()),
+        })
     }
 
     /// The file's closing balance beside the app's on the period's last day, with what Commit
@@ -333,7 +393,7 @@ impl App {
             arrived: stored_split(batch.arrived_split_json.as_deref())?,
             has_payer: payer.transpose()?.flatten().is_some(),
             splits: self.row_splits(&batch.id, rows)?,
-            items: self.item_facts(&ids.collect())?,
+            items: taken_items(rows, self.item_facts(&ids.collect())?),
             has_card_days: days.flatten().is_some(),
             categories: match batch.status == wire(ImportStatus::Staged) {
                 true => Some(self.categories()?),
@@ -495,13 +555,6 @@ impl App {
                 .collect(),
             cuotas,
             items,
-            expenses: self
-                .store
-                .category_rows()?
-                .into_iter()
-                .filter(|c| !c.deleted && c.kind == wire(CategoryKind::Expense))
-                .map(|c| c.id)
-                .collect(),
         })
     }
 }
@@ -517,8 +570,6 @@ struct CandidateFacts {
     plans: HashMap<String, (InstallmentPlanRow, String)>,
     cuotas: HashMap<String, InstallmentRow>,
     items: Items,
-    /// Every live expense category.
-    expenses: HashSet<String>,
 }
 
 impl CandidateFacts {
@@ -670,7 +721,7 @@ impl Shown<'_> {
     }
 
     /// Whether Commit creates a transaction with it.
-    fn is_new(&self) -> bool {
+    pub(crate) fn is_new(&self) -> bool {
         use ImportDecision as D;
         match self.decision {
             D::Create | D::Transfer | D::InstallmentPurchase | D::InstallmentRest => true,
@@ -680,7 +731,7 @@ impl Shown<'_> {
     }
 
     /// Whether Commit creates or changes a transaction with it.
-    fn is_written(&self) -> bool {
+    pub(crate) fn is_written(&self) -> bool {
         self.is_new()
             || matches!(
                 self.decision,
@@ -775,6 +826,7 @@ fn batch_dto(
         merged_count: count(batch.merged_count)?,
         skipped_count: count(batch.skipped_count)?,
         closing: None,
+        checks: Some(Vec::new()),
         warnings: Vec::new(),
     })
 }
@@ -795,10 +847,6 @@ fn row_dto(
     let total = shown.purchase.map(|p| p.total_minor);
     let cash_price =
         total.map(|total| money(row.cash_price_minor.unwrap_or(total), &row.currency_code));
-    let is_refund = row.amount_minor.is_some_and(|minor| minor > 0)
-        && shown
-            .category_id
-            .is_some_and(|id| facts.expenses.contains(id));
     let status = row.status.as_deref().map(from_wire).transpose()?;
     let seen = row.outcome.seen_before.as_deref();
     Ok(ImportRowDto {
@@ -828,8 +876,12 @@ fn row_dto(
         interest_category_id: row.interest_category_id.clone(),
         decision: shown.decision,
         pending_reason: shown.pending_reason,
-        options: options(shown.is_unread, shown.purchase, &candidates),
-        is_refund,
+        options: options(
+            shown.is_unread || is_zero(shown.row),
+            shown.purchase,
+            &candidates,
+        ),
+        is_refund: shown.is_refund,
         seen_before: seen.map(from_wire).transpose()?,
         can_share: shown.can_share,
         split: shown.split.cloned(),

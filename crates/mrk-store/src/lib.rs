@@ -16,9 +16,11 @@ mod change_log;
 mod entries;
 mod fx_rates;
 mod households;
+mod import_commit;
 mod import_match;
 mod import_profiles;
 mod import_review;
+mod import_undo;
 mod installments;
 mod recurring;
 mod reports;
@@ -30,12 +32,14 @@ pub use accounts::{AccountLegRow, AccountRow};
 pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
+pub use import_commit::ImportChangeRow;
 pub use import_match::{EarlierLineRow, LabelRow, StagedLineRow, UsedSideRow};
 pub use import_profiles::{ImportProfileRow, ProfileUseRow};
 pub use import_review::{
     ImportBatchRow, ImportCandidateRow, ImportNameRow, ImportOutcome, ImportRowRow,
     ImportRowShareRow,
 };
+pub use import_undo::{EntryStampRow, ImportPayment, LaterJoinRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
@@ -78,6 +82,14 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0008_usual_split",
         include_str!("../migrations/0008_usual_split.sql"),
+    ),
+    (
+        "0009_import_checks",
+        include_str!("../migrations/0009_import_checks.sql"),
+    ),
+    (
+        "0010_import_row_item",
+        include_str!("../migrations/0010_import_row_item.sql"),
     ),
 ];
 

@@ -16,6 +16,8 @@ pub struct ImportBatchRow {
     pub profile_id: Option<String>,
     pub file_name: String,
     pub file_sha256: String,
+    /// `mapping`, `workbook`, `builtin` or `ai`.
+    pub extractor: String,
     /// `staged`, `committed`, `discarded` or `reverted`.
     pub status: String,
     pub period_start: Option<String>,
@@ -37,6 +39,9 @@ pub struct ImportBatchRow {
     pub has_choices: bool,
     /// How its purchases arrived shared, as JSON (DEC-550).
     pub arrived_split_json: Option<String>,
+    /// A PDF's own sums beside those of its rows, as JSON; `None` for another file, or a
+    /// review from before they were kept.
+    pub checks_json: Option<String>,
 }
 
 /// A line of a file under review.
@@ -75,8 +80,11 @@ pub struct ImportRowRow {
     pub share_mode: Option<String>,
     /// The user set the split, or removed it when there is no `share_mode`.
     pub is_share_edited: bool,
+    /// What it took from the recurring item it pays (N-549).
+    pub item_json: Option<String>,
     pub issues_json: String,
-    /// The reader took it for no movement (DEC-519): it isn't matched unless the user decides so.
+    /// It arrived omitted as no movement (DEC-519, DEC-553): it isn't matched unless the user
+    /// decides so.
     pub is_set_aside: bool,
     pub outcome: ImportOutcome,
 }
@@ -144,7 +152,8 @@ const BATCH_COLS: &str = "b.id, b.account_id, b.profile_id, b.file_name, b.file_
                           b.statement_closing_minor, b.created_at, b.committed_at, b.reverted_at, \
                           b.created_count, b.merged_count, b.skipped_count, b.budget_count, \
                           l.batch_id IS NOT NULL, l.workbook_year, ifnull(l.is_prepared, 0), \
-                          ifnull(l.has_choices, 0), l.arrived_split_json";
+                          ifnull(l.has_choices, 0), l.arrived_split_json, \
+                          b.extractor, l.checks_json";
 const BATCHES: &str = "import_batch b LEFT JOIN import_batch_local l ON l.batch_id = b.id";
 
 fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
@@ -170,6 +179,8 @@ fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
         is_prepared: r.get(18)?,
         has_choices: r.get(19)?,
         arrived_split_json: r.get(20)?,
+        extractor: r.get(21)?,
+        checks_json: r.get(22)?,
     })
 }
 
@@ -180,7 +191,7 @@ const ROW_COLS: &str = "id, batch_id, row_no, source_category, txn_date, \
                         decision, pending_reason, decided_by, matched_entry_id, \
                         transfer_account_id, paired_row_id, installment_id, recurring_rule_id, \
                         first_due_month, edited_description, is_flipped, cash_price_minor, \
-                        interest_category_id, share_mode, is_share_edited";
+                        interest_category_id, share_mode, is_share_edited, item_json";
 
 /// Leaves undecided a row that lost the other side of its transfer. A line that the app would
 /// leave out keeps being the user's, who brought it back (F19). Each use says which others wait
@@ -214,6 +225,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
         interest_category_id: r.get(31)?,
         share_mode: r.get(32)?,
         is_share_edited: r.get(33)?,
+        item_json: r.get(34)?,
         issues_json: r.get(15)?,
         is_set_aside: r.get(16)?,
         outcome: ImportOutcome {
@@ -352,13 +364,14 @@ impl Write<'_> {
             "INSERT INTO import_batch (id, account_id, profile_id, file_name, file_sha256, \
                  extractor, status, statement_period_start, statement_period_end, \
                  statement_closing_minor, created_at, hlc, hlc_device) \
-             VALUES (?1, ?2, ?3, ?4, ?5, 'mapping', ?6, ?7, ?8, ?9, ?10, 0, '')",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, '')",
             params![
                 b.id,
                 b.account_id,
                 b.profile_id,
                 b.file_name,
                 b.file_sha256,
+                b.extractor,
                 b.status,
                 b.period_start,
                 b.period_end,
@@ -367,8 +380,9 @@ impl Write<'_> {
             ],
         )?;
         self.tx().execute(
-            "INSERT INTO import_batch_local (batch_id, arrived_split_json) VALUES (?1, ?2)",
-            params![b.id, b.arrived_split_json],
+            "INSERT INTO import_batch_local (batch_id, arrived_split_json, checks_json) \
+             VALUES (?1, ?2, ?3)",
+            params![b.id, b.arrived_split_json, b.checks_json],
         )?;
         Ok(())
     }
@@ -443,7 +457,7 @@ impl Write<'_> {
                      edited_description = ?5, first_due_month = ?6, cash_price_minor = ?7, \
                      share_mode = ?8, is_share_edited = ?9, txn_date = ?10, amount_minor = ?11, \
                      is_flipped = ?12, installment_no = ?13, installment_total = ?14, \
-                     issues_json = ?15 WHERE id = ?1",
+                     issues_json = ?15, item_json = ?16 WHERE id = ?1",
             )?
             .execute(params![
                 r.id,
@@ -460,7 +474,8 @@ impl Write<'_> {
                 r.is_flipped,
                 r.installment_no,
                 r.installment_total,
-                r.issues_json
+                r.issues_json,
+                r.item_json
             ])?;
         // Apart, for the reason in `update_import_outcome`.
         self.tx()
@@ -476,6 +491,14 @@ impl Write<'_> {
                 r.interest_category_id
             ])?;
         self.update_import_outcome(&r.id, &r.outcome)
+    }
+
+    /// Local-only: not logged.
+    pub fn set_import_row_item(&self, row_id: &str, item_json: Option<&str>) -> Result<()> {
+        self.tx()
+            .prepare_cached("UPDATE import_row SET item_json = ?2 WHERE id = ?1")?
+            .execute(params![row_id, item_json])?;
+        Ok(())
     }
 
     /// Puts `parts` in the place of the row's. Local-only: not logged.

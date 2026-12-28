@@ -34,7 +34,7 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
 | M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
-| M5 Import I | In progress: 4 of 15 slices merged; nothing can be imported yet |
+| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the Importar page chooses a file and matches its columns; the review page and the workbook import are to come |
 | Reconciliation | Not scheduled |
 | M6 Import II (PDF + AI) | Not started |
 | M7 Sync core | Not started (the HLC and change log exist since M1) |
@@ -145,8 +145,9 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
 - **Household workbook import** (FR-IM-06): bring the spreadsheet's history and planned budgets in through staging.
 - Rules engine with one ordered list (stages stored, not shown; DEC-508) + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08). The Reglas page (rules, remembered categories, ignored suggestions; REQ-517) ✅
 - Synthetic fixtures generator (statements and a synthetic workbook).
+- The Importar page: choosing a CSV, Excel or PDF file, matching its columns beside a preview, a PDF's password and account, past and unfinished imports, saved formats and the undo dialog (REQ-515) ✅. A review opens but shows "Aún no disponible" until its own page lands.
 - Refunds: worked out from the entry and shown as "Devolución", `+` in the normal text color, created and edited by hand (DEC-501; F1, closes X-30). ✅
-- **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), a file whose amounts have no sign and whose own column says "Cargo" or "Abono" (DEC-501 has two ways of giving amounts), PDF and AI (M6), sync (M7).
+- **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), a file whose amounts have no sign and whose own column says "Cargo" or "Abono" (DEC-501 has two ways of giving amounts), AI (M6), sync (M7).
 - **Done when:** a month is imported from a file, reviewed, committed and undone end to end through the devserver, with no movement counted twice and nothing written before the user confirms it.
 - **Slices** (one PR each into `dev`; DEC-506): D0 page specs and docs · C0 commands, types and the one migration · G1 synthetic files · F1 refunds · P1 file reading and profiles · M1 duplicate, transfer and card-line matching · L1 rules and suggestions · K1 staging and review commands · K2 Commit and undo · W1 workbook commands · U1 Importar and column matching · U2 the review · U3 Reglas · U4 workbook screens · J1 journeys and time budgets.
 - **Progress (2026-12-24):**
@@ -154,13 +155,15 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
   - P1, the reader, answers `import_detect`, `import_preview` and the three `import_profile_*` commands. ✅
   - In progress on their branches: M1 (`feat/m5-matching`) and L1 (`feat/m5-rules`).
   - K1, staging and the review, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows`, `import_rows_update`, `import_rows_share`, `import_unknown_categories`, `import_category_resolve` and `import_discard`.
-  - Not started: K2, W1, U1–U4, J1. Until they land, every other import and rules command except `import_progress` and `import_cancel` answers `NOT_IMPLEMENTED`, and the app has no import screen.
+  - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); showing them is U2's.
+  - K2, Commit and undo, answers `import_commit`, `import_undo_preview` and `import_undo`. Undoing opening balances and budgets comes with W1.
+  - Not started: W1, U1–U4, J1. Until they land, every other import and rules command except `import_progress` and `import_cancel` answers `NOT_IMPLEMENTED`, and the app has no import screen.
 
 ### Reconciliation (after M5, not scheduled)
 - FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).
 
 ### M6 · Import II (PDF + AI)
-- Built-in PDF parsers for the household's banks (golden tests on synthetic PDFs).
+- The four PDF layouts of the household moved to M5 (REQ-521, DEC-548).
 - `mrk-ai` behind `--features ai`: Ollama/OpenAI-compatible + Anthropic providers, JSON-schema validation, totals reconciliation, consent dialog, Keychain-stored keys.
 
 ### M7 · Sync core (no network yet)

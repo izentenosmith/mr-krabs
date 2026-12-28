@@ -62,7 +62,7 @@ Categorías                    [Gastos | Ingresos]   [Reglas]   [+ Nueva categor
 
 "Nueva categoría" or a row's `Plus` opens a `Dialog` (MASTER §7.1 fields):
 - **Nombre** (text, required).
-- **Dentro de** — searchable `Select`: "Nivel superior (grupo)" and the kind's live categories;
+- **Dentro de** — `SearchSelect` (MASTER §7.1): "Nivel superior (grupo)" and the kind's live categories;
   preset to the row when opened from its `Plus`.
 - The kind is the selected tab, shown as read-only text "Tipo: Gasto" / "Tipo: Ingreso" (kind
   is immutable, DEC-30 Q10).
@@ -152,7 +152,7 @@ in history and reports. "Desarchivar" restores without a toast.
   también los eliminados que aún se pueden restaurar, presupuestos, reglas, categorías
   recordadas y otras referencias) pasará a la categoría que elijas. No se puede deshacer." Deleted transactions count as uses so they stay
   restorable (X-18).
-- **Mover a** — searchable `Select` of the kind's live categories, excluding the category and
+- **Mover a** — `SearchSelect` of the kind's live categories, excluding the category and
   its descendants (DEC-30 Q10). It may be left empty when the category is unused.
 - Footer: "Cancelar" (outline, default focus) and "Eliminar" (`destructive` variant):
   `category_delete {id, mergeIntoId?}`.
@@ -194,7 +194,7 @@ The shared treegrid keys (budget.md), with these page-specific departures, state
 ## M3
 
 - **Lens (M3):** lens-independent — categories are shared by every lens (M2/DEC-30). The tree
-  never shows lens-dependent amounts. *(proposed, DEC-203)*
+  never shows lens-dependent amounts. *(approved, M3/DEC-219)*
 
 ## M5: the way into Reglas (DEC-505 Q15)
 

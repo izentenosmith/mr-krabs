@@ -5,7 +5,9 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use mrk_domain::category::normalize_name;
-use mrk_import::statement::{CellIssue, Field, Head, IssueCode, MappingDraft, StatementRow};
+use mrk_import::statement::{
+    CellIssue, Field, Head, IssueCode, MappingDraft, Statement, StatementRow,
+};
 use mrk_money::Currency;
 use mrk_store::ImportProfileRow;
 
@@ -18,8 +20,10 @@ use crate::api::{
     ImportStageInput, ImportStep, ImportUndoDto, ImportUndoInput, ImportUndoPreviewDto, MoneyDto,
     Page, UnknownCategoryDto,
 };
+use crate::import_checks::checks_dto;
 use crate::import_read::{
-    ImportFile, check_mapping, draft_dto, draft_of, no_format, open_import_file, stored_mapping,
+    ImportFile, check_mapping, draft_dto, draft_of, no_format, open_import_file, stored_layout,
+    stored_mapping,
 };
 use crate::support::{Fields, check_id, command, field_error, from_wire};
 use crate::{ApiError, App, ErrorCode, ImportControl, ImportRun};
@@ -37,6 +41,12 @@ struct Use {
     account_id: Option<String>,
 }
 
+/// Where this Mac keeps the account last chosen for a PDF layout, whatever happens to its reviews
+/// (DEC-549, DEC-550).
+pub(crate) fn last_account_key(profile_id: &str) -> String {
+    format!("import_last_account.{profile_id}")
+}
+
 impl App {
     fn household_currency(&self) -> Result<Currency, ApiError> {
         built_in(&self.household_row()?.base_currency_code)
@@ -47,12 +57,24 @@ impl App {
         let is_open = |id: &String| accounts.iter().any(|a| a.id == *id && !a.is_archived);
         let uses = self.store.import_profile_uses()?.into_iter().enumerate();
         // The oldest come first, so the last one stays.
-        Ok(uses
+        let mut uses: Uses = uses
             .map(|(order, used)| {
                 let account_id = used.account_id.filter(is_open);
                 (used.profile_id, Use { order, account_id })
             })
-            .collect())
+            .collect();
+        for format in self.store.import_profiles()? {
+            if stored_layout(&format).is_some()
+                && let Some(id) = self.store.local_setting(&last_account_key(&format.id))?
+            {
+                let used = uses.entry(format.id).or_insert(Use {
+                    order: 0,
+                    account_id: None,
+                });
+                used.account_id = Some(id).filter(is_open);
+            }
+        }
+        Ok(uses)
     }
 
     /// The saved formats this file is in, the last one used first and the unused by name.
@@ -72,10 +94,22 @@ impl App {
             // Each may read another sheet of the file.
             run.advance(0)?;
             let mapping = file.recognise(row);
-            fits.extend(mapping.and_then(|m| profile_dto(row, Some(m), &used)));
+            let is_its_layout = file.layout().is_some() && file.layout() == stored_layout(row);
+            if mapping.is_some() || is_its_layout {
+                fits.extend(profile_dto(row, mapping, &used));
+            }
         }
         Ok(fits)
     }
+}
+
+pub(crate) fn check_currency(file: &ImportFile, currency: Currency) -> Result<(), ApiError> {
+    if file.layout().is_none() || currency == Currency::CLP {
+        return Ok(());
+    }
+    let message = "a PDF's amounts are pesos";
+    let code = ErrorCode::CurrencyMismatch;
+    Err(field_error(code, "accountId", "currencyMismatch", message))
 }
 
 pub(crate) fn built_in(code: &str) -> Result<Currency, ApiError> {
@@ -90,6 +124,7 @@ fn profile_dto(
 ) -> Option<ImportProfileDto> {
     let kind = match row.parser_kind.as_str() {
         "mapping" if mapping.is_some() => ImportKind::Statement,
+        "builtin" if stored_layout(row).is_some() => ImportKind::Statement,
         "workbook" => ImportKind::Workbook,
         _ => return None,
     };
@@ -118,10 +153,24 @@ fn preview_dto(head: Head) -> ImportPreviewDto {
         columns: head.titles,
         lines: head.lines.into_iter().map(line).collect(),
         rows: head.rows.into_iter().map(preview_row_dto).collect(),
+        checks: Some(Vec::new()),
+    }
+}
+
+/// The first movements of a PDF, and its sums: it has no columns or lines to show.
+fn pdf_preview_dto(statement: Statement) -> ImportPreviewDto {
+    let checks = checks_dto(&statement.totals, Currency::CLP.code);
+    let rows = statement.rows.into_iter().take(PREVIEW_LINES as usize);
+    ImportPreviewDto {
+        columns: Vec::new(),
+        lines: Vec::new(),
+        rows: rows.map(preview_row_dto).collect(),
+        checks,
     }
 }
 
 fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
+    let is_skipped = row.is_skipped || row.is_zero();
     ImportPreviewRowDto {
         line: row.line,
         date: row.date.map(|d| d.to_string()),
@@ -129,7 +178,7 @@ fn preview_row_dto(row: StatementRow) -> ImportPreviewRowDto {
         amount: row.amount.map(MoneyDto::from_money),
         category: row.category,
         issues: row.issues.into_iter().map(issue_dto).collect(),
-        is_skipped: row.is_skipped,
+        is_skipped,
     }
 }
 
@@ -169,21 +218,30 @@ impl App {
     pub fn import_detect(&self, input: ImportDetectInput) -> Result<ImportDetectDto, ApiError> {
         command("import_detect", || {
             let run = self.imports.begin(ImportStep::Reading, None);
-            let detected = self.detect(&input.path, &run);
+            let detected = self.detect(&input, &run);
             // Before any reason: a cancel that was accepted ends as one.
             run.finish()?;
             detected
         })
     }
 
-    fn detect(&self, path: &str, run: &ImportRun) -> Result<ImportDetectDto, ApiError> {
-        let file = open_import_file(path)?;
+    fn detect(
+        &self,
+        input: &ImportDetectInput,
+        run: &ImportRun,
+    ) -> Result<ImportDetectDto, ApiError> {
+        let file = open_import_file(&input.path, input.password.as_ref())?;
         run.advance(0)?;
-        // Without a date anywhere, no columns would give a row.
-        let suggested = file.suggest().filter(|s| s.date.is_some());
-        let mapping = suggested.ok_or_else(|| file.without_dates())?;
-        let currency = self.household_currency()?;
-        let preview = preview_dto(preview_of(&file, &mapping, currency)?);
+        let (mapping, preview) = if file.layout().is_some() {
+            let statement = file.read_pdf(&mut |rows| run.advance(rows))?;
+            (None, pdf_preview_dto(statement))
+        } else {
+            // Without a date anywhere, no columns would give a row.
+            let suggested = file.suggest().filter(|s| s.date.is_some());
+            let mapping = suggested.ok_or_else(|| file.without_dates())?;
+            let head = preview_of(&file, &mapping, self.household_currency()?)?;
+            (Some(draft_dto(file.format(), mapping)), preview_dto(head))
+        };
         let profiles = self.formats_that_fit(&file, run)?;
         let open_batch_id = self.store.open_import_of(file.sha256())?;
         Ok(ImportDetectDto {
@@ -191,7 +249,7 @@ impl App {
             kind: ImportKind::Statement,
             format: file.format(),
             sheets: file.sheets().to_vec(),
-            mapping: Some(draft_dto(file.format(), mapping)),
+            mapping,
             preview,
             profiles,
             year: None,
@@ -202,8 +260,23 @@ impl App {
     /// Reads the file again with a changed mapping.
     pub fn import_preview(&self, input: ImportPreviewInput) -> Result<ImportPreviewDto, ApiError> {
         command("import_preview", || {
-            let file = open_import_file(&input.path)?;
-            if file.format() != input.mapping.format {
+            let file = open_import_file(&input.path, input.password.as_ref())?;
+            if file.layout().is_some() {
+                if input.mapping.is_some() {
+                    let message = "a PDF has no columns to choose";
+                    let code = ErrorCode::Validation;
+                    return Err(field_error(code, "mapping", "notAllowed", message));
+                }
+                if let Some(currency) = self.currency_of(&input)? {
+                    check_currency(&file, currency)?;
+                }
+                return Ok(pdf_preview_dto(file.read_pdf(&mut |_| Ok(()))?));
+            }
+            let mapping = input.mapping.as_ref().ok_or_else(|| {
+                let message = "the file needs its columns";
+                field_error(ErrorCode::Validation, "mapping", "required", message)
+            })?;
+            if file.format() != mapping.format {
                 let message = "the file has another format";
                 let field = "mapping.format";
                 return Err(field_error(
@@ -213,20 +286,25 @@ impl App {
                     message,
                 ));
             }
-            let currency = match &input.account_id {
+            let currency = match self.currency_of(&input)? {
                 None => self.household_currency()?,
-                Some(id) => {
-                    check_id(id)?;
-                    let account = self.store.account(id)?;
-                    let account = account.ok_or_else(|| {
-                        ApiError::new(ErrorCode::NotFound, format!("no account {id}"))
-                    })?;
-                    built_in(&account.currency_code)?
-                }
+                Some(currency) => currency,
             };
-            let head = preview_of(&file, &draft_of(&input.mapping), currency)?;
+            let head = preview_of(&file, &draft_of(mapping), currency)?;
             Ok(preview_dto(head))
         })
+    }
+
+    /// Of the account the file is for, when it is known.
+    fn currency_of(&self, input: &ImportPreviewInput) -> Result<Option<Currency>, ApiError> {
+        let Some(id) = &input.account_id else {
+            return Ok(None);
+        };
+        check_id(id)?;
+        let account = self.store.account(id)?;
+        let account = account
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no account {id}")))?;
+        built_in(&account.currency_code).map(Some)
     }
 
     /// The saved formats, by name.
@@ -262,10 +340,7 @@ impl App {
             };
             let mut f = Fields::default();
             let is_new = saved.is_none();
-            if input.mapping.is_some() && saved.as_ref().is_some_and(|p| p.parser_kind != "mapping")
-            {
-                f.add("mapping", "notAllowed");
-            }
+            let has_columns = saved.as_ref().is_none_or(|p| p.parser_kind == "mapping");
             let mut row = self.new_profile(&mut f, saved, &input.name, input.scope)?;
             match (&input.mapping, &input.path) {
                 (None, path) if input.id.is_none() || path.is_some() => {
@@ -274,12 +349,14 @@ impl App {
                 (Some(_), None) => f.add("path", "required"),
                 _ => {}
             }
-            if let Some(mapping) = &input.mapping {
-                check_mapping(&mut f, mapping);
+            match &input.mapping {
+                Some(mapping) if has_columns => check_mapping(&mut f, mapping),
+                Some(_) => f.add("mapping", "notAllowed"),
+                None => {}
             }
             f.finish()?;
             if let Some((mapping, path)) = input.mapping.as_ref().zip(input.path.as_ref()) {
-                row = open_import_file(path)?.with_columns(row, mapping)?;
+                row = open_import_file(path, None)?.with_columns(row, mapping)?;
             }
             // Before writing: one that can't be read back is not kept.
             let dto = profile_dto(&row, stored_mapping(&row), &used)
@@ -367,23 +444,17 @@ impl App {
     }
 
     /// Writes a review's rows, all or none.
-    pub fn import_commit(&mut self, _id: String) -> Result<ImportCommitDto, ApiError> {
-        command("import_commit", || {
-            Err(ApiError::not_implemented("import_commit"))
-        })
+    pub fn import_commit(&mut self, id: String) -> Result<ImportCommitDto, ApiError> {
+        command("import_commit", || self.commit_review(&id))
     }
 
     /// What undoing an import would do.
-    pub fn import_undo_preview(&self, _id: String) -> Result<ImportUndoPreviewDto, ApiError> {
-        command("import_undo_preview", || {
-            Err(ApiError::not_implemented("import_undo_preview"))
-        })
+    pub fn import_undo_preview(&self, id: String) -> Result<ImportUndoPreviewDto, ApiError> {
+        command("import_undo_preview", || self.undo_preview(&id))
     }
 
     /// Undoes an import, if its preview still holds.
-    pub fn import_undo(&mut self, _input: ImportUndoInput) -> Result<ImportUndoDto, ApiError> {
-        command("import_undo", || {
-            Err(ApiError::not_implemented("import_undo"))
-        })
+    pub fn import_undo(&mut self, input: ImportUndoInput) -> Result<ImportUndoDto, ApiError> {
+        command("import_undo", || self.undo_import(&input))
     }
 }

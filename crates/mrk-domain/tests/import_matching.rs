@@ -3145,6 +3145,77 @@ fn f90_a_row_that_converts_a_match_of_the_line_leaves_it_to_the_user() {
     assert_eq!(m["checking-1"].proposal, merge("spent"));
 }
 
+/// F110 (DEC-552): the expense is the line's best match, but once converted it is one more transfer
+/// of this amount.
+#[test]
+fn f110_a_line_whose_best_match_is_being_converted_waits_beside_a_similar_transfer() {
+    let converts = |date| Line {
+        held: Some(Held::Entry("spent".into())),
+        ..traspaso(SAVINGS, 1, date, 7_000)
+    };
+    let spent = || entry("spent", CHECKING, 11, "Traspaso", -7_000);
+    let beside = |other: RecordedEntry, converting: Line| {
+        let lines = vec![converting, traspaso(CHECKING, 1, 11, -7_000)];
+        run(lines, vec![spent(), other])["checking-1"]
+            .proposal
+            .clone()
+    };
+    let similar = |date| transfer("t", CHECKING, CARD, date, "Traspaso", 7_000);
+    assert_eq!(beside(similar(10), converts(11)), choose());
+    // Also when the converting row is too far from the line to be its other side.
+    let mut early = spent();
+    early.date = day(10);
+    let lines = vec![converts(9), traspaso(CHECKING, 1, 11, -7_000)];
+    let m = run(lines, vec![early, similar(13)]);
+    assert_eq!(m["checking-1"].proposal, choose());
+    // Nobody converts it: it is the best match.
+    let untouched = Line {
+        held: Some(Held::Nothing),
+        ..line(SAVINGS, 1, 11, "ABONO", 9_000)
+    };
+    assert_eq!(beside(similar(10), untouched), merge("spent"));
+    // Another amount or account, one that an earlier file used, or a late one, isn't similar.
+    let elsewhere = transfer("t", DOLLARS, CARD, 10, "Traspaso", 7_000);
+    let larger = transfer("t", CHECKING, CARD, 10, "Traspaso", 8_000);
+    let mut used = similar(10);
+    used.sides[0].used_by = by(FileKind::Statement, 10);
+    let mut late = similar(6);
+    late.paid = Some(paid(6, 5));
+    for other in [elsewhere, larger, used, late] {
+        assert_eq!(beside(other, converts(11)), merge("spent"));
+    }
+}
+
+/// F111 (DEC-552): a savings row waits as any other does.
+#[test]
+fn f111_a_savings_row_waits_between_two_expenses_when_one_is_being_converted() {
+    let ordinary = || in_workbook(traspaso(CHECKING, 1, 10, -7_000));
+    let saved = || Line {
+        is_savings: true,
+        ..ordinary()
+    };
+    let expenses = || {
+        let of = |id, date| entry(id, CHECKING, date, "Traspaso", -7_000);
+        vec![of("first", 10), of("second", 11)]
+    };
+    let converts = |id: &str| Line {
+        held: Some(Held::Entry(id.into())),
+        ..traspaso(SAVINGS, 1, 11, 7_000)
+    };
+    for row in [ordinary(), saved()] {
+        let m = run(vec![row, converts("second")], expenses());
+        assert_eq!(m["checking-1"].proposal, choose());
+    }
+    let m = run(vec![saved(), converts("first")], expenses());
+    assert_eq!(m["checking-1"].proposal, choose());
+    // With no conversion, or with that expense alone, it is joined as before.
+    let m = run(vec![saved()], expenses());
+    assert_eq!(m["checking-1"].proposal, merge("first"));
+    let alone = expenses().into_iter().take(1).collect();
+    let m = run(vec![saved(), converts("first")], alone);
+    assert_eq!(m["checking-1"].proposal, merge("first"));
+}
+
 /// F91: rules that no test missed when they were taken out.
 #[test]
 fn f91_a_row_accepted_as_a_payment_puts_no_transfer_in_question() {
