@@ -425,3 +425,13 @@ it("C26: another import that takes the table that had focus leaves it on the tit
   await act(async () => report(step({ step: "matching" })));
   await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
 });
+
+it("C9: a review prepared again elsewhere is read again", async () => {
+  load(two);
+  await openTable();
+  await act(async () => report(step({ step: "preparing" })));
+  load([row(9, "CINE"), row(10, "FERIA"), row(12, "KIOSCO")], { accountId: "a-save" });
+  await act(async () => report(null));
+  expect(await button("Importar 3 en Ahorro casa")).toBeInTheDocument();
+  await rowOf("KIOSCO");
+});

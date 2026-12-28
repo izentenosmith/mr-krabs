@@ -22,7 +22,7 @@ import { undoToast } from "@/lib/undoToast";
 
 import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
-import { importQuery, keepBatch, readAgain, refreshImports } from "./queries";
+import { importsKey, importQuery, keepBatch, readAgain, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
 
@@ -172,7 +172,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       if (!running.current && progress) others = progress;
       if (progress) return;
       // One started before a reload, or in another window: nobody else knows it ended.
-      if (others) void (others.step === "undoing" || others.step === "saving" ? qc.invalidateQueries() : refreshImports(qc));
+      if (others) void (others.step === "undoing" || others.step === "saving" ? qc.invalidateQueries() : Promise.all([refreshImports(qc), qc.invalidateQueries({ queryKey: importsKey })]));
       others = null;
     });
   }, [isFollowing, cancel, qc]);
