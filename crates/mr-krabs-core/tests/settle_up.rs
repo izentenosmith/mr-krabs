@@ -1349,7 +1349,7 @@ fn f2_a_reimbursement_unarchives_its_por_cobrar() {
 }
 
 /// X-1005: deleting a reimbursement reopens the friend's debt, so its archived "Por cobrar"
-/// comes back in the same write, and no other account is touched.
+/// comes back in the same write, while the archived account it was paid into stays archived.
 #[test]
 fn x1005_deleting_a_reimbursement_unarchives_its_por_cobrar() {
     let Two {
@@ -1370,6 +1370,7 @@ fn x1005_deleting_a_reimbursement_unarchives_its_por_cobrar() {
     let pc = env.receivable(&a, "CLP");
     let rid = id(&env.reimburse(&ana, &[&s1], &acc_a));
     env.ok("account_archive", json!({ "id": pc }));
+    env.ok("account_archive", json!({ "id": acc_a }));
     let before = env.log().len();
     env.ok("tx_delete", json!({ "id": rid }));
     assert_eq!(env.balance(&pc), 5_000);
