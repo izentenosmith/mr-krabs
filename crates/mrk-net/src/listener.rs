@@ -220,7 +220,9 @@ impl Shared {
     }
 }
 
-/// So that one device can't take every place, nor all of them together more than there are.
+/// Counts exact addresses, so a device with several can still take every place, until their time
+/// is up. Counting IPv6 by /64 would be worse: a home shares one, so a stranger could shut out the
+/// paired Mac.
 fn has_place(greeting: &[Arc<Guest>], address: IpAddr, limits: &Limits) -> bool {
     let from_there = greeting.iter().filter(|one| one.address == address).count();
     greeting.len() < limits.handshakes && from_there < limits.handshakes_per_address

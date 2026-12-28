@@ -204,3 +204,40 @@ fn ac09_neither_a_stranger_nor_a_man_in_the_middle_can_ask_for_an_update() {
     let told = dial(address, Limits::default()).err();
     assert_eq!(told, Some(NetError::Malformed));
 }
+
+/// What our dialler says of a listener with this key, version and verdict.
+fn told_by(key_seed: u8, version: u16, verdict: u8) -> Option<NetError> {
+    let (entry, address) = raw_listener();
+    thread::spawn(move || {
+        let mut peer = Raw::on(entry.accept().unwrap().0);
+        // It panics when the dialler hangs up first, as it should on a stranger.
+        peer.answer(&key(key_seed), version, verdict);
+        peer.is_cut_after(0)
+    });
+    dial(address, Limits::default()).err()
+}
+
+#[test]
+fn a_listener_we_do_not_trust_is_a_stranger_whatever_its_version() {
+    for version in [
+        TRANSPORT_VERSION - 1,
+        TRANSPORT_VERSION,
+        TRANSPORT_VERSION + 1,
+    ] {
+        let told = told_by(3, version, VERSION_DIFFERS);
+        assert_eq!(told, Some(NetError::UnknownPeer), "version {version}");
+    }
+}
+
+#[test]
+fn a_verdict_that_contradicts_the_versions_is_malformed() {
+    let ours = TRANSPORT_VERSION;
+    let malformed = Some(NetError::Malformed);
+    assert_eq!(told_by(1, ours, VERSION_DIFFERS), malformed);
+    assert_eq!(told_by(1, ours + 1, ACCEPTED), malformed);
+    assert_eq!(told_by(1, ours, 0), malformed);
+    // The contrast: one that agrees is believed.
+    let this_mac = true;
+    let told = told_by(1, ours + 1, VERSION_DIFFERS);
+    assert_eq!(told, Some(NetError::UpdateNeeded { this_mac }));
+}
