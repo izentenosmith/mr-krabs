@@ -18,7 +18,6 @@ import { isNotImplemented } from "@/lib/api-errors";
 import { useLockedWhileRunning, useRunningImport } from "./ImportProvider";
 import { importQuery, refreshImports } from "./queries";
 import { RetryArea } from "./RetryArea";
-import type { Batch } from "./review/queries";
 import { Review } from "./review/Review";
 
 /** `/import/{batchId}`: every row of a file, decided before it is recorded (pages/importar.md "Revisar importación"). */
@@ -30,7 +29,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const { alreadyOpen, watch, committed } = useRunningImport();
   const lock = useLockedWhileRunning();
   const review = useQuery(importQuery(batchId));
-  const batch = review.data as Batch | undefined;
+  const batch = review.data;
   const [isDiscarding, setDiscarding] = useState(false);
   const [primarySlot, setPrimarySlot] = useState<HTMLElement | null>(null);
   const menu = useRef<HTMLButtonElement>(null);

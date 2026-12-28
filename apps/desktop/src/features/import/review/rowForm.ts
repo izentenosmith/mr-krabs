@@ -1,6 +1,5 @@
-import type { ImportCandidateDto, ImportDecision, ImportRowChoice, ImportRowPatch } from "@mr-krabs/api-client";
+import type { ImportCandidateDto, ImportDecision, ImportRowChoice, ImportRowDto, ImportRowPatch } from "@mr-krabs/api-client";
 
-import type { Row } from "./queries";
 
 /** One answer to "Qué hacer". `create` and `installment_known` come once per candidate they name. */
 export interface Answer {
@@ -32,14 +31,14 @@ export type Problems = Partial<Record<FormField, string>>;
 const NEW: ImportDecision[] = ["create", "installment_purchase", "installment_rest"];
 export const isTaken = (c: ImportCandidateDto) => c.takenByDate !== null || c.isUsedByEarlierImport || c.isUsedByAnotherReview;
 
-const kindsOf = (row: Row, ...kinds: ImportCandidateDto["kind"][]) => row.candidates.filter((c) => kinds.includes(c.kind));
-export const matchesOf = (row: Row, is: Answer["is"] | undefined) =>
+const kindsOf = (row: ImportRowDto, ...kinds: ImportCandidateDto["kind"][]) => row.candidates.filter((c) => kinds.includes(c.kind));
+export const matchesOf = (row: ImportRowDto, is: Answer["is"] | undefined) =>
   is === "merge" ? kindsOf(row, "duplicate", "recorded_transfer") : is === "convert" ? kindsOf(row, "convertible") : [];
-export const sidesOf = (row: Row) => kindsOf(row, "staged_row");
-export const blockedOf = (row: Row) => kindsOf(row, "not_convertible");
+export const sidesOf = (row: ImportRowDto) => kindsOf(row, "staged_row");
+export const blockedOf = (row: ImportRowDto) => kindsOf(row, "not_convertible");
 
 /** Rust's options in its order; "Registrar y marcar como pagado" goes before the plain one. */
-export function answersOf(row: Row): Answer[] {
+export function answersOf(row: ImportRowDto): Answer[] {
   return row.options.flatMap((is): Answer[] => {
     if (is === "pending") return [];
     const plain = { key: is, is };
@@ -52,7 +51,7 @@ export function answersOf(row: Row): Answer[] {
 }
 
 /** What Rust has chosen, also when the row only lacks a field; `null` when the user has to. */
-function chosenIn(row: Row, answers: Answer[]): Answer["is"] | null {
+function chosenIn(row: ImportRowDto, answers: Answer[]): Answer["is"] | null {
   if (row.decision !== "pending") return row.decision;
   switch (row.pendingReason) {
     case "account_missing":
@@ -65,7 +64,7 @@ function chosenIn(row: Row, answers: Answer[]): Answer["is"] | null {
   }
 }
 
-export function formOf(row: Row): RowForm {
+export function formOf(row: ImportRowDto): RowForm {
   const answers = answersOf(row);
   const is = chosenIn(row, answers);
   const id = is === "create" ? row.recurringRuleId : is === "installment_known" ? row.installmentId : null;
@@ -85,10 +84,10 @@ export function formOf(row: Row): RowForm {
   };
 }
 
-const answerIn = (row: Row, form: RowForm) => answersOf(row).find((a) => a.key === form.answer);
+const answerIn = (row: ImportRowDto, form: RowForm) => answersOf(row).find((a) => a.key === form.answer);
 
 /** The fields the chosen answer shows. */
-export function fieldsOf(row: Row, form: RowForm): FormField[] {
+export function fieldsOf(row: ImportRowDto, form: RowForm): FormField[] {
   const is = answerIn(row, form)?.is;
   switch (is) {
     case "create":
@@ -119,12 +118,12 @@ const MISSING = {
   firstDueMonth: "import.review.row.pickFirstDue",
 } as const;
 
-export function missingIn(row: Row, form: RowForm) {
+export function missingIn(row: ImportRowDto, form: RowForm) {
   const isEmpty = (f: keyof typeof MISSING) => form[f] === null || form[f] === "";
   return (Object.keys(MISSING) as (keyof typeof MISSING)[]).filter((f) => fieldsOf(row, form).includes(f) && isEmpty(f)).map((f) => [f, MISSING[f]] as const);
 }
 
-function choiceOf(row: Row, form: RowForm): ImportRowChoice | null {
+function choiceOf(row: ImportRowDto, form: RowForm): ImportRowChoice | null {
   const answer = answerIn(row, form);
   if (!answer) return null;
   switch (answer.is) {
@@ -143,7 +142,7 @@ function choiceOf(row: Row, form: RowForm): ImportRowChoice | null {
 }
 
 /** Only what the user changed: what Rust worked out stays Rust's. */
-export function patchOf(row: Row, form: RowForm): ImportRowPatch {
+export function patchOf(row: ImportRowDto, form: RowForm): ImportRowPatch {
   const before = formOf(row);
   const shown = fieldsOf(row, form);
   const choice = choiceOf(row, form);

@@ -19,11 +19,7 @@ import { api as base, batch, committed, db, resetImports } from "./m5-import-fix
 
 export { db, deferred, report, step, undoPreview } from "./m5-import-fixtures";
 
-/** With the answers this slice adds, also before they are in the bindings. */
-export type Row = ImportRowDto & { canRestore: boolean; isNotMovement: boolean; restCount: number | null };
-
-/** With the answer DEC-559 adds, also before it is in the bindings. */
-export type Batch = ImportBatchDto & { totalsExcludePayments: boolean };
+export type Row = ImportRowDto;
 
 /** Rust's amount: only its sign agrees between `minor` and `display`. */
 export const clp = (display: string): MoneyDto => ({ minor: display.startsWith("−") ? "-7" : "7", currency: "CLP", display });
@@ -146,7 +142,7 @@ export const api = {
 export const ID = "b-1";
 export const FILE = "cartola-dic.csv";
 /** What the fake keeps of the review. */
-export const review: { rows: Row[]; unknown: UnknownCategoryDto[]; batch: Partial<Batch> } = { rows: [], unknown: [], batch: {} };
+export const review: { rows: Row[]; unknown: UnknownCategoryDto[]; batch: Partial<ImportBatchDto> } = { rows: [], unknown: [], batch: {} };
 
 const FITS: Record<ImportFilter, (r: Row) => boolean> = {
   unresolved: (r) => r.decision === "pending",
@@ -168,7 +164,7 @@ function sync(): ImportBatchDto {
   db.batches = [now, ...db.batches.filter((b) => b.id !== ID)];
   return now;
 }
-export function load(rows: Row[], over: Partial<Batch> = {}, names: UnknownCategoryDto[] = []) {
+export function load(rows: Row[], over: Partial<ImportBatchDto> = {}, names: UnknownCategoryDto[] = []) {
   Object.assign(review, { rows, unknown: names, batch: over });
   sync();
 }

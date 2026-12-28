@@ -1,19 +1,18 @@
 import { useTranslation } from "react-i18next";
-import type { ImportCandidateDto } from "@mr-krabs/api-client";
+import type { ImportCandidateDto, ImportRowDto } from "@mr-krabs/api-client";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
 
 import { useCount } from "../useCount";
-import type { Row } from "./queries";
 
 /** Rows that record a transaction of their own, so they carry a category. */
 const WITH_CATEGORY = ["create", "installment_purchase", "installment_rest"];
 /** Nothing will happen with them. */
 const QUIET = ["skip", "installment_known", "in_opening_balance"];
 
-export const failed = (row: Row) => row.issues.filter((i) => !i.isCorrected);
-export const isQuiet = (row: Row) => QUIET.includes(row.decision);
+export const failed = (row: ImportRowDto) => row.issues.filter((i) => !i.isCorrected);
+export const isQuiet = (row: ImportRowDto) => QUIET.includes(row.decision);
 
 const joined = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(" · ");
 
@@ -22,13 +21,13 @@ export function useRowWords(names: RuleNames) {
   const { t } = useTranslation();
   const dates = usePeriodNames();
   const n = useCount();
-  const cuota = (row: Row) => row.installment && t("import.review.installment", { n: row.installment.number, total: row.installment.total });
+  const cuota = (row: ImportRowDto) => row.installment && t("import.review.installment", { n: row.installment.number, total: row.installment.total });
   const cuotas = (count: number | null | undefined) => (count == null ? undefined : t("import.review.installments", { count, n: n(count) }));
   const recorded = (c?: ImportCandidateDto) => c && joined(c.description, c.date && dates.dayShort(c.date));
-  const candidateOf = (row: Row, ok: (c: ImportCandidateDto) => boolean) => row.candidates.find(ok);
-  const matched = (row: Row) => recorded(candidateOf(row, (c) => c.entryId !== null && c.entryId === row.matchedEntryId));
+  const candidateOf = (row: ImportRowDto, ok: (c: ImportCandidateDto) => boolean) => row.candidates.find(ok);
+  const matched = (row: ImportRowDto) => recorded(candidateOf(row, (c) => c.entryId !== null && c.entryId === row.matchedEntryId));
 
-  const pending = (row: Row) => {
+  const pending = (row: ImportRowDto) => {
     switch (row.pendingReason) {
       case null:
         return undefined;
@@ -42,7 +41,7 @@ export function useRowWords(names: RuleNames) {
   };
 
   /** The choice, and with what. */
-  const decision = (row: Row): { is: "error" | "pending" | "decided"; text: string; under?: string } => {
+  const decision = (row: ImportRowDto): { is: "error" | "pending" | "decided"; text: string; under?: string } => {
     const [issue] = failed(row);
     if (issue && row.decision !== "skip") return { is: "error", text: t("import.review.withError"), under: t(`import.issue.${issue.code}`) };
     const text = t(`import.review.decision.${row.decision}`);
@@ -78,7 +77,7 @@ export function useRowWords(names: RuleNames) {
   };
 
   /** `null` when the row needs none; `missing` when it needs one and has none. */
-  const category = (row: Row) => {
+  const category = (row: ImportRowDto) => {
     const isPending = row.decision === "pending";
     if (!isPending && !WITH_CATEGORY.includes(row.decision)) return null;
     if (row.categoryId) return { name: names.category(row.categoryId).name, source: row.categorySource };
@@ -86,9 +85,9 @@ export function useRowWords(names: RuleNames) {
   };
 
   /** Under the file's text. "Compartido" comes apart: it has an icon. */
-  const notes = (row: Row) =>
+  const notes = (row: ImportRowDto) =>
     joined(cuota(row), row.memo !== "" && t("import.review.hasNote"), row.seenBefore === "skipped" && t("import.review.skippedBefore"));
 
-  return { decision, category, notes, date: (row: Row) => (row.date ? dates.dayShort(row.date) : "—") };
+  return { decision, category, notes, date: (row: ImportRowDto) => (row.date ? dates.dayShort(row.date) : "—") };
 }
 export type RowWords = ReturnType<typeof useRowWords>;

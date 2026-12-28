@@ -2,6 +2,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Info, TriangleAlert } from "lucide-react";
+import type { ImportBatchDto } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
@@ -9,7 +10,6 @@ import type { RuleNames } from "@/features/rules/names";
 import { cn } from "@/lib/utils";
 
 import { useCount } from "../useCount";
-import type { Batch } from "./queries";
 
 const ICONS = { ok: Check, info: Info, warning: TriangleAlert } as const;
 
@@ -32,7 +32,7 @@ export function Notices({
   isBusy,
   onSee,
 }: {
-  batch: Batch;
+  batch: ImportBatchDto;
   names: RuleNames;
   /** Names the archived account's notice as the reason the primary can't be used. */
   archivedId: string;

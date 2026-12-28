@@ -1,12 +1,12 @@
 import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import type { ImportBatchDto } from "@mr-krabs/api-client";
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { LockedButton } from "@/features/recurring/LockedButton";
 
 import { useCount } from "../useCount";
-import type { Batch } from "./queries";
 
 /** File, account and period, and how many rows still hold Commit back. */
 export function SummaryLine({
@@ -17,7 +17,7 @@ export function SummaryLine({
   change,
   onChange,
 }: {
-  batch: Batch;
+  batch: ImportBatchDto;
   account?: string;
   /** Names the line that says what is left, the primary's reason. */
   leftId: string;

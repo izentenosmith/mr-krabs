@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import type { ImportFilter } from "@mr-krabs/api-client";
+import type { ImportFilter, ImportRowDto } from "@mr-krabs/api-client";
 
-import { rowsQuery, type Row } from "./queries";
+import { rowsQuery } from "./queries";
 
-const NO_ROWS: Row[] = [];
+const NO_ROWS: ImportRowDto[] = [];
 
 /**
  * The rows of one filter. Rust pages them, so a review of 20,000 opens with one answer; `need`

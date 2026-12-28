@@ -2,6 +2,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useSt
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, CircleAlert, MoreHorizontal, Users } from "lucide-react";
+import type { ImportRowDto } from "@mr-krabs/api-client";
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { isNegative } from "@/components/report/ReportAmount";
@@ -13,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
-import type { Row } from "./queries";
 import { countSelected, isSelected, type Selection } from "./selection";
 import { isQuiet, type RowWords } from "./words";
 
@@ -47,11 +47,11 @@ export interface ReviewTableHandle {
 interface Slot {
   key: string;
   /** Not loaded yet. */
-  row?: Row;
+  row?: ImportRowDto;
 }
 
 interface Props {
-  rows: Row[];
+  rows: ImportRowDto[];
   /** How many more there are, still on their way. */
   missing: number;
   /** Asks for the rows up to this place. */
@@ -63,8 +63,8 @@ interface Props {
   selection: Selection;
   onSelect: (id: string) => void;
   onSelectAll: () => void;
-  onOpen: (row: Row) => void;
-  onOmit: (row: Row, isOmitted: boolean) => void;
+  onOpen: (row: ImportRowDto) => void;
+  onOmit: (row: ImportRowDto, isOmitted: boolean) => void;
   ref: Ref<ReviewTableHandle>;
 }
 
@@ -224,16 +224,16 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
 
 const HEAD = "bg-background text-muted-foreground sticky top-0 z-10 h-9 border-b p-0 text-xs font-medium";
 
-const linksToRule = (row: Row, words: RowWords) => {
+const linksToRule = (row: ImportRowDto, words: RowWords) => {
   const category = words.category(row);
   return category !== null && category !== "missing" && category.source === "rule" && row.ruleId !== null;
 };
 
 /** A line of $0 has nothing to offer (DEC-553). */
-const hasMenu = (row: Row) => row.decision !== "skip" || row.canRestore;
+const hasMenu = (row: ImportRowDto) => row.decision !== "skip" || row.canRestore;
 
 /** The amount is never cut: when it grows, Qué se hará gives way and then Categoría, down to 6rem. */
-function useWidths(region: { current: HTMLDivElement | null }, rows: Row[]) {
+function useWidths(region: { current: HTMLDivElement | null }, rows: ImportRowDto[]) {
   const [amount, setAmount] = useState(104);
   const [room, setRoom] = useState(0);
   useLayoutEffect(() => {
@@ -287,7 +287,7 @@ function ReviewRow({
   onOpen,
   onOmit,
 }: {
-  row: Row;
+  row: ImportRowDto;
   index: number;
   words: RowWords;
   kb: ReturnType<typeof useTreegridKeyboard>;

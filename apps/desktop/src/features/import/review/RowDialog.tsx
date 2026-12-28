@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, type ImportCandidateDto, type ImportRowPatch } from "@mr-krabs/api-client";
+import { ApiError, type ImportCandidateDto, type ImportRowDto, type ImportRowPatch } from "@mr-krabs/api-client";
 
 import { controlClass, Field, FieldError } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
@@ -19,12 +19,11 @@ import { cn } from "@/lib/utils";
 
 import { useFileAccounts } from "../AccountField";
 import { useCount } from "../useCount";
-import type { Row } from "./queries";
 import { answersOf, blockedOf, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, sidesOf, type Answer, type Problems, type RowForm } from "./rowForm";
 import { failed } from "./words";
 
 export interface RowDialogProps {
-  row: Row;
+  row: ImportRowDto;
   /** Opened by "Guardar y ver la siguiente": the title takes focus, so the new row is read. */
   isNext: boolean;
   /** Another row is unresolved. */
@@ -32,7 +31,7 @@ export interface RowDialogProps {
   lock: { locked: boolean; "aria-describedby"?: string };
   onCancel: () => void;
   /** Refuses with Rust's error, which the dialog shows. */
-  onSave: (row: Row, patch: ImportRowPatch, goesOn: boolean) => Promise<void>;
+  onSave: (row: ImportRowDto, patch: ImportRowPatch, goesOn: boolean) => Promise<void>;
   onCloseAutoFocus: (e: Event) => void;
 }
 
@@ -454,7 +453,7 @@ function TransferFields({
   takenBy,
   set,
 }: {
-  row: Row;
+  row: ImportRowDto;
   form: RowForm;
   problems: Problems;
   label: string;

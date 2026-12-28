@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type ImportFilter, type ImportRowPatch, type ImportRowsChangeDto } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LoadError } from "@/components/LoadError";
@@ -26,7 +26,7 @@ import { AccountDialog } from "./AccountDialog";
 import { CategoryDialog } from "./CategoryDialog";
 import { Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
-import { FILTERS, nextUnresolved, refreshReview, type Batch, type Row } from "./queries";
+import { FILTERS, nextUnresolved, refreshReview } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
 import { countSelected, EVERYTHING, NOTHING, sent, toggle, without, type Selection } from "./selection";
@@ -35,13 +35,13 @@ import { UnknownPanel } from "./UnknownPanel";
 import { useReviewRows } from "./useReviewRows";
 import { useRowWords } from "./words";
 
-type OpenDialog = { type: "row"; row: Row; isNext: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
+type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
 /**
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
  * primary goes in the page's header, which is there before the review is: `primarySlot`.
  */
-export function Review({ batch, filter: asked, primarySlot }: { batch: Batch; filter?: ImportFilter; primarySlot: HTMLElement }) {
+export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBatchDto; filter?: ImportFilter; primarySlot: HTMLElement }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -149,11 +149,11 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: Batch; fi
     return { ids: at < 0 ? [row] : [...order.slice(at), ...order.slice(0, at).reverse()] };
   };
   const returnTo = useRef<Target | null>(null);
-  const openRow = (row: Row) => {
+  const openRow = (row: ImportRowDto) => {
     returnTo.current = near(row.id);
     setDialog({ type: "row", row, isNext: false });
   };
-  const saveRow = async (row: Row, patch: ImportRowPatch, goesOn: boolean) => {
+  const saveRow = async (row: ImportRowDto, patch: ImportRowPatch, goesOn: boolean) => {
     const back = near(row.id);
     if (Object.keys(patch).length > 0 && !(await update({ type: "ids", ids: [row.id] }, patch))) return;
     returnTo.current = back;
@@ -163,7 +163,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: Batch; fi
       setDialog({ type: "row", row: next, isNext: true });
     } else setDialog(null);
   };
-  const omit = async (row: Row, isOmitted: boolean) => {
+  const omit = async (row: ImportRowDto, isOmitted: boolean) => {
     const back = near(row.id);
     try {
       if (await update({ type: "ids", ids: [row.id] }, { choice: { type: isOmitted ? "skip" : "restore" } })) setAwaited({ target: back, filter });
@@ -196,7 +196,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: Batch; fi
 
   const isArchived = batch.warnings.some((w) => w.code === "account_archived");
   const goToUnresolved = async () => {
-    const isPending = (r: Row) => r.decision === "pending";
+    const isPending = (r: ImportRowDto) => r.decision === "pending";
     const here = rows.find(isPending);
     // Of a filter that has them all, the first loaded is the first there is.
     const first = here ?? (await nextUnresolved(batchId).catch(failedToast));
@@ -213,7 +213,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: Batch; fi
     if (!answer) return;
     setRefusal(answer);
     void refreshReview(qc, batchId);
-    const now = qc.getQueryData<Batch>(importQuery(batchId).queryKey);
+    const now = qc.getQueryData<ImportBatchDto>(importQuery(batchId).queryKey);
     if (answer.type === "needs_review" && answer.rowIds.length > 0) {
       setSelection(NOTHING);
       show("unresolved");
@@ -431,7 +431,7 @@ function Filters({
   onFilter,
 }: {
   filter: ImportFilter;
-  counts: Batch["counts"];
+  counts: ImportBatchDto["counts"];
   lock: { locked: boolean; "aria-describedby"?: string };
   onFilter: (filter: ImportFilter) => void;
 }) {
