@@ -10,7 +10,7 @@ use mrk_domain::recurring::Date;
 use mrk_money::{Currency, Money};
 
 use super::grid::{Cell, Grid};
-use super::month_sheet::{Month, SheetRow, months};
+use super::month_sheet::{Columns, Month, Section, months};
 use super::notes::Notes;
 use super::row_names::RowNames;
 use super::{
@@ -170,6 +170,25 @@ fn year_in(name: &str) -> Option<i16> {
     years.next().is_none().then_some(year)
 }
 
+/// What a month's sheet adds up to, so far.
+struct MonthTotal {
+    /// `None` when it is too much to add.
+    sum: Option<i64>,
+    is_stated: bool,
+}
+
+/// Where a day's cell is.
+struct Place {
+    line: u32,
+    column: u32,
+    month: u8,
+    day: u8,
+    part: SheetPart,
+    /// `None` when neither its row nor a heading has a name.
+    label: Option<usize>,
+    has_name: bool,
+}
+
 struct Reading {
     year: i16,
     currency: Currency,
@@ -185,8 +204,9 @@ struct Reading {
 
 impl Reading {
     fn new(months: &[Month], year: i16, currency: Currency) -> Self {
-        let headings = months.iter().flat_map(|month| &month.headings);
-        let headings: BTreeSet<&String> = headings.collect();
+        let sections = months.iter().flat_map(|month| &month.sections);
+        let headings = sections.filter_map(|s| s.heading.as_deref());
+        let headings: BTreeSet<String> = headings.map(normalize_name).collect();
         let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
         let counts = WorkbookCounts {
             headings: count(headings.len()),
@@ -216,22 +236,62 @@ impl Reading {
         month: &Month,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<(), ReadError> {
-        let mut stated = false;
-        let mut sum = Some(0_i64);
-        for row in &month.rows {
+        let mut total = MonthTotal {
+            sum: Some(0),
+            is_stated: false,
+        };
+        for section in &month.sections {
+            self.section(number, month.columns, section, &mut total, on_row)?;
+        }
+        let sum = total.sum.filter(|_| total.is_stated);
+        self.workbook.sheet_totals[usize::from(number) - 1] =
+            sum.map(|minor| Money::new(minor, self.currency.code));
+        Ok(())
+    }
+
+    fn section(
+        &mut self,
+        number: u8,
+        columns: Columns,
+        section: &Section,
+        sum: &mut MonthTotal,
+        on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
+    ) -> Result<(), ReadError> {
+        let part = section.part;
+        // Of its rows without a name. Found once: a long heading may have many.
+        let mut heading_label = None;
+        for row in &section.rows {
             let before = self.workbook.rows.len();
             // Even without amounts, so that they are in the file's order.
-            let label = self.label(row);
-            if let Some(label) = label.filter(|_| row.name.is_some()) {
-                self.label_months[label] |= 1 << number;
+            let label = match &row.name {
+                Some(name) => {
+                    let label = self.label(self.names.shown(name, part), part);
+                    self.label_months[label] |= 1 << number;
+                    Some(label)
+                }
+                None => {
+                    if heading_label.is_none() {
+                        let heading = section.heading.clone();
+                        heading_label = heading.map(|heading| self.label(heading, part));
+                    }
+                    heading_label
+                }
+            };
+            for (day, at, cell) in columns.days(row.line) {
+                let place = Place {
+                    line: row.line.number,
+                    column: at,
+                    month: number,
+                    day,
+                    part,
+                    label,
+                    has_name: row.name.is_some(),
+                };
+                self.cell(place, cell, on_row)?;
             }
-            for (day, at, cell) in month.columns.days(row.line) {
-                let cell = (at, cell);
-                self.cell((number, day), (row, label), cell, on_row)?;
-            }
-            let total = month.columns.total(row.line);
-            let total = total.and_then(|cell| self.amount(cell, row.part));
-            stated |= total.is_some();
+            let total = columns.total(row.line);
+            let total = total.and_then(|cell| self.amount(cell, part));
+            sum.is_stated |= total.is_some();
             if total.is_none() && row.name.is_some() {
                 self.workbook.counts.without_total += 1;
             }
@@ -241,25 +301,25 @@ impl Reading {
                 amounts.try_fold(0_i64, |sum, amount| sum.checked_add(amount.minor))
             };
             let total = total.map(|t| t.minor).or_else(of_its_days);
-            sum = sum
+            sum.sum = sum
+                .sum
                 .zip(total)
                 .and_then(|(sum, total)| sum.checked_add(total));
         }
-        let sum = sum.filter(|_| stated);
-        self.workbook.sheet_totals[usize::from(number) - 1] =
-            sum.map(|minor| Money::new(minor, self.currency.code));
         Ok(())
     }
 
     /// The row of a day's cell, unless it has nothing.
     fn cell(
         &mut self,
-        (month, day): (u8, u8),
-        (row, label): (&SheetRow, Option<usize>),
-        (column, cell): (u32, &Cell),
+        place: Place,
+        cell: &Cell,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<(), ReadError> {
-        let amount = self.amount(cell, row.part);
+        let Place {
+            month, day, part, ..
+        } = place;
+        let amount = self.amount(cell, part);
         if amount.is_some_and(|a| a.minor == 0) || cells::is_dash(cell) {
             return Ok(());
         }
@@ -267,9 +327,9 @@ impl Reading {
         if count >= MAX_ROWS {
             return Err(Refusal::TooManyRows.into());
         }
-        let label = label.ok_or(Refusal::SheetsMissing)?;
+        let label = place.label.ok_or(Refusal::SheetsMissing)?;
         self.label_months[label] |= 1 << month;
-        self.workbook.counts.without_name += u32::from(row.name.is_none());
+        self.workbook.counts.without_name += u32::from(!place.has_name);
         let date = Date::new(self.year.into(), month.into(), day.into());
         let mut issues = Vec::new();
         if date.is_none() {
@@ -288,7 +348,7 @@ impl Reading {
                 },
                 field: Field::Amount,
                 cell: Some(cell.text()).filter(|text| !text.is_empty()),
-                is_charge: Some(row.part != SheetPart::Income),
+                is_charge: Some(part != SheetPart::Income),
             });
         }
         self.workbook.rows.push(WorkbookRow {
@@ -297,7 +357,7 @@ impl Reading {
             date,
             label,
             amount,
-            note: self.notes.remove(&(row.line.number, column)).flatten(),
+            note: self.notes.remove(&(place.line, place.column)).flatten(),
             issues,
         });
         match on_row(count + 1) {
@@ -316,20 +376,14 @@ impl Reading {
         Some(Money::new(minor, shown.currency))
     }
 
-    /// The place of a row's label: its name, or its heading's. It is called as it was the first
-    /// time. A row with neither has none.
-    fn label(&mut self, row: &SheetRow) -> Option<usize> {
-        let part = row.part;
-        let name = match &row.name {
-            Some(name) => self.names.shown(name, part),
-            None => row.heading.clone()?,
-        };
+    /// The place of a label, which is called as it was the first time.
+    fn label(&mut self, name: String, part: SheetPart) -> usize {
         let place = self.places.entry((normalize_name(&name), part));
-        Some(*place.or_insert_with(|| {
+        *place.or_insert_with(|| {
             self.workbook.labels.push(WorkbookLabel { name, part });
             self.label_months.push(0);
             self.label_months.len() - 1
-        }))
+        })
     }
 
     fn finish(self) -> Workbook {

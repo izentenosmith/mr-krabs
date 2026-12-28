@@ -76,19 +76,21 @@ pub(super) struct Month<'a> {
     pub(super) columns: Columns,
     /// Whether its columns are its own, and not taken from the other months.
     pub(super) has_days: bool,
-    pub(super) rows: Vec<SheetRow<'a>>,
-    /// The key of each.
-    pub(super) headings: Vec<String>,
+    pub(super) sections: Vec<Section<'a>>,
     pub(super) numbers_outside: u32,
 }
 
-/// A line that isn't a heading.
+/// A heading and the rows under it.
+pub(super) struct Section<'a> {
+    /// `None` for the rows above the first one.
+    pub(super) heading: Option<String>,
+    pub(super) part: SheetPart,
+    pub(super) rows: Vec<SheetRow<'a>>,
+}
+
 pub(super) struct SheetRow<'a> {
     pub(super) line: &'a Line,
     pub(super) name: Option<String>,
-    /// The one it is under.
-    pub(super) heading: Option<String>,
-    pub(super) part: SheetPart,
 }
 
 /// A sheet whose headings aren't known yet.
@@ -170,29 +172,32 @@ impl<'a> Table<'a> {
     }
 
     fn into_month(self, rows_in_capitals: &HashSet<String>) -> Month<'a> {
-        let (mut rows, mut headings) = (Vec::new(), Vec::new());
-        let mut under: Option<(String, SheetPart)> = None;
+        let mut sections = Vec::new();
+        let mut section = Section {
+            heading: None,
+            part: SheetPart::Expense,
+            rows: Vec::new(),
+        };
         for (line, name) in self.lines {
             let key = name.as_deref().filter(|name| is_in_capitals(name));
             let key = key.map(normalize_name);
-            match (name, key.filter(|key| !rows_in_capitals.contains(key))) {
-                (Some(name), Some(key)) => {
-                    under = Some((name, part_of(&key)));
-                    headings.push(key);
+            match key.filter(|key| !rows_in_capitals.contains(key)) {
+                Some(key) => {
+                    let next = Section {
+                        heading: name,
+                        part: part_of(&key),
+                        rows: Vec::new(),
+                    };
+                    sections.push(std::mem::replace(&mut section, next));
                 }
-                (name, _) => rows.push(SheetRow {
-                    line,
-                    name,
-                    heading: under.as_ref().map(|(name, _)| name.clone()),
-                    part: under.as_ref().map_or(SheetPart::Expense, |(_, part)| *part),
-                }),
+                None => section.rows.push(SheetRow { line, name }),
             }
         }
+        sections.push(section);
         Month {
             columns: self.columns,
             has_days: self.has_days,
-            rows,
-            headings,
+            sections,
             numbers_outside: u32::try_from(self.numbers_outside).unwrap_or(u32::MAX),
         }
     }

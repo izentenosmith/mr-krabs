@@ -20,9 +20,13 @@ impl RowNames {
         for month in months {
             // The whole name that each one without remarks comes from.
             let mut whole = HashMap::new();
-            for row in &month.rows {
+            let rows = month
+                .sections
+                .iter()
+                .flat_map(|s| s.rows.iter().map(|r| (s.part, r)));
+            for (part, row) in rows {
                 let Some(name) = &row.name else { continue };
-                let short = (normalize_name(without_remarks(name)), row.part);
+                let short = (normalize_name(without_remarks(name)), part);
                 let name = normalize_name(name);
                 if *whole.entry(short.clone()).or_insert_with(|| name.clone()) != name {
                     ambiguous.insert(short);

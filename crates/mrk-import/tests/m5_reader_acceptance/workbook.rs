@@ -1003,6 +1003,29 @@ fn workbook_ac15_a_hostile_workbook_is_refused_and_never_hangs() {
     }
 }
 
+/// What is small in the file must not be gone through once for each row, or as often as it says.
+#[test]
+fn workbook_ac15_a_long_heading_or_a_repeated_part_is_no_work() {
+    let start = std::time::Instant::now();
+    let long = "A".repeat(100_000);
+    let spare = line("", &[(1, "10")]);
+    let lines: Vec<Line> = std::iter::once(heading(&long))
+        .chain(std::iter::repeat_n(spare, 19_000))
+        .collect();
+    let read = read_bytes(&bytes(&only(4, &lines)), YEAR).expect("a workbook");
+    assert_eq!((read.rows.len(), read.labels.len()), (19_000, 1));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+
+    // A sheet has one part of notes.
+    let mut sheets = ordinary();
+    sheets[1].lines[4].notes.push((2, "algo".into()));
+    let mut parts = parts(&sheets);
+    let one = parts[&relations_of(2)].clone();
+    let relation = &one[one.find("<Relationship ").unwrap()..one.find("</Rel").unwrap()];
+    parts.insert(relations_of(2), one.replace(relation, &relation.repeat(2)));
+    assert_eq!(refused(&zipped(&parts)), Some(Refusal::Damaged));
+}
+
 #[test]
 fn workbook_ac15_a_spoiled_workbook_gives_rows_or_a_reason() {
     let mut sheets = ordinary();

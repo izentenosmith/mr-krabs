@@ -32,8 +32,13 @@ pub(super) fn read(
     let read = |name: &&String| {
         let sheet = sheets.get(*name).ok_or(Refusal::Damaged)?;
         let mut notes = Notes::new();
-        for (_, target) in parts.related(sheet, NOTES)? {
+        let mut targets = parts.related(sheet, NOTES)?;
+        if let Some((_, target)) = targets.next() {
             parts.notes(&target, &mut notes, spent)?;
+        }
+        // A sheet has one part of them, and each more would be gone through whole.
+        if targets.next().is_some() {
+            return Err(Refusal::Damaged);
         }
         Ok(notes)
     };
