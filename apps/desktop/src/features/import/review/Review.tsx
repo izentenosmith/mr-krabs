@@ -24,7 +24,7 @@ import { AccountDialog } from "./AccountDialog";
 import { CategoryDialog } from "./CategoryDialog";
 import { Filters, SelectionBar } from "./FilterBar";
 import { focusGuard } from "./focusGuard";
-import { Notices } from "./Notices";
+import { archivedNotice, Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
@@ -74,6 +74,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const table = useRef<ReviewTableHandle>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const change = useRef<HTMLButtonElement>(null);
+  const seeArchived = useRef<HTMLButtonElement>(null);
   const setCategory = useRef<HTMLButtonElement>(null);
   const filters = useRef<HTMLDivElement>(null);
   const focusFilters = () => filters.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"], [data-clear]')?.focus();
@@ -194,7 +195,10 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     setDialog(null);
   };
 
-  const isArchived = batch.warnings.some((w) => w.code === "account_archived");
+  const archived = batch.warnings.filter((w) => w.code === "account_archived").flatMap((w) => w.accountIds);
+  const isArchived = archived.length > 0;
+  /** To the way out of an archived account: another one for the review, or its transfers. */
+  const focusArchived = () => (archived.includes(batch.accountId ?? "") ? change : seeArchived).current?.focus();
   const goToUnresolved = async () => {
     const mayMove = focusGuard();
     const isPending = (r: ImportRowDto) => r.decision === "pending";
@@ -237,7 +241,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
       show("unresolved");
       setAwaited({ target: { ids: why.rowIds, isAwaited: true }, filter: "unresolved", mayMove });
     } else if (!mayMove()) return;
-    else if (isArchived) change.current?.focus();
+    else if (isArchived) focusArchived();
     else primary.current?.focus();
   }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each refusal
 
@@ -246,11 +250,11 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const isMissing = query.isError && query.data === undefined && isNotImplemented(query.error);
   const waits = lock.locked || isMissing || !account; // Commit names the account it writes to
   const isStopped = unresolved > 0 || isArchived || !batch.canCommit;
-  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, !account && ids.account, unresolved > 0 && ids.left, isArchived && ids.archived];
+  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, !account && ids.account, unresolved > 0 && ids.left, ...archived.map((accountId) => archivedNotice(ids.archived, accountId))];
   const press = () => {
     if (waits) return;
     if (unresolved > 0) void goToUnresolved();
-    else if (isArchived) change.current?.focus();
+    else if (isArchived) focusArchived();
     else if (batch.canCommit) commit();
   };
 
@@ -340,6 +344,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
         archivedId={ids.archived}
         isBusy={isSaving}
         lock={whileRunning}
+        seeArchived={seeArchived}
         onSee={(rowIds) => {
           show("all");
           setSelection(picked("all", rowIds));

@@ -323,6 +323,48 @@ describe("C6: the notices with a way out", () => {
   });
 });
 
+describe("C6: an archived account that transfers go to (DEC-571)", () => {
+  const moves = (n: number, text: string) => row(n, text, { decision: "transfer", transferAccountId: "a-old" });
+  const archived = (accountId: string, rowIds: string[] = []) => warning("account_archived", { accountIds: [accountId], rowCount: rowIds.length, rowIds });
+  const TEXT = "Hay transferencias a Cuenta antigua, que está archivada. Reactívala o elige otra cuenta en esas filas.";
+
+  it("is named as such, and «Ver» selects those rows", async () => {
+    load([row(9, "CINE"), moves(10, "TRASPASO"), moves(11, "AHORRO")], { warnings: [archived("a-old", ["r-10", "r-11"])] });
+    await openTable();
+    expect((await alone(TEXT)).closest('[role="alert"]')).not.toBeNull();
+    absent(/«Cambiar»/);
+    const el = await primary();
+    expect(el).toHaveAttribute("aria-disabled", "true");
+    expect(el).toHaveAccessibleDescription(expect.stringContaining(TEXT) as unknown as string);
+    fireEvent.click(el);
+    const see = await button("Ver");
+    await focused(() => see);
+    expect(api.import.commit).not.toHaveBeenCalled();
+    fireEvent.click(see);
+    expect(await alone("2 seleccionadas")).toBeInTheDocument();
+    const first = await rowOf("TRASPASO");
+    await focused(() => first);
+  });
+
+  it("each one in use is named, the review's own with «Cambiar» and first in the press", async () => {
+    load([moves(10, "TRASPASO")], { accountId: "a-usd", warnings: [archived("a-old", ["r-10"]), archived("a-usd")] });
+    await openTable();
+    await alone(TEXT);
+    const own = await alone(/está archivada\. Reactívala o elige otra con «Cambiar»\.$/);
+    const el = await primary();
+    for (const text of [TEXT, own.textContent!]) expect(el).toHaveAccessibleDescription(expect.stringContaining(text) as unknown as string);
+    fireEvent.click(el);
+    await focused(() => screen.getByRole("button", { name: "Cambiar" }));
+  });
+
+  it("reads in English", async () => {
+    load([moves(10, "TRASPASO")], { warnings: [archived("a-old", ["r-10"])] });
+    await openTable();
+    await act(async () => void (await i18n.changeLanguage("en")));
+    expect(await alone("There are transfers to Cuenta antigua, which is archived. Reactivate it or choose another account on those rows.")).toBeInTheDocument();
+  });
+});
+
 describe("C7: the filters", () => {
   const mixed = [
     row(9, "CINE"),

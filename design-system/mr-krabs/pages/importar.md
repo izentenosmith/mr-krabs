@@ -331,7 +331,7 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **Commit is always in view** and is `aria-disabled` while any row is unresolved, described by the visible
   line "Faltan {n} por resolver." A press on it then sends nothing and moves focus to the first
   unresolved row (under "Todas" if the filter hides it). When only an archived account stops it, the press focuses that notice's
-  way out: "Cambiar", or "Ver planilla" in a workbook's review, and "Por resolver" reads "Todo resuelto." alone. With nothing unresolved
+  way out: "Cambiar", "Ver" when it is a transfer's (DEC-571), or "Ver planilla" in a workbook's review, and "Por resolver" reads "Todo resuelto." alone. With nothing unresolved
   and nothing to write (every row omitted or already recorded) it reads "Terminar sin movimientos"
   *(DEC-513)*; the toast is then "Importación terminada sin movimientos." and its undo preview
   says "No creó ni cambió movimientos."
@@ -368,6 +368,9 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **Account archived meanwhile:** "La cuenta {cuenta} está archivada. Reactívala o elige otra con «Cambiar»." (`role="alert"`);
   the primary is `aria-disabled`, described by it. In a workbook's review it ends "Reactívala o elige otra en «Ver planilla».",
   one per account. A reactivated account clears it on the next read, every choice intact.
+- **Transfers to an archived account** (DEC-571): "Hay transferencias a {cuenta}, que está archivada. Reactívala o elige otra cuenta
+  en esas filas." (`TriangleAlert`, `warning`, `role="alert"`), with "Ver", which selects those rows as above. One per account; it
+  blocks Commit like the review's own, and both show when both apply.
 - The last three and the workbook's opening balances are Rust's `warnings`, with the rows, accounts, months or date each is about;
   the closing balance is its own field.
 - Each notice is one line, wrapping to two when narrow. All that apply always show; none is folded.
@@ -378,7 +381,8 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 
 - A disclosure button heads it ("Categorías del archivo que no reconocemos ({n})", `aria-expanded`, open at
   first). Each row: the name as the file has it, how many rows use it, a searchable category `Select`
-  (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…".
+  (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…". A name with charges only offers
+  expense categories alone, and its "Nueva categoría" says "Gasto" with no "Ingreso" to choose (DEC-571).
 - Choosing one calls `import_category_resolve`: every row with that name takes it, for the
   sides (charges, credits or both) the name still has in the panel, except those whose category the user chose ("Elegida por ti").
 - **The format remembers the names at Commit**, not before, judged by the account the import has then. A review that is discarded, or
@@ -962,6 +966,7 @@ Strings already given in both languages above are not repeated.
 | before opening | {n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya los incluía, omítelos. | {n} transactions are from before the opening balance of {account} ({date}). If that balance already included them, skip them. |
 | see | Ver | See |
 | account archived | La cuenta {cuenta} está archivada. Reactívala o elige otra con «Cambiar». | The account {account} is archived. Reactivate it or choose another with “Change”. |
+| archived, transfers | Hay transferencias a {cuenta}, que está archivada. Reactívala o elige otra cuenta en esas filas. | There are transfers to {account}, which is archived. Reactivate it or choose another account on those rows. |
 | archived, workbook | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Ver planilla». | The account {account} is archived. Reactivate it or choose another in “See workbook”. |
 | both signs | {n} cargos y {m} abonos | {n} charges and {m} credits |
 | set category title | Poner categoría a {n} filas | Set the category of {n} rows |
@@ -1075,7 +1080,7 @@ arrows, "Guardar y ver la siguiente" until none is left → focus is on the prim
 - **Sharing:** cancelled, its opener; if the menu opened it, the row. Saved: the same row (R6).
 - **Commit:** the primary keeps focus, `aria-disabled` + `aria-busy` (R4). `committed`: the new row's "Deshacer…"
   in Importar, once the list shows it (R6; overrides R13, because the row is the result). `needs_review`: the first row that went back;
-  when only budgets changed, the alert's "Ver planilla"; when only the account was archived, "Cambiar", or "Ver planilla" in a workbook's.
+  when only budgets changed, the alert's "Ver planilla"; when only an account was archived, that notice's way out.
   Any other error: the primary.
 - "Regla" and the links of a blocked undo navigate: R13, or `transactions.md`'s override for `entryId`.
 - "Cambiar" (account): cancelled, its button; done, the review's title.

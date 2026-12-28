@@ -1255,6 +1255,7 @@ export const esCL = {
       beforeOpening_other: "{{n}} movimientos son anteriores al saldo inicial de {{account}} ({{date}}). Si ese saldo ya los incluía, omítelos.",
       see: "Ver",
       archived: "La cuenta {{account}} está archivada. Reactívala o elige otra con «Cambiar».",
+      archivedTransfers: "Hay transferencias a {{account}}, que está archivada. Reactívala o elige otra cuenta en esas filas.",
       changed_one: "Tus datos cambiaron mientras revisabas. {{n}} fila necesita que elijas de nuevo; no se importó nada.",
       changed_other: "Tus datos cambiaron mientras revisabas. {{n}} filas necesitan que elijas de nuevo; no se importó nada.",
       nothingImported: "No se importó nada.",

@@ -1248,6 +1248,7 @@ export const en: Messages<typeof esCL> = {
       beforeOpening_other: "{{n}} transactions are from before the opening balance of {{account}} ({{date}}). If that balance already included them, skip them.",
       see: "See",
       archived: "The account {{account}} is archived. Reactivate it or choose another with “Change”.",
+      archivedTransfers: "There are transfers to {{account}}, which is archived. Reactivate it or choose another account on those rows.",
       changed_one: "Your data changed while you were reviewing. {{n}} row needs a new choice; nothing was imported.",
       changed_other: "Your data changed while you were reviewing. {{n}} rows need a new choice; nothing was imported.",
       nothingImported: "Nothing was imported.",
