@@ -7,7 +7,6 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { LockedButton } from "@/features/recurring/LockedButton";
 
 import type { Lock } from "../ImportProvider";
-import { useCount } from "../useCount";
 
 /** File, account and period, and how many rows still hold Commit back. */
 export function SummaryLine({
@@ -28,11 +27,10 @@ export function SummaryLine({
 }) {
   const { t } = useTranslation();
   const dates = usePeriodNames();
-  const n = useCount();
   const { unresolved } = batch.counts;
   const rest = [
     batch.periodStart && batch.periodEnd && dates.range(batch.periodStart, batch.periodEnd),
-    batch.suggestedCount > 0 && t("import.review.suggested", { count: batch.suggestedCount, n: n(batch.suggestedCount) }),
+    batch.suggestedCount > 0 && t("import.review.suggested", { count: batch.suggestedCount }),
   ].filter(Boolean);
   return (
     <div className="text-muted-foreground flex items-center justify-between gap-4 text-sm">
@@ -47,7 +45,7 @@ export function SummaryLine({
       </div>
       {unresolved > 0 && (
         <p id={leftId} className="text-foreground shrink-0">
-          {t("import.review.left", { count: unresolved, n: n(unresolved) })}
+          {t("import.review.left", { count: unresolved })}
         </p>
       )}
     </div>

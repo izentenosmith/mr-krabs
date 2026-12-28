@@ -17,7 +17,6 @@ import { addMonths, currentMonth, monthOf } from "@/lib/period";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
-import { useCount } from "../useCount";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
 import { answerIn, answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
@@ -43,6 +42,8 @@ function firstDueMonths(row: ImportRowDto) {
   const months = Array.from({ length: 13 }, (_, n) => addMonths(from, n));
   return row.firstDueMonth && !months.includes(row.firstDueMonth) ? [...months, row.firstDueMonth].sort() : months;
 }
+
+const STATUSES = ["cleared", "pending"] as const;
 
 /** Which of its two buttons is saving. */
 type Saving = "row" | "rowAndNext" | null;
@@ -77,7 +78,6 @@ function RowFields({
   const { t } = useTranslation();
   const isSaving = saving !== null;
   const dates = usePeriodNames();
-  const count = useCount();
   const id = useId();
   const { names, accounts, categories } = useRuleData();
   const [form, setForm] = useState(() => formOf(row));
@@ -147,8 +147,7 @@ function RowFields({
   };
 
   const answers = answersOf(row);
-  const shown = fieldsOf(row, form);
-  const has = (field: keyof RowForm) => shown.includes(field);
+  const has = Object.fromEntries(fieldsOf(row, form).map((field) => [field, true])) as Partial<Record<FormField, true>>;
   const account = accounts.find((a) => a.id === row.accountId);
   const isPayment = row.mayBePayment || (account?.kind === "credit_card" && isIncoming);
   const cuota = row.installment;
@@ -219,7 +218,7 @@ function RowFields({
           />
         );
       case "installment_rest":
-        return row.restCount !== null && <Hint>{t("import.review.row.restHint", { n: count(row.restCount) })}</Hint>;
+        return row.restCount !== null && <Hint>{t("import.review.row.restHint", { n: row.restCount })}</Hint>;
       case "in_opening_balance":
         return <Hint>{t("import.review.row.writesNothing")}</Hint>;
       default:
@@ -237,6 +236,9 @@ function RowFields({
       emptyText={t("rules.form.noResults")}
     />
   );
+  const category = categorySelect("categoryId", choices);
+  const interest = categorySelect("interestCategoryId", spending);
+  const takenName = (c: ImportCandidateDto) => (c.kind === "installment" ? labelOf({ key: "", is: "installment_known", candidate: c }) : describe(c));
   const issues = failed(row);
   const isLocked = isSaving || lock.locked;
   return (
@@ -258,7 +260,7 @@ function RowFields({
         <div ref={body} className={DIALOG_BODY}>
           {issues.length > 0 && (
             <div className="flex flex-col gap-1 text-sm">
-              <p>{t("import.review.row.badRow", { n: count(row.line), reason: [...new Set(issues.map((i) => t(`import.issue.${i.code}`)))].join("; ") })}</p>
+              <p>{t("import.review.row.badRow", { n: row.line, reason: [...new Set(issues.map((i) => t(`import.issue.${i.code}`)))].join("; ") })}</p>
               {issues.map((i, at) => i.cell !== null && <p key={at} className="bg-muted rounded-md px-2 py-1 font-mono text-xs break-all">{i.cell}</p>)}
             </div>
           )}
@@ -292,7 +294,7 @@ function RowFields({
             ))}
             {takenOf(row).map((c) => (
               <Option key={c.entryId ?? c.installmentId} group={`${id}-answer`} isChosen={false} reason={takenBy(c)} onChoose={() => {}}>
-                {c.kind === "installment" ? labelOf({ key: "", is: "installment_known", candidate: c }) : describe(c)}
+                {takenName(c)}
               </Option>
             ))}
             {blockedOf(row).map((c) => (
@@ -307,25 +309,25 @@ function RowFields({
               </Option>
             ))}
           </Group>
-          {has("description") && (
+          {has.description && (
             <Field label={t("import.review.row.description")} error={problems.description}>
               <input value={form.description} onChange={(e) => set({ description: e.target.value })} autoComplete="off" className={controlClass} />
             </Field>
           )}
-          {has("categoryId") && (
+          {has.categoryId && (
             <Field label={t("import.review.row.category")} error={problems.categoryId} hint={isRefund ? t("import.review.row.refundHint") : undefined}>
-              {categorySelect("categoryId", choices)}
+              {category}
             </Field>
           )}
-          {has("memo") && (
+          {has.memo && (
             <Field label={t("import.review.row.memo")} error={problems.memo}>
               <input value={form.memo} onChange={(e) => set({ memo: e.target.value })} autoComplete="off" className={controlClass} />
             </Field>
           )}
-          {has("status") && (
+          {has.status && (
             <Field label={t("import.review.row.status")} error={problems.status}>
               <select value={form.status} onChange={(e) => set({ status: e.target.value as RowForm["status"] })} className={controlClass}>
-                {(["cleared", "pending"] as const).map((s) => (
+                {STATUSES.map((s) => (
                   <option key={s} value={s}>
                     {t(`tx.status.${s}`)}
                   </option>
@@ -333,17 +335,17 @@ function RowFields({
               </select>
             </Field>
           )}
-          {has("cashPrice") && (
+          {has.cashPrice && (
             <Field label={t("import.review.row.cashPrice")} error={problems.cashPrice}>
               <MoneyInput currency={row.amount?.currency ?? account?.currency ?? ""} value={form.cashPrice} onChange={(e) => set({ cashPrice: e.target.value })} />
             </Field>
           )}
-          {has("interestCategoryId") && (
+          {has.interestCategoryId && (
             <Field label={t("import.review.row.interest")} error={problems.interestCategoryId}>
-              {categorySelect("interestCategoryId", spending)}
+              {interest}
             </Field>
           )}
-          {has("firstDueMonth") && (
+          {has.firstDueMonth && (
             <Field label={t("import.review.row.firstDue")} error={problems.firstDueMonth}>
               <select value={form.firstDueMonth} onChange={(e) => set({ firstDueMonth: e.target.value })} className={controlClass}>
                 <option value="">{t("import.review.row.choose")}</option>

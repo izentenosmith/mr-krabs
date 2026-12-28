@@ -67,14 +67,13 @@ export function SelectionBar({
   onClear: () => void;
 }) {
   const { t } = useTranslation();
-  const count = useCount();
   const [isOmitting, setOmitting] = useState(false);
   const omit = async () => {
     setOmitting(true);
     await onOmit();
     setOmitting(false);
   };
-  const text = t("import.review.selected", { count: selected, n: count(selected) });
+  const text = t("import.review.selected", { count: selected });
   return (
     <div role="group" aria-label={text} className="flex items-center gap-2 text-sm">
       <span role="status" className="tabular-nums">

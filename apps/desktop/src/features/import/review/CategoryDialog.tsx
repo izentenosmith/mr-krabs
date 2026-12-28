@@ -13,7 +13,6 @@ import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
-import { useCount } from "../useCount";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 
 /** "Poner categoría a {n} filas". */
@@ -32,7 +31,6 @@ export function CategoryDialog({
   onCloseAutoFocus: (e: Event) => void;
 }) {
   const { t } = useTranslation();
-  const count = useCount();
   const { categories } = useRuleData();
   const choices = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
   const [categoryId, setCategoryId] = useState("");
@@ -65,7 +63,7 @@ export function CategoryDialog({
     <Dialog open onOpenChange={(open) => open || isSaving || onCancel()}>
       <DialogContent showCloseButton={false} aria-describedby={undefined} className={cn(DIALOG, "sm:max-w-md")} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle className={DIALOG_TITLE}>{t("import.review.setCategoryTitle", { count: rows, n: count(rows) })}</DialogTitle>
+          <DialogTitle className={DIALOG_TITLE}>{t("import.review.setCategoryTitle", { count: rows })}</DialogTitle>
         </DialogHeader>
         <form ref={form} onSubmit={(e) => void submit(e)} noValidate className={DIALOG_FORM}>
           <div className={DIALOG_BODY}>

@@ -10,7 +10,6 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
-import { useCount } from "../useCount";
 
 const ICONS = { ok: Check, info: Info, warning: TriangleAlert } as const;
 
@@ -51,7 +50,6 @@ export function Notices({
 }) {
   const { t, i18n } = useTranslation();
   const dates = usePeriodNames();
-  const n = useCount();
   const { closing, checks, warnings } = batch;
   const wrong = checks?.filter((c) => !c.matches) ?? [];
   const see = (rowIds: string[], ref?: Ref<HTMLButtonElement>) => (
@@ -87,7 +85,7 @@ export function Notices({
         switch (w.code) {
           case "workbook_months": {
             const months = w.months.map((m, at) => (at === 0 ? dates.label(m) : dates.inText(m)));
-            const list = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(months);
+            const list = new Intl.ListFormat(i18n.language).format(months);
             return (
               <Notice key={i} tone="warning">
                 {t("import.review.workbookMonths", { count: w.months.length, months: list })}
@@ -103,7 +101,6 @@ export function Notices({
               >
                 {t("import.review.beforeOpening", {
                   count: w.rowCount,
-                  n: n(w.rowCount),
                   account: account(w.accountIds[0]),
                   date: w.date ? dates.dayShort(w.date) : "",
                 })}

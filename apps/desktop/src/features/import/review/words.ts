@@ -4,7 +4,6 @@ import type { ImportCandidateDto, ImportDecision, ImportRowDto } from "@mr-krabs
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
 
-import { useCount } from "../useCount";
 import { alikeIn, WITH_CATEGORY, type Answer } from "./rowForm";
 
 /** Nothing will happen with them. */
@@ -22,9 +21,8 @@ const joined = (...parts: (string | null | undefined | false)[]) => parts.filter
 export function useRowWords(names: RuleNames) {
   const { t } = useTranslation();
   const dates = usePeriodNames();
-  const n = useCount();
   const cuota = (row: ImportRowDto) => row.installment && t("import.review.installment", { n: row.installment.number, total: row.installment.total });
-  const cuotas = (count: number | null | undefined) => (count == null ? undefined : t("import.review.installments", { count, n: n(count) }));
+  const cuotas = (count: number | null | undefined) => (count == null ? undefined : t("import.review.installments", { count }));
   const recorded = (c?: ImportCandidateDto) => c && joined(inLine(c.description), c.date && dates.dayShort(c.date));
   const candidateOf = (row: ImportRowDto, ok: (c: ImportCandidateDto) => boolean) => row.candidates.find(ok);
   const matched = (row: ImportRowDto) => recorded(candidateOf(row, (c) => c.entryId !== null && c.entryId === row.matchedEntryId));
@@ -35,7 +33,7 @@ export function useRowWords(names: RuleNames) {
         return undefined;
       case "choose_match": {
         const count = alikeIn(row);
-        return count > 0 ? t("import.review.similar", { count, n: n(count) }) : undefined;
+        return count > 0 ? t("import.review.similar", { count }) : undefined;
       }
       case "choose_installment":
         return cuota(row) ?? undefined;
@@ -100,7 +98,6 @@ export type RowWords = ReturnType<typeof useRowWords>;
 export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: boolean) {
   const { t } = useTranslation();
   const dates = usePeriodNames();
-  const count = useCount();
   const cuota = row.installment;
   const labelOf = ({ is, candidate }: Answer) => {
     switch (is) {
@@ -116,7 +113,7 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
       case "installment_purchase":
         return t("import.review.row.purchase", { total: cuota?.total });
       case "installment_rest":
-        return t("import.review.row.rest", { count: row.restCount ?? 0, n: count(row.restCount ?? 0) });
+        return t("import.review.row.rest", { count: row.restCount ?? 0 });
       case "in_opening_balance":
         return t("import.review.row.inOpeningBalance");
       default:

@@ -19,7 +19,6 @@ import { commitRefusalText, useRunningImport, type CommitRefusal } from "../Impo
 import { ProgressBlock } from "../ProgressBlock";
 import { QueryNote } from "../QueryNote";
 import { RetryArea } from "../RetryArea";
-import { useCount } from "../useCount";
 import { AccountDialog } from "./AccountDialog";
 import { CategoryDialog } from "./CategoryDialog";
 import { Filters, SelectionBar } from "./FilterBar";
@@ -47,7 +46,6 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const count = useCount();
   const id = useId();
   const batchId = batch.id;
   const running = useRunningImport();
@@ -172,8 +170,8 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   };
   /** How many a bar action changed and, when some couldn't be, how many stayed. */
   const tell = (key: "omitted" | "categorySet", { changed, skipped }: ImportRowsChangeDto) => {
-    const stayed = skipped > 0 && t("import.review.stayed", { count: skipped, n: count(skipped) });
-    toast([t(`import.review.${key}`, { count: changed, n: count(changed) }), stayed].filter(Boolean).join(" "));
+    const stayed = skipped > 0 && t("import.review.stayed", { count: skipped });
+    toast([t(`import.review.${key}`, { count: changed }), stayed].filter(Boolean).join(" "));
   };
   const omitSelected = async () => {
     const mayMove = focusGuard(filters.current);
@@ -335,7 +333,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
       <QueryNote query={accountList} id={ids.account} primary={primary} />
       {refusal && (
         <ErrorAlert>
-          <p>{commitRefusalText(t, count, refusal)}</p>
+          <p>{commitRefusalText(t, refusal)}</p>
         </ErrorAlert>
       )}
       <Notices

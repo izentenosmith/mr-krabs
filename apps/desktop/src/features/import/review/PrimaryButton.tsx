@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { Button } from "@/components/ui/button";
 
-import { useCount } from "../useCount";
 
 /**
  * "Importar {n} en {cuenta}". `isStopped` it is `aria-disabled` but still takes a press, which goes
@@ -30,9 +29,8 @@ export function PrimaryButton({
   ref: Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
-  const count = useCount();
   const nameFor = (shown: string) =>
-    transactions > 0 ? t("import.review.commit", { n: count(transactions), account: shown }) : t("import.review.commitNone", { account: shown });
+    transactions > 0 ? t("import.review.commit", { n: transactions, account: shown }) : t("import.review.commitNone", { account: shown });
   const isNothing = transactions === 0 && unresolved === 0;
   return (
     <Button

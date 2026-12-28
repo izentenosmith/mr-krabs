@@ -18,7 +18,6 @@ import { placedRows, withFocusedRow } from "@/lib/windowRows";
 import type { Lock } from "../ImportProvider";
 import { QueryNote } from "../QueryNote";
 import { Radios } from "../Radios";
-import { useCount } from "../useCount";
 import { unknownQuery } from "./queries";
 import { useLeaveWhenGone } from "./useIsGone";
 
@@ -70,7 +69,6 @@ export function UnknownPanel({
   focusFilters: () => void;
 }) {
   const { t } = useTranslation();
-  const count = useCount();
   const query = useQuery(unknownQuery(batchId));
   const names = query.data ?? NO_NAMES;
   useLeaveWhenGone(batchId, query.error);
@@ -121,7 +119,7 @@ export function UnknownPanel({
   });
 
   const rowsOf = (u: UnknownCategoryDto) => {
-    const side = (key: "charges" | "credits" | "rows", n: number) => t(`import.review.unknown.${key}`, { count: n, n: count(n) });
+    const side = (key: "charges" | "credits" | "rows", n: number) => t(`import.review.unknown.${key}`, { count: n });
     return sidesOf(u) === "both"
       ? t("import.review.unknown.both", { charges: side("charges", u.chargeCount), credits: side("credits", u.creditCount) })
       : side("rows", u.chargeCount || u.creditCount);
@@ -142,7 +140,7 @@ export function UnknownPanel({
             className="focus-visible:ring-ring/50 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
           >
             <Chevron aria-hidden className="size-4 shrink-0" />
-            {t("import.review.unknown.title", { n: count(names.length) })}
+            {t("import.review.unknown.title", { n: names.length })}
           </button>
           {isOpen && (
             <div ref={box} className="min-h-0 overflow-y-auto px-3 pb-2">

@@ -194,7 +194,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
                 onChange={onSelectAll}
               />
             </th>
-            {(["date", "description", "category", "decision", "amount"] as const).map((col) => (
+            {COLUMNS.map((col) => (
               <th key={col} role="columnheader" scope="col" className={cn(HEAD, "px-2", col === "amount" ? "text-right" : "text-left")}>
                 {t(`import.review.col.${col}`)}
               </th>
@@ -223,6 +223,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
   );
 }
 
+const COLUMNS = ["date", "description", "category", "decision", "amount"] as const;
 const HEAD = "bg-background text-muted-foreground sticky top-0 z-10 h-9 border-b p-0 text-xs font-medium";
 
 const linksToRule = (row: ImportRowDto, words: RowWords) => {

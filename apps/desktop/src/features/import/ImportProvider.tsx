@@ -25,7 +25,6 @@ import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { importQuery, keepBatch, readAgain, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
-import { useCount } from "./useCount";
 
 const IMPORT = "/import";
 const COLUMNS = "/import/columns";
@@ -131,7 +130,6 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const count = useCount();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const at = useRef(path);
   at.current = path;
@@ -364,13 +362,13 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       const n = answer.batch.transactionCount;
       if (isHere()) void navigate({ to: IMPORT });
       undoToast(
-        n === 0 ? t("import.review.importedNothing") : t("import.review.imported", { count: n, n: count(n) }),
+        n === 0 ? t("import.review.importedNothing") : t("import.review.imported", { count: n }),
         t("import.review.undo"),
         () => openUndo(answer.batch),
       );
       void qc.invalidateQueries(); // balances, transactions, budgets: anything may have changed
     } else if (isHere()) setRefused({ batchId: batch.id, of: "commit", why: answer });
-    else toast.error(commitRefusalText(t, count, answer));
+    else toast.error(commitRefusalText(t, answer));
   };
 
   const setAccount: RunningImport["setAccount"] = async (batch, accountId) => {
@@ -494,12 +492,12 @@ export function ImportProvider({ children }: { children: ReactNode }) {
 }
 
 /** What a review says when Commit recorded nothing. */
-export const commitRefusalText = (t: TFunction, count: (n: number) => string, refusal: CommitRefusal) =>
+export const commitRefusalText = (t: TFunction, refusal: CommitRefusal) =>
   refusal.type === "failed"
     ? t(refusal.messageKey as "import.review.failed")
     : refusal.rowIds.length === 0
       ? t("import.review.nothingImported")
-      : t("import.review.changed", { count: refusal.rowIds.length, n: count(refusal.rowIds.length) });
+      : t("import.review.changed", { count: refusal.rowIds.length });
 
 /** The element with the running step's name. */
 export const RUNNING_STEP_ID = "running-import-step";
