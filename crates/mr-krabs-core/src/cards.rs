@@ -20,10 +20,10 @@ use crate::api::{
 };
 use crate::shares::{insert_shares, split_error};
 use crate::support::{
-    Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
-    posting_row, wire,
+    Fields, check_id, command, currency_code, field_error, from_wire, is_hidden, new_id,
+    parse_amount, posting_row, stored_leg, wire,
 };
-use crate::transactions::{DESCRIPTION_MAX, MEMO_MAX};
+use crate::transactions::{DESCRIPTION_MAX, MEMO_MAX, hidden_member, status_of};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
 /// `journal_entry.kind` of an installment purchase.
@@ -390,6 +390,7 @@ impl App {
             .filter(|p| p.deleted == entry.deleted)
             .collect();
         let parts = InstallmentLegs::of(&legs)?;
+        let card = stored_leg(parts.account)?;
         let plan_id = self
             .store
             .plan_of_entry(entry_id)?
@@ -422,7 +423,7 @@ impl App {
             category_id: parts.price.category_id.clone(),
             to_account_id: None,
             amount: MoneyDto::from_money(total),
-            status: crate::transactions::status_of(parts.account)?,
+            status: status_of(parts.account)?,
             deleted: entry.deleted,
             recurring_rule_id: None,
             payer_member_id: entry.payer_member_id.clone(),
@@ -435,6 +436,10 @@ impl App {
             is_settlement: false,
             reimbursed_participant_id: None,
             refund_reopens_date: false,
+            is_account_hidden: is_hidden(&card),
+            hidden_account_member_id: hidden_member(&card, self.hidden_owner()?.as_deref()),
+            is_counter_account_hidden: false,
+            hidden_counter_account_member_id: None,
             installment: Some(InstallmentPlanDto {
                 id: plan.id.clone(),
                 price: MoneyDto::from_money(Money::new(parts.price.amount_minor, currency)),
@@ -773,7 +778,7 @@ impl App {
     }
 }
 
-/// An installment purchase's legs: its one account leg, then its category legs in id order —
+/// An installment purchase's legs: its one account leg (hidden when its card is), then its category legs in id order —
 /// the price leg first, the interest leg (if any) second.
 pub(crate) struct InstallmentLegs<'a> {
     pub account: &'a PostingRow,
@@ -783,7 +788,9 @@ pub(crate) struct InstallmentLegs<'a> {
 
 impl<'a> InstallmentLegs<'a> {
     pub(crate) fn of(legs: &'a [PostingRow]) -> Result<Self, ApiError> {
-        let mut accounts = legs.iter().filter(|p| p.leg == "account");
+        let mut accounts = legs
+            .iter()
+            .filter(|p| matches!(p.leg.as_str(), "account" | "hidden"));
         let mut categories: Vec<&PostingRow> =
             legs.iter().filter(|p| p.leg == "category").collect();
         categories.sort_by(|a, b| a.id.cmp(&b.id));

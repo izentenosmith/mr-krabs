@@ -260,6 +260,11 @@ fn record(
             .cloned()
             .unwrap_or_default()
     };
+    // A hidden account has no name here: the file says whose it is, as the list does (DEC-713).
+    let account = |name: &str, hidden_member: &Option<String>| match hidden_member {
+        Some(_) => Field::text(&format!("Cuenta de {}", member(hidden_member))),
+        None => Field::text(name),
+    };
     let (other_amount, other_currency) = match &r.fx_amounts {
         // Seen from the source (money out), the other side is what came in; seen from the
         // destination, it is what left the source, negative.
@@ -277,9 +282,12 @@ fn record(
         Field::Value(r.date.clone()),
         Field::Value(kind_word(r.kind).to_owned()),
         Field::text(&r.description),
-        Field::text(&r.account_name),
+        account(&r.account_name, &r.hidden_account_member_id),
         Field::text(&category),
-        Field::text(r.counter_account_name.as_deref().unwrap_or("")),
+        account(
+            r.counter_account_name.as_deref().unwrap_or(""),
+            &r.hidden_counter_account_member_id,
+        ),
         Field::Value(plain(&r.amount)?),
         Field::Value(r.amount.currency.clone()),
         Field::Value(
@@ -478,6 +486,10 @@ mod tests {
             is_settlement: false,
             my_share: None,
             reimbursed_participant_id: None,
+            is_account_hidden: false,
+            hidden_account_member_id: None,
+            is_counter_account_hidden: false,
+            hidden_counter_account_member_id: None,
         }
     }
 

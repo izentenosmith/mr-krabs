@@ -34,8 +34,8 @@ use crate::api::{
 };
 use crate::shares::{RuleWeights, posting_split, split_error};
 use crate::support::{
-    Fields, check_id, command, currency_code, field_error, from_wire, new_id, parse_amount,
-    stored_leg, wire,
+    Fields, check_id, command, currency_code, ensure_no_hidden, field_error, from_wire, new_id,
+    parse_amount, stored_leg, wire,
 };
 use crate::transactions::{Names, check_input, tx_error, tx_row};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
@@ -662,6 +662,7 @@ impl App {
             if entry.deleted {
                 return Err(not_found("entryId", "transaction"));
             }
+            ensure_no_hidden(&legs)?;
             if self.live_link(&entry)?.is_some() {
                 return Err(field_error(
                     ErrorCode::Validation,

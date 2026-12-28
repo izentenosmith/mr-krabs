@@ -1033,6 +1033,19 @@ pub struct TxRowDto {
     /// DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
     #[specta(optional)]
     pub reimbursed_participant_id: Option<String>,
+    /// Whether `accountId` is an account this Mac doesn't have (REQ-704): its id and name are
+    /// then empty.
+    /// Always sent; optional in TS as above, like the next three.
+    #[specta(optional)]
+    pub is_account_hidden: bool,
+    /// Whose account that is; `null` when it isn't hidden.
+    #[specta(optional)]
+    pub hidden_account_member_id: Option<String>,
+    /// The same for a transfer's other account, whose fields are then `null`.
+    #[specta(optional)]
+    pub is_counter_account_hidden: bool,
+    #[specta(optional)]
+    pub hidden_counter_account_member_id: Option<String>,
 }
 
 /// What left the source account (`out`) and arrived in the other (`in`), both unsigned.
@@ -1086,6 +1099,29 @@ pub struct TxDetailDto {
     /// `false` when it pays an older date or nothing. Always sent; optional in TS as above.
     #[specta(optional)]
     pub refund_reopens_date: bool,
+    /// Whether `accountId` is an account this Mac doesn't have (REQ-704): it is then empty.
+    /// Always sent; optional in TS as above, like the next three.
+    #[specta(optional)]
+    pub is_account_hidden: bool,
+    /// Whose account that is; `null` when it isn't hidden.
+    #[specta(optional)]
+    pub hidden_account_member_id: Option<String>,
+    /// The same for `toAccountId`, whose fields are then `null`.
+    #[specta(optional)]
+    pub is_counter_account_hidden: bool,
+    #[specta(optional)]
+    pub hidden_counter_account_member_id: Option<String>,
+}
+
+/// `tx_edit_details` (REQ-705): all that can be changed of an entry whose account is hidden.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TxEditDetailsInput {
+    pub id: String,
+    pub date: String,
+    pub description: String,
+    pub memo: String,
+    pub category_id: String,
 }
 
 /// `tx_list` filter, keyset-paginated on `(date DESC, id DESC)` (design Q8). Unknown keys are
@@ -2074,6 +2110,11 @@ pub struct ReceivableDto {
     pub currency: String,
     pub amount: MoneyDto,
     pub shares: Vec<OpenShareDto>,
+    /// Whether that account is one this Mac doesn't have (REQ-704): the reimbursement is
+    /// recorded on its owner's Mac. Always sent; optional in TS only so rows built by hand need
+    /// not spell it.
+    #[specta(optional)]
+    pub is_account_hidden: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -2259,6 +2300,10 @@ mod tests {
                 is_settlement: false,
                 my_share: None,
                 reimbursed_participant_id: None,
+                is_account_hidden: false,
+                hidden_account_member_id: None,
+                is_counter_account_hidden: false,
+                hidden_counter_account_member_id: None,
             }],
             next_cursor: Some("opaque".into()),
         };
@@ -2289,7 +2334,11 @@ mod tests {
               "isShared": false,
               "isSettlement": false,
               "myShare": null,
-              "reimbursedParticipantId": null
+              "reimbursedParticipantId": null,
+              "isAccountHidden": false,
+              "hiddenAccountMemberId": null,
+              "isCounterAccountHidden": false,
+              "hiddenCounterAccountMemberId": null
             }
           ],
           "nextCursor": "opaque"
@@ -2393,6 +2442,10 @@ mod tests {
             is_settlement: false,
             reimbursed_participant_id: None,
             refund_reopens_date: false,
+            is_account_hidden: false,
+            hidden_account_member_id: None,
+            is_counter_account_hidden: false,
+            hidden_counter_account_member_id: None,
         };
         insta::assert_json_snapshot!(dto, @r#"
         {
@@ -2419,7 +2472,11 @@ mod tests {
           "split": null,
           "isSettlement": false,
           "reimbursedParticipantId": null,
-          "refundReopensDate": false
+          "refundReopensDate": false,
+          "isAccountHidden": false,
+          "hiddenAccountMemberId": null,
+          "isCounterAccountHidden": false,
+          "hiddenCounterAccountMemberId": null
         }
         "#);
     }
@@ -3434,6 +3491,10 @@ mod tests {
             is_settlement: false,
             reimbursed_participant_id: None,
             refund_reopens_date: false,
+            is_account_hidden: false,
+            hidden_account_member_id: None,
+            is_counter_account_hidden: false,
+            hidden_counter_account_member_id: None,
         };
         assert_eq!(
             serde_json::to_value(&detail).unwrap()["installment"],
@@ -4128,6 +4189,7 @@ mod tests {
                     description: "Supermercado".into(),
                     amount: money("5000", "$5.000"),
                 }],
+                is_account_hidden: false,
             }],
         };
         assert_eq!(
@@ -4149,7 +4211,8 @@ mod tests {
                     "ownerMemberId": "m1", "participantId": "p", "participantName": "Ana", "currency": "CLP",
                     "amount": m("5000", "$5.000"),
                     "shares": [{ "shareId": "s3", "entryId": "tx-1", "date": "2026-12-02",
-                                 "description": "Supermercado", "amount": m("5000", "$5.000") }]
+                                 "description": "Supermercado", "amount": m("5000", "$5.000") }],
+                    "isAccountHidden": false
                 }]
             })
         );

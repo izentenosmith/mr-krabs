@@ -348,6 +348,7 @@ impl App {
             base,
             categories: live_categories(&self.store.category_rows()?)?,
             accounts,
+            hidden_scope: self.hidden_owner()?.map(|owner| Scope::Personal { owner }),
             postings,
             budget_lines,
             shares,

@@ -296,6 +296,9 @@ impl App {
             if tx.legs.iter().any(|l| l.status == reconciled) {
                 blockers.push(block(UndoBlockReason::Reconciled, None));
             }
+            if tx.legs.iter().any(|l| l.leg == "hidden") {
+                blockers.push(block(UndoBlockReason::AccountHidden, None));
+            }
             for friend in friends.get(tx.id()).into_iter().flatten() {
                 let name = names.iter().find(|n| Some(n.id.as_str()) == *friend);
                 let name = name.map(|n| n.name.clone());

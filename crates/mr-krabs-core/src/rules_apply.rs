@@ -240,13 +240,18 @@ impl App {
                     };
                     // A purchase in installments has its interest in a second one.
                     let category_id = legs.iter().find_map(|p| p.category_id.clone());
-                    let private = own.iter().map(|(_, a)| preset_scope(Some(a)));
+                    // A hidden account is another member's personal one.
+                    let is_private = legs.iter().any(|p| p.leg == "hidden")
+                        || own
+                            .iter()
+                            .any(|(_, a)| preset_scope(Some(a)) == ShareScope::Device);
                     Ok(RuleProposalDto {
                         texts: proposal_texts(&entry.description),
-                        scope: private
-                            .into_iter()
-                            .find(|s| *s == ShareScope::Device)
-                            .unwrap_or(ShareScope::Household),
+                        scope: if is_private {
+                            ShareScope::Device
+                        } else {
+                            ShareScope::Household
+                        },
                         is_covered: covers(movement, category_id.as_deref())?,
                         category_id,
                     })

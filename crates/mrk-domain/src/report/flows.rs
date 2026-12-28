@@ -24,7 +24,7 @@ use super::period::{DateRange, Month, day_of};
 use super::share::{AccountLeg, Portion};
 use super::{
     BudgetMode, CategoryTree, ReportAccount, ReportData, ReportError, ReportPlan, ReportPosting,
-    ReportShare, Viewer,
+    ReportShare, Scope, Viewer,
 };
 use crate::category::CategoryKind;
 use crate::date::validate_civil_date;
@@ -238,7 +238,7 @@ pub(crate) fn flows<'a>(
             out.converted.extend(foreign_legs(foreign));
             continue;
         }
-        let known = account_legs(legs, &accounts);
+        let known = account_legs(legs, &accounts, data.hidden_scope.as_ref());
         let entry_shares = shares
             .get(legs[0].entry_id.as_str())
             .map_or(&[][..], Vec::as_slice);
@@ -284,18 +284,24 @@ pub(crate) fn flows<'a>(
     Ok(out)
 }
 
-/// An entry's account legs on known accounts, in posting order.
+/// An entry's account legs on known accounts, in posting order; a hidden one is in
+/// `hidden_scope`.
 pub(crate) fn account_legs<'a>(
     legs: &[&ReportPosting],
     accounts: &BTreeMap<&str, &'a ReportAccount>,
+    hidden_scope: Option<&'a Scope>,
 ) -> Vec<AccountLeg<'a>> {
     legs.iter()
-        .filter_map(|p| match &p.leg {
-            Leg::Account(id) => accounts.get(id.as_str()).map(|a| AccountLeg {
-                scope: &a.scope,
+        .filter_map(|p| {
+            let scope = match &p.leg {
+                Leg::Account(id) => &accounts.get(id.as_str())?.scope,
+                Leg::Hidden => hidden_scope?,
+                Leg::Category(_) | Leg::FxTrading => return None,
+            };
+            Some(AccountLeg {
+                scope,
                 outflow: p.amount.minor < 0,
-            }),
-            _ => None,
+            })
         })
         .collect()
 }

@@ -1060,6 +1060,8 @@ pub enum UndoBlockReason {
     Reconciled,
     /// `participantName` already paid back their share.
     Reimbursed,
+    /// It uses an account this Mac doesn't have now (REQ-705).
+    AccountHidden,
 }
 
 /// A transaction that keeps the import from being undone (DEC-502 Q4).

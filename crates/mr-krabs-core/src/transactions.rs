@@ -14,7 +14,8 @@ use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, V
 
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
-    self, FxExchangeInput, NewTxInput, Page, TxDetailDto, TxKind, TxQuery, TxRowDto, View,
+    self, FxExchangeInput, NewTxInput, Page, TxDetailDto, TxEditDetailsInput, TxKind, TxQuery,
+    TxRowDto, View,
 };
 use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
@@ -23,8 +24,8 @@ use crate::shares::{
     HouseholdPart, RECEIVABLE, insert_shares, participant_of, share_money, share_row,
 };
 use crate::support::{
-    Fields, check_id, command, currency_code, domain_error, field_error, new_id, parse_amount,
-    posting_row, stored_leg, wire,
+    Fields, account_hidden, check_id, command, currency_code, domain_error, ensure_no_hidden,
+    field_error, is_hidden, new_id, parse_amount, posting_row, stored_leg, wire,
 };
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
@@ -235,12 +236,13 @@ impl App {
                 return Err(installment_not_editable());
             }
             let (entry, stored) = self.editable(&id)?;
-            // A shared expense's receivable leg folds back into its category leg: the entry
-            // is edited as its two-leg form, then split again (DEC-203 Q11 (2)).
-            let (legs, receivable_leg) = self.fold(&stored)?;
             if entry.deleted {
                 return Err(not_found(&id));
             }
+            ensure_no_hidden(&stored)?;
+            // A shared expense's receivable leg folds back into its category leg: the entry
+            // is edited as its two-leg form, then split again (DEC-203 Q11 (2)).
+            let (legs, receivable_leg) = self.fold(&stored)?;
             if entry.kind == INSTALLMENT_PURCHASE {
                 return Err(installment_not_editable());
             }
@@ -372,11 +374,90 @@ impl App {
         })
     }
 
+    /// Changes what a member may change of an entry whose account is hidden from them: its date,
+    /// texts and category (REQ-705). Its amounts, accounts and shares are not in the input.
+    pub fn tx_edit_details(&mut self, input: TxEditDetailsInput) -> Result<TxDetailDto, ApiError> {
+        command("tx_edit_details", || {
+            let (entry, stored) = self.editable(&input.id)?;
+            if entry.deleted {
+                return Err(not_found(&input.id));
+            }
+            if !stored.iter().any(is_hidden) {
+                return Err(ApiError::new(
+                    ErrorCode::Validation,
+                    "tx_update edits a transaction whose accounts are all here",
+                ));
+            }
+            // Settlements, purchases in cuotas and reimbursements are read-only here (DEC-712).
+            if entry.kind != REGULAR {
+                return Err(account_hidden());
+            }
+            let legs = self.folded(&stored)?;
+            let (account, counter) = roles(&legs).map_err(internal)?;
+            let Leg::Category(category) = &counter.posting.leg else {
+                return Err(account_hidden());
+            };
+            let mut f = Fields::default();
+            let (description, memo) = check_header(
+                &mut f,
+                &input.date,
+                Some(&input.description),
+                Some(&input.memo),
+            );
+            f.finish()?;
+            let edited = JournalEntry {
+                tx_type: match self.kind_of(&entry, &legs)? {
+                    TxKind::Income => TxType::Income,
+                    _ => TxType::Expense,
+                },
+                account_leg: account.posting.clone(),
+                counter_leg: Posting::category(&input.category_id, counter.posting.amount),
+            };
+            // As in `tx_update`: the category it has may be archived, a new one may not.
+            self.check_category(&edited, input.category_id != *category)?;
+            let row = self
+                .store
+                .entry_postings(&entry.id)?
+                .into_iter()
+                .find(|p| p.id == counter.id)
+                .ok_or_else(|| ApiError::internal("the category leg was read"))?;
+            let vis = self.entry_visibility(&entry.id)?;
+            self.store.write(|w| {
+                w.update_entry(
+                    &EntryRow {
+                        entry_date: input.date,
+                        description,
+                        memo,
+                        ..entry.clone()
+                    },
+                    vis,
+                )?;
+                w.update_posting(
+                    &PostingRow {
+                        category_id: Some(input.category_id),
+                        ..row
+                    },
+                    vis,
+                )?;
+                Ok::<_, ApiError>(())
+            })?;
+            tracing::debug!(entry = %entry.id, "transaction details updated");
+            self.detail(&entry.id)
+        })
+    }
+
     pub fn tx_delete(&mut self, id: String) -> Result<(), ApiError> {
         command("tx_delete", || {
             let (entry, legs) = self.editable(&id)?;
             if entry.deleted {
                 return Ok(());
+            }
+            // Either member of a settlement may delete it, from the Mac with their side of it
+            // (DEC-712); any other entry, only from the Mac with its account.
+            let is_my_settlement =
+                entry.kind == SETTLEMENT && legs.iter().any(|l| account_of(&l.posting).is_some());
+            if !is_my_settlement {
+                ensure_no_hidden(&legs)?;
             }
             ensure_unlocked(&legs).map_err(domain_error)?;
             // A friend's reimbursed share stays on its entry (DEC-203 Q11 (3)).
@@ -399,6 +480,7 @@ impl App {
             if !entry.deleted {
                 return Ok(());
             }
+            ensure_no_hidden(&legs)?;
             ensure_unlocked(&legs).map_err(domain_error)?;
             // Its shares were reopened when it was deleted: it is recorded again (DEC-244).
             if self.is_reimbursement(&entry, &legs)? {
@@ -480,11 +562,8 @@ impl App {
     /// Writes an FX exchange: one `fx_exchange` entry of four legs (DEC-104 Q10).
     fn create_fx_exchange(&self, x: &FxExchangeInput) -> Result<TxDetailDto, ApiError> {
         let mut f = Fields::default();
-        if validate_civil_date(&x.date).is_err() {
-            f.add("date", "invalidDate");
-        }
-        let description = f.optional("description", x.description.as_deref(), DESCRIPTION_MAX);
-        let memo = f.optional("memo", x.memo.as_deref(), MEMO_MAX);
+        let (description, memo) =
+            check_header(&mut f, &x.date, x.description.as_deref(), x.memo.as_deref());
         let from_currency = f.currency("fromAmount", &x.from_amount.currency);
         let to_currency = f.currency("toAmount", &x.to_amount.currency);
         f.finish()?;
@@ -515,8 +594,8 @@ impl App {
             id: new_id(),
             entry_date: x.date.clone(),
             kind: FX_EXCHANGE.into(),
-            description: description.unwrap_or_default(),
-            memo: memo.unwrap_or_default(),
+            description,
+            memo,
             payer_member_id: None,
             attributed_member_id: None,
             deleted: false,
@@ -765,7 +844,16 @@ impl App {
             shares,
             me: self.store.local_member_id()?,
             reimbursed,
+            hidden_owner: self.hidden_owner()?,
         })
+    }
+
+    /// Whose accounts the hidden ones are. A Mac has every account of its own member and a
+    /// household has two members, so they are the other one's; `None` with no other member.
+    pub(crate) fn hidden_owner(&self) -> Result<Option<String>, ApiError> {
+        let me = self.store.local_member_id()?;
+        let members = self.store.members()?.into_iter().map(|m| m.id);
+        Ok(members.into_iter().find(|id| Some(id) != me.as_ref()))
     }
 
     /// Validates `entry` against the live accounts and categories it posts to.
@@ -941,8 +1029,12 @@ impl App {
     }
 
     /// Change-log visibility of an entry's rows (DEC-9): private when it touches a private
-    /// account, otherwise household.
+    /// account, otherwise household. An entry with a hidden account came from the other Mac,
+    /// which must get back what changes here.
     pub(crate) fn visibility(&self, postings: &[Posting]) -> Result<Visibility, ApiError> {
+        if postings.iter().any(|p| p.leg == Leg::Hidden) {
+            return Ok(Visibility::Household);
+        }
         for p in postings {
             if let Leg::Account(id) = &p.leg
                 && let Some(a) = self.store.account(id)?
@@ -981,14 +1073,17 @@ impl App {
         rows: Vec<&'a PostingRow>,
     ) -> Result<Vec<&'a PostingRow>, ApiError> {
         let receivables = self.receivable_ids()?;
+        // Beside a category, the hidden leg money goes into is the friends' part.
+        let has_category = rows.iter().any(|p| p.leg == "category");
         let is_receivable = |p: &PostingRow| {
-            p.account_id
-                .as_ref()
-                .is_some_and(|a| receivables.contains(a))
+            (has_category && p.leg == "hidden" && p.amount_minor > 0)
+                || p.account_id
+                    .as_ref()
+                    .is_some_and(|a| receivables.contains(a))
         };
         // A reimbursement (X-210, K1 F43): one receivable leg and one other account leg, no
         // category leg. It is never edited, so its deleted legs are exactly its legs.
-        if !rows.iter().any(|p| p.leg == "category")
+        if !has_category
             && rows.iter().filter(|p| is_receivable(p)).count() == 1
             && rows.iter().filter(|p| !is_receivable(p)).count() == 1
         {
@@ -1045,6 +1140,11 @@ impl App {
                 is_settlement: false,
                 reimbursed_participant_id: None,
                 refund_reopens_date: false,
+                // An exchange is never shared, so both its accounts are here.
+                is_account_hidden: false,
+                hidden_account_member_id: None,
+                is_counter_account_hidden: false,
+                hidden_counter_account_member_id: None,
             });
         }
         let legs = self.folded(&legs)?;
@@ -1063,6 +1163,7 @@ impl App {
         };
         let reimbursed_participant_id = self.reimbursed_participant(&entry.id)?;
         let refund_reopens_date = self.reopen_write(&entry, kind)?.is_some();
+        let owner = self.hidden_owner()?;
         Ok(TxDetailDto {
             id: entry.id,
             kind,
@@ -1090,6 +1191,10 @@ impl App {
             is_settlement: entry.kind == SETTLEMENT,
             reimbursed_participant_id,
             refund_reopens_date,
+            is_account_hidden: is_hidden(account),
+            hidden_account_member_id: hidden_member(account, owner.as_deref()),
+            is_counter_account_hidden: is_hidden(counter),
+            hidden_counter_account_member_id: hidden_member(counter, owner.as_deref()),
         })
     }
 
@@ -1150,6 +1255,8 @@ pub(crate) struct Names {
     pub(crate) me: Option<String>,
     /// The friend each shown reimbursement paid back, by its entry id (DEC-242).
     pub(crate) reimbursed: BTreeMap<String, String>,
+    /// Whose accounts the hidden ones are ([`App::hidden_owner`]).
+    hidden_owner: Option<String>,
 }
 
 impl Names {
@@ -1223,9 +1330,9 @@ pub(crate) fn tx_row(
         Leg::Account(a) => (None, Some(a.clone())),
         Leg::FxTrading | Leg::Hidden => (None, None),
     };
-    let status = seen
-        .status
-        .ok_or_else(|| ApiError::internal(format!("account leg {} has no status", seen.id)))?;
+    // A hidden account has no status here: the entry shows its visible account's.
+    let status = seen.status.or(other.status).unwrap_or(LegStatus::Cleared);
+    let owner = names.hidden_owner.as_deref();
     Ok(TxRowDto {
         id: entry.id.clone(),
         date: entry.entry_date.clone(),
@@ -1258,6 +1365,10 @@ pub(crate) fn tx_row(
         is_settlement: entry.kind == SETTLEMENT,
         my_share: names.my_share(&entry.id)?,
         reimbursed_participant_id: names.reimbursed.get(&entry.id).cloned(),
+        is_account_hidden: is_hidden(seen),
+        hidden_account_member_id: hidden_member(seen, owner),
+        is_counter_account_hidden: is_hidden(other),
+        hidden_counter_account_member_id: hidden_member(other, owner),
     })
 }
 
@@ -1273,6 +1384,7 @@ fn installment_row(
     names: &Names,
 ) -> Result<TxRowDto, ApiError> {
     let parts = InstallmentLegs::of(legs)?;
+    let card = stored_leg(parts.account)?;
     let account_id = parts.account.account_id.clone().unwrap_or_default();
     // The legs the filter matched; when it matches both (a group holding both categories)
     // the row is their sum, so drill-down rows add up to the report (F10).
@@ -1317,15 +1429,22 @@ fn installment_row(
         is_settlement: false,
         my_share: names.my_share(&entry.id)?,
         reimbursed_participant_id: None,
+        is_account_hidden: is_hidden(&card),
+        hidden_account_member_id: hidden_member(&card, names.hidden_owner.as_deref()),
+        is_counter_account_hidden: false,
+        hidden_counter_account_member_id: None,
     })
 }
 
-/// The status of a stored account leg.
+/// The status of a stored account leg; a hidden one has none and reads as cleared.
 pub(crate) fn status_of(p: &PostingRow) -> Result<api::LegStatus, ApiError> {
-    stored_leg(p)?
-        .status
-        .map(api_status)
-        .ok_or_else(|| ApiError::internal(format!("account leg {} has no status", p.id)))
+    let status = stored_leg(p)?.status.unwrap_or(LegStatus::Cleared);
+    Ok(api_status(status))
+}
+
+/// Whose account a hidden leg is on: `owner` is [`App::hidden_owner`].
+pub(crate) fn hidden_member(leg: &StoredLeg, owner: Option<&str>) -> Option<String> {
+    owner.filter(|_| is_hidden(leg)).map(str::to_owned)
 }
 
 /// The row's money: `minor` signed as seen from its account; `display` per MASTER §2 (X-7):
@@ -1516,12 +1635,7 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
         }
     };
     let mut f = Fields::default();
-    // The ledger's one date rule for every entry_date written (X-6 F19).
-    if validate_civil_date(date).is_err() {
-        f.add("date", "invalidDate");
-    }
-    let description = f.optional("description", description.as_deref(), DESCRIPTION_MAX);
-    let memo = f.optional("memo", memo.as_deref(), MEMO_MAX);
+    let (description, memo) = check_header(&mut f, date, description.as_deref(), memo.as_deref());
     let currency = f.currency("amount", &amount.currency);
     f.finish()?;
     let currency = currency.ok_or_else(|| ApiError::internal("currency checked"))?;
@@ -1555,9 +1669,25 @@ pub(crate) fn check_input(input: &NewTxInput) -> Result<Checked, ApiError> {
         entry: tx.expand().map_err(|e| tx_error(Some(input), e))?,
         tx,
         date: date.clone(),
-        description: description.unwrap_or_default(),
-        memo: memo.unwrap_or_default(),
+        description,
+        memo,
     })
+}
+
+/// Checks an entry's date and texts; gives the description and the memo as stored.
+fn check_header(
+    f: &mut Fields,
+    date: &str,
+    description: Option<&str>,
+    memo: Option<&str>,
+) -> (String, String) {
+    // The ledger's one date rule for every entry_date written (X-6 F19).
+    if validate_civil_date(date).is_err() {
+        f.add("date", "invalidDate");
+    }
+    let description = f.optional("description", description, DESCRIPTION_MAX);
+    let memo = f.optional("memo", memo, MEMO_MAX);
+    (description.unwrap_or_default(), memo.unwrap_or_default())
 }
 
 /// User-typed money in `currency` that must be greater than zero; `invalidAmount` on `field`.

@@ -54,6 +54,7 @@ fn data() -> ReportData {
             },
         ],
         postings: Vec::new(),
+        hidden_scope: None,
         budget_lines: Vec::new(),
         plans: Vec::new(),
         shares: Vec::new(),
