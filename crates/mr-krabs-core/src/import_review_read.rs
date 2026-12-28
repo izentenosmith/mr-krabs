@@ -13,11 +13,13 @@ use mrk_store::{
 };
 
 use crate::api::{
-    CategoryKind, CategorySource, ImportBatchDto, ImportCandidateDto, ImportClosingDto,
-    ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind, ImportPendingReason,
-    ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus, ImportWarningCode,
-    ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
+    CategoryKind, CategorySource, ImportBatchDto, ImportCandidateDto, ImportCheckDto,
+    ImportClosingDto, ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind,
+    ImportPendingReason, ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus,
+    ImportWarningCode, ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page,
+    SharePartInput, SplitInput,
 };
+use crate::import_checks::stored_checks;
 use crate::import_edit::OpenReview;
 use crate::import_row::{RowPurchase, has_interest, is_unread, options, row_issues};
 use crate::import_split::{is_card, stored_split};
@@ -160,6 +162,7 @@ impl App {
         let mut dto = batch_dto(&batch, &context, &shown)?;
         if dto.status == ImportStatus::Staged {
             dto.closing = self.closing(&batch, &shown)?;
+            dto.checks = self.checks(&batch)?;
             dto.warnings = self.warnings(&batch, &shown)?;
             let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
             dto.can_commit &= !dto.warnings.iter().any(is_archived);
@@ -187,6 +190,24 @@ impl App {
         self.store
             .import_batch(id)?
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no import {id}")))
+    }
+
+    /// The file's own sums, `None` when a PDF has none to show (DEC-548).
+    fn checks(&self, batch: &ImportBatchRow) -> Result<Option<Vec<ImportCheckDto>>, ApiError> {
+        let account = match &batch.account_id {
+            Some(id) => self.store.account(id)?,
+            None => None,
+        };
+        let Some(account) = account else {
+            return Ok(Some(Vec::new()));
+        };
+        let currency = currency_code(&account.currency_code)?;
+        Ok(match &batch.checks_json {
+            Some(json) => stored_checks(json, currency),
+            // Of a PDF, it is from before they were kept.
+            None if batch.extractor == "builtin" => None,
+            None => Some(Vec::new()),
+        })
     }
 
     /// The file's closing balance beside the app's on the period's last day, with what Commit
@@ -775,6 +796,7 @@ fn batch_dto(
         merged_count: count(batch.merged_count)?,
         skipped_count: count(batch.skipped_count)?,
         closing: None,
+        checks: Some(Vec::new()),
         warnings: Vec::new(),
     })
 }

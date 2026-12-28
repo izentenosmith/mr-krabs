@@ -614,7 +614,9 @@ CREATE TABLE import_batch_local (
     has_choices   INTEGER NOT NULL DEFAULT 0 CHECK (has_choices IN (0,1)),   -- the user changed something in the review
     committed_hlc INTEGER                            -- a row stamped after it was edited since the import
     -- The account's usual split when it was prepared (DEC-550).
-    , arrived_split_json TEXT) STRICT;
+    , arrived_split_json TEXT,
+    -- A PDF's own sums beside those of its rows (DEC-548).
+    checks_json TEXT) STRICT;
 
 -- How a row under review is shared, as typed (DEC-502).
 CREATE TABLE import_row_share (
