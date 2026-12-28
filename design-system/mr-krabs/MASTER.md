@@ -567,7 +567,7 @@ and Dueño shown (M9/DEC-903 Q8).
 
 ### 5.5 Two Macs (M7)
 
-*(approved, M7/DEC-713 to DEC-715; what the final review added or changed, rules and texts, is marked proposed and waits for the owner)*. What the other Mac may see is ruled by M7/DEC-704, DEC-706 to DEC-708 and ADR-0012; this section says how it looks.
+*(approved, M7/DEC-713 to DEC-715 and DEC-717)*. What the other Mac may see is ruled by M7/DEC-704, DEC-706 to DEC-708 and ADR-0012; this section says how it looks.
 {nombre} is always the other member's name.
 
 #### Conflictos in the sidebar
@@ -597,15 +597,15 @@ other one's, so its label says whose it is: "Cuenta de {nombre}". *(approved, M7
   members** can be deleted from any Mac that sees one of its accounts (DEC-712): it keeps "Eliminar" and says it moves both balances.
   A deleted one is recorded again, never restored, so its toast has no "Deshacer".
 - **Liquidar cuentas** names people, not accounts, so its cards don't change. A friend's group under the partner has "Registrar reembolso"
-  `aria-disabled`, described by a line under it, as that page does, once this Mac no longer has that member's accounts whole; until then it works as before *(this condition is proposed)*.
-- **Próximos** (`pages/dashboard.md`) *(proposed)*: a cuota on a hidden card isn't listed in any lens. That list is of what is paid from the accounts seen here; the
+  `aria-disabled`, described by a line under it, as that page does, once this Mac no longer has that member's accounts whole; until then it works as before.
+- **Próximos** (`pages/dashboard.md`): a cuota on a hidden card isn't listed in any lens. That list is of what is paid from the accounts seen here; the
   purchase itself is in Transacciones.
 - **Undoing an import** (`pages/importar.md`): an entry that now uses a hidden account blocks the undo, with its reason among that preview's.
 
 #### The partner's balance-only account
 
 A partner's account of which this Mac has only the name, the balance and that balance's date (DEC-707 Q11). **Rust says which accounts these are; the setting
-alone doesn't** *(proposed, with the rest of this paragraph)*. "Resumen compartido" is the default of every personal account, and until the partner's Mac has confirmed it has the whole account (or with no second Mac
+alone doesn't**. "Resumen compartido" is the default of every personal account, and until the partner's Mac has confirmed it has the whole account (or with no second Mac
 at all) this one still has everything (M7/N-703): such an account keeps its row, its edit button, its place in pickers and Patrimonio, as before M7. The partner's
 "Por cobrar" is `shared_summary` too (DEC-211) and follows the same rule: as before, both members' count in Patrimonio while this Mac has them whole, and once it has only
 the balance it is one of the accounts left out (an override of `pages/net-worth.md`).
@@ -613,7 +613,7 @@ the balance it is one of the accounts left out (an override of `pages/net-worth.
 - **Row** (§5.1), in its usual group, in the lenses that show the partner's accounts (Todo): two lines, 52px (§4). First line: name, owner's mark, `User` and the balance,
   as any personal row. Second line, `text-xs text-muted-foreground`, right-aligned under the balance: "al {día}", with the year when it isn't this one.
 - **Nothing opens:** the name is plain text also for a card, and there is no edit button: its owner edits it on their Mac.
-- **Cards** *(proposed)*: a balance-only card has no page here. Its address, also when its page was open as it became balance-only, shows "Esta tarjeta ya no está
+- **Cards**: a balance-only card has no page here. Its address, also when its page was open as it became balance-only, shows "Esta tarjeta ya no está
   disponible." (`pages/cards.md`). A section in dollars follows its own state:
   - with its CLP card balance-only, this Mac doesn't have the link between them, so it is a card of its own: its row opens its own page (§5.1);
   - when only the section is balance-only, the CLP card's page keeps the block "Sección en dólares" with the balance and "al {día}" in the place of Facturado and Ciclo actual, and
@@ -659,8 +659,8 @@ sidebar's adds the Conflictos item and a balance-only row.
 | left out of net worth other | {n} cuentas de {nombre} no están incluidas: comparte solo el saldo. | {n} of {name}'s accounts are not included: only their balance is shared. |
 | less visible, to "Resumen compartido" | Al sincronizar, sus movimientos se quitan del Mac de {nombre}; seguirá viendo el saldo. Los gastos compartidos se quedan, sin decir la cuenta. No alcanza a sus respaldos ni a lo que ya vio. | On the next sync, its transactions are removed from {name}'s Mac; they will still see the balance. Shared expenses stay, without naming the account. It doesn't reach their backups or what they already saw. |
 | less visible, to "Privada" | Al sincronizar, esta cuenta se quita del Mac de {nombre}. Los gastos compartidos se quedan, sin decir la cuenta. No alcanza a sus respaldos ni a lo que ya vio. | On the next sync, this account is removed from {name}'s Mac. Shared expenses stay, without naming the account. It doesn't reach their backups or what they already saw. |
-| less visible, partner's, to "Resumen compartido" *(proposed)* | La cuenta es de {nombre}. Cuando su Mac la tenga completa, sus movimientos se quitan de este; aquí seguirás viendo el saldo. Los gastos compartidos se quedan, sin decir la cuenta. | The account is {name}'s. Once their Mac has all of it, its transactions are removed from this one; you will still see the balance here. Shared expenses stay, without naming the account. |
-| less visible, partner's, to "Privada" *(proposed)* | La cuenta es de {nombre}. Cuando su Mac la tenga completa, se quita de este. Los gastos compartidos se quedan, sin decir la cuenta. | The account is {name}'s. Once their Mac has all of it, it is removed from this one. Shared expenses stay, without naming the account. |
+| less visible, partner's, to "Resumen compartido" | La cuenta es de {nombre}. Cuando su Mac la tenga completa, sus movimientos se quitan de este; aquí seguirás viendo el saldo. Los gastos compartidos se quedan, sin decir la cuenta. | The account is {name}'s. Once their Mac has all of it, its transactions are removed from this one; you will still see the balance here. Shared expenses stay, without naming the account. |
+| less visible, partner's, to "Privada" | La cuenta es de {nombre}. Cuando su Mac la tenga completa, se quita de este. Los gastos compartidos se quedan, sin decir la cuenta. | The account is {name}'s. Once their Mac has all of it, it is removed from this one. Shared expenses stay, without naming the account. |
 | rule or format less visible | Al sincronizar, se quita del Mac de {nombre}. No alcanza a sus respaldos. | On the next sync, it is removed from {name}'s Mac. It doesn't reach their backups. |
 
 ## 6. Motion
