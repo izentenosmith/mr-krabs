@@ -1,6 +1,8 @@
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
+use std::thread;
+use std::time::Instant;
 
 use snow::TransportState;
 
@@ -14,10 +16,11 @@ struct Link {
     stream: Arc<TcpStream>,
     noise: Mutex<TransportState>,
     limits: Limits,
-    /// Held for a whole frame, so that frames never mix.
-    writing: Mutex<()>,
+    /// When the last frame went out. Held for a whole frame, so that frames never mix.
+    last_sent: Mutex<Instant>,
     /// Why it ended: whatever fails afterwards fails for this.
     ended: Mutex<Option<NetError>>,
+    has_ended: Condvar,
 }
 
 impl Link {
@@ -30,6 +33,7 @@ impl Link {
         *ended = Some(reason);
         // It fails only when the other Mac has closed it already.
         let _ = self.stream.shutdown(Shutdown::Both);
+        self.has_ended.notify_all();
         reason
     }
 
@@ -38,14 +42,43 @@ impl Link {
     }
 
     fn write(&self, message: &Message) -> Result<(), NetError> {
-        let _writing = lock(&self.writing);
+        self.write_after(&mut lock(&self.last_sent), message)
+    }
+
+    fn write_after(&self, last_sent: &mut Instant, message: &Message) -> Result<(), NetError> {
         self.check_open()?;
         let mut stream = Timed::new(&self.stream, self.limits.send_frame);
         for plaintext in encode(message) {
             let sealed = self.seal(&plaintext)?;
             stream.write_all(&record(Stage::Session, &sealed)?)?;
         }
+        *last_sent = Instant::now();
         Ok(())
+    }
+
+    /// Says that this Mac is there whenever it has said nothing for a while, until the end.
+    fn keep_alive(&self) {
+        let every = self.limits.ping_every;
+        let mut left = every;
+        loop {
+            let ended = lock(&self.ended);
+            let (ended, _) = self
+                .has_ended
+                .wait_timeout_while(ended, left, |ended| ended.is_none())
+                .unwrap_or_else(PoisonError::into_inner);
+            if ended.is_some() {
+                return;
+            }
+            drop(ended);
+            let mut last_sent = lock(&self.last_sent);
+            left = every.saturating_sub(last_sent.elapsed());
+            if left.is_zero() {
+                if let Err(e) = self.write_after(&mut last_sent, &Message::Ping) {
+                    self.end(e);
+                }
+                left = every;
+            }
+        }
     }
 
     fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, NetError> {
@@ -97,9 +130,12 @@ impl Session {
             stream,
             noise: Mutex::new(noise),
             limits: limits.clone(),
-            writing: Mutex::default(),
+            last_sent: Mutex::new(Instant::now()),
             ended: Mutex::default(),
+            has_ended: Condvar::new(),
         });
+        let pinging = link.clone();
+        thread::Builder::new().spawn(move || pinging.keep_alive())?;
         Ok(Self {
             open: Arc::new(Open(link)),
             peer,
