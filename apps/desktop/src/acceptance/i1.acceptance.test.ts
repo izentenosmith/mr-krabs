@@ -51,10 +51,7 @@ describe("I1 · counts and other non-money numbers follow the active language (I
         .map(([k]) => k.replace(PLURAL, "")),
     ),
   ];
-  const vars = new Proxy({ count: 12345, n: 12345, m: 12345 } as Record<string, unknown>, {
-    get: (t, p: string) => (p in t ? t[p] : "x"),
-    has: () => true,
-  });
+  const vars = { count: 12345, n: 12345, m: 12345 };
 
   it.each([
     ["en", "12,345"],
@@ -63,7 +60,7 @@ describe("I1 · counts and other non-money numbers follow the active language (I
     expect(keys.length).toBeGreaterThan(10);
     const t = i18n.getFixedT(lng);
     const ungrouped = keys.filter((k) => {
-      const text = t(k as "shell.brand", { ...vars, count: 12345, n: 12345 }) as string;
+      const text = t(k as "shell.brand", vars) as string;
       return !text.includes(grouped) || text.includes("12345");
     });
     expect(ungrouped).toEqual([]);
