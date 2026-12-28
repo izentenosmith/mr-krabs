@@ -31,7 +31,7 @@ export function UnknownPanel({
 }: {
   batchId: string;
   lock: Lock;
-  /** Every row with this name takes the category; says whether they did. */
+  /** Every row with this name takes the category; says whether they did, and never rejects. */
   resolve: (name: string, appliesTo: ImportSides, categoryId: string) => Promise<boolean>;
   /** Where focus goes once no name is left. */
   focusFilters: () => void;
@@ -44,6 +44,7 @@ export function UnknownPanel({
   const choices = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
   const [isOpen, setOpen] = useState(true);
   const [creating, setCreating] = useState<UnknownCategoryDto | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const control = (name: string, role: "choose" | "create") =>
     [...(list.current?.querySelectorAll<HTMLElement>(`[data-${role}]`) ?? [])].find((el) => el.dataset[role] === name);
@@ -70,7 +71,9 @@ export function UnknownPanel({
   const choose = async (unknown: UnknownCategoryDto, categoryId: string) => {
     if (lock.locked) return;
     const next = { name: unknown.name, order: names.map((u) => u.name) };
+    setSaving(unknown.name);
     if (await resolve(unknown.name, sidesOf(unknown), categoryId)) resolved.current = next;
+    setSaving(null);
   };
 
   const rowsOf = (u: UnknownCategoryDto) => {
@@ -110,6 +113,7 @@ export function UnknownPanel({
                         data-choose={u.name}
                         aria-label={t("import.review.unknown.chooseName", { name: u.name })}
                         aria-disabled={lock.locked || undefined}
+                        aria-busy={saving === u.name || undefined}
                         aria-describedby={lock["aria-describedby"]}
                         value=""
                         onChange={(id) => void choose(u, id)}

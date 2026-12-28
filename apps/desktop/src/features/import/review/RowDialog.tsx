@@ -34,18 +34,21 @@ export interface RowDialogProps {
   onCloseAutoFocus: (e: Event) => void;
 }
 
+/** Which of its two buttons is saving. */
+type Saving = "row" | "rowAndNext" | null;
+
 /** Everything about one row (pages/importar.md "Reviewing one row"). Nothing here writes to the ledger. */
 export function RowDialog({ onCloseAutoFocus, ...props }: RowDialogProps) {
-  const [isSaving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<Saving>(null);
   return (
-    <Dialog open onOpenChange={(open) => open || isSaving || props.onCancel()}>
+    <Dialog open onOpenChange={(open) => open || saving || props.onCancel()}>
       <DialogContent
         showCloseButton={false}
         className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-xl"
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={onCloseAutoFocus}
       >
-        <RowFields key={props.row.id} {...props} isSaving={isSaving} setSaving={setSaving} />
+        <RowFields key={props.row.id} {...props} saving={saving} setSaving={setSaving} />
       </DialogContent>
     </Dialog>
   );
@@ -56,12 +59,13 @@ function RowFields({
   isNext,
   hasNext,
   lock,
-  isSaving,
+  saving,
   setSaving,
   onCancel,
   onSave,
-}: Omit<RowDialogProps, "onCloseAutoFocus"> & { isSaving: boolean; setSaving: (is: boolean) => void }) {
+}: Omit<RowDialogProps, "onCloseAutoFocus"> & { saving: Saving; setSaving: (saving: Saving) => void }) {
   const { t } = useTranslation();
+  const isSaving = saving !== null;
   const dates = usePeriodNames();
   const count = useCount();
   const id = useId();
@@ -84,7 +88,9 @@ function RowFields({
   const set = (patch: Partial<RowForm>) => {
     if (isSaving) return; // what was sent stays as it was sent (R4)
     setForm((f) => ({ ...f, ...patch }));
-    setProblems((p) => ("answer" in patch ? {} : Object.fromEntries(Object.entries(p).filter(([field]) => !(field in patch)))));
+    if (!("answer" in patch)) return setProblems((p) => Object.fromEntries(Object.entries(p).filter(([field]) => !(field in patch))));
+    setProblems({});
+    setFormError(undefined); // it was about the answer sent (MASTER §7.1)
   };
   const refuse = (next: Problems) => {
     setProblems(next);
@@ -97,7 +103,7 @@ function RowFields({
     const missing = missingIn(row, form);
     if (missing.length > 0) return refuse(Object.fromEntries(missing.map(([field, key]) => [field, t(key)])));
     setProblems({});
-    setSaving(true);
+    setSaving(goesOn ? "rowAndNext" : "row");
     try {
       await onSave(row, patchOf(row, form), goesOn);
     } catch (raw) {
@@ -108,7 +114,7 @@ function RowFields({
       if (under.length === 0 || under.length < named.length) setFormError({ code: error.code, messageKey: answerCopyKey(error) });
       if (under.length > 0) refuse(Object.fromEntries(under));
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   };
 
@@ -326,11 +332,18 @@ function RowFields({
             {t("import.cancel")}
           </LockedButton>
           {hasNext && (
-            <LockedButton type="button" variant="outline" locked={isLocked} aria-describedby={lock["aria-describedby"]} onClick={() => void save(true)}>
+            <LockedButton
+              type="button"
+              variant="outline"
+              locked={isLocked}
+              aria-busy={saving === "rowAndNext" || undefined}
+              aria-describedby={lock["aria-describedby"]}
+              onClick={() => void save(true)}
+            >
               {t("import.review.row.saveNext")}
             </LockedButton>
           )}
-          <LockedButton type="submit" locked={isLocked} aria-busy={isSaving || undefined} aria-describedby={lock["aria-describedby"]}>
+          <LockedButton type="submit" locked={isLocked} aria-busy={saving === "row" || undefined} aria-describedby={lock["aria-describedby"]}>
             {t("import.review.row.save")}
           </LockedButton>
         </DialogFooter>

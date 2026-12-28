@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import type { ImportBatchDto, ImportFilter } from "@mr-krabs/api-client";
 
@@ -62,11 +62,18 @@ export function SelectionBar({
   /** The button that opens the dialog, for its focus. */
   setCategory: Ref<HTMLButtonElement>;
   onSetCategory: () => void;
+  /** Never rejects: it says itself what failed. */
   onOmit: () => Promise<void>;
   onClear: () => void;
 }) {
   const { t } = useTranslation();
   const count = useCount();
+  const [isOmitting, setOmitting] = useState(false);
+  const omit = async () => {
+    setOmitting(true);
+    await onOmit();
+    setOmitting(false);
+  };
   const text = t("import.review.selected", { count: selected, n: count(selected) });
   return (
     <div role="group" aria-label={text} className="flex items-center gap-2 text-sm">
@@ -76,7 +83,7 @@ export function SelectionBar({
       <LockedButton {...lock} ref={setCategory} variant="outline" size="sm" onClick={onSetCategory}>
         {t("import.review.setCategory")}
       </LockedButton>
-      <LockedButton {...lock} variant="outline" size="sm" onClick={() => void onOmit()}>
+      <LockedButton {...lock} variant="outline" size="sm" aria-busy={isOmitting || undefined} onClick={() => void omit()}>
         {t("import.review.skip")}
       </LockedButton>
       <Button variant="ghost" size="sm" data-clear="" onClick={onClear}>
