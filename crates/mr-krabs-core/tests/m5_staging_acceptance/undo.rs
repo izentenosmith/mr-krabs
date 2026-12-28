@@ -702,6 +702,32 @@ fn c34_a_date_that_another_transaction_pays_too_stays_paid() {
     assert_eq!(env.item(&item["id"])["nextDate"], "2026-12-05");
 }
 
+/// The import paid another item on the same date that this one was paid by hand.
+#[test]
+fn c34_each_item_goes_by_its_own_payments() {
+    let mut env = Env::new("undo-34-two-items");
+    let rent = env.bill("checking", &Value::Null);
+    let power = json!({ "name": "Luz", "kind": "bill",
+        "template": { "type": "expense", "accountId": env.accounts["checking"],
+            "categoryId": housing() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-12-05",
+        "amount": { "mode": "exact", "amount": clp(90_000) } });
+    let power = env.ok("recurring_upsert", json!({ "input": power }));
+    let csv = format!("{RENT}05/12/2026;LUZ;-90.000\n");
+    let batch = env.stage_csv("dos.csv", "checking", &csv);
+    env.record(&batch);
+    assert_eq!(env.item(&power["id"])["nextDate"], "2027-01-05");
+    env.pay(&rent, "2026-12-05");
+    let shown = env.undo(&batch);
+    assert_eq!(
+        shown["unpaidRecurring"],
+        json!({ "count": 1, "names": ["Luz"] })
+    );
+    assert_eq!(env.item(&rent["id"])["nextDate"], "2027-01-05");
+    assert_eq!(env.item(&power["id"])["nextDate"], "2026-12-05");
+}
+
 #[test]
 fn c34_an_item_that_is_gone_or_no_longer_has_the_date_stays_as_it_is() {
     let weekly = json!({ "freq": "weekly", "interval": 1 });
