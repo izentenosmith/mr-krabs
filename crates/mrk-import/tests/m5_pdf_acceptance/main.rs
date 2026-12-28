@@ -2,6 +2,7 @@
 //! through `mrk_import::statement` and the generator's files. The commands are proved in
 //! `mr-krabs-core`.
 
+mod aes;
 mod hostile;
 mod privacy;
 mod probe;
@@ -788,11 +789,7 @@ fn ac04_a_locked_file_gives_the_rows_of_its_open_twin() {
         assert!(open == locked);
     }
     // Locked by another program, so that the generator's lock and the reader can't share a mistake.
-    let hex = include_str!("locked_elsewhere.hex").replace('\n', "");
-    let bytes: Vec<u8> = (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
-        .collect();
+    let bytes = from_hex(include_str!("locked_elsewhere.hex"));
     let (layout, statement) = read_with(&bytes, Some(&password(PASSWORD))).0.unwrap();
     assert_eq!(layout, PdfLayout::AccountTwo);
     assert_eq!(seen(&statement), plain(ACCOUNT_TWO));

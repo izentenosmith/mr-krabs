@@ -17,6 +17,7 @@ mod invented;
 mod layout;
 mod month;
 mod pdf;
+mod pdf_aes;
 mod pdf_statement;
 mod random;
 mod spoiled;
@@ -33,7 +34,7 @@ pub use mrk_money::Currency;
 
 pub use layout::*;
 pub use month::*;
-pub use pdf::{PdfLock, PdfObject, pdf_of};
+pub use pdf::{PDF_OWNER, PdfLock, PdfObject, pdf_of};
 pub use pdf_statement::*;
 
 use catalogue::Content;

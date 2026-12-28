@@ -11,6 +11,7 @@ use super::{MAX_BYTES, ReadError, Refusal, Spent, Statement};
 mod file;
 mod fonts;
 mod layouts;
+mod lock;
 mod objects;
 mod text;
 

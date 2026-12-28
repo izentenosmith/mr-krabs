@@ -1,6 +1,6 @@
 # ADR-0019 · Bank PDFs are read by a small reader of our own
 
-**Status:** Accepted (DEC-548, DEC-549, DEC-550).
+**Status:** Accepted (DEC-548, DEC-549, DEC-550) · amended 2026-12-28 (DEC-559), see [Amendment](#amendment-2026-12-28)
 
 ## Context
 The household's banks give some statements only as PDFs (REQ-521), one of them locked with a
@@ -27,3 +27,12 @@ makes them do, which every other imported file is held to (DEC-504).
   until the reader is changed. A fifth layout needs code, and a try on a real file by its owner.
 - We own about 2,500 lines that a library would otherwise hold, attacks on them included.
 - The lock is weak and is the bank's choice. The reader opens such files; it never writes one.
+
+## Amendment (2026-12-28)
+One of the banks now locks its statements with the newest lock, V5 R6 (AES with 256 bits), and the reader refused them (DEC-559).
+
+The reader opens this lock too, with the user's password or the owner's. Its AES comes from `aes` and `cbc`, and its sums from `sha2`, all of the RustCrypto family that `md-5` is from; none of it is our own. Every other lock is still refused.
+
+- ✅ What the lock makes the reader do is bounded: a password is mixed in at most 287 rounds, three times for a file, and what is unlocked counts in the bytes gone through.
+- ❌ Five more entries in `Cargo.lock`, two of them second versions of what `age` already brings (`cipher`, `inout`).
+- ❌ The password is used as it is typed, without the format's preparation of its text (SASLprep). One that needs it is told that it's wrong.
