@@ -28,6 +28,17 @@ it("a line that will be omitted doesn't fail: only that it is omitted shows", as
   expect(panel.queryByText("falta la fecha")).not.toBeInTheDocument();
 });
 
+it("money in keeps its sign and isn't coloured as income: its category isn't known yet", async () => {
+  const amount = { minor: "12000", currency: "CLP", display: "+$12.000" };
+  api.import.detect.mockResolvedValue(detected());
+  api.import.preview.mockImplementation((input: ImportPreviewInput) => Promise.resolve(previewOf(input.mapping!, { rows: [{ ...rows[2]!, isSkipped: false, amount }] })));
+  await openColumns();
+  await screen.findByRole("option", { name: "Visa Hogar" });
+  fillRequired();
+  showResult();
+  expect(await within(await preview()).findByText("+$12.000")).not.toHaveClass("text-success");
+});
+
 it("a long file keeps its height before a line is drawn: a box without height would never draw one", async () => {
   const lines = Array.from({ length: 400 }, (_, i) => ({ line: i + 1, cells: ["a", "b"] }));
   api.import.detect.mockResolvedValue(detected({ preview: previewOf(draft, { lines }) }));

@@ -282,7 +282,8 @@ come first in reading and tab order.
   «{nombre}»" (preset) or "Guardar como otro".
 - **Vista previa**: "Archivo" shows the lines as they come, from the first to 20 after the titles *(DEC-534)*, in `font-mono`, with their line numbers;
   the title row is `font-medium`, with "Títulos" under its number, and a chosen column carries its use under its title ("Fecha", "Cargo").
-  "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs),
+  "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs;
+  always `foreground`, because nothing says yet that money in is income *(design/DEC-1002)*),
   category; a line that fails shows its reason (as Bad rows, below), and one that will arrive omitted says "Se omitirá" *(DEC-553)*. While Fecha, its Formato, Descripción or Montos is not chosen, "Archivo" still
   follows Hoja, Fila de títulos, Separador and Texto, the column lists come from it, and "Resultado" reads "Elige las columnas de fecha,
   descripción y monto, y el formato de la fecha." *(DEC-541)*; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
