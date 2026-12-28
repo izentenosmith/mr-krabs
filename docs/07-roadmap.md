@@ -34,7 +34,7 @@ As of 2026-12-24, on `dev`. Details and open follow-ups are under each milestone
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
 | M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
-| M5 Import I | In progress: 4 of 15 slices merged; nothing can be imported yet |
+| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the Importar page chooses a file and matches its columns; the review page and the workbook import are to come |
 | Reconciliation | Not scheduled |
 | M6 Import II (PDF + AI) | Not started |
 | M7 Sync core | Not started (the HLC and change log exist since M1) |
