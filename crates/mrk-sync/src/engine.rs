@@ -13,8 +13,8 @@ pub const MAX_RECEIPT_BYTES: usize = 0;
 pub struct PeerId(String);
 
 impl PeerId {
-    pub fn from_device_id(_id: impl Into<String>) -> Self {
-        unimplemented!("PeerId::from_device_id")
+    pub fn from_device_id(id: impl Into<String>) -> Self {
+        Self(id.into())
     }
     pub fn as_str(&self) -> &str {
         &self.0
