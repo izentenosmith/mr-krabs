@@ -154,3 +154,27 @@ fn ac21_closing_the_dialler_ends_a_wait_and_an_attempt() {
         assert_eq!(dialer.next(address).err(), Some(NetError::Closed));
     }
 }
+
+#[test]
+fn closing_the_dialler_ends_an_attempt_to_connect() {
+    // A full queue of connections nobody accepts leaves the next one waiting.
+    let (_full, address) = raw_listener();
+    let mut queued = Vec::new();
+    while let Ok(one) = std::net::TcpStream::connect_timeout(&address, ms(300)) {
+        queued.push(one);
+        assert!(queued.len() < 5_000, "its queue never fills");
+    }
+    let limits = Limits {
+        connect: PATIENCE,
+        ..Limits::default()
+    };
+    let mut dialer = Dialer::new(&key(2), trusts(&key(1)), limits);
+    let closer = dialer.closer();
+    thread::spawn(move || {
+        thread::sleep(ms(300));
+        closer.close();
+    });
+    let start = Instant::now();
+    assert_eq!(dialer.next(address).err(), Some(NetError::Closed));
+    assert!(start.elapsed() < PATIENCE / 2);
+}

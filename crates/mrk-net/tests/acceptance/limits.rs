@@ -191,6 +191,29 @@ fn ac19_a_newer_session_closes_the_older_one() {
 }
 
 #[test]
+fn what_the_caller_leaves_untaken_is_the_live_session_or_a_few_errors() {
+    let listener = listen(Limits::default());
+    let address = listener.local_address();
+    for _ in 0..6 {
+        let (_, verdict) = Raw::connect(address).dial(&key(2), TRANSPORT_VERSION + 1);
+        assert_eq!(verdict, Some(3));
+    }
+    thread::sleep(ms(300));
+    let mut kept = 0;
+    while listener.next(ms(0)).is_err() {
+        kept += 1;
+    }
+    assert_eq!(kept, 4);
+
+    let first = dial(address, Limits::default()).unwrap();
+    let second = dial(address, Limits::default()).unwrap();
+    // It arrives once the first is closed.
+    let mut first = first.split().1;
+    assert_eq!(in_time(move || first.recv()), Err(NetError::Disconnected));
+    assert_talk(&mut taken(&listener).split(), &mut second.split());
+}
+
+#[test]
 fn ac22_a_failing_accept_neither_ends_the_listener_nor_spins() {
     // Room for the three standard files, the listener and one connection.
     let other = Other::start("ulimit -n 5;");
