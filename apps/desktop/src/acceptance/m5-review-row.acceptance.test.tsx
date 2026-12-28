@@ -304,7 +304,7 @@ describe("C19: a card's lines", () => {
   });
 
   it("asks for the month and for the interest's category when Rust does", async () => {
-    const d = await opened({ ...first, decision: "pending", pendingReason: "first_due_missing", needsFirstDueMonth: true, hasInterest: true, options: ["installment_purchase", "skip"] });
+    const d = await opened({ ...first, cashPrice: clp("$60.000"), decision: "pending", pendingReason: "first_due_missing", needsFirstDueMonth: true, hasInterest: true, options: ["installment_purchase", "skip"] });
     if (!option(d, "Crear la compra en 12 cuotas").checked) choose(d, "Crear la compra en 12 cuotas");
     save(d);
     expect(await d.findByText("Elige el mes de la primera cuota.")).toBeInTheDocument();
@@ -352,7 +352,7 @@ describe("C19: a card's lines", () => {
   });
 
   it("the card's payment asks for the account that paid", async () => {
-    const d = await opened({ amount: clp("$250.000"), categoryId: null, categorySource: null, decision: "pending", pendingReason: "account_missing" });
+    const d = await opened({ amount: clp("+$250.000"), categoryId: null, categorySource: null, decision: "pending", pendingReason: "account_missing" });
     choose(d, PAYMENT);
     save(d);
     expect(await d.findByText("Elige una cuenta.")).toBeInTheDocument();
@@ -434,7 +434,7 @@ describe("C20: recurring items and refunds", () => {
   });
 
   it("money coming in with an expense category is a refund, and says so", async () => {
-    const d = await opened({ amount: clp("$12.000"), categoryId: null, categorySource: null, decision: "pending", pendingReason: "category_missing" });
+    const d = await opened({ amount: clp("+$12.000"), categoryId: null, categorySource: null, decision: "pending", pendingReason: "category_missing" });
     if (!option(d, CREATE).checked) choose(d, CREATE);
     expect(d.queryByText("Se registra como devolución.")).not.toBeInTheDocument();
     fireEvent.click(d.getByRole("combobox", { name: "Categoría" }));
@@ -518,5 +518,175 @@ describe("C22: the row's menu", () => {
       fireEvent.keyDown(trigger, { key: "Enter" });
     }
     expect(screen.queryByRole("menuitem", { name: "No omitir" })).not.toBeInTheDocument();
+  });
+});
+
+describe("C14, C15: what was archived or taken meanwhile, and what each answer sends", () => {
+  const refuse = (path: string, key: string, code = "VALIDATION") => new ApiError(code as "VALIDATION", "developer message", { [path]: `errors.field.${key}` });
+  const salary = candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Sueldo", categoryId: "c-salary", score: null });
+  const cuotas = { installment: { number: 1, total: 12 }, cashPrice: clp("$60.000"), decision: "installment_purchase", options: ["installment_purchase", "skip"] } as const;
+
+  it("an archived category or interest category is asked for again", async () => {
+    const d = await opened({ ...cuotas, options: ["installment_purchase", "skip"], decision: "pending", pendingReason: "category_missing", hasInterest: true, categoryId: "c-old", interestCategoryId: "c-old" });
+    save(d);
+    await waitFor(() => expect(d.getAllByText("Elige una categoría.")).toHaveLength(2));
+    expect(d.getByRole("combobox", { name: "Categoría de intereses" })).toHaveAttribute("aria-invalid", "true");
+    await pickCategory(d, "Ropa");
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    await pickCategory(d, "Salud", "Categoría de intereses");
+    save(d);
+    await dialogGone();
+    expect(patch().patch).toMatchObject({ interestCategoryId: "c-health" });
+  });
+
+  it("so is a transfer's archived account", async () => {
+    const d = await opened({ decision: "pending", pendingReason: "account_missing", transferAccountId: "a-old" });
+    save(d);
+    expect(await d.findByText("Elige una cuenta.")).toBeInTheDocument();
+    await focused(() => d.getByLabelText("Otra cuenta"));
+    expect(api.import.updateRows).not.toHaveBeenCalled();
+  });
+
+  it("a refund pays no item: under it only income is offered, and one already there is refused", async () => {
+    const d = await opened({ amount: clp("+$9.000"), categoryId: "c-food", categorySource: "user", candidates: [salary] });
+    choose(d, /^Registrar y marcar como pagado: Sueldo/);
+    save(d);
+    expect(await d.findByText("Elige una categoría.")).toBeInTheDocument();
+    fireEvent.click(d.getByRole("combobox", { name: "Categoría" }));
+    const list = within(await screen.findByRole("listbox"));
+    expect(list.getByRole("option", { name: "Sueldo" })).toBeInTheDocument();
+    expect(list.queryByRole("option", { name: "Ropa" })).not.toBeInTheDocument();
+    fireEvent.click(list.getByRole("option", { name: "Sueldo" }));
+    save(d);
+    await dialogGone();
+    expect(patch().patch).toEqual({ choice: { type: "create", recurringRuleId: "rec-1" }, categoryId: "c-salary" });
+  });
+
+  it("a refused group is invalid, and focus goes to the first that can be chosen", async () => {
+    const d = await opened(doubtful(9, "LINEA", { candidates: [candidate({ takenByDate: "2026-12-02" }), candidate({ entryId: "e-2", description: "Remedios" }), candidate({ entryId: "e-3", description: "Vitaminas" })] }));
+    save(d);
+    await waitFor(() => expect(d.getByRole("radiogroup", { name: "Qué hacer" })).toHaveAttribute("aria-invalid", "true"));
+    choose(d, MERGE);
+    expect(d.getByRole("radiogroup", { name: "Qué hacer" })).not.toHaveAttribute("aria-invalid");
+    save(d);
+    await d.findByText("Elige con cuál unir.");
+    expect(d.getByRole("radiogroup", { name: MERGE })).toHaveAttribute("aria-invalid", "true");
+    await focused(() => option(d, /Remedios/));
+  });
+
+  it("lists both failed cells of a line with charge and credit", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const issue = (cell: string) => ({ code: "both_amounts" as const, field: "amount" as const, cell, isCharge: null, isCorrected: false });
+    const d = await opened({ amount: null, decision: "pending", options: ["skip"], issues: [issue("1.500"), issue("2.700")] });
+    for (const cell of ["1.500", "2.700"]) expect(d.getByText(cell)).toBeInTheDocument();
+    const said = errors.mock.calls.length;
+    errors.mockRestore();
+    expect(said).toBe(0);
+  });
+
+  it.each<[string, Partial<Row>, string, string]>([
+    ["a match", doubtful(9, "LINEA"), "choice.entryId", MERGE],
+    ["the other side", { options: ["create", "transfer", "skip"], candidates: [candidate({ kind: "staged_row", entryId: null, rowId: "x-1", accountId: "a-save", fileName: "ahorro.csv" })] }, "choice.rowId", TRANSFER],
+    ["a cuota", { installment: { number: 3, total: 12 }, decision: "pending", pendingReason: "choose_installment", options: ["installment_known", "skip"], candidates: [candidate({ kind: "installment", entryId: null, installmentId: "i-3", description: "Televisor" })] }, "choice.installmentId", "Qué hacer"],
+    ["an item", { candidates: [salary] }, "choice.recurringRuleId", "Qué hacer"],
+  ])("%s taken meanwhile says so in its own group, with the review still open", async (_, over, path, group) => {
+    const d = await opened(over);
+    if (path === "choice.entryId") {
+      choose(d, MERGE);
+      choose(d, /Remedios/);
+    } else if (path === "choice.rowId") {
+      choose(d, TRANSFER);
+      choose(d, /ahorro\.csv/);
+    } else choose(d, path === "choice.installmentId" ? /^Ya registrada/ : /^Registrar y marcar como pagado/);
+    api.import.updateRows.mockRejectedValueOnce(refuse(path, "notFound", "NOT_FOUND"));
+    save(d);
+    await waitFor(() => expect(d.getByRole("radiogroup", { name: group })).toHaveAccessibleDescription("Ya no existe; elige otra opción"));
+  });
+
+  it("a refused account and a refused option say so too", async () => {
+    const d = await opened({});
+    choose(d, TRANSFER);
+    pickNative(d, "Otra cuenta", "Ahorro casa");
+    api.import.updateRows.mockRejectedValueOnce(refuse("choice.accountId", "currencyMismatch"));
+    save(d);
+    await waitFor(() => expect(d.getByLabelText("Otra cuenta")).toHaveAccessibleDescription("No coincide con la moneda de la cuenta"));
+    api.import.updateRows.mockRejectedValueOnce(refuse("choice", "notAllowed"));
+    save(d);
+    await waitFor(() => expect(d.getByRole("radiogroup", { name: "Qué hacer" })).toHaveAccessibleDescription("Esta opción no está permitida aquí; elige otra"));
+  });
+
+  it("sends the description and the state as the user left them", async () => {
+    const d = await opened({});
+    type(d, "Descripción", "Regalo");
+    pickNative(d, "Estado", "Pendiente");
+    save(d);
+    await dialogGone();
+    expect(patch().patch).toEqual({ description: "Regalo", status: "pending" });
+  });
+
+  it("sends the price, the item and the cuota chosen", async () => {
+    const price = await opened({ ...cuotas, options: ["installment_purchase", "skip"] });
+    type(price, "Precio al contado", "$55.000");
+    save(price);
+    await dialogGone();
+    expect(patch().patch).toEqual({ cashPrice: "$55.000" });
+  });
+  it("sends the item chosen", async () => {
+    const d = await opened({ categorySource: "user", candidates: [{ ...salary, description: "Arriendo", categoryId: null }] });
+    choose(d, /^Registrar y marcar como pagado: Arriendo/);
+    save(d);
+    await dialogGone();
+    expect(patch().patch).toEqual({ choice: { type: "create", recurringRuleId: "rec-1" } });
+  });
+  it("sends the cuota chosen", async () => {
+    const known = (id: string, description: string) => candidate({ kind: "installment", entryId: null, installmentId: id, description, installment: { number: 3, total: 12 } });
+    const d = await opened({ installment: { number: 3, total: 12 }, decision: "pending", pendingReason: "choose_installment", options: ["installment_known", "skip"], candidates: [known("i-3", "Televisor"), known("i-8", "Lavadora")] });
+    choose(d, /^Ya registrada: Lavadora/);
+    save(d);
+    await dialogGone();
+    expect(patch().patch).toEqual({ choice: { type: "installment_known", installmentId: "i-8" } });
+  });
+
+  it("lists the options in Rust's order, whatever it is", async () => {
+    const names = (d: Dialog) => answers(d).map((r) => (r as HTMLInputElement).labels![0]!.textContent);
+    expect(names(await opened({ options: ["create", "transfer", "skip"] }))).toEqual([CREATE, TRANSFER, SKIP]);
+  });
+  it("and in another one", async () => {
+    const d = await opened({ options: ["skip", "transfer", "create"] });
+    expect(answers(d).map((r) => (r as HTMLInputElement).labels![0]!.textContent)).toEqual([SKIP, TRANSFER, CREATE]);
+  });
+
+  it.each<[string, Partial<Row>, string]>([
+    ["an account", { decision: "pending", pendingReason: "account_missing" }, TRANSFER],
+    ["a category", bare(9, "LINEA"), CREATE],
+    ["a first month", { ...cuotas, options: ["installment_purchase", "skip"], decision: "pending", pendingReason: "first_due_missing", needsFirstDueMonth: true }, "Crear la compra en 12 cuotas"],
+  ])("a row that only lacks %s opens with its option marked", async (_, over, name) => {
+    expect(option(await opened(over), name)).toBeChecked();
+  });
+
+  it("«Guardar y ver la siguiente» finds one beyond the first 500", async () => {
+    // The first page is all before this row.
+    load([...Array.from({ length: 500 }, (_, i) => bare(i + 1, `FILA ${i + 1}`)), bare(501, "LEJOS"), bare(502, "MAS LEJOS")]);
+    api.import.rows.mockClear();
+    await openTable();
+    const d = await openRow("FILA 1");
+    // Rows 2 to 500 are resolved elsewhere: what is left is a page away.
+    const real = api.import.rows.getMockImplementation()!;
+    api.import.rows.mockImplementation((q: { filter: string; cursor?: string }) => (q.cursor ? real(q) : Promise.resolve({ items: [bare(1, "FILA 1")], nextCursor: "500" })) as unknown);
+    fireEvent.click(d.getByRole("button", { name: "Guardar y ver la siguiente" }));
+    expect(await d.findByText("Elige una categoría.")).toBeInTheDocument();
+    await pickCategory(d, "Ropa");
+    fireEvent.click(d.getByRole("button", { name: "Guardar y ver la siguiente" }));
+    expect(await screen.findByRole("dialog", { name: "MAS LEJOS" })).toBeInTheDocument();
+  });
+
+  it("«Guardar» returns to the same row when it stays", async () => {
+    load([row(9, "UNO"), row(10, "DOS"), row(11, "TRES")]);
+    await openTable();
+    const d = await openRow("DOS");
+    type(d, "Nota", "para el asado");
+    save(d);
+    await dialogGone();
+    await focused(() => screen.getByText("DOS").closest<HTMLElement>('[role="row"]')!);
   });
 });

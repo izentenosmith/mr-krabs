@@ -19,7 +19,7 @@ import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
-import { answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, takenOf, type Answer, type Problems, type RowForm } from "./rowForm";
+import { answerIn, answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
 import { failed, useAnswerWords } from "./words";
 
@@ -84,7 +84,9 @@ function RowFields({
     (isNext ? title.current : (options.find((o) => o.checked) ?? options[0] ?? title.current))?.focus();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- as it opens
   useEffect(() => {
-    if (refusals > 0) body.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-refused]')?.focus();
+    if (refusals === 0) return;
+    const refused = body.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    (refused?.role === "radiogroup" ? refused.querySelector<HTMLElement>("input:not([aria-disabled])") : refused)?.focus();
   }, [refusals]);
 
   const set = (patch: Partial<RowForm>) => {
@@ -99,10 +101,26 @@ function RowFields({
     setRefusals((n) => n + 1);
   };
 
+  const isIncoming = row.amount !== null && !isNegative(row.amount);
+  // Money in with an expense category is a refund, which pays no recurring item.
+  const paysItem = answerIn(row, form)?.candidate?.kind === "recurring";
+  const choices = useMemo(() => {
+    const offered = categoryChoices(t, categories, !isIncoming ? ["expense"] : paysItem ? ["income"] : ["income", "expense"]);
+    const expenses = t("rules.form.expenses");
+    return offered.map((o) => (o.group === expenses ? { ...o, group: t("import.review.row.refundGroup") } : o));
+  }, [t, categories, isIncoming, paysItem]);
+  const spending = useMemo(() => categoryChoices(t, categories, ["expense"]), [t, categories]);
+  const isRefund = isIncoming && spending.some((o) => o.value === form.categoryId);
+  const isUnusable = (field: FormField) => {
+    if (field === "accountId") return names.account(form.accountId).archived;
+    if (field === "categoryId") return names.category(form.categoryId).archived || (paysItem && isRefund);
+    return field === "interestCategoryId" && names.category(form.interestCategoryId).archived;
+  };
+
   const save = async (goesOn: boolean) => {
     if (isSaving || lock.locked) return;
     setFormError(undefined);
-    const missing = missingIn(row, form);
+    const missing = missingIn(row, form, isUnusable);
     if (missing.length > 0) return refuse(Object.fromEntries(missing.map(([field, key]) => [field, t(key)])));
     setProblems({});
     setSaving(goesOn ? "rowAndNext" : "row");
@@ -123,7 +141,6 @@ function RowFields({
   const answers = answersOf(row);
   const shown = fieldsOf(row, form);
   const has = (field: keyof RowForm) => shown.includes(field);
-  const isIncoming = row.amount !== null && !isNegative(row.amount);
   const account = accounts.find((a) => a.id === row.accountId);
   const asksPayment = row.decision === "pending" && row.pendingReason === "maybe_payment";
   const isPayment = asksPayment || (account?.kind === "credit_card" && isIncoming);
@@ -156,12 +173,11 @@ function RowFields({
           <>
             {a.is === "merge" && <Hint>{t("import.review.row.mergeHint")}</Hint>}
             <Group label={labelOf(a)} error={problems.entryId} isScrolled>
-              {matchesOf(row, a.is).map((c, i) => (
+              {matchesOf(row, a.is).map((c) => (
                 <Option
                   key={c.entryId}
                   group={`${id}-entry`}
                   isChosen={form.entryId === c.entryId}
-                  isRefused={i === 0 && !!problems.entryId}
                   reason={takenBy(c)}
                   extra={score(c)}
                   onChoose={() => set({ entryId: c.entryId })}
@@ -204,13 +220,6 @@ function RowFields({
     }
   };
 
-  const choices = useMemo(() => {
-    const offered = categoryChoices(t, categories, isIncoming ? ["income", "expense"] : ["expense"]);
-    const expenses = t("rules.form.expenses");
-    return offered.map((o) => (o.group === expenses ? { ...o, group: t("import.review.row.refundGroup") } : o));
-  }, [t, categories, isIncoming]);
-  const spending = useMemo(() => categoryChoices(t, categories, ["expense"]), [t, categories]);
-  const isRefund = isIncoming && spending.some((o) => o.value === form.categoryId);
   const categorySelect = (field: "categoryId" | "interestCategoryId", options: typeof choices) => (
     <SearchSelect
       value={form[field]}
@@ -243,7 +252,7 @@ function RowFields({
           {issues.length > 0 && (
             <div className="flex flex-col gap-1 text-sm">
               <p>{t("import.review.row.badRow", { n: count(row.line), reason: [...new Set(issues.map((i) => t(`import.issue.${i.code}`)))].join("; ") })}</p>
-              {issues.map((i) => i.cell !== null && <p key={i.field} className="bg-muted rounded-md px-2 py-1 font-mono text-xs break-all">{i.cell}</p>)}
+              {issues.map((i, at) => i.cell !== null && <p key={at} className="bg-muted rounded-md px-2 py-1 font-mono text-xs break-all">{i.cell}</p>)}
             </div>
           )}
           {asksPayment && <p className="text-muted-foreground text-sm">{t("import.review.row.maybePayment")}</p>}
@@ -260,13 +269,12 @@ function RowFields({
               </p>
             ))}
           <Group label={t("import.review.row.question")} isLabelShown error={problems.answer}>
-            {answers.map((a, i) => (
+            {answers.map((a) => (
               <div key={a.key} className="flex flex-col gap-2">
                 <Option
                   isAnswer
                   group={`${id}-answer`}
                   isChosen={form.answer === a.key}
-                  isRefused={i === 0 && !!problems.answer}
                   reason={a.candidate && takenBy(a.candidate)}
                   onChoose={() => pick(a)}
                 >

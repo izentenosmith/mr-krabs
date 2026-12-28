@@ -46,12 +46,11 @@ export function TransferFields({
     <>
       {sides.length > 0 && (
         <Group label={label} error={refusal} isScrolled>
-          {sides.map((c, i) => (
+          {sides.map((c) => (
             <Option
               key={c.rowId}
               group={group}
               isChosen={form.sideId === c.rowId}
-              isRefused={i === 0 && !!refusal}
               reason={words.takenBy(c)}
               onChoose={() => set({ sideId: c.rowId, accountId: c.accountId ?? "" })}
             >

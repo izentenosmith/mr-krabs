@@ -89,6 +89,14 @@ describe("C26: axe finds nothing on the review", () => {
     await expectNoAxeViolations();
   });
 
+  it("with a balance that agrees and sums that weren't found", async () => {
+    load(mixed, { closing: { date: "2026-12-31", file: clp("$2"), app: clp("$2"), agrees: true }, checks: null });
+    await openTable();
+    await screen.findByText("El saldo final coincide: $2.");
+    await screen.findByText(/^No encontramos los totales del archivo/);
+    await expectNoAxeViolations();
+  });
+
   it("after the data changed, while another import runs, and on changing the account", async () => {
     load([row(9, "CINE")]);
     await openTable();
@@ -112,8 +120,11 @@ describe("C26: axe finds nothing on the review", () => {
     ["join", { ...doubtful(9, "LINEA") }, "Unir con uno que ya existe"],
     ["transfer", {}, "Es una transferencia"],
     ["convert", { decision: "pending", options: ["create", "convert", "transfer", "skip"], candidates: [candidate({ kind: "convertible" }), candidate({ kind: "convertible", entryId: "e-2" })] }, "Convertir en transferencia"],
-    ["first cuota", { ...cuota, installment: { number: 1, total: 12 }, needsFirstDueMonth: true, hasInterest: true, decision: "pending", options: ["installment_purchase", "skip"] }, "Crear la compra en 12 cuotas"],
+    ["first cuota", { ...cuota, cashPrice: clp("$60.000"), installment: { number: 1, total: 12 }, needsFirstDueMonth: true, hasInterest: true, decision: "pending", options: ["installment_purchase", "skip"] }, "Crear la compra en 12 cuotas"],
     ["later cuota", { ...cuota, restCount: 10, decision: "pending", options: ["installment_rest", "in_opening_balance", "skip"] }, "Crear las 10 cuotas que faltan"],
+    ["already recorded", { ...cuota, decision: "pending", options: ["installment_known", "installment_rest", "skip"], restCount: 10, candidates: [candidate({ kind: "installment", entryId: null, installmentId: "i-3", description: "Televisor" })] }, /^Ya registrada: Televisor/],
+    ["a recurring item", { candidates: [candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", categoryId: null, score: null })] }, /^Registrar y marcar como pagado: Arriendo/],
+    ["the card's payment", { decision: "pending", pendingReason: "maybe_payment" }, "Es el pago de la tarjeta"],
     ["a cell that failed", { ...unread(9, "LINEA") }, null],
   ])("in a row's dialog: %s, also with something missing", async (_, over, answer) => {
     load([row(9, "LINEA", { ...over, categoryId: null, categorySource: null })]);
@@ -124,7 +135,7 @@ describe("C26: axe finds nothing on the review", () => {
     if (answer) choose(d, answer);
     await expectNoAxeViolations();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    if (answer) await d.findAllByText(/^Elige /);
+    if (answer && !String(answer).includes("registrada")) await d.findAllByText(/^Elige /);
     await expectNoAxeViolations();
   });
 });

@@ -17,6 +17,7 @@ import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
+import { QueryNote } from "../QueryNote";
 import { RetryArea } from "../RetryArea";
 import { useCount } from "../useCount";
 import { AccountDialog } from "./AccountDialog";
@@ -50,7 +51,8 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
   const id = useId();
   const batchId = batch.id;
   const running = useRunningImport();
-  const { accounts, names } = useRuleData();
+  const { accounts, names, queries } = useRuleData();
+  const accountList = queries[0]!;
   const words = useRowWords(names);
   const account = accounts.find((a) => a.id === batch.accountId);
 
@@ -239,12 +241,12 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     else primary.current?.focus();
   }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each refusal
 
-  const ids = { left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none` };
+  const ids = { left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account` };
   const { unresolved } = batch.counts;
   const isMissing = query.isError && query.data === undefined && isNotImplemented(query.error);
-  const waits = lock.locked || isMissing;
+  const waits = lock.locked || isMissing || !account; // Commit names the account it writes to
   const isStopped = unresolved > 0 || isArchived || !batch.canCommit;
-  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, unresolved > 0 && ids.left, isArchived && ids.archived];
+  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, !account && ids.account, unresolved > 0 && ids.left, isArchived && ids.archived];
   const press = () => {
     if (waits) return;
     if (unresolved > 0) void goToUnresolved();
@@ -326,6 +328,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
         change={change}
         onChange={() => setDialog({ type: "account", accountId: batch.accountId ?? "" })}
       />
+      <QueryNote query={accountList} id={ids.account} primary={primary} />
       {refusal && (
         <ErrorAlert>
           <p>{commitRefusalText(t, count, refusal)}</p>

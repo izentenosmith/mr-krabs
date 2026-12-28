@@ -5,10 +5,8 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
 
 import { useCount } from "../useCount";
-import type { Answer } from "./rowForm";
+import { alikeIn, WITH_CATEGORY, type Answer } from "./rowForm";
 
-/** Rows that record a transaction of their own, so they carry a category. */
-export const WITH_CATEGORY: readonly ImportDecision[] = ["create", "installment_purchase", "installment_rest"];
 /** Nothing will happen with them. */
 const QUIET: readonly ImportDecision[] = ["skip", "installment_known", "in_opening_balance"];
 
@@ -32,8 +30,10 @@ export function useRowWords(names: RuleNames) {
     switch (row.pendingReason) {
       case null:
         return undefined;
-      case "choose_match":
-        return row.candidates.length > 0 ? t("import.review.similar", { count: row.candidates.length, n: n(row.candidates.length) }) : undefined;
+      case "choose_match": {
+        const count = alikeIn(row);
+        return count > 0 ? t("import.review.similar", { count, n: n(count) }) : undefined;
+      }
       case "choose_installment":
         return cuota(row) ?? undefined;
       default:

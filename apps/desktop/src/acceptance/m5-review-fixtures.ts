@@ -21,7 +21,7 @@ export { db, deferred, report, step, undoPreview } from "./m5-import-fixtures";
 
 export type Row = ImportRowDto;
 
-/** Rust's amount: only its sign agrees between `minor` and `display`. */
+/** Rust's amount: "+" in, "−" out. Only its sign agrees between `minor` and `display`. */
 export const clp = (display: string): MoneyDto => ({ minor: display.startsWith("−") ? "-7" : "7", currency: "CLP", display });
 
 export const row = (n: number, fileDescription: string, over: Partial<Row> = {}): Row => ({
@@ -144,6 +144,14 @@ export const FILE = "cartola-dic.csv";
 /** What the fake keeps of the review. */
 export const review: { rows: Row[]; unknown: UnknownCategoryDto[]; batch: Partial<ImportBatchDto> } = { rows: [], unknown: [], batch: {} };
 
+/** Rust writes no sign on what moves between own accounts; `minor` keeps it. */
+const unsigned = (m: MoneyDto | null): MoneyDto | null => m && { ...m, display: m.display.replace(/^[+−]/, "") };
+const shown = (r: Row): Row => ({
+  ...r,
+  amount: r.decision === "transfer" || r.decision === "convert" ? unsigned(r.amount) : r.amount,
+  candidates: r.candidates.map((c) => (c.kind === "recorded_transfer" ? { ...c, amount: unsigned(c.amount) } : c)),
+});
+
 const FITS: Record<ImportFilter, (r: Row) => boolean> = {
   unresolved: (r) => r.decision === "pending",
   duplicates: (r) => r.decision === "merge",
@@ -157,7 +165,7 @@ function sync(): ImportBatchDto {
   const count = (f: ImportFilter) => review.rows.filter(FITS[f]).length;
   const now = batch(ID, FILE, {
     counts: { unresolved: count("unresolved"), duplicates: count("duplicates"), transfers: count("transfers"), errors: count("errors"), all: count("all") },
-    canCommit: count("unresolved") === 0,
+    canCommit: count("unresolved") === 0 && !review.batch.warnings?.some((w) => w.code === "account_archived"),
     transactionCount: review.rows.filter((r) => WRITTEN.includes(r.decision)).length,
     ...review.batch,
   });
@@ -177,6 +185,13 @@ export function change(id: string, over: Partial<Row>) {
 const chosen = ({ rows: s }: { rows: ImportRowSelection }) =>
   review.rows.filter((r) => (s.type === "ids" ? s.ids.includes(r.id) : FITS[s.filter](r) && !s.exceptIds.includes(r.id)));
 
+/** Why Rust doesn't make this change to a row: the option isn't one of its own, or it takes no category. */
+function refusedBy(r: Row, { choice, categoryId }: ImportRowsUpdateInput["patch"]): Record<string, string> | null {
+  const isAllowed = !choice || (choice.type === "restore" ? r.canRestore : r.options.includes(choice.type));
+  if (!isAllowed) return { choice: "errors.field.notAllowed" };
+  const takes = ["pending", "create", "installment_purchase", "installment_rest"];
+  return categoryId && !takes.includes(choice && choice.type !== "restore" ? choice.type : r.decision) ? { categoryId: "errors.field.notAllowed" } : null;
+}
 function patched(r: Row, { choice, ...patch }: ImportRowsUpdateInput["patch"]): Row {
   const next = { ...r };
   if (patch.categoryId) Object.assign(next, { categoryId: patch.categoryId, categorySource: "user" });
@@ -210,13 +225,18 @@ export function resetReview(reject: (code: string) => Error) {
   api.import.rows.mockImplementation(({ filter, cursor, limit }: ImportRowsQuery) => {
     const from = Number(cursor ?? 0);
     const size = limit ?? 100;
+    if (size > 500) return Promise.reject(reject("VALIDATION"));
     const all = review.rows.filter(FITS[filter]);
-    return Promise.resolve({ items: all.slice(from, from + size), nextCursor: from + size < all.length ? String(from + size) : null });
+    return Promise.resolve({ items: all.slice(from, from + size).map(shown), nextCursor: from + size < all.length ? String(from + size) : null });
   });
   api.import.updateRows.mockImplementation((input: ImportRowsUpdateInput) => {
-    const ids = new Set(chosen(input).map((r) => r.id));
+    const asked = chosen(input);
+    const can = asked.filter((r) => !refusedBy(r, input.patch));
+    // One alone says why it can't; of several, those are left and counted.
+    if (can.length === 0 && input.rows.type === "ids" && input.rows.ids.length === 1) return Promise.reject(reject("VALIDATION"));
+    const ids = new Set(can.map((r) => r.id));
     review.rows = review.rows.map((r) => (ids.has(r.id) ? patched(r, input.patch) : r));
-    return Promise.resolve(answer(ids.size));
+    return Promise.resolve(answer(ids.size, asked.length - ids.size));
   });
   api.import.unknownCategories.mockImplementation(() => Promise.resolve([...review.unknown]));
   api.import.resolveCategory.mockImplementation(({ name }: ImportCategoryResolveInput) => {

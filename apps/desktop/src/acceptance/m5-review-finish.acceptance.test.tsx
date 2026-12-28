@@ -5,8 +5,8 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, bare, change, db, deferred, FILE, ID, load, record, report, resetReview, review, row, step, undoPreview, warning } from "./m5-review-fixtures";
-import { button, dialog, dialogGone, expectLocked, filter, focused, openReview, openTable, pickNative, press, primary, rowOf, title, undoKey } from "./m5-review-screen";
+import { api, bare, change, db, deferred, FILE, ID, load, record, report, resetReview, review, row, step, undoPreview, unknown, warning } from "./m5-review-fixtures";
+import { button, check, dialog, dialogGone, expectLocked, filter, focused, openReview, openTable, pickNative, press, primary, rowOf, title, undoKey } from "./m5-review-screen";
 import { go, menuItem, open } from "./m5-import-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -318,5 +318,43 @@ describe("C25: ⌘Z", () => {
     await dialogGone();
     undoKey();
     await waitFor(() => expect(api.category.archive).toHaveBeenLastCalledWith({ id: "c-clothes", archived: false }));
+  });
+});
+
+describe("C23: what it holds, and an end nobody can tell", () => {
+  it.each(["saved", "elsewhere"])("holds the filters, «Descartar…», the names and the bar: %s", async (how) => {
+    load([row(9, "CINE"), row(10, "FERIA")], {}, [unknown("Taxi", 1)]);
+    const late = deferred<unknown>();
+    api.import.commit.mockReturnValueOnce(late.promise);
+    await openTable();
+    await check("CINE");
+    if (how === "saved") await press("Importar 2 en Visa Hogar");
+    await say(how === "saved" ? { step: "saving", done: 1, total: 2, cancellable: false } : { step: "matching" });
+    const why = how === "saved" ? "Guardando…" : "Buscando duplicados…";
+    for (const name of ["Omitir", "Poner categoría…", "Crear categoría para Taxi"]) await expectLocked(name, why);
+    const names = screen.getByRole("combobox", { name: "Categoría para Taxi" });
+    expect(names).toHaveAttribute("aria-disabled", "true");
+    expect(names).toHaveAccessibleDescription(expect.stringContaining(why) as unknown as string);
+    fireEvent.click(await button("Quitar selección"));
+    const all = await filter("Todas");
+    expect(all).toHaveAttribute("aria-disabled", "true");
+    expect(all).toHaveAccessibleDescription(expect.stringContaining(why) as unknown as string);
+    const more = await button("Más acciones");
+    more.focus();
+    fireEvent.keyDown(more, { key: "Enter" });
+    const discard = await screen.findByRole("menuitem", { name: "Descartar…" });
+    expect(discard).toHaveAttribute("aria-disabled", "true");
+    expect(discard).toHaveAccessibleDescription(expect.stringContaining(why) as unknown as string);
+  });
+
+  it("says only that something failed when neither Commit nor the read after it answers", async () => {
+    load(two);
+    await openTable();
+    api.import.commit.mockRejectedValueOnce(refuse("INTERNAL"));
+    api.import.get.mockRejectedValue(refuse("INTERNAL"));
+    await press("Importar 2 en Visa Hogar");
+    await waitFor(() => expect(screen.getAllByRole("alert").length).toBeGreaterThan(0));
+    expect(screen.queryByText(/No se importó nada/)).not.toBeInTheDocument();
+    expect(screen.queryByText("developer message")).not.toBeInTheDocument();
   });
 });

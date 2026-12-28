@@ -1,6 +1,7 @@
 import type { ImportCandidateDto, ImportDecision, ImportRowChoice, ImportRowDto, ImportRowPatch } from "@mr-krabs/api-client";
 
-import { WITH_CATEGORY } from "./words";
+/** Rows that record a transaction of their own, so they carry a category. */
+export const WITH_CATEGORY: readonly ImportDecision[] = ["create", "installment_purchase", "installment_rest"];
 
 /** One answer to "Qué hacer". `create` and `installment_known` come once per candidate they name. */
 export interface Answer {
@@ -41,6 +42,8 @@ export const takenOf = (row: ImportRowDto) =>
     .filter((is) => !row.options.includes(is))
     .flatMap((is) => (is === "installment_known" ? kindsOf(row, "installment") : matchesOf(row, is)))
     .filter(isTaken);
+/** The recorded movements the row can still be joined with or convert. */
+export const alikeIn = (row: ImportRowDto) => new Set([...matchesOf(row, "merge"), ...matchesOf(row, "convert")].filter((c) => !isTaken(c)).map((c) => c.entryId)).size;
 export const blockedOf = (row: ImportRowDto) => kindsOf(row, "not_convertible");
 
 /** Rust's options in its order; "Registrar y marcar como pagado" goes before the plain one. */
@@ -92,7 +95,7 @@ export function formOf(row: ImportRowDto): RowForm {
   };
 }
 
-const answerIn = (row: ImportRowDto, form: RowForm) => answersOf(row).find((a) => a.key === form.answer);
+export const answerIn = (row: ImportRowDto, form: RowForm) => answersOf(row).find((a) => a.key === form.answer);
 
 /**
  * The category Rust records with an answer while the user names none: the item's when it pays one, unless
@@ -147,8 +150,9 @@ const MISSING = {
   firstDueMonth: "import.review.row.pickFirstDue",
 } as const;
 
-export function missingIn(row: ImportRowDto, form: RowForm) {
-  const isEmpty = (f: keyof typeof MISSING) => form[f] === null || form[f] === "";
+/** `isUnusable`: what the form holds and can't be saved any more, like one archived since. */
+export function missingIn(row: ImportRowDto, form: RowForm, isUnusable: (field: FormField) => boolean) {
+  const isEmpty = (f: keyof typeof MISSING) => form[f] === null || form[f] === "" || isUnusable(f);
   return (Object.keys(MISSING) as (keyof typeof MISSING)[]).filter((f) => fieldsOf(row, form).includes(f) && isEmpty(f)).map((f) => [f, MISSING[f]] as const);
 }
 

@@ -16,6 +16,7 @@ export function Group({ label, isLabelShown, error, isScrolled, children }: { la
       <div
         role="radiogroup"
         aria-labelledby={id}
+        aria-invalid={error ? true : undefined}
         aria-describedby={error && `${id}-error`}
         // More than five candidates scroll inside their list, with part of the sixth in sight. Its padding is for the focus ring.
         className={cn("flex flex-col gap-2", isScrolled && "-mx-1 -mt-1 max-h-40 overflow-y-auto p-1")}
@@ -32,7 +33,6 @@ export function Option({
   group,
   isAnswer,
   isChosen,
-  isRefused,
   reason,
   extra,
   onChoose,
@@ -41,7 +41,6 @@ export function Option({
   group: string;
   isAnswer?: boolean;
   isChosen: boolean;
-  isRefused?: boolean;
   reason?: string;
   extra?: ReactNode;
   onChoose: () => void;
@@ -57,7 +56,6 @@ export function Option({
           checked={isChosen}
           onChange={() => !reason && onChoose()}
           data-answer={isAnswer ? "" : undefined}
-          data-refused={isRefused ? "" : undefined}
           aria-disabled={reason ? true : undefined}
           aria-describedby={reason && id}
           className="accent-primary mt-1 shrink-0"

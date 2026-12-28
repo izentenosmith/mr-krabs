@@ -36,7 +36,8 @@ it("money in keeps its sign and isn't coloured as income: its category isn't kno
   await screen.findByRole("option", { name: "Visa Hogar" });
   fillRequired();
   showResult();
-  expect(await within(await preview()).findByText("+$12.000")).not.toHaveClass("text-success");
+  const cell = await within(await preview()).findByText("+$12.000");
+  for (const el of [cell, cell.closest("tr")!]) expect(el).not.toHaveClass("text-success");
 });
 
 it("a long file keeps its height before a line is drawn: a box without height would never draw one", async () => {

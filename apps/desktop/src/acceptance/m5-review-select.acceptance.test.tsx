@@ -5,7 +5,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, bare, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
+import { answer, api, bare, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
 import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, openRow, openTable, pickCategory, pickIn, press, primary, rowOf, save } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -62,7 +62,7 @@ describe("C10: names the app doesn't know", () => {
     load([bare(9, "KIOSCO")], {}, [unknown("Varios", 14, 2)]);
     api.import.resolveCategory.mockImplementationOnce(() => {
       api.import.unknownCategories.mockResolvedValue([unknown("Varios", 14)]);
-      return Promise.resolve({ batch: null, changed: 2, skipped: 0, askedAgain: [] });
+      return Promise.resolve(answer(2));
     });
     await openTable();
     await pickIn(await picker("Varios"), "Sueldo");

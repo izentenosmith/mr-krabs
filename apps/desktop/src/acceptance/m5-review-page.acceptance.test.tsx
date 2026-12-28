@@ -308,7 +308,7 @@ describe("C6: the notices with a way out", () => {
   });
 
   it("an archived account stops Commit and points to «Cambiar»", async () => {
-    load([row(9, "CINE")], { accountId: "a-old", canCommit: true, warnings: [warning("account_archived", { accountIds: ["a-old"] })] });
+    load([row(9, "CINE")], { accountId: "a-old", warnings: [warning("account_archived", { accountIds: ["a-old"] })] });
     await openTable();
     const text = "La cuenta Cuenta antigua está archivada. Reactívala o elige otra con «Cambiar».";
     await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent?.includes(text))).toBe(true));
@@ -484,5 +484,96 @@ describe("C9: when there is no review to show", () => {
     load([row(9, "CINE")]);
     await openTable();
     expect(await button("Importar 1 en Visa Hogar")).toBeInTheDocument();
+  });
+});
+
+describe("C2–C9: what the first tests left out", () => {
+  it("the summary line is whole: file, account and full period", async () => {
+    load(waiting, { periodStart: "2026-12-01", periodEnd: "2026-12-31" });
+    await openTable();
+    expect(screen.getByRole("main")).toHaveTextContent(/cartola-dic\.csv·Visa HogarCambiar· 1 – 31 dic 2026/);
+  });
+
+  it("never asks for more than 500 rows, which Rust refuses", async () => {
+    load([row(9, "CINE")]);
+    await openTable();
+    for (const [query] of api.import.rows.mock.calls as [{ limit?: number }][]) expect(query.limit).toBeLessThanOrEqual(500);
+    await expect(api.import.rows({ batchId: ID, filter: "all", limit: 501 })).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it.each<[Parameters<typeof row>[2], boolean]>([
+    [{ decision: "skip", canRestore: true }, true],
+    [{ decision: "installment_known", installmentId: "i-3", installment: { number: 3, total: 12 } }, true],
+    [{ decision: "in_opening_balance", installment: { number: 3, total: 12 } }, true],
+    [{}, false],
+    [{ decision: "merge", matchedEntryId: "e-1", candidates: [candidate()] }, false],
+    [{ decision: "transfer", transferAccountId: "a-save" }, false],
+    [{ decision: "pending", pendingReason: "category_missing", categoryId: null, categorySource: null }, false],
+  ])("mutes only what will write nothing: %o", async (over, isMuted) => {
+    load([row(9, "LINEA", over)]);
+    await openTable("?filter=all");
+    const el = await rowOf("LINEA");
+    if (isMuted) expect(el).toHaveClass("text-muted-foreground");
+    else expect(el).not.toHaveClass("text-muted-foreground");
+  });
+
+  it("counts as alike only the recorded ones it can still be joined with", async () => {
+    const recurring = candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1" });
+    const taken = candidate({ entryId: "e-9", takenByDate: "2026-12-02" });
+    const blocked = candidate({ kind: "not_convertible", entryId: "e-8", notConvertibleReason: "shared" });
+    load([bare(9, "LINEA", { pendingReason: "choose_match", options: ["create", "merge", "skip"], candidates: [candidate(), recurring, taken, blocked] })]);
+    await openTable();
+    expect(await shows("LINEA", "1 parecido")).not.toHaveTextContent("parecidos");
+  });
+
+  it("can't be committed until its account is known, and asks for it again", async () => {
+    const real = api.account.list.getMockImplementation()!;
+    api.account.list.mockRejectedValue(new ApiError("INTERNAL", "developer message"));
+    load([row(9, "CINE")]);
+    await openTable();
+    const main = within(screen.getByRole("main")); // the sidebar asks for them too
+    const again = await main.findByRole("button", { name: "Reintentar" });
+    const el = await primary();
+    expect(el).toHaveAttribute("aria-disabled", "true");
+    expect(el).toHaveAccessibleDescription();
+    fireEvent.click(el);
+    expect(api.import.commit).not.toHaveBeenCalled();
+    absent("developer message");
+    api.account.list.mockImplementation(real);
+    fireEvent.click(again);
+    expect(await button("Importar 1 en Visa Hogar")).not.toHaveAttribute("aria-disabled", "true");
+    expect(main.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+  });
+
+  it("a review whose first read fails can be asked for again", async () => {
+    api.import.get.mockRejectedValue(new ApiError("INTERNAL", "developer message"));
+    await openReview();
+    const again = await button("Reintentar");
+    absent("developer message");
+    load([row(9, "CINE")]);
+    api.import.get.mockImplementation(() => Promise.resolve(db.batches[0]));
+    fireEvent.click(again);
+    await rowOf("CINE");
+  });
+
+  it("or says that it isn't available", async () => {
+    api.import.get.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "developer message"));
+    await openReview();
+    expect(await alone("Aún no disponible")).toBeInTheDocument();
+    absent("developer message");
+  });
+
+  it("cuts a long account in the primary, with its tooltip", async () => {
+    const name = "Cuenta corriente compartida para los gastos comunes de toda la casa";
+    const accounts = (await api.account.list({})) as { account: { id: string; name: string } }[];
+    api.account.list.mockResolvedValue(accounts.map((a) => (a.account.id === "a-home" ? { ...a, account: { ...a.account, name } } : a)));
+    load([row(9, "CINE")]);
+    await openTable();
+    const el = await button(`Importar 1 en ${name}`);
+    const cut = within(el).getByText(name);
+    Object.defineProperty(cut, "scrollWidth", { value: 500, configurable: true });
+    fireEvent.mouseEnter(el);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(name);
+    expect(cut).toHaveClass("truncate");
   });
 });
