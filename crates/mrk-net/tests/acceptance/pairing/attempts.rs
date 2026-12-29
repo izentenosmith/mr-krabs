@@ -245,6 +245,106 @@ fn ac07_one_peer_is_served_at_a_time_and_a_silent_one_holds_it_only_shortly() {
     finish(&proved(&host), joined.unwrap());
 }
 
+/// A stranger can queue silent connections; each costs its own wait and no more.
+#[test]
+fn silent_connections_in_a_row_are_waited_for_one_by_one() {
+    let host = host(quick());
+    let _silent: Vec<_> = (0..3).map(|_| Raw::connect(host.local_address())).collect();
+    thread::sleep(ms(100));
+    let start = Instant::now();
+    let joined = join(host.local_address(), &typed(&host), Limits::default());
+    let took = start.elapsed();
+    assert!(took >= ms(1_800) && took < ms(5_000), "{took:?}");
+    assert_eq!(host.tries_left(), 0, "proved");
+    finish(&proved(&host), joined.unwrap());
+}
+
+/// Each attempt gives a false first Mac one guess at the code (N-804).
+#[test]
+fn a_joiner_starts_three_attempts_with_a_code_and_no_more() {
+    let (entry, address) = raw_listener();
+    let guessing = thread::spawn(move || {
+        let mut guesses = 0;
+        for _ in 0..4 {
+            let mut false_host = RawMac::host(entry.accept().unwrap().0, key(3));
+            false_host.answer("111111");
+            guesses += 1;
+            if false_host.hear_proof() {
+                break; // The last one, with the code it guessed.
+            }
+            false_host.raw.write(&record(PAIRING, &[WRONG_CODE]));
+        }
+        guesses
+    });
+    let code = Code::parse("222222").unwrap();
+    let mut joiner = Joiner::new(&mac(2), quick()).unwrap();
+    // Nobody there: no attempt starts, so none is counted.
+    let nobody = std::net::TcpListener::bind(local())
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let told = joiner.next(nobody, &code);
+    assert_eq!(told.err(), Some(NetError::Unreachable.into()));
+    for _ in 0..3 {
+        assert_eq!(
+            joiner.next(address, &code).err(),
+            Some(PairingError::WrongCode)
+        );
+    }
+    // Typed again with a space it is the same code, and typing another between changes nothing.
+    assert_eq!(
+        joiner.next(address, &code).err(),
+        Some(PairingError::CodeGone)
+    );
+    let _ = joiner.next(address, &Code::parse("111111").unwrap());
+    assert_eq!(
+        guessing.join().unwrap(),
+        4,
+        "three with the code, one with the other"
+    );
+    let again = Code::parse("222 222").unwrap();
+    assert_eq!(
+        joiner.next(address, &again).err(),
+        Some(PairingError::CodeGone)
+    );
+}
+
+#[test]
+fn closing_a_host_ends_it_whatever_it_was_waiting_for() {
+    // Nobody, a first message, the proof, and the joiner's introduction.
+    for step in 0..4 {
+        let host = host(Limits::default());
+        let mut peer = (step > 0).then(|| RawMac::joiner(host.local_address(), key(2)));
+        if let Some(peer) = peer.as_mut().filter(|_| step > 1) {
+            peer.begin(host.code().digits());
+            assert_eq!(peer.hear_key(), GOES_ON);
+            if step > 2 {
+                peer.prove();
+                assert!(peer.hear_host().is_ok());
+            }
+        }
+        thread::sleep(ms(200));
+        let start = Instant::now();
+        host.close();
+        assert!(start.elapsed() < ms(1_000), "{step}: {:?}", start.elapsed());
+        if let Some(mut peer) = peer {
+            assert!(peer.raw.is_cut_after(0), "{step}");
+        }
+        assert_eq!(host.next(ms(0)).err(), Some(NetError::Closed.into()));
+    }
+}
+
+#[test]
+fn a_pairing_already_taken_goes_on_without_its_host() {
+    for _ in 0..20 {
+        let host = host(Limits::default());
+        let joined = join(host.local_address(), &typed(&host), Limits::default()).unwrap();
+        let pairing = proved(&host);
+        drop(host);
+        finish(&pairing, joined);
+    }
+}
+
 #[test]
 fn ac19_a_code_is_six_digits_with_or_without_spaces() {
     for text in ["482913", "482 913", " 4 8 2 9 1 3 "] {

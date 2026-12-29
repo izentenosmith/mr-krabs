@@ -8,13 +8,18 @@ use std::time::Duration;
 use tracing::info;
 
 use crate::calls::Calls;
+use crate::code::TRIES;
 use crate::decision::Decision;
 use crate::{Closer, Code, Limits, OtherMac, PairingError, ThisMac, proof};
 
+/// Keep one for as long as its person is trying to pair: it counts the attempts, and a new one starts
+/// counting again.
 pub struct Joiner {
     this_mac: ThisMac,
     limits: Limits,
     calls: Arc<Calls>,
+    /// The codes typed, and the attempts started with each.
+    tried: Vec<(Code, u8)>,
 }
 
 impl Joiner {
@@ -24,11 +29,13 @@ impl Joiner {
             this_mac: this_mac.clone(),
             limits,
             calls: Arc::default(),
+            tried: Vec::new(),
         })
     }
 
-    /// Tries this code once, without waiting: a person types it each time. Each try with a wrong
-    /// one gives whoever is at that address one guess at the code, so ask for few.
+    /// Tries this code once, without waiting: a person types it each time. An attempt gives whoever
+    /// is at that address one guess at the code, so after three with the same one, whatever came of
+    /// them, it is refused with [`PairingError::CodeGone`] and nobody is dialled.
     pub fn next(
         &mut self,
         address: SocketAddr,
@@ -43,8 +50,18 @@ impl Joiner {
         pairing
     }
 
-    fn attempt(&self, address: SocketAddr, code: &Code) -> Result<JoinerPairing, PairingError> {
+    fn attempt(&mut self, address: SocketAddr, code: &Code) -> Result<JoinerPairing, PairingError> {
+        let known = |(one, _): &(Code, u8)| one.as_bytes() == code.as_bytes();
+        let at = self.tried.iter().position(known).unwrap_or_else(|| {
+            self.tried.push((code.clone(), 0));
+            self.tried.len() - 1
+        });
+        if self.tried[at].1 >= TRIES {
+            return Err(PairingError::CodeGone);
+        }
         let stream = self.calls.connect(address, self.limits.connect)?;
+        // Someone is there. Counted before anything is said, as the host does.
+        self.tried[at].1 += 1;
         let (other_mac, noise) = proof::join(&stream, &self.this_mac, code, self.limits.join)?;
         Ok(JoinerPairing {
             other_mac,

@@ -59,7 +59,7 @@ pub enum PairingError {
     NotACode,
     #[error("the code is not the one the other Mac shows")]
     WrongCode,
-    /// Expired, used up or used already.
+    /// Expired, used up or used already; or tried three times on this Mac.
     #[error("the other Mac's code is no longer valid")]
     CodeGone,
     /// It has this Mac's device id or its key.

@@ -432,6 +432,11 @@ fn ac22_no_code_key_id_card_or_address_is_logged_or_printed() {
     let joined = joiner.next(address, &typed(&host)).unwrap();
     let pairing = proved(&host);
     debugged += &format!(
+        "{host:?} {joiner:?} {:?} {:?}",
+        joiner.closer(),
+        pairing.closer()
+    );
+    debugged += &format!(
         "{joined:?} {pairing:?} {:?}",
         HostEvent::CodeGone(Gone::Expired)
     );

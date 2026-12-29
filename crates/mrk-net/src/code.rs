@@ -10,8 +10,8 @@ use crate::{Gone, NetError, PairingError};
 const DIGITS: usize = 6;
 /// The largest multiple of 1,000,000 in a `u32`. From here up, some codes would come out more often.
 const FAIR: u32 = 4_294_000_000;
-/// Started attempts that a code allows.
-const TRIES: u8 = 3;
+/// Started attempts that a code allows, at each Mac.
+pub(crate) const TRIES: u8 = 3;
 
 /// The six digits one Mac shows and a person types on the other. Wiped when dropped, but not the
 /// copies that `spake2` makes.

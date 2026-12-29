@@ -150,9 +150,10 @@ impl Decision {
     }
 
     pub(crate) fn refuse(&self, reason: u8) {
-        // It fails only when the pairing has ended already, which is what was wanted.
-        let _ = self.say_last(&Message::Refused(reason));
-        info!(reason, "pairing refused here");
+        // Otherwise it had ended already: by the other Mac, or by this one's accepting it.
+        if self.say_last(&Message::Refused(reason)).is_ok() {
+            info!(reason, "pairing refused here");
+        }
     }
 
     /// Says it, gives the other Mac a moment to take it, and closes. Closing at once could destroy

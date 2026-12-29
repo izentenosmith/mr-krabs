@@ -9,6 +9,7 @@ use pretty_assertions::assert_eq;
 
 use super::macs::*;
 use super::raw::*;
+use crate::privacy::logged;
 use crate::support::*;
 
 #[test]
@@ -71,6 +72,20 @@ fn a_refusal_is_given_time_to_arrive_but_not_for_ever() {
     refusing.join().unwrap();
     let took = start.elapsed();
     assert!(took >= limits.farewell && took < ms(5_000), "{took:?}");
+}
+
+#[test]
+fn only_a_refusal_that_was_said_is_logged_as_one() {
+    logged();
+    let (_host, pairing, joined) = undecided(Limits::default());
+    pairing.refuse(201);
+    assert!(joined.check(PATIENCE).is_err());
+    assert!(logged().contains("reason=201"));
+
+    let (_host, pairing, joined) = undecided(Limits::default());
+    finish(&pairing, joined);
+    pairing.refuse(202);
+    assert!(!logged().contains("reason=202"), "they are paired");
 }
 
 #[test]

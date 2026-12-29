@@ -13,7 +13,15 @@
 //! and card, and nothing counts yet: the joiner confirms, then the host accepts. Each saves the
 //! other first, and undoes it if its last call fails. If the host's last word is lost, the host
 //! alone counts them as paired and the joiner gets [`PairingError::NoAnswer`]: nothing can rule
-//! that out, since whoever speaks last never knows whether it was heard.
+//! that out, since whoever speaks last never knows whether it was heard. A crash between saving and
+//! the last call also leaves a Mac saved on one side only, and unpairing it there is the way out.
+//!
+//! The attempts are counted by the [`PairingHost`] and by the [`Joiner`], so making new ones gives
+//! more of them: a new host has a new code, but a new joiner may be given the old one. Keep a single
+//! joiner while its person is trying.
+//!
+//! The card's content is encrypted and its length is not. If that says something, fill the card up
+//! to a fixed size.
 //!
 //! # Frozen
 //! Two versions can only tell each other apart while both speak the same handshake. So these

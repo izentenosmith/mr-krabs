@@ -3,8 +3,9 @@
 //! its pre-shared key. Nothing here is cryptography of ours. The first four messages are frozen,
 //! and the version at the start of what each Mac says: see the crate's documentation.
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::net::TcpStream;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
 use snow::{HandshakeState, TransportState};
@@ -71,7 +72,7 @@ pub(crate) fn check<'a>(
     let mut stream = Timed::new(stream, within);
     let (joiner, host) = (Identity::new(JOINER), Identity::new(HOST));
     let password = Password::new(code.as_bytes());
-    let (spake, share) = Spake2::<Ed25519Group>::start_b(&password, &joiner, &host);
+    let (spake, share) = no_panic(|| Spake2::<Ed25519Group>::start_b(&password, &joiner, &host))?;
     let mut noise = handshake(spake, start, this_mac, |b| b.build_responder())?;
     answer(&mut stream, Answer::GoesOn, &share)?;
 
@@ -134,7 +135,7 @@ pub(crate) fn join(
     let mut stream = Timed::new(stream, within);
     let (joiner, host) = (Identity::new(JOINER), Identity::new(HOST));
     let password = Password::new(code.as_bytes());
-    let (spake, share) = Spake2::<Ed25519Group>::start_a(&password, &joiner, &host);
+    let (spake, share) = no_panic(|| Spake2::<Ed25519Group>::start_a(&password, &joiner, &host))?;
     say(&mut stream, &share)?;
     let share = hear_answer(&mut stream, Stage::Pairing)?;
     if share.len() != SHARE {
@@ -187,6 +188,11 @@ fn handshake(
     Ok(build(builder)?)
 }
 
+/// `spake2` panics when the system gives no random bytes. That must end an attempt and nothing more.
+fn no_panic<T>(spake: impl FnOnce() -> T) -> Result<T, NetError> {
+    catch_unwind(AssertUnwindSafe(spake)).map_err(|_| NetError::Io(ErrorKind::Other))
+}
+
 fn introduction(noise: &mut HandshakeState, this_mac: &ThisMac) -> Result<Vec<u8>, NetError> {
     let version = TRANSPORT_VERSION.to_be_bytes();
     seal(
@@ -223,4 +229,16 @@ fn hear(stream: &mut Timed, stage: Stage) -> Result<Vec<u8>, NetError> {
     let mut message = Vec::new();
     read_record(stream, stage, &mut message)?;
     Ok(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_random_source_ends_the_attempt_and_not_the_thread() {
+        let failed = no_panic(|| -> u8 { panic!("no random bytes") });
+        assert_eq!(failed, Err(NetError::Io(ErrorKind::Other)));
+        assert_eq!(no_panic(|| 1), Ok(1));
+    }
 }

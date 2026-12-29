@@ -239,8 +239,11 @@ impl Shared {
         lock(&self.state).validity.tries_left()
     }
 
+    /// Whoever was being served is done with: closing the host no longer touches a pairing that its
+    /// caller may take at once.
     fn tell(&self, event: HostEvent) {
         let mut state = lock(&self.state);
+        state.guest = None;
         if !state.is_closed {
             state.events.push_back(event);
             self.changed.notify_all();
@@ -309,5 +312,27 @@ impl fmt::Debug for HostPairing {
 impl fmt::Debug for Confirmed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Confirmed { .. }")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::StaticKey;
+
+    /// Otherwise closing the host just then would cut the pairing its caller has just taken.
+    #[test]
+    fn whoever_is_told_of_has_already_left_the_host() {
+        let this_mac = ThisMac {
+            key: StaticKey::generate().unwrap(),
+            device_id: [1; 16],
+            card: vec![],
+        };
+        let anywhere = "127.0.0.1:0".parse().unwrap();
+        let host = PairingHost::start(anywhere, &this_mac, Limits::default()).unwrap();
+        let guest = TcpStream::connect(host.local_address()).unwrap();
+        lock(&host.shared.state).guest = Some(Arc::new(guest));
+        host.shared.tell(HostEvent::Ended(PairingError::SameDevice));
+        assert!(lock(&host.shared.state).guest.is_none());
     }
 }
