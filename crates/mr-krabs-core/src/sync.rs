@@ -8,7 +8,7 @@ use mrk_domain::{Leg, normalize_name, validate_balanced, validate_civil_date, va
 use mrk_money::Money;
 use mrk_store::Write;
 use mrk_sync::wire::{FORMAT, Payload, Row, State, Value};
-use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, SyncEngine, SyncError};
+use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, Position, SyncEngine, SyncError};
 
 use crate::App;
 use crate::support::{check_id, currency_code, sort_order, stored_leg};
@@ -70,6 +70,9 @@ impl SyncEngine for SyncHandle {
     fn next_batch(&self, peer: &PeerId, peer_state: &[u8]) -> Result<Option<Batch>, SyncError> {
         self.call(peer, |app, _| {
             let theirs = State::decode(peer_state, app.store.schema_version()?)?;
+            if !names_devices(&theirs.position) {
+                return Err(SyncError::Malformed);
+            }
             let mine = app.store.household()?.map(|h| h.id);
             if let (Some(mine), Some(theirs)) = (&mine, &theirs.household)
                 && mine != theirs
@@ -96,6 +99,10 @@ impl SyncEngine for SyncHandle {
     fn apply(&self, peer: &PeerId, batch: &[u8]) -> Result<Applied, SyncError> {
         self.call(peer, |app, w| {
             let payload = Payload::decode(batch, app.store.schema_version()?)?;
+            let seen = payload.groups.iter().map(|g| &g.seen);
+            if !seen.chain([&payload.from, &payload.to]).all(names_devices) {
+                return Err(SyncError::Malformed);
+            }
             let mine = app.store.household()?;
             if mine.as_ref().is_some_and(|h| h.id != payload.household) {
                 return Err(SyncError::OtherHousehold);
@@ -183,6 +190,10 @@ impl App {
     }
 }
 
+fn names_devices(position: &Position) -> bool {
+    position.iter().all(|(device, _)| check_id(device).is_ok())
+}
+
 /// The rules of a row that the schema doesn't have and a command or a screen relies on. A missing
 /// or mistyped column is for the store to refuse.
 fn is_valid(row: &Row) -> bool {
@@ -196,6 +207,7 @@ fn is_valid(row: &Row) -> bool {
         _ => false,
     };
     check_id(&row.id).is_ok()
+        && row.stamps().all(|s| check_id(&s.device).is_ok())
         && match row.table.as_str() {
             "account" => is_placed(),
             "category" => is_placed() && text("name_key") == normalize_name(text("name")),
