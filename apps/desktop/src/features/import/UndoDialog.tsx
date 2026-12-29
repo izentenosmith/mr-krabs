@@ -15,6 +15,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 
+import { inLine } from "./inLine";
 import { importsKey } from "./queries";
 
 export interface UndoDialogProps {
@@ -91,7 +92,7 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onLateError }: Un
           <DialogTitle ref={title} tabIndex={-1} className="outline-none">
             {t("import.undoing.title")}
           </DialogTitle>
-          <p className="text-muted-foreground text-sm break-words">{[batch.fileName, day].filter(Boolean).join(" · ")}</p>
+          <p className="text-muted-foreground text-sm break-words">{[inLine(batch.fileName), day].filter(Boolean).join(" · ")}</p>
         </DialogHeader>
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto text-sm" aria-busy={loaded.isPending || undefined}>
           {loaded.isPending && <p className="text-muted-foreground">{t("shell.loading")}</p>}
@@ -131,7 +132,7 @@ function Effects({ preview: p }: { preview: ImportUndoPreviewDto }) {
     p.deletedCount > 0 && t("import.undoing.created", { count: p.deletedCount }),
     p.editedCount > 0 && t("import.undoing.edited", { count: p.editedCount }),
     p.restoredCount > 0 && t("import.undoing.restored", { count: p.restoredCount }),
-    p.unpaidRecurring.count > 0 && t("import.undoing.recurring", { count: p.unpaidRecurring.count, names: p.unpaidRecurring.names.join(", ") }),
+    p.unpaidRecurring.count > 0 && t("import.undoing.recurring", { count: p.unpaidRecurring.count, names: inLine(p.unpaidRecurring.names.join(", ")) }),
   ].filter((line) => line !== false);
   const isNothing = lines.length === 0 && p.openingBalanceCount === 0 && p.budgetCount === 0;
   return (
@@ -145,7 +146,7 @@ function Effects({ preview: p }: { preview: ImportUndoPreviewDto }) {
         </ul>
       )}
       {p.laterMerges.map((m, i) => (
-        <Warning key={i}>{t("import.undoing.laterMerge", { count: m.count, file: m.fileName })}</Warning>
+        <Warning key={i}>{t("import.undoing.laterMerge", { count: m.count, file: inLine(m.fileName) })}</Warning>
       ))}
       {p.changesSettlement && <Warning>{t("import.undoing.settlement")}</Warning>}
       <p className="text-muted-foreground">{t("import.undoing.keeps")}</p>
@@ -170,13 +171,13 @@ function Blockers({ preview, onLeave }: { preview: ImportUndoPreviewDto; onLeave
       <p>{t("import.undoing.blocked")}</p>
       <ul className="flex list-disc flex-col gap-1 pl-5">
         {preview.blockers.map((b) => {
-          const what = { description: b.description, date: names.dayShortYear(b.date) };
+          const what = { description: inLine(b.description), date: names.dayShortYear(b.date) };
           return (
             <li key={`${b.entryId} ${b.reason}`}>
               <Link to="/transactions" search={{ entryId: b.entryId }} onClick={onLeave} className="underline underline-offset-4">
                 {b.reason === "reconciled"
                   ? t("import.undoing.reconciled", what)
-                  : t("import.undoing.reimbursed", { ...what, participant: b.participantName })}
+                  : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}
               </Link>
             </li>
           );

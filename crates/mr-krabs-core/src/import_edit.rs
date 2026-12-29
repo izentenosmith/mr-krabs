@@ -295,7 +295,7 @@ impl App {
             amount: patch
                 .amount
                 .as_ref()
-                .map(|text| amount("amount", text, |minor| minor != 0))
+                .map(|text| amount("amount", text, |minor| !matches!(minor, 0 | i64::MIN)))
                 .transpose()?,
             installment: cuota.and_then(Result::ok),
             direction: patch.direction,
@@ -339,6 +339,10 @@ pub(crate) fn by_the_user(decision: ImportDecision) -> ImportOutcome {
         decided_by: Some("user".to_owned()),
         ..undecided(decision)
     }
+}
+
+fn pays_an_item(row: &ImportRowRow) -> bool {
+    row.outcome.recurring_rule_id.is_some()
 }
 
 /// What a choice decides; `None` for the one that gives the row back to the app.
@@ -412,6 +416,13 @@ impl Editor<'_> {
                 if !had_the_rules {
                     self.preparer.refresh(&mut row, old)?;
                 }
+            }
+            // A refund pays no item, and stays the plain one it shows whatever category it takes next.
+            let is_plain = self.patch.choice.is_none() && dto.recurring_rule_id.is_none();
+            let is_plain = is_plain || self.makes_a_refund(&row);
+            if is_plain && self.patch.category_id.is_some() && pays_an_item(&row) {
+                decide(&mut row, by_the_user(ImportDecision::Create));
+                row.item_json = None;
             }
             self.set_entered(&mut row);
             self.check_entered(&mut row)?;
@@ -621,6 +632,14 @@ impl Editor<'_> {
             _ => return Ok(None),
         };
         Ok(Some(id.clone()))
+    }
+
+    /// Money in that the patch gives an expense category.
+    fn makes_a_refund(&self, row: &ImportRowRow) -> bool {
+        let categories = self.review.context.categories.as_ref();
+        let category = self.patch.category_id.cloned();
+        let is_income = category.and_then(|id| categories?.is_income(&id));
+        is_income == Some(false) && row.amount_minor.is_some_and(|minor| minor > 0)
     }
 
     /// Writes what was sent, whether it fits or not.

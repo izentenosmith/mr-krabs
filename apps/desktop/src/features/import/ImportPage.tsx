@@ -65,6 +65,16 @@ export function ImportPage() {
   const undoable = useIds(useMemo(() => history.filter((b) => b.status === "committed"), [history]));
   const undoFocus = useFocusAfterRefetch(undoable, imports.dataUpdatedAt, (id) => undoable.includes(id) && focusRow(id));
 
+  // The import just recorded is the result of what the user pressed, so its button takes focus (R6).
+  const landed = useRef<string | null>(null);
+  const { committed } = running;
+  useEffect(() => {
+    if (!committed || landed.current === committed || !undoable.includes(committed)) return;
+    landed.current = committed;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.hasAttribute("data-page-title")) focusRow(committed);
+  }, [committed, undoable, focusRow]);
+
   useEffect(() => {
     if (refusal) focusChoose();
   }, [refusal]);

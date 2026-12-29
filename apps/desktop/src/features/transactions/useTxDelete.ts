@@ -4,10 +4,9 @@ import { toast } from "sonner";
 import { api, ApiError } from "@mr-krabs/api-client";
 
 import { errorCopyKey } from "@/lib/api-errors";
+import { undoToast } from "@/lib/undoToast";
 
 import { refreshAfterTxWrite } from "./refresh";
-
-const UNDO_MS = 8000; // MASTER §7.2 undo toast
 
 /**
  * M1's undoable transaction delete, wherever a transaction is deleted (Transacciones, the
@@ -46,10 +45,7 @@ export function useTxDelete() {
     }
     onDeleted();
     void refresh();
-    toast(t("tx.deleted"), {
-      duration: UNDO_MS,
-      action: { label: t("tx.undo"), onClick: () => void restore(id) },
-    });
+    undoToast(t("tx.deleted"), t("tx.undo"), () => void restore(id));
   };
 
   return { remove, toastError };

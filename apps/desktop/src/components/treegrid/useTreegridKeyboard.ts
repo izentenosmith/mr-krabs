@@ -162,6 +162,8 @@ export interface UseTreegridKeyboardOptions {
   onKey?: (e: KeyboardEvent, at: TreegridFocus) => boolean;
   /** Enter on a cell; return true when handled. Default: click the cell's first link or button. */
   onActivate?: (at: TreegridFocus) => boolean;
+  /** Before a key moves focus; return true when the page moves it itself (a row not loaded yet). */
+  onMove?: (to: TreegridFocus) => boolean;
   /** An edit is open: no keys are handled and focus is never moved. */
   suspended?: boolean;
   /** Virtualized grids: render row `index` so it can take focus. */
@@ -185,6 +187,7 @@ export function useTreegridKeyboard({
   onToggle,
   onKey,
   onActivate,
+  onMove,
   suspended = false,
   scrollToRow,
 }: UseTreegridKeyboardOptions) {
@@ -197,6 +200,8 @@ export function useTreegridKeyboard({
   // the page (a click on blank page area) is a departure; a window blur (an app switch) is
   // not, because the element stays the active element.
   const lastFocused = useRef<HTMLElement | null>(null);
+  // Focus is on its way to a row still being scrolled in; whatever takes focus first ends it.
+  const isLanding = useRef(false);
   useEffect(() => {
     /** The row or cell that holds `el` (a cell wins over its row), as a focus position. */
     const ownerOf = (el: EventTarget | null): TreegridFocus | null => {
@@ -211,6 +216,7 @@ export function useTreegridKeyboard({
       return owner;
     };
     const onFocusIn = (e: FocusEvent) => {
+      isLanding.current = false;
       const owner = ownerOf(e.target);
       lastFocused.current = owner ? (e.target as HTMLElement) : null;
       // Focus that lands inside a cell some other way (a click on its button, a menu handing
@@ -255,8 +261,9 @@ export function useTreegridKeyboard({
       const index = latest.current.rows.findIndex((r) => r.key === at.rowKey);
       // Not rendered (virtualized): scroll it in, then try again for a few frames while the
       // virtualizer re-renders. Stop if focus has moved on meanwhile.
-      if (index < 0 || !latest.current.scrollToRow || attempt >= MAX_FOCUS_FRAMES) return;
-      if (attempt === 0) latest.current.scrollToRow(index);
+      isLanding.current = index >= 0 && !!latest.current.scrollToRow && attempt < MAX_FOCUS_FRAMES;
+      if (!isLanding.current) return;
+      if (attempt === 0) latest.current.scrollToRow?.(index);
       requestAnimationFrame(() => {
         const now = latest.current.focus;
         if (now && now.rowKey === at.rowKey && now.col === at.col) focusDom(at, attempt + 1);
@@ -304,7 +311,8 @@ export function useTreegridKeyboard({
       !!lastFocused.current &&
       !lastFocused.current.isConnected &&
       (active === null || active === document.body);
-    if (lost) focusDom(next);
+    // The row it was going to is gone (X-575): the wait for it is over, so go to the one in its place.
+    if (lost || (moved && isLanding.current)) focusDom(next);
   }, [rows, focusDom]);
 
   const onKeyDown = (at: TreegridFocus, widgetKeys?: readonly string[]) => (e: KeyboardEvent) => {
@@ -332,8 +340,9 @@ export function useTreegridKeyboard({
     e.preventDefault();
     e.stopPropagation();
     if (move.type === "toggle") onToggle(move.rowKey, move.expanded);
-    else if (move.type === "focus") setFocus(move.at, { dom: true });
-    else if (!onActivate?.(move.at)) {
+    else if (move.type === "focus") {
+      if (!onMove?.(move.at)) setFocus(move.at, { dom: true });
+    } else if (!onActivate?.(move.at)) {
       const el = elements.current.get(elementKey(move.at.rowKey, move.at.col));
       // An aria-disabled link or button is never pressed (F35, F45).
       el?.querySelector<HTMLElement>(
