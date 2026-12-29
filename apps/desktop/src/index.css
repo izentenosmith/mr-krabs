@@ -139,16 +139,10 @@
 
   /* MASTER §6: 200ms ease-out in, 140ms ease-in out. `forwards` holds the last frame until Radix unmounts. */
   --animate-fade-in: fade-in 200ms ease-out;
-  --animate-fade-out: fade-out 140ms ease-in forwards;
   --animate-pop-in: pop-in 200ms ease-out;
   --animate-pop-out: pop-out 140ms ease-in forwards;
   @keyframes fade-in {
     from {
-      opacity: 0;
-    }
-  }
-  @keyframes fade-out {
-    to {
       opacity: 0;
     }
   }

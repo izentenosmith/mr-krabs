@@ -330,7 +330,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 - **What it is:** the lens is the view every report and list reads (M2/DEC-30 Q9, extended by
   DEC-200 Q2): **Mío** = `personal`, **Hogar** = `household`, **Todo** = `combined`
   ("Mío | Hogar | Todo", en "Mine | Household | All"). docs/03 says what each includes.
-- **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width, three equal items) at
+- **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width; three items, equal in
+  Spanish, each as wide as its label needs in English *(approved, Design/DEC-1030)*) at
   the top of the sidebar, under the brand mark and above the nav (§5's sketch). The group's
   `aria-label` is "Vista" / "View". It is Radix `ToggleGroup type="single"` as installed: the root
   is `role="radiogroup"` and each item `role="radio"` with `aria-checked` (no `aria-pressed`), plus
@@ -734,6 +735,7 @@ sidebar's adds the Conflictos item and a balance-only row.
 - CSS transitions only (no animation library).
 - Durations: micro feedback 120ms · enter 200ms · exit 140ms. Easing `ease-out` on enter,
   `ease-in` on exit.
+- Dialogs enter with motion and close at once; menus and lists have both *(approved, Design/DEC-1031)*.
 - Animate `opacity` and `transform` only. Never block input.
 - `prefers-reduced-motion: reduce` → transitions off (global rule in `index.css`).
 
