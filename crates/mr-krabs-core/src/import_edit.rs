@@ -417,8 +417,9 @@ impl Editor<'_> {
                     self.preparer.refresh(&mut row, old)?;
                 }
             }
-            // A refund shows no item to pay: with another category it is still the plain one shown.
+            // A refund pays no item, and stays the plain one it shows whatever category it takes next.
             let is_plain = self.patch.choice.is_none() && dto.recurring_rule_id.is_none();
+            let is_plain = is_plain || self.makes_a_refund(&row);
             if is_plain && self.patch.category_id.is_some() && pays_an_item(&row) {
                 decide(&mut row, by_the_user(ImportDecision::Create));
                 row.item_json = None;
@@ -631,6 +632,14 @@ impl Editor<'_> {
             _ => return Ok(None),
         };
         Ok(Some(id.clone()))
+    }
+
+    /// Money in that the patch gives an expense category.
+    fn makes_a_refund(&self, row: &ImportRowRow) -> bool {
+        let categories = self.review.context.categories.as_ref();
+        let category = self.patch.category_id.cloned();
+        let is_income = category.and_then(|id| categories?.is_income(&id));
+        is_income == Some(false) && row.amount_minor.is_some_and(|minor| minor > 0)
     }
 
     /// Writes what was sent, whether it fits or not.

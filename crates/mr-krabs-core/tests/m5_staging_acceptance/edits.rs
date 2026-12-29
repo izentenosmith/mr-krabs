@@ -1998,6 +1998,25 @@ fn a_refund_that_takes_an_income_category_pays_no_item() {
     assert_eq!(env.choose(&batch, 2, pays)["recurringRuleId"], item["id"]);
 }
 
+/// F109: a refund holds no item, so another line can pay it.
+#[test]
+fn a_row_made_a_refund_leaves_its_item_to_another_line() {
+    let mut env = Env::new("refund-frees-item");
+    let item = json!({ "name": "Sueldo", "kind": "income",
+        "template": { "type": "income", "accountId": env.accounts["checking"],
+            "categoryId": salary() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-11-05", "amount": { "mode": "exact", "amount": clp(400_000) } });
+    let item = env.ok("recurring_upsert", json!({ "input": item }));
+    let csv = "Fecha;Detalle;Monto\n05/11/2026;ABONO UNO;400000\n05/11/2026;ABONO DOS;400000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let pays = json!({ "type": "create", "recurringRuleId": item["id"] });
+    env.choose(&batch, 2, pays.clone());
+    env.change(&batch, &[2], json!({ "categoryId": food() }));
+    assert_eq!(env.row(&batch, 2)["isRefund"], true);
+    assert_eq!(env.choose(&batch, 3, pays)["recurringRuleId"], item["id"]);
+}
+
 /// F70: with its format gone there is nothing to remember the names for.
 #[test]
 fn the_names_of_a_deleted_format_serve_only_for_this_import() {
