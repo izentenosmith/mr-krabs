@@ -75,9 +75,10 @@ const NO_ROWS: TxRowDto[] = [];
 
 /**
  * The open dialog; `key` identifies one opening so late answers can't touch a newer one. `byId`:
- * opened from `?entryId=`, its detail still loading while `detail` is undefined.
+ * opened from `?entryId=`, its detail still loading while `detail` is undefined. `returnToNuevo`:
+ * opened by ⌘N with no control of the page focused.
  */
-type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto; byId?: false } | { mode: "edit"; detail?: TxDetailDto; byId: true }) & {
+type OpenDialog = ({ mode: "create"; returnToNuevo?: boolean } | { mode: "edit"; detail: TxDetailDto; byId?: false } | { mode: "edit"; detail?: TxDetailDto; byId: true }) & {
   key: number;
 };
 
@@ -218,6 +219,9 @@ export function TransactionsPage({
       // and the param goes, replacing history (R12).
       onEntryDone?.();
       if (!wrote) setTimeout(() => focusNuevo(), 0);
+    } else if (dialog?.key === key && dialog.mode === "create" && dialog.returnToNuevo) {
+      // Nuevo may be scrolled out of view: the list keeps its place.
+      setTimeout(() => nuevo.current?.focus({ preventScroll: true }), 0);
     } else if (lastOpen.current === key) focusAfter.closed(); // back to the opener (R11 b)
     setDialog((d) => (d?.key === key ? null : d));
   };
@@ -253,24 +257,24 @@ export function TransactionsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryId]);
 
-  const openCreate = () => {
+  const openCreate = (returnToNuevo = false) => {
     ruleOffer.close();
-    focusAfter.opened();
-    setDialog({ mode: "create", key: ++lastOpen.current });
+    focusAfter.opened(returnToNuevo ? nuevo.current : undefined);
+    setDialog({ mode: "create", returnToNuevo, key: ++lastOpen.current });
   };
 
-  // ⌘N does what Nuevo does, once Nuevo can be pressed. Focus outside the page's own controls goes
-  // to Nuevo first, so a cancel lands there (§7.3 R11 c).
+  // ⌘N does what Nuevo does, once Nuevo can be pressed. A cancel gives focus back to the page's
+  // control that had it, else to Nuevo (§7.3 R11 b, c).
   const newTxAsked = useNewTxAsked();
   useEffect(() => {
     if (!newTxAsked || !treesSettled || !takeNewTx() || notAvailable) return;
     const active = document.activeElement;
-    if (active === title.current || !section.current?.contains(active)) nuevo.current?.focus({ preventScroll: true });
-    openCreate();
+    openCreate(active === title.current || !section.current?.contains(active));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per ⌘N
   }, [newTxAsked, treesSettled]);
 
   const open = async (row: TxRowDto) => {
+    takeNewTx(); // the row is the later request: a ⌘N still waiting is dropped
     ruleOffer.close();
     focusAfter.opened();
     const key = ++lastOpen.current;
@@ -374,7 +378,7 @@ export function TransactionsPage({
           query={{ view, accountId, memberId: listMemberId, ...filter }}
           locked={notAvailable || list.isPending || rows.length === 0}
         />
-        <Button ref={nuevo} onClick={openCreate} disabled={notAvailable || !treesSettled}>
+        <Button ref={nuevo} onClick={() => openCreate()} disabled={notAvailable || !treesSettled}>
           <Plus aria-hidden />
           {t("tx.new")}
         </Button>

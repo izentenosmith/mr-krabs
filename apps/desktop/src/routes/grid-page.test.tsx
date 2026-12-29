@@ -121,6 +121,14 @@ it("keyboard focus brings a sidebar control fully into the scrolling block; a pr
   act(() => plus.focus());
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
   expect(scroll.mock.contexts[0]).toBe(plus);
+  // A dialog opened from the sidebar is its React child, not inside it: its fields scroll nothing here.
+  act(() => plus.click());
+  const field = await screen.findByLabelText("Nombre");
+  act(() => field.blur());
+  scroll.mockClear();
+  vi.spyOn(field, "matches").mockReturnValue(true);
+  act(() => field.focus());
+  expect(scroll).not.toHaveBeenCalled();
   scroll.mockRestore();
 });
 

@@ -71,8 +71,9 @@ export function AppLayout() {
           className="relative -mx-3 flex min-h-0 flex-1 scroll-py-2 flex-col gap-6 overflow-y-auto px-3 py-6"
           // The browser leaves a control with no width at rest (a row's edit button) half under the
           // footer. Keyboard focus only: on a press the control would move from under the pointer.
+          // Not for a dialog opened from here, whose focus also bubbles to this element in React.
           onFocus={(e) => {
-            if (e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest" });
+            if (e.currentTarget.contains(e.target) && e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest" });
           }}
         >
           <nav aria-label={t("shell.nav")}>

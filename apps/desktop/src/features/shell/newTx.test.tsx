@@ -66,17 +66,36 @@ describe("⌘N in Transacciones", () => {
     renderApp("/transactions");
     await ready();
     const row = screen.getByText("Otra Prueba").closest<HTMLElement>("[data-row-id]")!;
+    const nuevo_ = nuevo(); // a dialog hides the page from queries by role
     act(() => row.focus());
     cmdN();
     fireEvent.click(within(await newTx()).getByRole("button", { name: "Cancelar" }));
     await closed();
     await waitFor(() => expect(row).toHaveFocus());
 
-    act(() => row.blur());
+    // Nothing, or the page's title, had it. The list may be scrolled: it keeps its place.
+    for (const from of [document.body, await title("Transacciones")]) {
+      act(() => (document.activeElement as HTMLElement).blur());
+      act(() => from.focus());
+      cmdN(from);
+      const dialog = await newTx();
+      const focus = vi.spyOn(nuevo_, "focus");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+      await closed();
+      await waitFor(() => expect(nuevo()).toHaveFocus());
+      expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+      focus.mockRestore();
+    }
+  });
+
+  it("opens nothing while the list is not available, as Nuevo", async () => {
+    api.tx.list.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
+    renderApp("/transactions");
+    await screen.findByText("Aún no disponible");
+    expect(nuevo()).toBeDisabled();
     cmdN(document.body);
-    fireEvent.click(within(await newTx()).getByRole("button", { name: "Cancelar" }));
-    await closed();
-    await waitFor(() => expect(nuevo()).toHaveFocus());
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("does nothing, and lets the key through, under a dialog, a menu or a field; never a second dialog", async () => {
@@ -187,6 +206,34 @@ describe("⌘N from another page (DEC-1035)", () => {
     await act(async () => tree.resolve([]));
     await newTx();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("another navigation right after it wins, and nothing opens later", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/rates"] });
+    renderApp("", testQueryClient(), history);
+    await title("Tasas de cambio");
+    cmdN(document.body);
+    fireEvent.click(screen.getByRole("link", { name: "Ajustes" }));
+    await waitFor(() => expect(history.location.pathname).toBe("/settings"));
+    await settle();
+    fireEvent.click(screen.getByRole("link", { name: "Transacciones" }));
+    await ready();
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a row opened while it waits wins", async () => {
+    const tree = deferred<[]>();
+    api.category.tree.mockReturnValue(tree.promise);
+    api.tx.get.mockImplementation(never);
+    renderApp("/rates");
+    await title("Tasas de cambio");
+    cmdN(document.body);
+    fireEvent.click((await screen.findByText("Fila Prueba")).closest("[data-row-id]")!);
+    await act(async () => tree.resolve([]));
+    await settle();
+    expect(api.tx.get).toHaveBeenCalledWith("t1");
+    expect(screen.queryByRole("dialog")).toBeNull(); // the row's own waits for its answer
   });
 
   it("something else opened meanwhile wins: no second dialog", async () => {
