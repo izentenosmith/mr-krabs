@@ -29,6 +29,7 @@ import { nextUnresolved, refreshReview, resolveName, unknownQuery } from "./quer
 import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
 import { countSelected, everything, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
+import { StaleNote } from "./StaleNote";
 import { SummaryLine } from "./SummaryLine";
 import { UnknownPanel } from "./UnknownPanel";
 import { useIsGone, useLeaveWhenGone } from "./useIsGone";
@@ -349,13 +350,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
           <p>{commitRefusalText(t, refusal)}</p>
         </ErrorAlert>
       )}
-      <RetryArea isBusy={stale.some((q) => q.isFetching)} primary={primary}>
-        {stale.length > 0 && (
-          <div id={ids.stale}>
-            <LoadError error={stale[0]!.error} onRetry={() => stale.forEach((q) => void q.refetch())} />
-          </div>
-        )}
-      </RetryArea>
+      <StaleNote queries={stale} id={ids.stale} primary={primary} />
       <Notices
         batch={batch}
         names={names}
