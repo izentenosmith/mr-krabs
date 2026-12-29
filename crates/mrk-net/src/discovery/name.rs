@@ -2,9 +2,11 @@
 
 /// The longest one, in characters.
 const MOST: usize = 40;
+/// Marks on one letter, such as accents. More would be drawn over the lines around.
+const MOST_MARKS: usize = 3;
 
 /// A computer's name with no control, direction or invisible characters, in one line of 40
-/// characters at most. What is said and what is heard are cleaned the same way.
+/// characters at most, with no more than three marks on a letter. What is said and what is heard are cleaned the same way.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReadableName(String);
 
@@ -12,7 +14,16 @@ impl ReadableName {
     /// `None` when nothing is left after the cleaning.
     pub fn new(text: &str) -> Option<Self> {
         let is_shown = |c: &char| c.is_whitespace() || !(c.is_control() || is_invisible(*c));
-        let shown: String = text.chars().filter(is_shown).collect();
+        let mut marks = MOST_MARKS; // On nothing, none fits.
+        let has_room = |c: &char| {
+            marks = match c {
+                c if c.is_whitespace() => MOST_MARKS,
+                c if is_mark(*c) => marks + 1,
+                _ => 0,
+            };
+            marks <= MOST_MARKS
+        };
+        let shown: String = text.chars().filter(is_shown).filter(has_room).collect();
         let words: Vec<&str> = shown.split_whitespace().collect();
         let short: String = words.join(" ").chars().take(MOST).collect();
         let short = short.trim_end();
@@ -22,6 +33,14 @@ impl ReadableName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Whether it is drawn on the character before it (Unicode's Grapheme_Extend). The standard library
+/// tells only by escaping it, as it does with what can't be drawn; private characters, such as
+/// Apple's logo, are neither.
+fn is_mark(c: char) -> bool {
+    let is_private = matches!(u32::from(c), 0xE000..=0xF8FF | 0xF0000..);
+    !is_private && c.escape_debug().nth(1) == Some('u')
 }
 
 /// What Unicode formats with (Cf) or draws as nothing (Default_Ignorable), and the blank Braille
@@ -43,7 +62,9 @@ mod tests {
 
     proptest! {
         #[test]
-        fn a_name_is_one_short_line_and_cleaning_it_again_changes_nothing(text in any::<String>()) {
+        fn a_name_is_one_short_line_and_cleaning_it_again_changes_nothing(
+            text in prop_oneof![any::<String>(), "[ab \u{301}\u{20dd}\u{200b}\n]{0,60}"]
+        ) {
             if let Some(name) = ReadableName::new(&text) {
                 let shown = name.as_str();
                 prop_assert!((1..=MOST).contains(&shown.chars().count()));
@@ -57,8 +78,40 @@ mod tests {
 
     #[test]
     fn letters_of_any_language_stay() {
-        for name in ["MacBook Air de Ñandú", "Åsa’s Mac", "安娜的 Mac", "حاسوب"] {
+        for name in [
+            "MacBook Air de Ñandú",
+            "\u{f8ff} Mac \"'\\",
+            "Åsa’s Mac",
+            "安娜的 Mac",
+            "حاسوب",
+        ] {
             assert_eq!(ReadableName::new(name).unwrap().as_str(), name);
+        }
+    }
+
+    #[test]
+    fn marks_do_not_pile_up_nor_stand_alone() {
+        let named = |text: &str| ReadableName::new(text).map(|name| name.0);
+        // A letter under 39 accents; signs that surround; and those of other scripts.
+        for mark in ['\u{301}', '\u{20dd}', '\u{64b}', '\u{e49}'] {
+            let marks = |n| mark.to_string().repeat(n);
+            assert_eq!(
+                named(&format!("a{}b", marks(39))),
+                Some(format!("a{}b", marks(3)))
+            );
+            assert_eq!(named(&marks(5)), None);
+            assert_eq!(
+                named(&format!("{0}Mac {0} de {0}Ana", marks(2))).unwrap(),
+                "Mac de Ana"
+            );
+        }
+        // Three are enough for writing: a letter with its accents apart, Hebrew, Thai.
+        for name in [
+            "Mac de N\u{303}andu\u{301}",
+            "\u{5e9}\u{5c1}\u{5b8}\u{5bd}",
+            "\u{e17}\u{e35}\u{e48}",
+        ] {
+            assert_eq!(named(name).unwrap(), name);
         }
     }
 }
