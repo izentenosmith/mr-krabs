@@ -1,13 +1,13 @@
 //! Development-only HTTP shell (docker compose `back` service).
 //!
 //! Mirrors the Tauri shell: it only deserializes requests, calls
-//! `mr_krabs_core::commands::dispatch`, and serializes the result. The React app talks to
+//! `mr_krabs_core::SyncService::dispatch`, and serializes the result. The React app talks to
 //! it through `@mr-krabs/api-client`'s HTTP transport when it is not running inside Tauri.
 //! It is never shipped to users.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::extract::{Path, Request, State};
 use axum::http::{StatusCode, header};
@@ -15,20 +15,66 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mr_krabs_core::{ApiError, App, ErrorCode, ImportControl, commands};
+use mr_krabs_core::{
+    ApiError, App, ErrorCode, ImportControl, KeyStore, KeyStoreError, Machine, StoredKey,
+    SyncNetwork, SyncService, commands,
+};
 use serde_json::Value;
 use tower_http::trace::TraceLayer;
 
 type Shared = Arc<Mutex<App>>;
 
-/// The app, and its imports' progress and cancel, which answer without waiting for it.
+/// Where two devservers look for each other, unless `MRK_SYNC_PORT` says another: on this machine
+/// only.
+const SYNC_PORT: u16 = 7_879;
+
+/// The app's service, which runs every command, and its imports' progress and cancel, which answer
+/// without waiting for the app.
 #[derive(Clone)]
 struct Shell {
-    app: Shared,
+    sync: Arc<SyncService>,
     imports: ImportControl,
 }
 
+/// The key of a devserver, gone when it stops: it must be paired again then.
+#[derive(Default)]
+struct KeysInMemory(Mutex<Option<StoredKey>>);
+
+impl KeyStore for KeysInMemory {
+    fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
+        Ok(self.entry().clone())
+    }
+    fn save(&self, key: &StoredKey) -> Result<(), KeyStoreError> {
+        *self.entry() = Some(key.clone());
+        Ok(())
+    }
+    fn delete(&self) -> Result<(), KeyStoreError> {
+        *self.entry() = None;
+        Ok(())
+    }
+}
+
+impl KeysInMemory {
+    fn entry(&self) -> MutexGuard<'_, Option<StoredKey>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn sync_service(app: Shared, computer_name: String, port: u16) -> Arc<SyncService> {
+    let machine = Machine {
+        keys: Arc::new(KeysInMemory::default()),
+        computer_name,
+    };
+    Arc::new(SyncService::new(app, machine, SyncNetwork::loopback(port)))
+}
+
+#[cfg(test)]
 pub fn router(app: Shared) -> Router {
+    let sync = sync_service(app.clone(), "Mac de prueba".into(), SYNC_PORT);
+    router_with(&app, sync)
+}
+
+fn router_with(app: &Shared, sync: Arc<SyncService>) -> Router {
     let imports = app
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -39,7 +85,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/invoke/{command}", post(invoke))
         .layer(middleware::from_fn(local_host_only))
         .layer(TraceLayer::new_for_http())
-        .with_state(Shell { app, imports })
+        .with_state(Shell { sync, imports })
 }
 
 /// Serves only requests addressed to this machine or to compose's `back` (the Vite proxy's
@@ -98,12 +144,9 @@ async fn run(shell: Shell, command: String, args: Value) -> Response {
     let result = match commands::while_running(&shell.imports, &command) {
         Some(result) => result,
         // Waiting for the app must not hold a worker: progress and cancel need one.
-        None => tokio::task::spawn_blocking(move || match shell.app.lock() {
-            Ok(mut guard) => commands::dispatch(&mut guard, &command, args),
-            Err(_) => Err(ApiError::internal("core lock poisoned")),
-        })
-        .await
-        .unwrap_or_else(|_| Err(ApiError::internal("the command panicked"))),
+        None => tokio::task::spawn_blocking(move || shell.sync.dispatch(&command, args))
+            .await
+            .unwrap_or_else(|_| Err(ApiError::internal("the command panicked"))),
     };
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
@@ -143,13 +186,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "127.0.0.1:7878".into())
         .parse()?;
 
-    let app = App::open(&db_path)?;
+    let computer_name = std::env::var("MRK_COMPUTER_NAME").unwrap_or_default();
+    let sync_port = match std::env::var("MRK_SYNC_PORT") {
+        Ok(port) => port.parse()?,
+        Err(_) => SYNC_PORT,
+    };
+
+    let app = Arc::new(Mutex::new(App::open(&db_path)?));
+    let sync = sync_service(app.clone(), computer_name, sync_port);
     tracing::info!(db = %db_path.display(), %bind, "mr krabs devserver ready");
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    axum::serve(listener, router(Arc::new(Mutex::new(app))))
+    axum::serve(listener, router_with(&app, sync.clone()))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
+    sync.close();
     Ok(())
 }
 

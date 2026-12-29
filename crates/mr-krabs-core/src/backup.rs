@@ -7,8 +7,8 @@
 //! any scrypt work; the decrypted database's `user_version` is authoritative.
 //!
 //! Restore is the only way the live database is replaced (X-901: M7 adds its paired-device rule
-//! here). Everything that can fail runs on a temp copy first, so a refusal leaves the live file
-//! byte-identical.
+//! here). A restored Mac trusts no other until it is paired again (REQ-813). Everything that can
+//! fail runs on a temp copy first, so a refusal leaves the live file byte-identical.
 //!
 //! Never logged or returned in an error: the passphrase, any path, any row content.
 
@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::FieldReason;
 use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
+use crate::peers::end_pairing_in_copy;
 use crate::support::command;
 use crate::{ApiError, App, ErrorCode, VERSION};
 
@@ -198,6 +199,7 @@ impl App {
         command("backup_restore", || {
             let started = Instant::now();
             let out = self.restore(input);
+            self.reload_peers();
             match &out {
                 Ok(dto) => tracing::info!(
                     backup_schema_version = dto.backup_schema_version,
@@ -494,6 +496,7 @@ fn check_and_migrate(candidate: &Path, header: &Header, live: &Store) -> Result<
         .migrate()
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;
     store.stamp_after(live)?;
+    end_pairing_in_copy(&store, live)?;
     store
         .close()
         .map_err(|_| invalid("the backup database cannot be closed"))?;

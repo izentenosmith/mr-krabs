@@ -1,4 +1,4 @@
-//! REQ-804, REQ-805 and REQ-813: two Macs are paired and unpaired by commands. One test per
+//! REQ-805 and REQ-813: two Macs are paired and unpaired by commands. One test per
 //! criterion of the brief, by its number; the 26th runs two devservers and is in
 //! `apps/devserver/tests`.
 //!

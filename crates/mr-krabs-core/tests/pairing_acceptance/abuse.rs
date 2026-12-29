@@ -120,7 +120,7 @@ fn ac18_a_second_mac_is_refused_however_it_comes() {
                VALUES ('0190d000-0000-7000-8000-0000000000bb', 'Mac Tercero', zeroblob(32), 0)";
     mac.raw().connection().execute(sql, []).unwrap();
     assert!(joined.confirm().is_err());
-    mac.at("ended");
+    assert_eq!(mac.at("ended")["why"], "failed");
     assert_eq!(mac.others().len(), 1);
     mac.raw()
         .connection()

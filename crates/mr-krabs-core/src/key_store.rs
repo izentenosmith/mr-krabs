@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use mrk_net::StaticKey;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -40,6 +41,24 @@ impl StoredKey {
         (bytes[0] == Self::FORMAT).then(|| Self(Zeroizing::new(bytes)))
     }
 
+    pub(crate) fn new(key: &StaticKey, device: [u8; 16]) -> Self {
+        let mut bytes = Zeroizing::new([0; Self::LEN]);
+        bytes[0] = Self::FORMAT;
+        bytes[1..33].copy_from_slice(&key.to_bytes()[..]);
+        bytes[33..].copy_from_slice(&device);
+        Self(bytes)
+    }
+
+    pub(crate) fn key(&self) -> Option<StaticKey> {
+        let mut private = Zeroizing::new([0; 32]);
+        private.copy_from_slice(&self.0[1..33]);
+        StaticKey::from_bytes(*private).ok()
+    }
+
+    pub(crate) fn device(&self) -> &[u8] {
+        &self.0[33..]
+    }
+
     /// For the store only.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0[..]
@@ -49,5 +68,35 @@ impl StoredKey {
 impl fmt::Debug for StoredKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("StoredKey { .. }")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn an_entry_gives_back_its_key_and_device_and_nothing_else_is_one() {
+        let key = StaticKey::from_bytes([7; 32]).unwrap();
+        let entry = StoredKey::new(&key, [9; 16]);
+        let mut bytes = entry.as_bytes().to_vec();
+        assert_eq!(bytes.len(), 49);
+        let read = StoredKey::from_bytes(&bytes).unwrap();
+        assert_eq!(read.key().unwrap().to_bytes(), key.to_bytes());
+        assert_eq!(read.device(), [9; 16]);
+        assert_eq!(format!("{read:?}"), "StoredKey { .. }");
+
+        for len in [0, 1, 48] {
+            assert!(StoredKey::from_bytes(&bytes[..len]).is_none());
+        }
+        bytes.push(0);
+        assert!(StoredKey::from_bytes(&bytes).is_none());
+        bytes.pop();
+        for format in [0, 2, 255] {
+            bytes[0] = format;
+            assert!(StoredKey::from_bytes(&bytes).is_none());
+        }
     }
 }

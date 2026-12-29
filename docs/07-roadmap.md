@@ -38,7 +38,7 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
-| M8 Sync network | In progress: `mrk-net` can find, pair and connect two Macs, and the app doesn't use it yet; the sync loop and the screens are to come |
+| M8 Sync network | In progress: two Macs can be paired and unpaired by commands; the Keychain, the sync loop and the screens are to come |
 | M9 Hardening and release | In progress: encrypted backup and restore, CSV export and the `.dmg` build merged |
 | Design alignment | In progress: the docs, the design system and the app are being made to agree |
 

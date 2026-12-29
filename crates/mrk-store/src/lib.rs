@@ -15,6 +15,7 @@ mod accounts;
 mod budgets;
 mod categories;
 mod change_log;
+mod devices;
 mod entries;
 mod fx_rates;
 mod households;
@@ -32,6 +33,7 @@ mod sync;
 mod write;
 
 pub use accounts::{AccountLegRow, AccountRow};
+pub use devices::DeviceRow;
 pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};

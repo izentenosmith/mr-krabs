@@ -86,7 +86,7 @@ fn ac15_a_restore_while_a_code_is_shown_saves_no_mac() {
 
     // It may have been told already.
     let _ = new.call("sync_join_confirm", json!({}));
-    first.at("ended");
+    assert_eq!(first.at("ended")["why"], "failed");
     new.at("ended");
     for mac in [&first, &new] {
         assert_eq!(mac.others(), Vec::<String>::new());

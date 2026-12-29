@@ -170,6 +170,39 @@ fn ac12_a_pairing_that_fails_at_any_step_leaves_both_as_they_were() {
     }
 }
 
+/// The save can't be taken back either, as with a full disk: this Mac says so, and connects to
+/// nobody, now or later.
+#[test]
+fn ac12_what_cannot_be_undone_is_listed_without_a_key_until_it_is_unpaired() {
+    let air = Air::new();
+    let mut new = Mac::new("ac12-undo", "Mac Segundo", &air);
+    let (_host, pairing) = is_joined_by(&peer(7), &new, &air);
+    new.ok("sync_join_confirm", json!({}));
+    // It saves before it confirms.
+    let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
+    assert_eq!(new.others().len(), 1);
+    let raw = new.raw();
+    raw.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
+    confirmed.refuse(CANCELLED);
+    let end = new.at("ended");
+    raw.connection().execute_batch("ROLLBACK").unwrap();
+    drop(raw);
+    assert_eq!(end["why"], "stillListed");
+
+    let expected = json!({ "pairedMac": { "computerName": "Mac Ajeno" }, "problem": "keyMissing" });
+    for is_open_again in [false, true] {
+        if is_open_again {
+            new.reopen(|_| {});
+        }
+        new.has_status(expected.clone());
+        assert!(new.keys.entry().is_none());
+        thread::sleep(ms(300));
+        assert_eq!(air.said_in(ms(500)), Vec::<Vec<u8>>::new());
+    }
+    assert_eq!(new.ok("sync_unpair", json!({})), alone());
+    let (_host, _pairing) = is_joined_by(&peer(7), &new, &air);
+}
+
 #[test]
 fn ac13_cancelling_while_it_confirms_ends_as_the_first_mac_decided() {
     let air = Air::new();

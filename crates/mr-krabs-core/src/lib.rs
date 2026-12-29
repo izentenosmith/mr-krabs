@@ -33,6 +33,7 @@ mod import_workbook;
 mod imports;
 mod key_store;
 mod members;
+mod peers;
 mod recurring;
 mod reports;
 mod rule_name;
@@ -49,6 +50,7 @@ mod transactions;
 mod upcoming;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use mrk_money::{Currency, parse_es_cl};
 use mrk_store::{SeedReport, Store};
@@ -67,6 +69,7 @@ pub struct App {
     /// A fixed "today" (`YYYY-MM-DD`) for tests and journeys; `None` = the local date.
     today: Option<mrk_domain::recurring::Date>,
     imports: ImportControl,
+    peers: Arc<peers::Peers>,
 }
 
 impl App {
@@ -85,11 +88,14 @@ impl App {
     fn ready(mut store: Store) -> Result<Self, ApiError> {
         store.migrate().map_err(ApiError::internal)?;
         store.ensure_local_device().map_err(ApiError::internal)?;
-        Ok(Self {
+        let app = Self {
             store,
             today: None,
             imports: ImportControl::default(),
-        })
+            peers: Arc::default(),
+        };
+        app.reload_peers();
+        Ok(app)
     }
 
     /// Fixes the date the app treats as today (`YYYY-MM-DD`), or with `None` returns to the
