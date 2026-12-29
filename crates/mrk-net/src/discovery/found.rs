@@ -56,6 +56,11 @@ impl Found {
         }
     }
 
+    /// Whether a Mac in the list has this address.
+    pub(super) fn is_there(&self, address: Ipv4Addr) -> bool {
+        self.0.iter().any(|mac| mac.is_at(address))
+    }
+
     pub(super) fn goodbye(&mut self, id: MacId, from: Ipv4Addr) {
         self.keep(|place| place.said.id != id || place.address != from);
     }

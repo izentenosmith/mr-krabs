@@ -55,6 +55,8 @@ pub struct Limits {
     pub answer_every: Duration,
     /// Before sending again after a failure.
     pub send_retry: Duration,
+    /// From the first packet of a new socket until one that goes out proves that the network works.
+    pub proved_after: Duration,
     /// How long nothing can be sent before the network counts as blocked.
     pub blocked_after: Duration,
     /// Between looks at this Mac's interfaces.
@@ -90,6 +92,7 @@ impl Default for Limits {
             announced_life: Duration::from_secs(120),
             answer_every: Duration::from_secs(1),
             send_retry: Duration::from_secs(2),
+            proved_after: Duration::from_secs(3),
             blocked_after: Duration::from_secs(3),
             look_every: Duration::from_secs(5),
         }

@@ -118,9 +118,10 @@ fn ac04_every_byte_sent_is_one_of_the_four_records() {
     assert_eq!(code, showing_code.packet());
     assert!(code.len() < 600);
     drop(showing);
+    // It says neither the name nor the mark again.
     let goodbye = Said {
         ttl: 0,
-        ..showing_code
+        ..Said::paired(&paired.id, 40_005)
     };
     soon("goodbye", || air.count(&goodbye.packet()) == 2);
     assert_eq!(air.heard().len(), 5, "something else was said");
@@ -162,6 +163,30 @@ fn ac05_the_readable_name_is_said_only_while_a_code_shows() {
             assert!(!find(&later, b"MacBook") && !find(&later, b"code="));
         }
     }
+}
+
+#[test]
+fn a_readable_name_ends_with_its_code_and_nobody_has_to_say_so() {
+    let air = Air::new();
+    let short = Limits {
+        code_life: ms(1_000),
+        ..quick()
+    };
+    let mac = air.mac(short.clone());
+    let start = Instant::now();
+    let _showing = mac.announce(Announcement::showing_code(40_034, named("Mac de Ana")));
+    let goodbye = Said {
+        ttl: 0,
+        ..Said::paired(&id_in(&air.first_announced()), 40_034)
+    };
+    soon("goodbye", || air.count(&goodbye.packet()) == 2);
+    assert!(start.elapsed() >= short.code_life);
+    assert_eq!(air.said_in(ms(1_000)), Vec::<Vec<u8>>::new());
+
+    // That of a paired Mac has no end.
+    let _paired = mac.announce(Announcement::paired(40_034)).unwrap();
+    air.said_in(ms(1_500));
+    assert!(!air.said_in(ms(1_000)).is_empty());
 }
 
 #[test]
@@ -307,7 +332,7 @@ fn a_new_search_asks_at_once_and_begins_from_nothing() {
         first_ask: PATIENCE,
         // Nothing that goes out proves that the network works: only the search itself can wake
         // whoever waits.
-        send_retry: PATIENCE,
+        proved_after: PATIENCE,
         ..quick()
     };
     let mac = Arc::new(air.mac(slow));

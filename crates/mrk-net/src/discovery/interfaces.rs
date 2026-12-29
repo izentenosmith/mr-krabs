@@ -27,10 +27,13 @@ pub struct Interface {
 }
 
 impl Interface {
-    /// Whether `other` is an address of its network.
+    /// Whether `other` can be a device of its network: neither the network's own address, the first
+    /// one, nor the last, which is everybody's.
     pub(super) fn reaches(&self, other: Ipv4Addr) -> bool {
-        let network = |address: Ipv4Addr| address.to_bits() & self.mask.to_bits();
-        network(other) == network(self.address)
+        let mask = self.mask.to_bits();
+        let network = |address: Ipv4Addr| address.to_bits() & mask;
+        let device = other.to_bits() & !mask;
+        network(other) == network(self.address) && device != 0 && device != !mask
     }
 }
 

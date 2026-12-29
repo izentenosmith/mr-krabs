@@ -21,6 +21,7 @@ use std::time::Duration;
 pub use interfaces::{Interface, Interfaces, choose};
 pub use name::ReadableName;
 
+use crate::code::Moment;
 use crate::{Limits, NetError, lock, wait_while};
 use packet::Said;
 use worker::Worker;
@@ -53,9 +54,11 @@ pub struct ShownCode {
 #[derive(Clone, PartialEq, Eq)]
 pub struct FoundMac {
     pub id: MacId,
-    /// Where to dial, the first heard first; there is always one.
+    /// Where to dial, the first heard first; there is always one. Any of them, the first too, may
+    /// be a stranger's that copied `id`. Each one tried with a code spends one of its proofs.
     pub addresses: Vec<SocketAddr>,
-    /// `None` for a Mac that is paired already, with whomever.
+    /// What the first address said: a stranger's name and mark, if it was one. `None` for a Mac
+    /// that is paired already, with whomever.
     pub code: Option<ShownCode>,
 }
 
@@ -99,7 +102,8 @@ impl Announcement {
     }
 
     /// `port` is where its [`PairingHost`](crate::PairingHost) listens. Everybody on the network
-    /// can read the name. Announce again for each new code, so that the others can tell.
+    /// can read the name, so it ends by itself after [`Limits::code_life`], the time asleep included.
+    /// Announce again for each new code, so that the others can tell.
     pub fn showing_code(port: u16, name: ReadableName) -> Self {
         Self {
             port,
@@ -127,7 +131,7 @@ struct Shared {
 }
 
 struct State {
-    announcing: Option<(Ticket, Said)>,
+    announcing: Option<Order>,
     searching: Option<Ticket>,
     last_ticket: Ticket,
     is_closed: bool,
@@ -135,6 +139,14 @@ struct State {
     nearby: Nearby,
     /// What the caller knows.
     given: Option<Nearby>,
+}
+
+/// To announce.
+#[derive(Clone)]
+struct Order {
+    ticket: Ticket,
+    said: Said,
+    made: Moment,
 }
 
 /// Which call of `announce` or `search` it is: a guard ends its own and no later one.
@@ -183,13 +195,15 @@ impl Discovery {
         })
     }
 
-    /// Says it until what this gives is dropped, and then says goodbye. Another call replaces it.
+    /// Says it until what this gives is dropped, or its code ends, and then says goodbye, with no
+    /// name. Another call replaces it.
     pub fn announce(&self, announcement: Announcement) -> Result<Announcing, NetError> {
-        let mark = CodeMark(random()?);
+        let (mark, made) = (CodeMark(random()?), Moment::now());
         let code = announcement.name.map(|name| ShownCode { name, mark });
         let (id, port) = (self.id, announcement.port);
         let ticket = self.order(|state, ticket| {
-            state.announcing = Some((ticket, Said { id, port, code }));
+            let said = Said { id, port, code };
+            state.announcing = Some(Order { ticket, said, made });
         })?;
         let shared = self.shared.clone();
         Ok(Announcing { ticket, shared })
@@ -267,7 +281,7 @@ impl Drop for Discovery {
     }
 }
 
-/// This Mac can be found. Ends when dropped.
+/// This Mac can be found. Ends when dropped, or with the code it shows.
 #[must_use = "dropping it ends the announcement"]
 pub struct Announcing {
     ticket: Ticket,
@@ -277,7 +291,11 @@ pub struct Announcing {
 impl Drop for Announcing {
     fn drop(&mut self) {
         let mut state = lock(&self.shared.state);
-        if matches!(&state.announcing, Some((ticket, _)) if *ticket == self.ticket) {
+        if state
+            .announcing
+            .as_ref()
+            .is_some_and(|order| order.ticket == self.ticket)
+        {
             state.announcing = None;
             self.shared.ordered.notify_all();
         }

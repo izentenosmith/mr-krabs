@@ -62,8 +62,10 @@ impl Said {
         self.packet(from, LIFE)
     }
 
+    /// Without the name or the code's mark: who has them needs neither to forget this Mac.
     pub(super) fn goodbye(&self, from: Ipv4Addr) -> Vec<u8> {
-        self.packet(from, 0)
+        let (id, port, code) = (self.id, self.port, None);
+        Self { id, port, code }.packet(from, 0)
     }
 
     fn packet(&self, from: Ipv4Addr, life: u32) -> Vec<u8> {

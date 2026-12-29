@@ -67,6 +67,7 @@ pub fn quick() -> Limits {
         announced_life: ms(2_000),
         answer_every: ms(300),
         send_retry: ms(100),
+        proved_after: ms(100),
         blocked_after: ms(500),
         look_every: ms(100),
         ..Limits::default()
@@ -78,6 +79,7 @@ pub fn calm() -> Limits {
     Limits {
         announce_again: PATIENCE,
         announce_every: PATIENCE,
+        proved_after: PATIENCE,
         ..Limits::default()
     }
 }
