@@ -38,11 +38,11 @@ fn ac10_without_its_key_a_paired_mac_says_why_and_the_ledger_works() {
     foreign[0] = 2;
     for (kept, refuses, problem) in [
         (None, false, "keyMissing"),
-        (Some(foreign), false, "keyRefused"),
+        (Some(foreign), false, "keyMissing"),
         (
             Some(entry.clone().unwrap()[..40].to_vec()),
             false,
-            "keyRefused",
+            "keyMissing",
         ),
         (entry.clone(), true, "keyRefused"),
     ] {

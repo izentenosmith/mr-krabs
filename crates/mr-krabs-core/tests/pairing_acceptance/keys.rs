@@ -79,7 +79,7 @@ impl KeyStore for Keys {
         self.state.lock().unwrap().loads += 1;
         self.answer(|state| {
             let entry = state.entry.as_deref();
-            entry.map(StoredKey::from_bytes).transpose()
+            Ok(entry.and_then(StoredKey::from_bytes))
         })
     }
     fn save(&self, key: &StoredKey) -> Result<(), KeyStoreError> {

@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 /// The one entry of this Mac. Its calls may wait for a person, who may refuse: they are never made
 /// while holding the app.
 pub trait KeyStore: Send + Sync {
-    /// `None` when there is no entry.
+    /// `None` when there is no entry, or none that [`StoredKey::from_bytes`] reads.
     fn load(&self) -> Result<Option<StoredKey>, KeyStoreError>;
     /// In the place of any other.
     fn save(&self, key: &StoredKey) -> Result<(), KeyStoreError>;
@@ -34,13 +34,10 @@ impl StoredKey {
     pub const LEN: usize = 49;
     const FORMAT: u8 = 1;
 
-    /// Any other length or format is [`KeyStoreError::Unavailable`].
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, KeyStoreError> {
-        let bytes: [u8; Self::LEN] = bytes.try_into().map_err(|_| KeyStoreError::Unavailable)?;
-        if bytes[0] != Self::FORMAT {
-            return Err(KeyStoreError::Unavailable);
-        }
-        Ok(Self(Zeroizing::new(bytes)))
+    /// `None` for any other length or format: only pairing again mends it.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let bytes: [u8; Self::LEN] = bytes.try_into().ok()?;
+        (bytes[0] == Self::FORMAT).then(|| Self(Zeroizing::new(bytes)))
     }
 
     /// For the store only.
