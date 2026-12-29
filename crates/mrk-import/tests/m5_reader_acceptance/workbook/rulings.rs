@@ -285,6 +285,9 @@ fn workbook_ac47_a_summary_is_not_the_missing_heading() {
         let others = [&written[..], &summary].concat();
         gift_asks(&march, &others, &[("ingresos", IN), ("gastos", OUT)]);
     }
+    // Without the heading it comes to nothing.
+    let nothing = [&march[..], &[total("GASTOS", "AG9*1", "0")]].concat();
+    gift_asks(&nothing, &written, &[("ingresos", IN), ("gastos", OUT)]);
     // Above the days it isn't one either.
     let above = |lines: &[Line<'static>]| {
         [&[heading("GASTOS"), days_line("", 31, false)][..], lines].concat()
@@ -396,6 +399,12 @@ fn workbook_ac07_a_name_with_calculated_amounts_that_says_a_part_is_a_heading() 
         let after = line("Saldo inventado", &[(4, "9")]);
         let sheets = all_year(&[heading("INGRESOS"), pay(), gastos(), after]);
         assert_eq!(keys(&sheets), ["ingresos"], "{formula}");
+    }
+    // Nor does it matter that it is only a total.
+    for name in ["Gastos fijos", "INGRESOS Y GASTOS"] {
+        let sheets = all_year(&[heading("AHORRO"), pay(), typed(name, "500"), light()]);
+        assert_eq!(keys(&sheets), ["ahorro", &name.to_lowercase()]);
+        assert_eq!(proposals(&sheets)[1].1, None, "{name}");
     }
     // Its first word says one, although the rest says another.
     let both = line("INGRESOS Y GASTOS", &[(4, "5")]);

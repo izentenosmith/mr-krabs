@@ -37,14 +37,13 @@ struct Seen {
     empty_totals_of_nothing: u32,
     something: u32,
     calculated_totals: u32,
-    calculated_days: u32,
 }
 
 /// A name that is a heading.
 struct Heading {
     /// What its words say, if nothing else it has makes it doubtful.
     said: Option<SheetPart>,
-    /// Whether it is one only if it has amounts under it: most of its lines have amounts of their own,
+    /// Whether it is one only if it has amounts under it: most of its lines have something beside them,
     /// but it says a part (DEC-582).
     needs_rows: bool,
 }
@@ -73,7 +72,7 @@ impl Headings {
                 Beside::Nothing | Beside::SumOfBelow => &mut seen.free,
                 // A summary's, which doesn't stop another line from being a heading.
                 _ if is_calculated(entry) && !entry.has_amounts => &mut seen.calculated_totals,
-                Beside::Something if is_calculated(entry) => &mut seen.calculated_days,
+                Beside::Something if is_calculated(entry) => continue,
                 Beside::Something => &mut seen.something,
                 Beside::EmptyTotal | Beside::OtherTotal => &mut seen.totals,
                 Beside::EmptyTotalOfNothing => &mut seen.empty_totals_of_nothing,
@@ -85,8 +84,7 @@ impl Headings {
             let is_rejected = answer == Some(&Some(HeadingAnswer::NotHeading));
             let is_chosen = answer.is_some() && !is_rejected && seen.something == 0;
             let is_heading = seen.is_heading(key) || is_chosen;
-            let has_own = seen.something + seen.calculated_days > 0;
-            let says_a_part = seen.looks_like_heading && has_own && begins_with_a_part(key);
+            let says_a_part = seen.looks_like_heading && begins_with_a_part(key);
             let heading = Heading {
                 said: seen.said(key).filter(|_| is_heading),
                 // Once it has a part, its own amounts keep it.
