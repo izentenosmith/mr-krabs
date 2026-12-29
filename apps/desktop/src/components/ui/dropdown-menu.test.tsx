@@ -19,6 +19,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+/** jsdom has no PointerEvent, and Radix only follows a mouse. */
+const pointer = (type: string) =>
+  Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true }), { pointerType: "mouse" });
+
 it.each([
   ["a second click", (item: HTMLElement) => fireEvent.click(item)],
   ["a second Enter", (item: HTMLElement) => fireEvent.keyDown(item, { key: "Enter" })],
@@ -38,9 +42,12 @@ it.each([
   expect(onSelect).toHaveBeenCalledOnce();
   expect(item).toBeInTheDocument(); // still leaving
   expect(item.closest("[data-state]")).toHaveAttribute("data-state", "closed");
-  screen.getByRole("button", { name: "Más", hidden: true }).focus(); // where the page sends it
-  fireEvent.pointerMove(item, { pointerType: "mouse" });
-  expect(item).not.toHaveFocus();
+  const next = screen.getByRole("button", { name: "Más", hidden: true });
+  next.focus(); // where the page sends it
+  fireEvent(item, pointer("pointermove"));
+  expect(next).toHaveFocus();
+  fireEvent(item, pointer("pointerout"));
+  expect(next).toHaveFocus();
   expect(fireEvent.mouseDown(item)).toBe(false); // its default would move focus
   again(item);
   expect(onSelect).toHaveBeenCalledOnce();

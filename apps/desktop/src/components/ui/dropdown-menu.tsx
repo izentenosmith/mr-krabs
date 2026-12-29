@@ -18,7 +18,7 @@ function DropdownMenuTrigger({
  * (Enter clicks too), nor the pointer take focus back from where it went.
  */
 function ignoreWhileLeaving(e: React.SyntheticEvent<HTMLElement>) {
-  if (e.currentTarget.dataset.state !== "closed") return
+  if (!e.currentTarget.closest("[data-slot=dropdown-menu-content][data-state=closed]")) return
   e.preventDefault()
   e.stopPropagation()
 }
@@ -57,6 +57,7 @@ function DropdownMenuItem({
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
       data-variant={variant}
+      onPointerLeave={ignoreWhileLeaving} // Radix would focus the menu
       className={cn(
         "focus:bg-accent focus:text-accent-foreground data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive [&_svg:not([class*='text-'])]:text-muted-foreground relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
