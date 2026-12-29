@@ -22,6 +22,7 @@ import type {
 import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
+import { percent } from "@/test/percent";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -108,7 +109,7 @@ const evenTwo: SplitPreviewDto = {
     participantId: null,
     newParticipantName: null,
     amount: money("$6.000"),
-    percent: { bp: 5000, display: "50 %" },
+    percent: percent(5000, "50 %"),
   })),
   remainder: money("$0"),
   remainderKind: null,

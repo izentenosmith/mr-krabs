@@ -17,6 +17,8 @@ import { launchBanner } from "@/features/recurring/bannerState";
 import i18n from "@/i18n";
 import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
 import { leafWith, stubCut } from "@/test/cutText";
+import { inEnglish } from "@/test/inEnglish";
+import { percent } from "@/test/percent";
 
 import { account, renderApp, testQueryClient, withHousehold } from "./harness";
 
@@ -104,7 +106,7 @@ const salary = rule({
   recurrence: { freq: "monthly", interval: 1, monthDay: -1 },
   nextDate: "2026-12-31",
   windowDays: 5,
-  amount: { mode: "approximate", amount: money("$3.000.000"), tolerancePct: 5, tolerance: { bp: 500, display: "5,0 %" } },
+  amount: { mode: "approximate", amount: money("$3.000.000"), tolerancePct: 5, tolerance: percent(500, "5,0 %") },
 });
 const toSavings = rule({
   id: "r-save",
@@ -238,6 +240,8 @@ describe("Recurrentes: rules (AC1, AC2)", () => {
     expect(within(card).getByText("$35.000 – $60.000")).toBeInTheDocument();
     expect(within(card).getByText("≈ $3.000.000 ± 5,0 %")).toBeInTheDocument();
     expect(within(card).getByText("Gasto fijo · Cuenta corriente · Servicios básicos")).toBeInTheDocument();
+    // X-907: the tolerance follows the active language.
+    await inEnglish(() => expect(within(card).getByText("≈ $3.000.000 ± 5.0%")).toBeInTheDocument());
     // FR-BU-06: the last paid amount outside the range is flagged, with what was expected.
     const flagged = within(card).getByText("Fuera de rango").parentElement!;
     expect(flagged).toHaveTextContent("$72.400");
@@ -594,6 +598,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     expect(within(card).getByRole("link", { name: "Visa Banco — pago" })).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Refrigerador 3 de 6" })).toBeInTheDocument();
     expect(within(card).getByText("≈ $3.000.000 ± 5,0 %")).toBeInTheDocument();
+    await inEnglish(() => expect(within(card).getByText("≈ $3.000.000 ± 5.0%")).toBeInTheDocument());
     expect(within(card).getByText("Cuota")).toBeInTheDocument();
     expect(within(card).getAllByRole("listitem").filter((li) => li.querySelector("[data-upcoming]"))).toHaveLength(8);
     expect(within(card).getByText("y 2 más")).toBeInTheDocument();

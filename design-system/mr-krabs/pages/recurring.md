@@ -523,6 +523,6 @@ became actionable is reached the same way, by position, never by jumping to it.)
 | Key | es-CL | en |
 |---|---|---|
 | weights note | Cada ocurrencia se reparte con estos pesos. | Each occurrence is split with these weights. |
-| weights sum | Los porcentajes deben sumar 100 %. | The percentages must add up to 100 %. |
+| weights sum | Los porcentajes deben sumar 100 %. | The percentages must add up to 100%. |
 | post weights label | Se reparte: | Split: |
 | post weights separator | " · " | " · " |

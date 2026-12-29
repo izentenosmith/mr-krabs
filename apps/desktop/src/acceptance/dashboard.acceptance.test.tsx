@@ -17,6 +17,8 @@ import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
 import { leafWith, stubCut } from "@/test/cutText";
+import { inEnglish } from "@/test/inEnglish";
+import { percent } from "@/test/percent";
 
 import { renderApp, withHousehold } from "./harness";
 
@@ -55,7 +57,7 @@ function monthOf(month: string, i: number): CashFlowMonthDto {
       saved: money(-saved, `-${fmt(saved)}`),
       freeCashFlow: money(free, fmt(free)),
     },
-    savingsRate: { bp: 1000 + i, display: `10,${i % 10} %` },
+    savingsRate: percent(1000 + i, `10,${i % 10} %`),
   };
 }
 
@@ -86,10 +88,10 @@ function spendingFor(): BreakdownDto {
     excluded: [],
     converted: [],
     rows: [
-      { category: cat("Comida", 0, null), amount: money(60_000, "$600"), plot: money(-60_000, "-$600"), share: { bp: 7500, display: "75,0 %" } },
-      { category: cat("Supermercado", 1, "Comida"), amount: money(60_000, "$600"), plot: money(-60_000, "-$600"), share: { bp: 7500, display: "75,0 %" } },
-      { category: cat("Hogar", 0, null), amount: money(20_000, "$200"), plot: money(-20_000, "-$200"), share: { bp: 2500, display: "25,0 %" } },
-      { category: cat("Delivery", 0, null), amount: money(-2_000, "-$20"), plot: money(2_000, "$20"), share: { bp: 0, display: "0,0 %" } },
+      { category: cat("Comida", 0, null), amount: money(60_000, "$600"), plot: money(-60_000, "-$600"), share: percent(7500, "75,0 %") },
+      { category: cat("Supermercado", 1, "Comida"), amount: money(60_000, "$600"), plot: money(-60_000, "-$600"), share: percent(7500, "75,0 %") },
+      { category: cat("Hogar", 0, null), amount: money(20_000, "$200"), plot: money(-20_000, "-$200"), share: percent(2500, "25,0 %") },
+      { category: cat("Delivery", 0, null), amount: money(-2_000, "-$20"), plot: money(2_000, "$20"), share: percent(0, "0,0 %") },
     ],
   };
 }
@@ -177,7 +179,7 @@ describe("Resumen (REQ-30)", () => {
     // ...and the table lists every month's series, oldest first, as received.
     cashFlowFor("2025-12", "2026-11").months.forEach((m, i) => {
       const cells = within(rows[i]!).getAllByRole("cell").map((c) => c.textContent);
-      expect(cells).toEqual([m.income.display, m.expense.display, m.saved.display, m.freeCashFlow.display, m.savingsRate!.display]);
+      expect(cells).toEqual([m.income.display, m.expense.display, m.saved.display, m.freeCashFlow.display, m.savingsRate!.display["es-CL"]]);
     });
     expect(within(rows[0]!).getByRole("rowheader")).toHaveTextContent("Diciembre 2025");
     // The choice is kept per window: back to the chart.
@@ -245,6 +247,23 @@ describe("Resumen (REQ-30)", () => {
     expect(within(rows[0]!).getByText("75,0 %")).toBeInTheDocument();
     expect(within(rows[2]!).queryByTestId("share-bar")).toBeNull(); // a credit draws no bar
     expect(within(rows[2]!).getByText("crédito")).toBeInTheDocument();
+  });
+
+  it("X-907: percentages follow the active language at once, without asking Rust again", async () => {
+    renderApp("/");
+    await plot();
+    const table = await screen.findByRole("table", { name: "Gastos por grupo, noviembre 2026" });
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    const asked = [api.report.cashFlow.mock.calls.length, api.report.spending.mock.calls.length];
+    await inEnglish(() => {
+      expect(screen.getByText("10.1% of income")).toBeInTheDocument();
+      expect(within(table).getAllByText("75.0%")).not.toHaveLength(0);
+      expect(screen.getAllByRole("cell", { name: "10.1%" })).not.toHaveLength(0); // the table view
+      expect(document.body).not.toHaveTextContent(/\d,\d+\s%/);
+    });
+    expect(screen.getByText("10,1 % de los ingresos")).toBeInTheDocument();
+    expect(within(table).getAllByText("75,0 %")).not.toHaveLength(0);
+    expect([api.report.cashFlow.mock.calls.length, api.report.spending.mock.calls.length]).toEqual(asked);
   });
 
   it("a null share shows — and draws no bar", async () => {

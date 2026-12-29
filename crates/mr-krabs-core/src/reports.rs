@@ -558,6 +558,6 @@ mod tests {
         assert_eq!(percent(1_000).bp, 1_000);
         assert_eq!(percent(i64::from(i32::MAX) + 1).bp, i32::MAX);
         assert_eq!(percent(i64::MIN).bp, i32::MIN);
-        assert_eq!(percent(-3_000).display, "-30,0\u{a0}%");
+        assert_eq!(percent(-3_000).display.es_cl, "-30,0\u{a0}%");
     }
 }

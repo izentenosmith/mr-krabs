@@ -464,7 +464,7 @@ export const en: Messages<typeof esCL> = {
       empty: "Add someone to share with, or turn Share off.",
       noSecondPerson: "Add someone to share with, or turn Share off.",
       noMember: "Add someone from the household.",
-      percentNotHundred: "The percentages must add up to 100 %.",
+      percentNotHundred: "The percentages must add up to 100%.",
       missing: "The shares don't cover the total; assign what's left.",
       over: "The shares add up to more than the total; lower one.",
       fixedNotAllowed: "A recurring rule is split by percentages, not fixed amounts.",
@@ -802,7 +802,7 @@ export const en: Messages<typeof esCL> = {
       // M3 R1: a rule's split is weights (pages/recurring.md "Split rules").
       split: {
         weightsNote: "Each occurrence is split with these weights.",
-        weightsSum: "The percentages must add up to 100 %.",
+        weightsSum: "The percentages must add up to 100%.",
       },
       newTitle: "New rule",
       editTitle: "Edit rule",

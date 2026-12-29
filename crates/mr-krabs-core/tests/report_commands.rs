@@ -448,7 +448,7 @@ fn cash_flow_gives_free_cash_flow_and_savings_rate() {
                 "saved": money(-100_000, "-$100.000"),
                 "freeCashFlow": money(600_000, "$600.000"),
             },
-            "savingsRate": { "bp": 1000, "display": "10,0\u{a0}%" },
+            "savingsRate": { "bp": 1000, "display": { "es-CL": "10,0\u{a0}%", "en": "10.0%" } },
         })
     );
 }
@@ -484,7 +484,7 @@ fn spending_shares_sum_to_ten_thousand_across_top_level_groups() {
     assert_eq!(roots[0]["category"]["id"], seed_id("expense.transport"));
     assert_eq!(
         roots[0]["share"],
-        json!({ "bp": 6001, "display": "60,0\u{a0}%" })
+        json!({ "bp": 6001, "display": { "es-CL": "60,0\u{a0}%", "en": "60.0%" } })
     );
     for r in rows {
         assert_eq!(minor(&r["plot"]), -minor(&r["amount"]), "{r}");
@@ -739,7 +739,7 @@ fn savings_rate_clamps_and_withdrawals_read_negative() {
     assert_eq!(nov["freeCashFlow"], money(1_300_000, "$1.300.000"));
     assert_eq!(
         nov["savingsRate"],
-        json!({ "bp": -3000, "display": "-30,0\u{a0}%" })
+        json!({ "bp": -3000, "display": { "es-CL": "-30,0\u{a0}%", "en": "-30.0%" } })
     );
 }
 

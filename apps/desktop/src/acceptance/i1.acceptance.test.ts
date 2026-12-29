@@ -40,6 +40,15 @@ describe("I1 · no en value equals its es-CL value outside the allow-list", () =
   });
 });
 
+describe("X-907 · a percent sign is written the English way in en", () => {
+  it("no en text puts a space before %, and es-CL keeps its own", () => {
+    const spaced = (m: Map<string, string>) => [...m].filter(([, v]) => /\d\s%/.test(v)).map(([k]) => k);
+    // Contrast: the check is live (es-CL does write "100 %").
+    expect(spaced(esLeaves).length).toBeGreaterThan(0);
+    expect(spaced(enLeaves)).toEqual([]);
+  });
+});
+
 describe("I1 · counts and other non-money numbers follow the active language (Intl)", () => {
   /** Keys whose `{{n}}` is not a number to group: the ⌘1–⌘3 shortcut digit. */
   const NOT_A_QUANTITY = new Set(["lens.tooltip"]);

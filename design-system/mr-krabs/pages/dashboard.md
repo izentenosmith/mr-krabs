@@ -57,7 +57,7 @@ The caption names the kind, so tiles follow MASTER §2's "Report grids" rule: no
 | Flujo libre | `freeCashFlow` | negative `minor`: `destructive` + `CircleAlert` + visible "déficit" |
 
 Percentages arrive as `PercentDto {bp, display}` formatted in Rust (X-17); the UI shows
-`display` and never formats `bp`. FR-RP-02's "net" (income − expense) is not a tile: DEC-29 Q7
+`display` in the active language (MASTER §9) and never formats `bp`. FR-RP-02's "net" (income − expense) is not a tile: DEC-29 Q7
 defines free cash flow as the month's bottom line; a separate net is an M2 follow-up for the
 nexus if the owner wants it.
 

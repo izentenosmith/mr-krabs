@@ -27,6 +27,8 @@ import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
+import { inEnglish } from "@/test/inEnglish";
+import { percent } from "@/test/percent";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -107,12 +109,12 @@ const trees = {
 const javiera: ParticipantDto = { id: "p-1", name: "Javiera Prueba", inUse: true } as ParticipantDto;
 
 type Who = { memberId?: string; participantId?: string; newParticipantName?: string };
-const part = (who: Who, amount: string, percent: string): SplitPreviewPartDto => ({
+const part = (who: Who, amount: string, share: string): SplitPreviewPartDto => ({
   memberId: who.memberId ?? null,
   participantId: who.participantId ?? null,
   newParticipantName: who.newParticipantName ?? null,
   amount: money(amount),
-  percent: { bp: 1, display: percent },
+  percent: percent(1, share),
 });
 function splitPreview(
   parts: SplitPreviewPartDto[],
@@ -400,6 +402,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     );
     expect(await person(d, "Ana Prueba").findByText("40 %")).toBeInTheDocument();
     expect(person(d, "Pedro Prueba").getByText("33,33 %")).toBeInTheDocument();
+    await inEnglish(() => expect(d.getByText("33.33%")).toBeInTheDocument());
     expect(remainderLine(d)).toHaveTextContent("Faltan $8.000");
   });
 
