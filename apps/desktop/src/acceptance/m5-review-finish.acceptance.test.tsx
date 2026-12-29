@@ -283,7 +283,7 @@ describe("C25: ⌘Z", () => {
     api.tx.delete.mockResolvedValue(null);
     api.tx.restore.mockResolvedValue(null);
     open("/transactions?entryId=t-1");
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Eliminar" }));
+    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Eliminar" }));
     await alone("Transacción eliminada");
     await dialogGone();
     undoKey();
