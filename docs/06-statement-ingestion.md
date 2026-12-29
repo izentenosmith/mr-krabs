@@ -220,11 +220,11 @@ Planned budgets and planned savings are not read (DEC-559). Savings rows start a
 - **An unsure row** is one that the sheet doesn't make clear. Its label is marked, so that the user says what it is (DEC-571, DEC-573):
   - it has no total, and others of its month do;
   - its name begins with Total, Subtotal, Saldo or Balance, and is not exactly "Total" or "Totales";
-  - its amounts are, day by day, the sum of the rows of its section, of an earlier one, of all those of a part or of the sheet, of those below it, or of two or more rows right above or below it, but no formula says so. One amount that is the same as one row's is no sum, since two purchases can cost the same.;
+  - its amounts are, day by day, the sum of the rows of its section, of an earlier one, of all those of a part or of the sheet, of those below it, or of two or more rows right above or below it, but no formula says so. One amount that is the same as one row's is no sum, since two purchases can cost the same;
   - its formulas refer to other rows and are not a plain sum of rows above it: a copy, a balance, a rounded sum, a percentage. A formula with only numbers and cells of its own row is an amount like any other, and so is a percentage that was typed;
   - it has two texts before its days, which both stay in its name;
   - it is under a name that may be a heading or a row, and its part depends on which. Such a name has nothing beside it all year, or only a total of 0, a dash or no result, however it is written; or says a part and has amounts in some month; or is in capitals and has amounts, in some months only or in a workbook that writes its other rows in small letters; or only has a total, or cells that can't be read;
-  - it is under a name in capitals that says no part, inside income, right after its heading with no row between, or with a heading of expenses further down (DEC-574). Without either, that name begins expenses;
+  - it is under a name in capitals that says no part, inside income, right after its heading with no row between, or with a heading of expenses further down (DEC-574). Without either, that name begins expenses. **Known limit:** after INGRESOS, PLANTA right under it and a row, the rows of a next name in capitals, such as BONO, are sure expenses if no later heading says expenses, even when they are income;
   - it is below a line that leaves it unsure, as above;
   - it is above the first row of days;
   - it is under no heading, or below a row of days that says no part, when there are rows between it and the heading or its name says something else.
