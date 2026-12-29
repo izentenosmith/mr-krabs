@@ -171,7 +171,7 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 - Simulation property tests with 2–3 in-process peers.
 
 ### M8 · Sync network
-- `mdns-sd` discovery, SPAKE2 pairing (code + QR), Noise XX transport (`snow`), live push while connected, unpair/revoke.
+- `mdns-sd` discovery, SPAKE2 pairing (typed code), Noise XX transport (`snow`), live push while connected, unpair/revoke.
 - **Done when:** two Macs edited offline for a week converge after one sync, with zero lost edits and duplicates flagged.
 
 ### M9 · Hardening & release

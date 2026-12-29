@@ -1,6 +1,6 @@
 # ADR-0004 · Noise XX + SPAKE2 pairing for LAN sync
 
-**Status:** Accepted
+**Status:** Accepted; the pairing is detailed and amended by [ADR-0022](0022-pairing-with-a-typed-code.md)
 
 ## Context
 Two devices need mutual authentication and encryption on a home LAN without a CA, servers, or accounts.

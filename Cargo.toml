@@ -85,6 +85,9 @@ snow = { version = "0.10.3", default-features = false, features = [
     "use-getrandom",
 ] }
 zeroize = "1"
+# mrk-net's pairing by a typed code (ADR-0004): the key exchange, and the system's random source.
+spake2 = { version = "0.4.0", default-features = false, features = ["getrandom"] }
+getrandom = "0.4"
 # Wire contract: DTOs derive specta::Type; a core test exports packages/api-client/src/bindings.ts
 # (docs/04, design Q4). Pre-1.0, so pinned exactly; bump all three together.
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }

@@ -1,12 +1,11 @@
-use std::io;
-use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
-use std::thread;
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tracing::debug;
 
-use crate::{Limits, NetError, Session, StaticKey, Trust, handshake, lock, wait_while};
+use crate::calls::Calls;
+use crate::{Closer, Limits, NetError, Session, StaticKey, Trust, handshake};
 
 /// Dials the paired Mac. Calling [`Dialer::next`] in a loop is the reconnection.
 pub struct Dialer {
@@ -14,32 +13,8 @@ pub struct Dialer {
     trust: Trust,
     limits: Limits,
     waits: Waits,
-    shared: Arc<Shared>,
+    calls: Arc<Calls>,
 }
-
-#[derive(Default)]
-struct Shared {
-    state: Mutex<State>,
-    changed: Condvar,
-}
-
-#[derive(Default)]
-struct State {
-    is_closed: bool,
-    attempt: Attempt,
-}
-
-/// What closing has to interrupt.
-#[derive(Default)]
-enum Attempt {
-    #[default]
-    None,
-    Connecting(mpsc::Sender<Connected>),
-    ShakingHands(Arc<TcpStream>),
-}
-
-/// `None` when the dialler was closed meanwhile.
-type Connected = Option<io::Result<TcpStream>>;
 
 impl Dialer {
     pub fn new(key: &StaticKey, trust: Trust, limits: Limits) -> Self {
@@ -48,7 +23,7 @@ impl Dialer {
             trust,
             limits,
             waits: Waits::default(),
-            shared: Arc::default(),
+            calls: Arc::default(),
         }
     }
 
@@ -56,14 +31,14 @@ impl Dialer {
     /// until a session has lasted.
     pub fn next(&mut self, address: SocketAddr) -> Result<Session, NetError> {
         let wait = self.waits.next(Instant::now(), &self.limits);
-        self.shared.wait(wait)?;
+        self.calls.wait(wait)?;
         let since = Instant::now();
         let session = self.attempt(address);
         if let Err(e) = &session {
             let ms = since.elapsed().as_millis();
             debug!(code = e.code(), ms, "dial failed");
         }
-        self.shared.set(Attempt::None)?;
+        self.calls.finish()?;
         match session {
             Ok(_) => self.waits.succeeded(Instant::now()),
             Err(_) => self.waits.failed(),
@@ -72,77 +47,13 @@ impl Dialer {
     }
 
     fn attempt(&self, address: SocketAddr) -> Result<Session, NetError> {
-        let stream = Arc::new(self.connect(address)?);
-        self.shared.set(Attempt::ShakingHands(stream.clone()))?;
-        stream.set_nodelay(true)?;
+        let stream = self.calls.connect(address, self.limits.connect)?;
         let agreed = handshake::dial(&stream, &self.key, &self.trust, self.limits.handshake)?;
         Session::start(stream, agreed, true, &self.limits)
     }
 
-    /// On a thread of its own, because nothing can interrupt it: when the dialler is closed, that
-    /// thread is left to end by itself.
-    fn connect(&self, address: SocketAddr) -> Result<TcpStream, NetError> {
-        let (tell, told) = mpsc::channel();
-        self.shared.set(Attempt::Connecting(tell.clone()))?;
-        let within = self.limits.connect;
-        thread::Builder::new()
-            .spawn(move || {
-                // Nobody listens any more if the dialler was closed.
-                let _ = tell.send(Some(TcpStream::connect_timeout(&address, within)));
-            })
-            .map_err(NetError::no_thread)?;
-        match told.recv() {
-            Ok(Some(Ok(stream))) => Ok(stream),
-            Ok(Some(Err(e))) => Err(NetError::no_connection(&e)),
-            Ok(None) | Err(_) => Err(NetError::Closed),
-        }
-    }
-
-    pub fn closer(&self) -> DialerCloser {
-        DialerCloser(self.shared.clone())
-    }
-}
-
-impl Shared {
-    fn wait(&self, most: Duration) -> Result<(), NetError> {
-        let state = wait_while(&self.changed, &self.state, most, |state| !state.is_closed);
-        state.check_open()
-    }
-
-    fn set(&self, attempt: Attempt) -> Result<(), NetError> {
-        let mut state = lock(&self.state);
-        state.attempt = attempt;
-        state.check_open()
-    }
-}
-
-impl State {
-    fn check_open(&self) -> Result<(), NetError> {
-        if self.is_closed {
-            Err(NetError::Closed)
-        } else {
-            Ok(())
-        }
-    }
-}
-
-/// Ends a dialer's wait or attempt at once, and refuses the next ones with [`NetError::Closed`].
-/// A session already given goes on.
-#[derive(Clone)]
-pub struct DialerCloser(Arc<Shared>);
-
-impl DialerCloser {
-    pub fn close(&self) {
-        let mut state = lock(&self.0.state);
-        state.is_closed = true;
-        // Either fails only when the attempt has just ended by itself.
-        match &state.attempt {
-            Attempt::None => {}
-            Attempt::Connecting(tell) => drop(tell.send(None)),
-            Attempt::ShakingHands(stream) => drop(stream.shutdown(Shutdown::Both)),
-        }
-        drop(state);
-        self.0.changed.notify_all();
+    pub fn closer(&self) -> Closer {
+        Closer::of_calls(&self.calls)
     }
 }
 

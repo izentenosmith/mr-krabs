@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,12 +11,13 @@ use tracing::info;
 use crate::handshake::Agreed;
 use crate::timed::Timed;
 use crate::wire::{FrameDecoder, Message, Stage, TAG, encode, read_record, record};
-use crate::{Frame, Limits, NetError, PublicKey, lock, wait_while};
+use crate::{Closer, Frame, Limits, NetError, PublicKey, lock, wait_while};
 
 /// The connection, shared by both halves and whoever may close it.
-struct Link {
+pub(crate) struct Link {
     stream: Arc<TcpStream>,
     noise: Mutex<TransportState>,
+    stage: Stage,
     limits: Limits,
     opened: Instant,
     /// When the last frame went out. Held for a whole frame, so that frames never mix.
@@ -28,30 +29,58 @@ struct Link {
 
 impl Link {
     /// Ends the connection, unless it already has, and gives the reason it ended for.
-    fn end(&self, reason: NetError) -> NetError {
+    pub(crate) fn end(&self, reason: NetError) -> NetError {
         let mut ended = lock(&self.ended);
         if let Some(first) = *ended {
             return first;
         }
         *ended = Some(reason);
-        // It fails only when the other Mac has closed it already.
+        // Each fails only when that way is closed already. macOS refuses both together once the other
+        // Mac has said its last, and it would go on waiting for this one's.
         let _ = self.stream.shutdown(Shutdown::Both);
+        let _ = self.stream.shutdown(Shutdown::Write);
         self.has_ended.notify_all();
         let seconds = self.opened.elapsed().as_secs();
-        info!(code = reason.code(), seconds, "session ended");
+        info!(stage = ?self.stage, code = reason.code(), seconds, "connection ended");
         reason
     }
 
-    fn check_open(&self) -> Result<(), NetError> {
+    pub(crate) fn close(&self) {
+        self.end(NetError::Closed);
+    }
+
+    pub(crate) fn check_open(&self) -> Result<(), NetError> {
         lock(&self.ended).map_or(Ok(()), Err)
     }
 
-    /// The wait for a ping that is being sent counts as this message's time.
     fn write(&self, message: &Message) -> Result<(), NetError> {
+        self.write_most(self.limits.send_frame, message)
+    }
+
+    /// The wait for a ping that is being sent counts as this message's time.
+    pub(crate) fn write_most(&self, most: Duration, message: &Message) -> Result<(), NetError> {
         let since = Instant::now();
         let mut last_sent = lock(&self.last_sent);
-        let left = self.limits.send_frame.saturating_sub(since.elapsed());
+        let left = most.saturating_sub(since.elapsed());
         self.write_within(left, &mut last_sent, message)
+    }
+
+    /// Writes the last message of this side, waits a little for the other Mac to close, and closes.
+    /// Closing at once could destroy it on the way: TCP does so when something unread, such as a
+    /// ping, has crossed it.
+    /// Someone must be reading meanwhile. Fails only if the message could not be written.
+    pub(crate) fn write_last(&self, message: &Message) -> Result<(), NetError> {
+        // Held until the end, so that no ping comes after it.
+        let mut last_sent = lock(&self.last_sent);
+        let most = self.limits.farewell;
+        self.write_within(most, &mut last_sent, message)?;
+        // It fails only when the other Mac has closed it already.
+        let _ = self.stream.shutdown(Shutdown::Write);
+        drop(wait_while(&self.has_ended, &self.ended, most, |ended| {
+            ended.is_none()
+        }));
+        self.close();
+        Ok(())
     }
 
     fn write_within(
@@ -82,7 +111,7 @@ impl Link {
     fn write_records(&self, message: &Message) -> Result<(), NetError> {
         for plaintext in encode(message) {
             let sealed = self.seal(&plaintext)?;
-            (&*self.stream).write_all(&record(Stage::Session, &sealed)?)?;
+            (&*self.stream).write_all(&record(self.stage, &sealed)?)?;
         }
         Ok(())
     }
@@ -116,13 +145,22 @@ impl Link {
         Ok(sealed)
     }
 
+    /// Waits for the next message. Any error is the end.
+    pub(crate) fn hear(&self) -> Result<Message, NetError> {
+        self.check_open()?;
+        let message = self.read().map_err(|e| self.end(e))?;
+        // One that was already here when the connection was closed is not delivered.
+        self.check_open()?;
+        Ok(message)
+    }
+
     fn read(&self) -> Result<Message, NetError> {
         let limits = &self.limits;
         let mut stream = Timed::from_first_byte(&self.stream, limits.idle, limits.receive_frame);
-        let mut decoder = FrameDecoder::new(limits);
+        let mut decoder = FrameDecoder::for_stage(self.stage, limits);
         let (mut sealed, mut plaintext) = (Vec::new(), Vec::new());
         loop {
-            read_record(&mut stream, Stage::Session, &mut sealed)?;
+            read_record(&mut stream, self.stage, &mut sealed)?;
             plaintext.resize(sealed.len(), 0);
             let len = lock(&self.noise).read_message(&sealed, &mut plaintext)?;
             if let Some(message) = decoder.push(&plaintext[..len])? {
@@ -133,11 +171,38 @@ impl Link {
 }
 
 /// Closes the connection when its last holder is dropped.
-struct Open(Arc<Link>);
+pub(crate) struct Open(pub(crate) Arc<Link>);
+
+impl Open {
+    pub(crate) fn start(
+        stream: Arc<TcpStream>,
+        noise: TransportState,
+        stage: Stage,
+        limits: &Limits,
+    ) -> Result<Self, NetError> {
+        // The handshake's. It fails only when the other Mac has closed the connection already.
+        let _ = stream.set_write_timeout(None);
+        let link = Arc::new(Link {
+            stream,
+            noise: Mutex::new(noise),
+            stage,
+            limits: limits.clone(),
+            opened: Instant::now(),
+            last_sent: Mutex::new(Instant::now()),
+            ended: Mutex::default(),
+            has_ended: Condvar::new(),
+        });
+        let pinging = link.clone();
+        thread::Builder::new()
+            .spawn(move || pinging.keep_alive())
+            .map_err(NetError::no_thread)?;
+        Ok(Self(link))
+    }
+}
 
 impl Drop for Open {
     fn drop(&mut self) {
-        self.0.end(NetError::Closed);
+        self.0.close();
     }
 }
 
@@ -155,24 +220,10 @@ impl Session {
         is_dialer: bool,
         limits: &Limits,
     ) -> Result<Self, NetError> {
-        // The handshake's. It fails only when the other Mac has closed the connection already.
-        let _ = stream.set_write_timeout(None);
-        let link = Arc::new(Link {
-            stream,
-            noise: Mutex::new(noise),
-            limits: limits.clone(),
-            opened: Instant::now(),
-            last_sent: Mutex::new(Instant::now()),
-            ended: Mutex::default(),
-            has_ended: Condvar::new(),
-        });
-        let pinging = link.clone();
-        thread::Builder::new()
-            .spawn(move || pinging.keep_alive())
-            .map_err(NetError::no_thread)?;
+        let open = Open::start(stream, noise, Stage::Session, limits)?;
         info!(is_dialer, "session opened");
         Ok(Self {
-            open: Arc::new(Open(link)),
+            open: Arc::new(open),
             peer,
             is_dialer,
         })
@@ -188,7 +239,7 @@ impl Session {
     }
 
     pub fn closer(&self) -> Closer {
-        Closer(Arc::downgrade(&self.open.0))
+        Closer::of_connection(&self.open.0)
     }
 
     /// One half per direction, so that both Macs can send at once. The connection closes when
@@ -223,25 +274,9 @@ impl Receiver {
     pub fn recv(&mut self) -> Result<Frame, NetError> {
         let link = &self.0.0;
         loop {
-            link.check_open()?;
-            let message = link.read().map_err(|e| link.end(e))?;
-            // One that was already here when the session was closed is not delivered.
-            link.check_open()?;
-            if let Message::Frame(frame) = message {
+            if let Message::Frame(frame) = link.hear()? {
                 return Ok(frame);
             }
-        }
-    }
-}
-
-/// Ends a session at once, from any thread. It doesn't keep the session open.
-#[derive(Clone)]
-pub struct Closer(Weak<Link>);
-
-impl Closer {
-    pub fn close(&self) {
-        if let Some(link) = self.0.upgrade() {
-            link.end(NetError::Closed);
         }
     }
 }
