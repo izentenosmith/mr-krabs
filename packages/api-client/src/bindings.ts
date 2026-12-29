@@ -129,7 +129,7 @@ export type ApiError = {
 export type ApproximateAmountDto = {
 	amount: MoneyDto,
 	tolerancePct: number,
-	/**  `tolerancePct` as display text (`"10,0 %"`), for the amount text (R1, U2). */
+	/**  `tolerancePct` as display text (`"10,0 %"`, `"10.0%"`), for the amount text (R1, U2). */
 	tolerance: PercentDto,
 };
 
@@ -1887,13 +1887,21 @@ export type ParticipantRenameInput = {
 };
 
 /**
- *  A percentage: integer basis points (10000 = 100 %, never a float) and its es-CL text
- *  with one decimal, e.g. `"12,7 %"` (half away from zero; the space before `%` is a
- *  no-break space, U+00A0).
+ *  A percentage: integer basis points (10000 = 100 %, never a float) and its text in every
+ *  UI language, always with one decimal (half away from zero). The language is the device's
+ *  choice, unknown here, so the UI picks one (DEC-953).
  */
 export type PercentDto = {
 	bp: number,
-	display: string,
+	display: PercentTextDto,
+};
+
+/**  One percentage's text per UI language, keyed by [`Locale`]'s wire names. */
+export type PercentTextDto = {
+	/**  `"12,7 %"`; the space before `%` is a no-break space, U+00A0. */
+	"es-CL": string,
+	/**  `"12.7%"`, with no space. */
+	en: string,
 };
 
 /**  Planned vs actual for one period; `diff` = planned − actual. */
