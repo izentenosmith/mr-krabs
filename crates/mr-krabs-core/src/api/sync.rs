@@ -98,8 +98,7 @@ pub enum PairingDto {
     Paired {
         computer_name: String,
     },
-    /// Nothing was paired. After `noAnswer` the other Mac may still list this one, and after
-    /// `stillListed` this one lists the other.
+    /// Nothing was paired. Only after `noAnswer` may the other Mac list this one.
     Ended {
         why: PairingEnd,
     },
@@ -160,9 +159,6 @@ pub enum PairingEnd {
     /// Both have the same device id: the data of one was copied from the other.
     SameMac,
     Refused,
-    /// What was saved couldn't be taken back: this Mac lists the other, with `keyMissing`, until
-    /// its person unpairs it. It never connects to it.
-    StillListed,
     /// Also when another Mac was paired meanwhile, or a restore changed this one.
     Failed,
 }

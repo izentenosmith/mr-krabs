@@ -68,13 +68,6 @@ impl Run<'_> {
                 self.shared.hold_key(this.key);
                 self.step(Step::Paired { name });
             }
-            // The other Mac is still listed, though it wasn't accepted, or its person said no. With
-            // no key nothing connects to it, now or when the app opens again.
-            Err(PairingEnd::StillListed) => {
-                self.shared.delete_key();
-                lock(&self.shared.state).key = KeyState::Missing;
-                self.end(PairingEnd::StillListed);
-            }
             Err(why) => {
                 self.end(why);
                 self.shared.delete_key();
@@ -346,15 +339,14 @@ impl Run<'_> {
         })
     }
 
-    /// Takes back what was saved, and gives how the pairing ended: as `why` says, if it could.
+    /// Takes back what was saved, and gives `why` it ended. If it can't, the other Mac stays listed,
+    /// and nothing connects to it: this Mac's key is deleted all the same (N-805).
     fn undo(&self, before: &Before, why: PairingEnd) -> PairingEnd {
-        match self.shared.with_app(|app| app.undo_peer(before)) {
-            Ok(()) => why,
-            Err(e) => {
-                tracing::error!(code = ?e.code, "the other Mac could not be taken back");
-                PairingEnd::StillListed
-            }
+        if let Err(e) = self.shared.with_app(|app| app.undo_peer(before)) {
+            tracing::error!(code = ?e.code, "the other Mac could not be taken back");
+            lock(&self.shared.state).key = KeyState::Missing;
         }
+        why
     }
 }
 

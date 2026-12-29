@@ -170,8 +170,8 @@ fn ac12_a_pairing_that_fails_at_any_step_leaves_both_as_they_were() {
     }
 }
 
-/// The save can't be taken back either, as with a full disk: this Mac says so, and connects to
-/// nobody, now or later.
+/// The save can't be taken back either, as with a full disk: this Mac lists the other, and connects
+/// to nobody, now or later.
 #[test]
 fn ac12_what_cannot_be_undone_is_listed_without_a_key_until_it_is_unpaired() {
     let air = Air::new();
@@ -187,7 +187,8 @@ fn ac12_what_cannot_be_undone_is_listed_without_a_key_until_it_is_unpaired() {
     let end = new.at("ended");
     raw.connection().execute_batch("ROLLBACK").unwrap();
     drop(raw);
-    assert_eq!(end["why"], "stillListed");
+    assert_eq!(end["why"], "cancelledThere");
+    soon("the key's end", || new.keys.entry().is_none());
 
     let expected = json!({ "pairedMac": { "computerName": "Mac Ajeno" }, "problem": "keyMissing" });
     for is_open_again in [false, true] {
