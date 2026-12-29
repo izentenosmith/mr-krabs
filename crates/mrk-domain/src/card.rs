@@ -207,6 +207,17 @@ impl CardDays {
         let cycle = self.open_cycle(date)?;
         Ok(Day::parse(&cycle.due)?.month_key())
     }
+
+    /// The month cuota `number` of a purchase made on `date` is due, one per month from the first.
+    pub fn due_month(self, date: &str, number: u8) -> Result<String, CardError> {
+        let first = self.first_due_month(date)?;
+        let invalid = || CardError::InvalidMonth(first.clone());
+        let mut month = Month::parse(&first).map_err(|_| invalid())?;
+        for _ in 1..number {
+            month = month.checked_next().ok_or_else(invalid)?;
+        }
+        Ok(month.to_string())
+    }
 }
 
 /// One statement cycle: `from..=to` (the statement date), due on `due`. Civil dates.
@@ -560,6 +571,18 @@ mod tests {
         // A purchase on 2026-11-21 is first due in January.
         assert_eq!(d.first_due_month("2026-11-21").unwrap(), "2027-01");
         assert_eq!(d.first_due_month("2026-11-20").unwrap(), "2026-12");
+    }
+
+    #[test]
+    fn each_cuota_is_due_a_month_after_the_one_before() {
+        let d = CardDays::new(10, 25).unwrap();
+        let due = |date, number| d.due_month(date, number);
+        assert_eq!(due("2025-01-15", 1).unwrap(), "2025-02");
+        assert_eq!(due("2025-01-15", 11).unwrap(), "2025-12");
+        assert_eq!(due("2025-01-15", 20).unwrap(), "2026-09");
+        assert_eq!(due("9999-12-01", 1).unwrap(), "9999-12");
+        let past = CardError::InvalidMonth("9999-12".into());
+        assert_eq!(due("9999-12-01", 2), Err(past));
     }
 
     #[test]

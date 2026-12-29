@@ -116,6 +116,21 @@ pub fn line_identities(lines: &[Line]) -> Vec<String> {
     out
 }
 
+/// Whether a line may be the payment of its own card: some files write it as one more charge
+/// (DEC-549). A cuota never is.
+pub fn may_be_card_payment(is_card: bool, amount: Money, is_cuota: bool, text: &str) -> bool {
+    if !is_card || is_cuota || amount.minor >= 0 {
+        return false;
+    }
+    let text = normalize_name(text);
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
+    let text = format!(" {} ", words.join(" "));
+    PAYMENT_PHRASES
+        .iter()
+        .any(|phrase| text.contains(&format!(" {phrase} ")))
+}
+
 /// The number and total of a line that is a cuota: a charge on a card, with one that can exist.
 pub fn card_cuota(is_card: bool, amount: Money, installment: Option<(u8, u8)>) -> Option<(u8, u8)> {
     installment.filter(|(number, total)| {
@@ -319,11 +334,8 @@ impl Review<'_> {
             return Vec::new();
         };
         let days = self.accounts.get(&l.account_id).and_then(|a| a.card_days);
-        let due = days.and_then(|d| d.open_cycle(&l.date.to_string()).ok());
-        let is_due_with = |c: &RecordedCuota| {
-            let month = due.as_ref().and_then(|cycle| cycle.due.get(..7));
-            month == Some(c.due_month.as_str())
-        };
+        let due = days.and_then(|d| d.due_month(&l.date.to_string(), number).ok());
+        let is_due_with = |c: &RecordedCuota| due.as_deref() == Some(c.due_month.as_str());
         let mut found: Vec<(bool, usize)> = self
             .payments
             .cuotas(l, total - number)
@@ -750,18 +762,13 @@ impl Review<'_> {
         card_cuota(self.is_on_a_card(l), l.amount, l.installment)
     }
 
-    /// Some files write the payment of the card as one more charge.
     fn may_be_the_payment(&self, l: &Line) -> bool {
-        if !self.is_on_a_card(l) || l.amount.minor >= 0 || l.installment.is_some() {
-            return false;
-        }
-        let text = normalize_name(&l.text);
-        let words = text.split(|c: char| !c.is_alphanumeric());
-        let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
-        let text = format!(" {} ", words.join(" "));
-        PAYMENT_PHRASES
-            .iter()
-            .any(|phrase| text.contains(&format!(" {phrase} ")))
+        may_be_card_payment(
+            self.is_on_a_card(l),
+            l.amount,
+            l.installment.is_some(),
+            &l.text,
+        )
     }
 
     fn is_on_a_card(&self, l: &Line) -> bool {

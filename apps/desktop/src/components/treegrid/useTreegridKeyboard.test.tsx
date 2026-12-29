@@ -1,7 +1,7 @@
 // X-23: the shared treegrid keyboard (budget.md "Keyboard", WAI-ARIA APG treegrid).
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { DropdownMenu } from "radix-ui";
 
@@ -182,6 +182,53 @@ describe("useTreegridKeyboard (DOM)", () => {
     fireEvent.click(screen.getByRole("button", { name: "drop g" }), { detail: 0 });
     g.blur();
     expect(screen.getByRole("row", { name: "l" })).toHaveAttribute("tabindex", "0");
+  });
+});
+
+describe("a row still being scrolled in (X-575)", () => {
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
+  /** Draws `drawn` only, as a virtualized grid does; what it has to draw next comes in `rerender`. */
+  function Windowed({ keys, drawn }: { keys: string[]; drawn: string[] }) {
+    const rows = useMemo(() => keys.map((k) => ({ key: k, cells: [true] })), [keys]);
+    const kb = useTreegridKeyboard({ rows, onToggle: () => {}, scrollToRow: () => {} });
+    return (
+      <>
+        <table role="treegrid">
+          <tbody>
+            {drawn.map((k) => (
+              <tr key={k} {...kb.rowProps(k)}>
+                <td {...kb.cellProps(k, 0)}>{k}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <button>outside</button>
+      </>
+    );
+  }
+  const at = (k: string) => screen.getByRole("row", { name: k });
+  const leavesFor = (last: string) => {
+    act(() => at("r0").focus());
+    fireEvent.keyDown(at("r0"), { key: "ArrowDown", metaKey: true });
+    expect(screen.queryByRole("row", { name: last })).not.toBeInTheDocument();
+  };
+
+  it("goes to the row that takes its place when a refetch removes it on the way", async () => {
+    const { rerender } = render(<Windowed keys={names(10)} drawn={["r0", "r1"]} />);
+    leavesFor("r9");
+    const left = names(9);
+    rerender(<Windowed keys={left} drawn={["r0", "r1"]} />);
+    rerender(<Windowed keys={left} drawn={["r7", "r8"]} />);
+    await waitFor(() => expect(at("r8")).toHaveFocus());
+  });
+
+  it("stays where the user went meanwhile", async () => {
+    const { rerender } = render(<Windowed keys={names(10)} drawn={["r0", "r1"]} />);
+    leavesFor("r9");
+    act(() => screen.getByRole("button", { name: "outside" }).focus());
+    rerender(<Windowed keys={names(9)} drawn={["r7", "r8"]} />);
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(screen.getByRole("button", { name: "outside" })).toHaveFocus();
   });
 });
 

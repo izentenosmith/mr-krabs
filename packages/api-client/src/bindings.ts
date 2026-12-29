@@ -893,6 +893,11 @@ export type ImportBatchDto = {
 	 *  once it is no longer under review.
 	 */
 	checks: ImportCheckDto[] | null,
+	/**
+	 *  A card's totals leave its payments out (DEC-559): the rows of a payment were compared with
+	 *  nothing. Always `false` in `import_list` and once it is no longer under review.
+	 */
+	totalsExcludePayments: boolean,
 	/**  Always empty in `import_list`. */
 	warnings: ImportWarningDto[],
 };
@@ -1301,7 +1306,7 @@ export type ImportRowDto = {
 	fileDescription: string,
 	/**  What is recorded: the file's text unless the user edited it. */
 	description: string,
-	/**  Signed: a charge is negative. */
+	/**  Signed: a charge is negative. A transfer's `display` has no sign (MASTER §2). */
 	amount: MoneyDto | null,
 	accountId: string | null,
 	categoryId: string | null,
@@ -1324,6 +1329,17 @@ export type ImportRowDto = {
 	pendingReason: ImportPendingReason | null,
 	/**  What the user may choose for this row, in order. */
 	options: ImportDecision[],
+	/**  A charge on a card that reads like its payment, whatever was chosen for it (DEC-549). */
+	mayBePayment: boolean,
+	/**  It is omitted and `restore` brings it back: never one of 0 (DEC-553). */
+	canRestore: boolean,
+	/**  It is omitted because it moves no money: a total, a heading or a line of 0. */
+	isNotMovement: boolean,
+	/**
+	 *  How many installments `installment_rest` creates, this one included; `null` when the line
+	 *  isn't a later one.
+	 */
+	restCount: number | null,
 	/**  Money coming in with an expense category (DEC-501 Q1). */
 	isRefund: boolean,
 	seenBefore: ImportSeenBefore | null,
@@ -1493,7 +1509,10 @@ export type ImportWarningCode =
 "workbook_months" | 
 /**  `rowIds` are from before the opening balance of `accountIds`, dated `date`. */
 "before_opening_balance" | 
-/**  `accountIds` were archived meanwhile; Commit waits for them. */
+/**
+ *  The account of `accountIds` was archived meanwhile; Commit waits for it. One for each:
+ *  `rowIds` are the transfers that go there, none for the review's own.
+ */
 "account_archived" | 
 /**  A workbook moves the opening balances of `accountIds`. */
 "opening_balance_changes";
