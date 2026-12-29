@@ -13,7 +13,7 @@ use mr_krabs_core::seed::seed_id;
 use mrk_sync::{MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_HELLO_BYTES, PeerId, SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[path = "sync_exchange/mac.rs"]
 mod mac;
@@ -1123,13 +1123,21 @@ fn an_account_only_the_app_makes_is_refused() {
         planted,
         &format!(
             "INSERT INTO account (id, name, kind, currency_code, scope, owner_member_id, \
-             visibility, sort_order, system_role, hlc, hlc_device) VALUES ('{planted}', \
-             'Por cobrar', 'other_asset', 'CLP', 'personal', '{}', 'shared_full', -1, \
-             'receivable', 0, '')",
+             visibility, sort_order, hlc, hlc_device) VALUES ('{planted}', \
+             'Por cobrar', 'other_asset', 'CLP', 'personal', '{}', 'shared_full', -1, 0, '')",
             a.me()
         ),
     );
-    let answer = offer(&b, &a).map(|x| x.changed);
+    // An honest Mac never sends one, so the bytes say what the account is.
+    let good = b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes;
+    let mut batch: Value = serde_json::from_slice(&good).unwrap();
+    let mut rows = batch["catalogue"].as_array_mut().unwrap().iter_mut();
+    let row = rows.find(|r| r["id"] == planted).unwrap();
+    row["fields"]["system_role"][0] = json!("receivable");
+    let bytes = serde_json::to_vec(&batch).unwrap();
+    let twin = a.twin("planted");
+    assert!(twin.engine.apply(&b.peer(), &good).unwrap().changed > 0);
+    let answer = a.engine.apply(&b.peer(), &bytes).map(|x| x.changed);
     let entry = a.spend(&account, &food(), "9000", "cena");
     a.edit(&entry, json!({ "split": a.with_a_friend() }));
     let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
