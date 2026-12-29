@@ -73,7 +73,8 @@ describe("CategoryTree", () => {
     };
     // Frames run only when told to, so the refetch lands while the row is still on its way.
     const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => frames.push(f));
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => frames.push(f));
+    onTestFinished(() => raf.mockRestore());
     const { rerender } = render(<CategoryTree {...props} />);
     expect(screen.queryByRole("rowheader", { name: "Categoría 70" })).not.toBeInTheDocument();
     const runFrames = () => act(() => frames.splice(0).forEach((f) => f(0)));

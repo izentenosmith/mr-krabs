@@ -174,11 +174,13 @@ describe("PlannedCell + usePlannedEdit", () => {
   });
 
   describe("a message cut by the grid's edge (N-1014)", () => {
-    /** The cell in a grid region ending at y=600, with the message's box ending at `bottom`. */
+    /** The cell in a grid region that shows up to y=600, with the message's box ending at `bottom`. */
     function inRegion(bottom: () => number) {
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-        const end = this.hasAttribute("data-treegrid-scroll") ? 600 : bottom();
-        return { bottom: end, top: end - 40, left: 0, right: 900, width: 900, height: 40, x: 0, y: end - 40 } as DOMRect;
+        const isRegion = this.hasAttribute("data-treegrid-scroll");
+        const end = isRegion ? 616 : bottom();
+        const top = isRegion ? 40 : end - 40;
+        return { bottom: end, top, left: 0, right: 900, width: 900, height: end - top, x: 0, y: top } as DOMRect;
       });
       const answer = () => Promise.resolve<CommitResult>({ status: "invalid", message: "Monto no válido" });
       const { container } = render(
@@ -187,6 +189,8 @@ describe("PlannedCell + usePlannedEdit", () => {
         </div>,
       );
       const region = container.querySelector<HTMLElement>("[data-treegrid-scroll]")!;
+      // Its box ends at 616: 1px of border and a 15px scrollbar lie below what it shows, to 600.
+      Object.defineProperties(region, { clientTop: { value: 1 }, clientHeight: { value: 559 } });
       region.scrollTop = 100;
       region.scrollLeft = 30;
       return region;

@@ -75,7 +75,9 @@ export function PlannedCell({
     const el = messages.current;
     const region = el?.closest<HTMLElement>("[data-treegrid-scroll]");
     if (!el || !region) return;
-    const cut = el.getBoundingClientRect().bottom - region.getBoundingClientRect().bottom;
+    // Where the region stops showing rows: above its border and any scrollbar.
+    const edge = region.getBoundingClientRect().top + region.clientTop + region.clientHeight;
+    const cut = el.getBoundingClientRect().bottom - edge;
     if (cut > 0) region.scrollTop += Math.ceil(cut);
   }, [opened, error]);
 

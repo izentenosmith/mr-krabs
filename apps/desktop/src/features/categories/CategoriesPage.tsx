@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
@@ -97,12 +98,12 @@ export function CategoriesPage() {
     if (renaming && !rows.some((r) => r.node.id === renaming.id)) setRenaming(null);
   }, [renaming, rows]);
   // A focus request for a row the settled tree doesn't show is dropped, so it can't steal focus
-  // later when the row appears (ledger F41); focus goes to "Nueva categoría" instead of the page
-  // body (pages/categories.md's last fallback, DEC-57).
+  // later when the row appears (ledger F41): focus stays where it rests (MASTER §7.3 R6), or goes
+  // to "Nueva categoría" instead of the page body (pages/categories.md's last fallback, DEC-57).
   useEffect(() => {
     if (focusRequest && !tree.isFetching && !rows.some((r) => r.node.id === focusRequest.rowKey)) {
       setFocusRequest(null);
-      setFocusNew(true);
+      if (document.activeElement === document.body) setFocusNew(true);
     }
   }, [focusRequest, rows, tree.isFetching]);
   useEffect(() => {
@@ -118,6 +119,12 @@ export function CategoriesPage() {
       { predicate: (q) => q.queryKey[0] !== accountsKey[0] && q.queryKey[0] !== bootstrapKey[0] },
       options,
     );
+
+  /** Refetches as `refresh` does; done once the tree is back, not the slowest of the others. */
+  const refreshTree = () => {
+    void refresh();
+    return queryClient.refetchQueries({ queryKey: categoryTreeKey, type: "active" }, { cancelRefetch: false });
+  };
 
   // Failures of actions outside a form (MASTER §7.2). NOT_FOUND: another device changed the
   // tree, so it is refetched (ledger F40).
@@ -136,7 +143,6 @@ export function CategoriesPage() {
   /** Focus `request` once its row is shown, unless the user has switched kind meanwhile. */
   const requestFocus = (request: TreegridFocus, forKind: CategoryKind) => {
     if (kindNow.current !== forKind) return;
-    setFocusNew(false); // the latest request wins
     setFocusRequest(request);
   };
 
@@ -144,6 +150,22 @@ export function CategoriesPage() {
   const focusRowOrNew = (id: string | undefined, forKind: CategoryKind) => {
     if (id) requestFocus({ rowKey: id, col: null }, forKind);
     else if (kindNow.current === forKind) setFocusNew(true);
+  };
+
+  /** Whether the user took focus from where the page left it: `from`'s row or its menu button, or
+   *  "Nueva categoría" when there is no row (MASTER §7.3 R10). */
+  const userMoved = (from: string | undefined) => {
+    const active = document.activeElement;
+    if (!active || active === document.body) return false;
+    if (from === undefined) return active !== newButton.current;
+    const row = active.closest("[data-treegrid-row]");
+    return row?.getAttribute("data-treegrid-row") !== from || !active.matches('[data-treegrid-row], [aria-haspopup="menu"]');
+  };
+
+  /** Refetches, then moves focus from `from` to `to` unless the user moved it (MASTER §7.3 R6). */
+  const refreshThenFocus = async (from: string | undefined, to: string | undefined, forKind: CategoryKind) => {
+    await refreshTree();
+    if (!userMoved(from)) focusRowOrNew(to, forKind);
   };
 
   /** Expands `id` and every ancestor, so a row placed under it is shown (ledger F9). */
@@ -165,8 +187,7 @@ export function CategoriesPage() {
     const created = await api.category.create(input).catch(refetchOnNotFound);
     closeSaved();
     reveal(input.parentId);
-    await refresh();
-    requestFocus({ rowKey: created.id, col: null }, input.kind);
+    await refreshThenFocus(openedFrom(), created.id, input.kind);
   };
 
   /** The row the open dialog was opened from; none for "Nueva categoría". */
@@ -186,8 +207,12 @@ export function CategoriesPage() {
 
   /** A saved dialog closes and focus rests on what opened it while the tree reloads (MASTER §7.3 R6). */
   const closeSaved = () => {
-    setDialog(null);
-    focusRowOrNew(openedFrom(), kind);
+    // At once, before the tree can answer: focus still in the dialog, or on its way to the opener,
+    // would look like the user's own move or be overtaken.
+    flushSync(() => {
+      setDialog(null);
+      focusRowOrNew(openedFrom(), kind);
+    });
   };
 
   const startRename = (node: CategoryNodeDto) => {
@@ -254,10 +279,9 @@ export function CategoriesPage() {
   const move = async (input: CategoryMoveInput) => {
     const forKind = kind;
     await api.category.move(input).catch(refetchOnNotFound);
-    setDialog(null);
+    closeSaved();
     reveal(input.parentId);
-    requestFocus({ rowKey: input.id, col: null }, forKind);
-    await refresh();
+    await refreshThenFocus(input.id, input.id, forKind);
   };
 
   const setArchived = async (id: string, archived: boolean) => {
@@ -282,8 +306,8 @@ export function CategoriesPage() {
         () => void setArchived(node.id, false).catch(actionFailed),
       );
     }
-    await refresh();
-    if (archived && !showArchived) focusRowOrNew(after, forKind);
+    if (archived && !showArchived) await refreshThenFocus(node.id, after, forKind);
+    else await refresh();
   };
 
   const remove = async (node: CategoryNodeDto, mergeIntoId: string | null) => {
@@ -298,14 +322,12 @@ export function CategoriesPage() {
       if (error.code !== "NOT_FOUND" || error.fields?.mergeIntoId) refetchOnNotFound(raw);
       closeSaved();
       actionFailed(raw);
-      await refresh();
-      focusRowOrNew(after, forKind);
+      await refreshThenFocus(node.id, after, forKind);
       return;
     }
     closeSaved();
     toast(t("categories.deletedToast"));
-    await refresh();
-    focusRowOrNew(after, forKind);
+    await refreshThenFocus(node.id, after, forKind);
   };
 
   const parentOf = (id: string) => rows.find((r) => r.node.id === id)?.parent?.id ?? null;

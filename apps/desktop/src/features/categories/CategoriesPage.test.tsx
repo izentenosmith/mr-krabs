@@ -33,7 +33,9 @@ const node = (id: string, name: string, children: CategoryNodeDto[] = []): Categ
   children,
 });
 const under = (parentId: string, child: CategoryNodeDto) => ({ ...child, parentId });
-const TREE = [node("food", "Comida", [under("food", node("market", "Supermercado"))]), node("bus", "Transporte")];
+const TREE = [node("food", "Comida", [under("food", node("market", "Supermercado"))]), node("bus", "Transporte"), node("fun", "Ocio")];
+const WITHOUT_BUS = TREE.filter((n) => n.id !== "bus");
+const WITH_PETS = [...TREE, node("pets", "Mascotas")];
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -86,6 +88,8 @@ const DIALOGS = [
       return dialog;
     },
     opener: newButton,
+    answer: { id: "pets" },
+    lands: "Mascotas",
   },
   {
     what: "move",
@@ -93,6 +97,8 @@ const DIALOGS = [
     submit: "Mover",
     open: () => openFromMenu("Supermercado", "Mover…"),
     opener: () => rowOf("Supermercado"),
+    answer: { id: "market" },
+    lands: "Supermercado",
   },
   {
     what: "delete",
@@ -100,6 +106,8 @@ const DIALOGS = [
     submit: "Eliminar",
     open: () => openFromMenu("Transporte", "Eliminar…"),
     opener: () => rowOf("Transporte"),
+    answer: null,
+    lands: "Supermercado",
   },
 ] as const;
 
@@ -145,24 +153,88 @@ describe("Categorías' dialogs (DEC-1005, DEC-1006)", () => {
     await expectNoAxeViolations();
   });
 
-  it.each(DIALOGS)("$what: once saved, focus rests on what opened it until the tree is back", async ({ command, submit, open, opener }) => {
+  it.each(DIALOGS)("$what: once saved, focus rests on what opened it until the tree is back", async ({ what, command, submit, open, opener, answer, lands }) => {
     await openPage();
-    command.mockResolvedValue({ id: "bus" });
+    command.mockResolvedValue(answer);
     const dialog = await open();
     const reload = deferred<CategoryNodeDto[]>();
     api.category.tree.mockReturnValue(reload.promise);
     fireEvent.click(within(dialog).getByRole("button", { name: submit }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(opener()).toHaveFocus());
-    await act(async () => reload.resolve(TREE.slice(0, 1)));
-    await waitFor(() => expect(document.body).not.toHaveFocus());
+    await act(async () => reload.resolve(what === "delete" ? WITHOUT_BUS : WITH_PETS));
+    await waitFor(() => expect(rowOf(lands)).toHaveFocus());
+  });
+
+  it.each(DIALOGS)("$what: focus the user moved while the tree reloads stays put, an open rename included (R10)", async ({ what, command, submit, open, opener, answer }) => {
+    await openPage();
+    command.mockResolvedValue(answer);
+    const dialog = await open();
+    const reload = deferred<CategoryNodeDto[]>();
+    api.category.tree.mockReturnValue(reload.promise);
+    fireEvent.click(within(dialog).getByRole("button", { name: submit }));
+    await waitFor(() => expect(opener()).toHaveFocus());
+    fireEvent.click(screen.getByRole("button", { name: "Renombrar Comida" }));
+    const input = screen.getByRole("textbox", { name: "Renombrar Comida" });
+    fireEvent.change(input, { target: { value: "Com" } });
+    expect(input).toHaveFocus();
+    await act(async () => reload.resolve(what === "delete" ? WITHOUT_BUS : WITH_PETS));
+    await act(async () => {});
+    expect(input).toHaveFocus();
+    expect(api.category.update).not.toHaveBeenCalled(); // half-typed text is never sent
+  });
+
+  it("archive: focus the user moved while the tree reloads stays put (R10)", async () => {
+    await openPage();
+    api.category.archive.mockResolvedValue(null);
+    const reload = deferred<CategoryNodeDto[]>();
+    api.category.tree.mockReturnValue(reload.promise);
+    const trigger = screen.getByRole("button", { name: "Más acciones para Transporte" });
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archivar" }));
+    await waitFor(() => expect(api.category.tree).toHaveBeenCalledTimes(2));
+    const link = screen.getByRole("link", { name: "Reglas" });
+    act(() => link.focus());
+    await act(async () => reload.resolve(WITHOUT_BUS));
+    await waitFor(() => expect(screen.queryByRole("rowheader", { name: /^Transporte/ })).not.toBeInTheDocument());
+    expect(link).toHaveFocus();
+  });
+
+  it.each([DIALOGS[0], DIALOGS[2]])("$what: focus lands with the tree, not with the slowest other query, in one move", async ({ what, command, submit, open, opener, answer, lands }) => {
+    api.recurring.sinceLastRun.mockResolvedValue(null);
+    await openPage();
+    command.mockResolvedValue(answer);
+    const dialog = await open();
+    const reload = deferred<CategoryNodeDto[]>();
+    api.category.tree.mockReturnValue(reload.promise);
+    api.recurring.sinceLastRun.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(within(dialog).getByRole("button", { name: submit }));
+    await waitFor(() => expect(opener()).toHaveFocus());
+    await act(async () => reload.resolve(what === "delete" ? WITHOUT_BUS : WITH_PETS));
+    await waitFor(() => expect(rowOf(lands)).toHaveFocus());
+  });
+
+  it("create: a reload that fails leaves focus on the row the dialog was opened from (R6)", async () => {
+    await openPage();
+    api.category.create.mockResolvedValue({ id: "pets" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva subcategoría en Comida" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Mascotas" } });
+    api.category.tree.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Crear" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(api.category.tree).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    await act(async () => {});
+    expect(rowOf("Comida")).toHaveFocus();
   });
 
   it("a created category's row takes focus once the tree shows it", async () => {
     await openPage();
     api.category.create.mockResolvedValue({ id: "pets" });
     const dialog = await DIALOGS[0].open();
-    api.category.tree.mockResolvedValue([...TREE, node("pets", "Mascotas")]);
+    api.category.tree.mockResolvedValue(WITH_PETS);
     fireEvent.click(within(dialog).getByRole("button", { name: "Crear" }));
     await waitFor(() => expect(rowOf("Mascotas")).toHaveFocus());
   });
