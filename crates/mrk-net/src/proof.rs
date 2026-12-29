@@ -57,7 +57,7 @@ pub(crate) fn hear_start(stream: &TcpStream, within: Duration) -> Result<[u8; SH
 
 /// The host answers an attempt that the code no longer allows.
 pub(crate) fn decline(stream: &TcpStream, within: Duration) -> Result<(), NetError> {
-    say(&mut Timed::new(stream, within), Answer::CodeGone, &[])
+    answer(&mut Timed::new(stream, within), Answer::CodeGone, &[])
 }
 
 /// The host's half of the proof.
@@ -73,7 +73,7 @@ pub(crate) fn check<'a>(
     let password = Password::new(code.as_bytes());
     let (spake, share) = Spake2::<Ed25519Group>::start_b(&password, &joiner, &host);
     let mut noise = handshake(spake, start, this_mac, |b| b.build_responder())?;
-    say(&mut stream, Answer::GoesOn, &share)?;
+    answer(&mut stream, Answer::GoesOn, &share)?;
 
     let proof = hear(&mut stream, Stage::Pairing)?;
     if proof.len() != PROOF {
@@ -81,7 +81,7 @@ pub(crate) fn check<'a>(
     }
     if noise.read_message(&proof, &mut [0; PROOF]).is_err() {
         // The joiner may have left; the code was wrong all the same.
-        let _ = say(&mut stream, Answer::WrongCode, &[]);
+        let _ = answer(&mut stream, Answer::WrongCode, &[]);
         return Err(PairingError::WrongCode);
     }
     Ok(Proven { stream, noise })
@@ -91,7 +91,7 @@ impl Proven<'_> {
     /// The host says who it is, and learns who the joiner is.
     pub(crate) fn meet(mut self, this_mac: &ThisMac) -> Result<Met, PairingError> {
         let introduction = introduction(&mut self.noise, this_mac)?;
-        say(&mut self.stream, Answer::GoesOn, &introduction)?;
+        answer(&mut self.stream, Answer::GoesOn, &introduction)?;
         let theirs = hear(&mut self.stream, Stage::PairingCard)?;
         let theirs = open(&mut self.noise, &theirs)?;
         self.finish(this_mac, &theirs)
@@ -135,9 +135,7 @@ pub(crate) fn join(
     let (joiner, host) = (Identity::new(JOINER), Identity::new(HOST));
     let password = Password::new(code.as_bytes());
     let (spake, share) = Spake2::<Ed25519Group>::start_a(&password, &joiner, &host);
-    stream
-        .write_all(&record(Stage::Pairing, &share)?)
-        .map_err(NetError::from)?;
+    say(&mut stream, &share)?;
     let share = hear_answer(&mut stream, Stage::Pairing)?;
     if share.len() != SHARE {
         return Err(NetError::Malformed.into());
@@ -145,17 +143,15 @@ pub(crate) fn join(
 
     let mut noise = handshake(spake, &share, this_mac, |b| b.build_initiator())?;
     let proof = seal(&mut noise, &[])?;
-    stream
-        .write_all(&record(Stage::Pairing, &proof)?)
-        .map_err(NetError::from)?;
+    say(&mut stream, &proof)?;
     let theirs = hear_answer(&mut stream, Stage::PairingCard)?;
     let theirs = open(&mut noise, &theirs)?;
 
     // Said even to a Mac about to be refused, which finds the reason by itself.
     let introduction = introduction(&mut noise, this_mac)?;
-    let said = stream.write_all(&record(Stage::PairingCard, &introduction)?);
+    let said = say(&mut stream, &introduction);
     let met = Proven { stream, noise }.finish(this_mac, &theirs)?;
-    said.map_err(NetError::from)?;
+    said?;
     Ok(met)
 }
 
@@ -213,9 +209,13 @@ fn open(noise: &mut HandshakeState, message: &[u8]) -> Result<Vec<u8>, NetError>
     Ok(payload)
 }
 
-fn say(stream: &mut Timed, answer: Answer, rest: &[u8]) -> Result<(), NetError> {
-    let message = [&[answer as u8], rest].concat();
-    Ok(stream.write_all(&record(Stage::PairingCard, &message)?)?)
+fn answer(stream: &mut Timed, answer: Answer, rest: &[u8]) -> Result<(), NetError> {
+    say(stream, &[&[answer as u8], rest].concat())
+}
+
+/// Whichever the stage, a pairing's record looks the same; only what is heard has a cap.
+fn say(stream: &mut Timed, message: &[u8]) -> Result<(), NetError> {
+    Ok(stream.write_all(&record(Stage::Pairing, message)?)?)
 }
 
 /// The next message, of at least one byte.
