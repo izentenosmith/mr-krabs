@@ -42,6 +42,7 @@ pub mod seed;
 mod settle_up;
 mod shares;
 mod support;
+pub mod sync;
 mod transactions;
 mod upcoming;
 
@@ -100,6 +101,19 @@ impl App {
         Ok(())
     }
 
+    /// Fixes the time, in milliseconds since 1970, that changes are stamped with and that the sync
+    /// engine takes for now; `None` returns to the device's clock. For tests: stamps that can be
+    /// repeated, and Macs whose clocks differ.
+    pub fn set_now_ms(&mut self, now_ms: Option<u64>) {
+        self.store.set_now_ms(now_ms);
+    }
+
+    /// Puts `store` in the place of the open one, which it returns.
+    pub(crate) fn replace_store(&mut self, mut store: Store) -> Store {
+        store.continue_from(&self.store);
+        std::mem::replace(&mut self.store, store)
+    }
+
     /// Today's civil date: the fixed one, else the device's local date (a household's day
     /// ends at its own midnight, not UTC's).
     pub fn today(&self) -> Result<mrk_domain::recurring::Date, ApiError> {
@@ -139,7 +153,7 @@ impl App {
 
     /// Seeds the default categories and savings/investment accounts in the household's
     /// language and base currency (docs/01, ADR-0008). Idempotent, and never resurrects a
-    /// seeded row the household deleted. `household_create` calls it; adoption will too.
+    /// seeded row the household deleted. A Mac that joins a household gets its rows by sync.
     pub fn seed_household_defaults(&mut self) -> Result<SeedReport, ApiError> {
         let (categories, accounts) = seed_catalogue(&self.household_row()?)?;
         Ok(self.store.seed_defaults(&categories, &accounts)?)
