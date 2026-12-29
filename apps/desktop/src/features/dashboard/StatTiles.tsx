@@ -4,6 +4,7 @@ import type { CashFlowMonthDto } from "@mr-krabs/api-client";
 
 import { ReportAmount, isNegative } from "@/components/report/ReportAmount";
 import { StatTile, heroFigure } from "@/components/report/StatTile";
+import { percentText } from "@/lib/percent";
 import { cn } from "@/lib/utils";
 
 
@@ -13,7 +14,7 @@ import { cn } from "@/lib/utils";
  * value is the month's `display` as received. Two columns under 1280px of content, four above.
  */
 export function StatTiles({ month, busy }: { month: CashFlowMonthDto; busy?: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const deficit = isNegative(month.freeCashFlow);
   return (
     <div className="@container" aria-busy={busy || undefined}>
@@ -29,7 +30,7 @@ export function StatTiles({ month, busy }: { month: CashFlowMonthDto; busy?: boo
         <StatTile caption={t("dashboard.saved")}>
           <p className={heroFigure}>{month.saved.display}</p>
           <p className="text-muted-foreground text-xs">
-            {month.savingsRate ? t("dashboard.rateOf", { rate: month.savingsRate.display }) : t("dashboard.noRate")}
+            {month.savingsRate ? t("dashboard.rateOf", { rate: percentText(month.savingsRate, i18n.language) }) : t("dashboard.noRate")}
           </p>
         </StatTile>
         <StatTile caption={t("dashboard.free")}>

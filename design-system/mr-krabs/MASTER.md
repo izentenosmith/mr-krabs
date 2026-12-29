@@ -562,7 +562,7 @@ and Dueño shown (M9/DEC-903 Q8).
   only calendar arithmetic in TS — previous/next month or year, the 12-month window ending at
   a month, a month's first and last civil day — used **only to build query inputs**; Rust
   still validates every period and date. It never touches money and never formats a
-  percentage (those arrive as `PercentDto.display`).
+  percentage (those arrive as `PercentDto.display`, §9).
 - **Shared page rules** (matrix, calendar and dashboard pages in `pages/`): row semantics,
   sticky rules, section rows, drill-down, credits and the other-currency notes
   (converted / no rate, DEC-100 Q3) are specified once in `pages/budget.md` and reused.
@@ -1035,6 +1035,7 @@ value changes.
 - Empty states invite an action ("Importa tu primera cartola").
 - Every text a person reads or hears, `aria-label` and the like included, comes from the i18n catalogues, in es-CL and en. Lint rejects hard-coded text.
 - Counts are grouped for the active language (1.234 in es-CL, 1,234 in en): write `{{count, number}}`, never a bare `{{count}}`. Money arrives formatted from Rust.
+- Calculated percentages always show one decimal, written for the active language: 12,5 % in es-CL (no-break space before the sign), 12.5% in en (no space). Rust sends both texts and the UI picks one.
 
 ---
 
