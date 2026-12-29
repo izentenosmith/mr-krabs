@@ -547,3 +547,19 @@ it("C11: and one that couldn't be used then is told", async () => {
   await act(async () => report(null));
   expect(await screen.findByText("Algo salió mal. Intenta de nuevo.")).toBeInTheDocument();
 });
+
+it("C24: after an account change that wasn't answered, the rows are read again too", async () => {
+  load(two);
+  await openTable();
+  api.import.setAccount.mockImplementationOnce(() => {
+    load([row(9, "CINE", { decision: "skip" }), row(10, "FERIA")], { accountId: "a-save" });
+    api.import.get.mockRejectedValueOnce(refuse("INTERNAL"));
+    return Promise.reject(refuse("INTERNAL"));
+  });
+  await moveTo("Ahorro casa");
+  fireEvent.click((await dialog("Cambiar cuenta")).getByRole("button", { name: "Cancelar" }));
+  await dialogGone();
+  await press("Reintentar");
+  await button("Importar 1 en Ahorro casa");
+  await waitFor(() => expect(line("CINE")).toHaveTextContent("Omitir"));
+});

@@ -233,13 +233,13 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   useEffect(() => {
     if (refused?.batchId !== batchId) return;
     takeRefused();
+    void refreshReview(qc, batchId); // it may have been done, and only its answer failed
     if (refused.of === "account") return setDialog({ type: "account", accountId: refused.accountId, refusal: refused.error });
     const { why } = refused;
     // Asked before the user left: only the title that took focus on coming back gives it up.
     const mayMove = commitFocus.current ?? (() => isFocusFree("[data-page-title]"));
     commitFocus.current = null;
     setRefusal(why);
-    void refreshReview(qc, batchId);
     if (why.type === "needs_review" && why.rowIds.length > 0) {
       setSelection(picked(filter));
       goTo(why.rowIds, "unresolved", mayMove);
