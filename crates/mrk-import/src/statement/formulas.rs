@@ -24,8 +24,18 @@ pub(super) enum Refers {
 struct Shared {
     refers: Option<Refers>,
     line: u32,
+    column: u32,
     has_fixed_column: bool,
     has_fixed_line: bool,
+}
+
+impl Shared {
+    /// It moves with its cell, but for what is fixed: a line, or the column that it adds up.
+    fn does_the_same_at(&self, line: u32, column: u32) -> bool {
+        let is_of_its_column = matches!(self.refers, Some(Refers::SumOfAbove | Refers::SumOfBelow));
+        (!self.has_fixed_line || self.line == line)
+            && (!self.has_fixed_column || !is_of_its_column || self.column == column)
+    }
 }
 
 /// By line, from 1, and column, from 0.
@@ -65,6 +75,7 @@ impl Formulas {
                 let shared = Shared {
                     refers,
                     line,
+                    column,
                     has_fixed_column: fixed(|c| c.is_ascii_alphabetic()),
                     has_fixed_line: fixed(|c| c.is_ascii_digit()),
                 };
@@ -73,13 +84,7 @@ impl Formulas {
             }
             XlsxFormulaMetadata::SharedDerived { shared_index } => {
                 match self.shared.get(shared_index) {
-                    // It moves with its cell, so it does the same, but for what is fixed.
-                    Some(first)
-                        if !first.has_fixed_column
-                            && (!first.has_fixed_line || first.line == line) =>
-                    {
-                        first.refers
-                    }
+                    Some(first) if first.does_the_same_at(line, column) => first.refers,
                     _ => Some(Refers::Otherwise),
                 }
             }

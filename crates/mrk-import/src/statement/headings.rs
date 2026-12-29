@@ -1,4 +1,5 @@
-//! Which names of the household's workbook are headings, seen over its whole year (DEC-571, DEC-573).
+//! Which names of the household's workbook are headings, seen over its whole year (DEC-571, DEC-573,
+//! DEC-574).
 
 use std::collections::HashMap;
 
@@ -42,7 +43,9 @@ fn part_said(word: &str) -> Option<SheetPart> {
         "gasto" | "gastos" | "egreso" | "egresos" | "impuesto" | "impuestos" => {
             Some(SheetPart::Expense)
         }
-        "ingreso" | "ingresos" => Some(SheetPart::Income),
+        "ingreso" | "ingresos" | "haberes" | "sueldos" | "entradas" | "remuneraciones" => {
+            Some(SheetPart::Income)
+        }
         "ahorro" | "ahorros" | "inversion" | "inversiones" => Some(SheetPart::Savings),
         _ => None,
     }
@@ -75,6 +78,10 @@ fn words(key: &str) -> impl Iterator<Item = &str> {
     words.filter(|word| !word.is_empty())
 }
 
+pub(super) fn says_a_part(key: &str) -> bool {
+    !parts_said(key).is_empty()
+}
+
 /// Those that its words say, or an expense's.
 pub(super) fn parts_of(key: &str) -> Vec<SheetPart> {
     let parts = parts_said(key);
@@ -98,7 +105,7 @@ fn is_in_capitals(name: &str) -> bool {
 
 /// Whether a name looks like a heading's: it is in capitals, or its words say its part.
 pub(super) fn looks_like_heading(name: &str, key: &str) -> bool {
-    is_in_capitals(name) || !parts_said(key).is_empty()
+    is_in_capitals(name) || says_a_part(key)
 }
 
 /// Whether it says a part and nothing else, such as "Ingresos (líquidos)" or "Ahorro e inversiones".
@@ -109,15 +116,24 @@ fn says_only_a_part(name: &str) -> bool {
         && words.all(|word| part_said(word).is_some() || matches!(word, "y" | "e"))
 }
 
-/// Whether a name on the row of days, or above it, is the heading of what is below: it says one
-/// part, and is no title (DEC-573).
-pub(super) fn is_heading_of_days(key: &str) -> bool {
-    let is_of_title = |word: &str| {
+/// Whether it titles a sheet or its names, such as "Planilla enero", and so is no heading.
+pub(super) fn is_title(key: &str) -> bool {
+    words(key).any(|word| {
         TITLES.contains(&word)
             || super::workbook::MONTHS.contains(&word)
             || word.bytes().all(|b| b.is_ascii_digit())
-    };
-    parts_said(key).len() == 1 && !words(key).any(is_of_title)
+    })
+}
+
+/// Whether a name on the row of days, or above it, is the heading of what is below: it says one
+/// part, and is no title (DEC-573).
+pub(super) fn is_heading_of_days(key: &str) -> bool {
+    parts_said(key).len() == 1 && !is_title(key)
+}
+
+/// Whether a name there says nothing of what is below.
+pub(super) fn says_nothing_of_days(key: &str) -> bool {
+    key.is_empty() || is_title(key) && !says_a_part(key)
 }
 
 /// What a line has beside its name.
@@ -129,7 +145,9 @@ pub(super) enum Beside {
     EmptyTotal,
     /// What the rows below it add up to.
     SumOfBelow,
-    /// An amount, or a total that isn't 0.
+    /// Another total, or cells of its days that nobody can read.
+    Unclear,
+    /// An amount on a day, as an ordinary row.
     Something,
 }
 
@@ -140,6 +158,8 @@ pub(super) enum Kind {
     /// Nothing says which, though the first seems likelier.
     HeadingOrRow,
     RowOrHeading,
+    /// Neither: a title, or a sum's name with nothing beside it.
+    Title,
 }
 
 /// A line of the year that has a name.
@@ -161,46 +181,65 @@ struct Seen {
     nothing: bool,
     empty_total: bool,
     sum: bool,
+    unclear: bool,
     something: bool,
+    is_calculated: bool,
 }
 
 impl<'a> Headings<'a> {
     /// Of every line of the year with a name. Whatever could be of either kind says so (DEC-573).
     pub(super) fn of(lines: impl Iterator<Item = Named<'a>>) -> Self {
         let mut names: HashMap<&str, Seen> = HashMap::new();
-        let (mut has_rows_in_capitals, mut has_other_rows) = (false, false);
+        let mut has_other_rows = false;
         for line in lines {
             let is_in_capitals = is_in_capitals(line.name);
             let seen = names.entry(line.key).or_default();
             seen.is_in_capitals |= is_in_capitals;
             seen.says_only_a_part |= says_only_a_part(line.name);
             match line.beside {
+                Beside::Something | Beside::Unclear if line.is_calculated => {
+                    seen.is_calculated = true;
+                }
                 Beside::Nothing => seen.nothing = true,
                 Beside::EmptyTotal => seen.empty_total = true,
                 Beside::SumOfBelow => seen.sum = true,
-                Beside::Something => seen.something = true,
-            }
-            if line.beside == Beside::Something && !line.is_calculated && !is_called_a_sum(line.key)
-            {
-                has_rows_in_capitals |= is_in_capitals;
-                has_other_rows |= !is_in_capitals;
+                Beside::Unclear => seen.unclear = true,
+                Beside::Something => {
+                    seen.something = true;
+                    has_other_rows |= !is_in_capitals && !is_called_a_sum(line.key);
+                }
             }
         }
-        let mut seen = names.values();
-        let has_headings_in_capitals = seen.any(|seen| seen.is_in_capitals && !seen.something);
+        for seen in names.values_mut() {
+            // A calculated line, as in a summary, doesn't stop another one from being a heading.
+            let is_else = seen.nothing || seen.empty_total || seen.sum || seen.unclear;
+            seen.something |= seen.is_calculated && !is_else;
+        }
+        let is_heading = |(key, seen): (&&str, &Seen)| {
+            seen.is_in_capitals && !seen.something && !seen.unclear && !is_title(key)
+        };
+        let has_headings_in_capitals = names.iter().any(is_heading);
         let kind = |(key, seen): (&'a str, Seen)| {
-            let is_known = !parts_said(key).is_empty();
-            let is_unused = !seen.something && !seen.sum;
-            let kind = if is_called_a_sum(key) && !(is_unused && !seen.empty_total) {
-                Kind::Row
+            let is_known = says_a_part(key);
+            let has_only_nothing =
+                !(seen.something || seen.unclear || seen.sum || seen.empty_total);
+            let kind = if is_called_a_sum(key) {
+                match has_only_nothing {
+                    true => Kind::Title,
+                    false => Kind::Row,
+                }
             } else if seen.something {
                 // An ordinary row has something in some months.
-                let looks_like_both =
-                    seen.is_in_capitals && (seen.nothing || seen.sum || has_other_rows);
+                let looks_like_both = seen.is_in_capitals
+                    && (seen.nothing || seen.sum || seen.unclear || has_other_rows);
                 match is_known || looks_like_both {
                     true => Kind::RowOrHeading,
                     false => Kind::Row,
                 }
+            } else if seen.unclear {
+                Kind::RowOrHeading
+            } else if is_title(key) && (seen.sum || has_only_nothing) {
+                Kind::Title
             } else if seen.sum {
                 match is_known || seen.is_in_capitals {
                     true => Kind::Heading,
@@ -212,10 +251,7 @@ impl<'a> Headings<'a> {
                     false => Kind::RowOrHeading,
                 }
             } else if seen.is_in_capitals {
-                match !is_known && has_rows_in_capitals {
-                    true => Kind::HeadingOrRow,
-                    false => Kind::Heading,
-                }
+                Kind::Heading
             } else if is_known {
                 match seen.says_only_a_part && !has_headings_in_capitals {
                     true => Kind::Heading,

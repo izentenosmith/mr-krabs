@@ -1,5 +1,6 @@
 //! One month of the household's workbook: which of its lines are headings, rows or sums, and which
-//! rows it can't be sure of (DEC-571, DEC-573).
+//! rows it can't be sure of (DEC-571, DEC-573). A row is sure only if every line since a certain
+//! heading is known: an ordinary row, an empty line or a sum of rows above (DEC-574).
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,7 +13,7 @@ use super::formulas::{Formulas, Refers};
 use super::grid::{Cell, Grid, Line};
 use super::headings::{
     Beside, Headings, Kind, Named, is_called_a_sum, is_heading_of_days, looks_like_heading,
-    parts_of,
+    parts_of, says_a_part, says_nothing_of_days,
 };
 use super::{MAX_NAME_BYTES, Refusal, SheetPart, cells};
 
@@ -88,6 +89,8 @@ struct Entry<'a> {
     total: Option<i64>,
     refers: Option<Refers>,
     beside: Beside,
+    /// Whether its days are the sum of those of the rows below it.
+    adds_up_below: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -118,6 +121,7 @@ impl<'a> Entry<'a> {
             total: columns.total(line).and_then(|(_, c)| minor(c, currency)),
             refers,
             beside: Beside::Nothing,
+            adds_up_below: false,
         }
     }
 
@@ -129,12 +133,21 @@ impl<'a> Entry<'a> {
         looks_like_heading(&self.name, &self.key)
     }
 
-    /// Whether it adds up rows above it, or is called so and has nothing on its days to lose.
+    fn is_only_a_total(&self) -> bool {
+        !self.has_amounts && self.total.is_some_and(|total| total != 0)
+    }
+
+    /// Whether it adds up rows above it, or is called or calculated so and has nothing on its days
+    /// to lose.
     fn is_sum(&self) -> bool {
-        let is_only_a_total = !self.has_amounts && self.total.is_some_and(|total| total != 0);
         self.refers == Some(Refers::SumOfAbove)
             || SUMS.contains(&&*self.key)
-            || is_only_a_total && is_called_a_sum(&self.key)
+            || self.is_only_a_total() && (is_called_a_sum(&self.key) || self.is_other_total())
+    }
+
+    /// Whether its total comes from other rows, and isn't what those below it add up to.
+    fn is_other_total(&self) -> bool {
+        self.refers == Some(Refers::Otherwise) && self.beside != Beside::SumOfBelow
     }
 
     /// Its total, or its own days when it has none.
@@ -274,11 +287,16 @@ impl<'a> Table<'a> {
             .map(|line| (line, Place::of(line, day_rows)))
             .map(|line| Entry::new(sheet, columns, line, currency))
             .collect();
-        let beside: Vec<Beside> = (0..entries.len())
-            .map(|at| beside(columns, &entries[at..], currency))
-            .collect();
-        for (entry, beside) in entries.iter_mut().zip(beside) {
-            entry.beside = beside;
+        // The rows between each line and the next name that looks like a heading.
+        let mut below = SumOfRows::default();
+        for entry in entries.iter_mut().rev() {
+            entry.beside = beside(columns, entry, &below, currency);
+            entry.adds_up_below = below.is(&entry.days);
+            if entry.is_of_days() || entry.looks_like_heading() {
+                below = SumOfRows::default();
+            } else if !entry.is_sum() {
+                below.add(entry);
+            }
         }
         let of_titles = titles.iter().flat_map(|line| line.cells());
         let of_titles = of_titles.filter(|(_, cell)| is_number(cell)).count();
@@ -300,41 +318,65 @@ impl<'a> Table<'a> {
         if let Some(title) = &self.title {
             reading.start(title, &normalize_name(title), false);
         }
+        let begins_expenses = |entry: &Entry| begins_expenses(entry, headings);
+        let last_of_expenses = self.entries.iter().rposition(begins_expenses);
         for (at, entry) in self.entries.iter().enumerate() {
             if entry.is_of_days() {
                 match is_heading_of_days(&entry.key) {
                     true => reading.start(&entry.name, &entry.key, false),
-                    false => reading.days_without_heading(),
+                    false => reading.days_without_heading(&entry.key),
                 }
                 continue;
             }
             if entry.is_sum() {
-                reading.sums += 1;
+                reading.sum(entry);
                 continue;
             }
+            let has_its_own = matches!(entry.beside, Beside::Something | Beside::Unclear);
             match headings.kind(&entry.key) {
-                Kind::Heading => reading.heading(entry, false),
-                Kind::HeadingOrRow => reading.heading(entry, true),
-                Kind::RowOrHeading
-                    if entry.beside == Beside::SumOfBelow && entry.looks_like_heading() =>
+                Kind::Heading if !has_its_own => {
+                    let is_expense_later = last_of_expenses.is_some_and(|last| at < last);
+                    let may_be_income = reading.is_unknown_in_income(entry, is_expense_later);
+                    reading.heading(entry, may_be_income);
+                }
+                Kind::HeadingOrRow if !has_its_own => reading.heading(entry, true),
+                Kind::Title if !has_its_own => {
+                    reading.sums += usize::from(entry.beside == Beside::SumOfBelow);
+                    reading.may_be_any();
+                }
+                kind if entry.beside == Beside::SumOfBelow
+                    && (!entry.has_amounts
+                        || kind == Kind::RowOrHeading && entry.looks_like_heading()) =>
                 {
-                    reading.may_begin_at(entry, true);
+                    reading.may_begin_at(entry);
                     reading.sums += 1;
                 }
-                Kind::Row | Kind::RowOrHeading if reading.adds_up_totals(entry) => {
+                _ if reading.adds_up_totals(entry) => {
                     reading.sums += 1;
+                    reading.may_be_any();
                 }
-                kind @ (Kind::Row | Kind::RowOrHeading) => {
-                    reading.may_begin_at(entry, kind == Kind::RowOrHeading);
-                    let adds_up = entry.refers.is_some()
+                kind => {
+                    let lacks_total = states_totals && columns.total(entry.line).is_none();
+                    let is_ordinary = kind == Kind::Row
+                        && entry.names.len() < 2
+                        && entry.beside != Beside::Unclear
+                        && !lacks_total
+                        && !entry.adds_up_below;
+                    if !is_ordinary && !entry.key.is_empty() {
+                        reading.may_begin_at(entry);
+                    }
+                    let is_sum = entry.refers.is_some()
                         || is_called_a_sum(&entry.key)
-                        || reading.adds_up(&entry.days)
-                        || entry.looks_like_heading() && adds_up_below(&self.entries[at..]);
-                    let is_unsure = adds_up
+                        || reading.adds_up(&entry.days);
+                    let is_unsure = is_sum
+                        || entry.adds_up_below
                         || entry.place == Place::Above
                         || entry.names.len() > 1
-                        || states_totals && columns.total(entry.line).is_none();
-                    reading.row(entry, is_unsure, adds_up);
+                        || lacks_total;
+                    reading.row(entry, is_unsure, is_sum || entry.adds_up_below);
+                    if is_sum {
+                        reading.may_be_any();
+                    }
                 }
             }
         }
@@ -368,6 +410,8 @@ struct Sections<'a> {
     open: Section<'a>,
     /// The parts that the next row can be of. One is known.
     parts: Vec<SheetPart>,
+    /// Whether the last heading that says a part is of income.
+    is_in_income: bool,
     of_section: SumOfRows,
     of_sheet: SumOfRows,
     of_parts: HashMap<SheetPart, SumOfRows>,
@@ -391,6 +435,7 @@ impl<'a> Sections<'a> {
                 rows: Vec::new(),
             },
             parts: PARTS.to_vec(),
+            is_in_income: false,
             of_section: SumOfRows::default(),
             of_sheet: SumOfRows::default(),
             of_parts: HashMap::new(),
@@ -404,7 +449,9 @@ impl<'a> Sections<'a> {
         let parts = parts_of(key);
         if !may_be_row {
             self.parts.clear();
+            self.is_in_income = false;
         }
+        self.is_in_income |= parts.contains(&SheetPart::Income);
         parts.iter().for_each(|part| self.may_be_of(*part));
         let next = Section {
             heading: Some(heading.to_owned()),
@@ -426,22 +473,51 @@ impl<'a> Sections<'a> {
         self.start(&entry.name, &entry.key, may_be_row);
     }
 
-    /// Below other rows, nobody says what is under it.
-    fn days_without_heading(&mut self) {
-        if !self.open.rows.is_empty() {
-            PARTS.iter().for_each(|part| self.may_be_of(*part));
+    /// Whether a heading that says no part may be of the income it is in (DEC-574): right after its
+    /// heading, or with one of expenses still to come.
+    fn is_unknown_in_income(&self, entry: &Entry, is_expense_later: bool) -> bool {
+        let is_first = self.open.rows.iter().all(|row| row.name.is_none());
+        self.is_in_income && !says_a_part(&entry.key) && (is_expense_later || is_first)
+    }
+
+    /// A line left out because it adds others up. After one that closes a section, nobody says what
+    /// comes until the next heading.
+    fn sum(&mut self, entry: &Entry) {
+        self.sums += 1;
+        if is_called_a_sum(&entry.key) {
+            self.may_be_any();
+        } else if entry.is_other_total() && entry.looks_like_heading() {
+            self.start(&entry.name, &entry.key, true);
+        } else if entry.refers != Some(Refers::SumOfAbove) || self.is_of_all(entry) {
+            self.may_be_any();
         }
     }
 
-    /// Under what may be a heading, or beside one, the part may be another from here on.
-    fn may_begin_at(&mut self, entry: &Entry, is_whole: bool) {
-        let beside = entry.names.iter().filter(|_| entry.names.len() > 1);
-        let beside = beside.map(|name| (name, normalize_name(name)));
-        let beside = beside.filter(|(name, key)| looks_like_heading(name, key));
-        let keys = beside.map(|(_, key)| key);
-        for key in keys.chain(is_whole.then(|| entry.key.clone())) {
+    /// Whether it adds up every row so far, of the open section, of a part or of the sheet.
+    fn is_of_all(&self, entry: &Entry) -> bool {
+        self.sums_so_far().any(|sum| match entry.has_amounts {
+            true => sum.days == entry.days,
+            false => Some(sum.total) == entry.total,
+        })
+    }
+
+    /// Below other rows, or with a name that isn't understood, nobody says what is under it.
+    fn days_without_heading(&mut self, key: &str) {
+        if !self.open.rows.is_empty() || !says_nothing_of_days(key) {
+            self.may_be_any();
+        }
+    }
+
+    /// Under what may be a heading, or have one beside it, the part may be another from here on.
+    fn may_begin_at(&mut self, entry: &Entry) {
+        let keys = entry.names.iter().map(|name| normalize_name(name));
+        for key in keys.chain([entry.key.clone()]) {
             parts_of(&key).iter().for_each(|part| self.may_be_of(*part));
         }
+    }
+
+    fn may_be_any(&mut self) {
+        PARTS.iter().for_each(|part| self.may_be_of(*part));
     }
 
     fn may_be_of(&mut self, part: SheetPart) {
@@ -521,12 +597,25 @@ fn is_sum_of(days: &Days, has_rows: bool) -> bool {
     amounts > 0 && (has_rows || amounts > 1)
 }
 
-/// The heading above the row of days: the nearest one.
+/// The heading above the row of days: the nearest name that says something of what is below.
 fn title_in(columns: Columns, above: &[&Line]) -> Option<String> {
-    above.iter().rev().find_map(|line| {
-        let name = columns.names(line).join(" ");
-        is_heading_of_days(&normalize_name(&name)).then_some(name)
-    })
+    let names = above.iter().rev().map(|line| columns.names(line).join(" "));
+    let mut names = names.map(|name| (normalize_name(&name), name));
+    let (key, name) = names.find(|(key, _)| !says_nothing_of_days(key))?;
+    is_heading_of_days(&key).then_some(name)
+}
+
+/// Whether a line begins expenses, or may, and says so.
+fn begins_expenses(entry: &Entry, headings: &Headings) -> bool {
+    let is_heading = match entry.is_of_days() {
+        true => is_heading_of_days(&entry.key),
+        false if entry.is_sum() => !is_called_a_sum(&entry.key),
+        false => matches!(
+            headings.kind(&entry.key),
+            Kind::Heading | Kind::HeadingOrRow
+        ),
+    };
+    is_heading && says_a_part(&entry.key) && parts_of(&entry.key).contains(&SheetPart::Expense)
 }
 
 /// Whether the only number on a line's days is a year, as in "Planilla 2026", and it has no total.
@@ -570,13 +659,9 @@ fn refers(columns: Columns, formulas: &Formulas, line: &Line) -> Option<Refers> 
     let mut days = days.map(|(_, column, _)| formulas.get(line.number, column));
     let Some(first) = days.next() else {
         let (column, _) = columns.total(line)?;
-        return match formulas.get(line.number, column)? {
-            Refers::SumOfBelow => Some(Refers::SumOfBelow),
-            // It has no amounts to lose.
-            Refers::SumOfAbove | Refers::Otherwise => Some(Refers::SumOfAbove),
-            // It may be money that says no day.
-            Refers::Elsewhere => None,
-        };
+        // From elsewhere, it may be money that says no day.
+        let refers = formulas.get(line.number, column);
+        return refers.filter(|refers| *refers != Refers::Elsewhere);
     };
     let is_mixed = |day: Option<Refers>| day != first;
     match days.any(is_mixed) {
@@ -585,14 +670,16 @@ fn refers(columns: Columns, formulas: &Formulas, line: &Line) -> Option<Refers> 
     }
 }
 
-/// What the first of `entries` has beside its name.
-fn beside(columns: Columns, entries: &[Entry], currency: Currency) -> Beside {
-    let entry = &entries[0];
+/// What a line has beside its name, with the rows below it, up to the next heading.
+fn beside(columns: Columns, entry: &Entry, below: &SumOfRows, currency: Currency) -> Beside {
     if entry.refers == Some(Refers::SumOfBelow) {
         return Beside::SumOfBelow;
     }
     if entry.has_amounts {
-        return Beside::Something;
+        return match entry.days.iter().any(|amount| *amount != 0) {
+            true => Beside::Something,
+            false => Beside::Unclear,
+        };
     }
     match columns.total(entry.line) {
         None => return Beside::Nothing,
@@ -600,25 +687,10 @@ fn beside(columns: Columns, entries: &[Entry], currency: Currency) -> Beside {
         Some((_, cell)) if is_nothing(cell, currency) => return Beside::EmptyTotal,
         Some(_) => {}
     }
-    let is_subtotal = || {
-        let below = rows_below(entries).map(Entry::total_or_days);
-        entry.total == Some(below.fold(0_i64, i64::saturating_add))
-    };
-    match entry.looks_like_heading() && !entry.is_of_days() && is_subtotal() {
+    // The same total as one row's proves nothing, unless its name is a heading's.
+    let can_be_subtotal = entry.looks_like_heading() || below.rows > 1;
+    match can_be_subtotal && entry.total == Some(below.total) {
         true => Beside::SumOfBelow,
-        false => Beside::Something,
+        false => Beside::Unclear,
     }
-}
-
-/// The rows between the first of `entries` and the next name that looks like a heading.
-fn rows_below<'e, 'a>(entries: &'e [Entry<'a>]) -> impl Iterator<Item = &'e Entry<'a>> {
-    let below = entries.iter().skip(1);
-    let below = below.take_while(|entry| !entry.is_of_days() && !entry.looks_like_heading());
-    below.filter(|entry| !entry.is_sum())
-}
-
-fn adds_up_below(entries: &[Entry]) -> bool {
-    let mut below = SumOfRows::default();
-    rows_below(entries).for_each(|entry| below.add(entry));
-    below.is(&entries[0].days)
 }
