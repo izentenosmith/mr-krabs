@@ -157,15 +157,18 @@ export function CategoriesPage() {
   const userMoved = (from: string | undefined) => {
     const active = document.activeElement;
     if (!active || active === document.body) return false;
+    if (active.closest('[role="menu"][data-state="closed"]')) return false; // the action's own menu, fading out
     if (from === undefined) return active !== newButton.current;
     const row = active.closest("[data-treegrid-row]");
     return row?.getAttribute("data-treegrid-row") !== from || !active.matches('[data-treegrid-row], [aria-haspopup="menu"]');
   };
 
-  /** Refetches, then moves focus from `from` to `to` unless the user moved it (MASTER §7.3 R6). */
+  /** Refetches, then moves focus from `from` to `to`, unless the user moved it or the old tree is
+   *  still what shows, its reload having failed (MASTER §7.3 R6). */
   const refreshThenFocus = async (from: string | undefined, to: string | undefined, forKind: CategoryKind) => {
     await refreshTree();
-    if (!userMoved(from)) focusRowOrNew(to, forKind);
+    if (queryClient.getQueryState(categoryTreeKey)?.status === "error" || userMoved(from)) return;
+    focusRowOrNew(to, forKind);
   };
 
   /** Expands `id` and every ancestor, so a row placed under it is shown (ledger F9). */
@@ -190,9 +193,11 @@ export function CategoriesPage() {
     await refreshThenFocus(openedFrom(), created.id, input.kind);
   };
 
-  /** The row the open dialog was opened from; none for "Nueva categoría". */
-  const openedFrom = () =>
-    (dialog === null ? null : dialog.type === "create" ? dialog.parentId : dialog.node.id) ?? undefined;
+  /** The row the open dialog was opened from; none for "Nueva categoría", or once that row is gone. */
+  const openedFrom = () => {
+    const id = dialog === null ? null : dialog.type === "create" ? dialog.parentId : dialog.node.id;
+    return rows.find((r) => r.node.id === id)?.node.id;
+  };
 
   /** A cancelled dialog gives focus back to the row it was opened from, else "Nueva categoría",
    *  never the page body (F21). A click outside dismisses on pointerdown, and that press's

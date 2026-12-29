@@ -7,6 +7,8 @@ import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
 import { renderApp, testQueryClient, withHousehold } from "@/acceptance/harness";
 import { expectNoAxeViolations } from "@/test/axe";
 
+import { categoryTreeKey } from "./queries";
+
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
   account: { list: vi.fn() },
@@ -61,9 +63,10 @@ const newButton = () => screen.getByRole("button", { name: "Nueva categoría" })
 
 async function openPage() {
   const history = createMemoryHistory({ initialEntries: ["/categories"] });
-  const view = renderApp("/categories", testQueryClient(), history);
+  const client = testQueryClient();
+  const view = renderApp("/categories", client, history);
   await screen.findByRole("treegrid", { name: "Categorías" });
-  return { ...view, history };
+  return { ...view, history, client };
 }
 
 async function openFromMenu(row: string, item: string) {
@@ -201,7 +204,84 @@ describe("Categorías' dialogs (DEC-1005, DEC-1006)", () => {
     expect(link).toHaveFocus();
   });
 
-  it.each([DIALOGS[0], DIALOGS[2]])("$what: focus lands with the tree, not with the slowest other query, in one move", async ({ what, command, submit, open, opener, answer, lands }) => {
+  it("archive: the next row takes focus though the menu is still fading out when the tree is back", async () => {
+    // jsdom runs no animations: this stands for the menu's 140ms exit, which keeps it in the page
+    // with focus in it (as in ui/dropdown-menu.test.tsx).
+    const real = window.getComputedStyle;
+    const spy = vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = real.call(window, el, pseudo);
+      return new Proxy(style, {
+        get: (s, key) => {
+          if (key === "animationName") return el.getAttribute("data-state") ?? "none";
+          const value = Reflect.get(s, key, s) as unknown;
+          return typeof value === "function" ? value.bind(s) : value;
+        },
+      });
+    });
+    onTestFinished(() => spy.mockRestore());
+    await openPage();
+    api.category.archive.mockResolvedValue(null);
+    const trigger = screen.getByRole("button", { name: "Más acciones para Transporte" });
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const item = await screen.findByRole("menuitem", { name: "Archivar" });
+    act(() => item.focus());
+    const reload = deferred<CategoryNodeDto[]>();
+    api.category.tree.mockReturnValue(reload.promise);
+    fireEvent.click(item);
+    await waitFor(() => expect(api.category.tree).toHaveBeenCalledTimes(2));
+    expect(item).toHaveFocus();
+    await act(async () => reload.resolve(WITHOUT_BUS));
+    await waitFor(() => expect(rowOf("Ocio")).toHaveFocus());
+  });
+
+  it("delete: a reload that fails leaves focus on the row, which is still shown (R6)", async () => {
+    await openPage();
+    api.category.delete.mockResolvedValue(null);
+    const dialog = await openFromMenu("Transporte", "Eliminar…");
+    api.category.tree.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(api.category.tree).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    await act(async () => {});
+    expect(rowOf("Transporte")).toHaveFocus();
+  });
+
+  it("create: the new row takes focus though the row the dialog was opened from is gone", async () => {
+    const { client } = await openPage();
+    api.category.create.mockResolvedValue({ id: "pets" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva subcategoría en Transporte" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Mascotas" } });
+    act(() => void client.setQueryData(categoryTreeKey, WITHOUT_BUS));
+    await waitFor(() => expect(screen.queryByText("Transporte", { selector: "[role=rowheader] *" })).not.toBeInTheDocument());
+    const reload = deferred<CategoryNodeDto[]>();
+    api.category.tree.mockReturnValue(reload.promise);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Crear" }));
+    await waitFor(() => expect(newButton()).toHaveFocus());
+    await act(async () => reload.resolve([...WITHOUT_BUS, node("pets", "Mascotas")]));
+    await waitFor(() => expect(rowOf("Mascotas")).toHaveFocus());
+  });
+
+  it("move: the row is scrolled in where it landed once the tree is back", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = function () {
+      scrolled(this);
+    };
+    onTestFinished(() => void delete (Element.prototype as Partial<Element>).scrollIntoView);
+    await openPage();
+    api.category.move.mockResolvedValue({ id: "market" });
+    const dialog = await openFromMenu("Supermercado", "Mover…");
+    const reload = deferred<CategoryNodeDto[]>();
+    api.category.tree.mockReturnValue(reload.promise);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mover" }));
+    await waitFor(() => expect(rowOf("Supermercado")).toHaveFocus());
+    scrolled.mockClear();
+    await act(async () => reload.resolve(WITH_PETS));
+    await waitFor(() => expect(scrolled).toHaveBeenCalledWith(rowOf("Supermercado")));
+  });
+
+  it.each([DIALOGS[0], DIALOGS[2]])("$what: focus lands with the tree, not with the slowest other query", async ({ what, command, submit, open, opener, answer, lands }) => {
     api.recurring.sinceLastRun.mockResolvedValue(null);
     await openPage();
     command.mockResolvedValue(answer);
