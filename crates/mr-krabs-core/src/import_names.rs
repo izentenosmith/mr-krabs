@@ -24,7 +24,7 @@ impl App {
         use ImportDecision as D;
         let review = self.review_to_change(id)?;
         let profile = self.format_of(&review)?;
-        let is_remembered = profile.is_none_or(|p| remembers(&p, &review));
+        let is_remembered = profile.is_some_and(|p| remembers(&p, &review));
         let mut names: Vec<UnknownCategoryDto> = Vec::new();
         let mut places: HashMap<String, usize> = HashMap::new();
         for shown in show_all(&review.rows, &review.context)? {

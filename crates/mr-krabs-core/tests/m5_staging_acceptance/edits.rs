@@ -1991,3 +1991,14 @@ fn a_refund_that_takes_an_income_category_pays_no_item() {
     let pays = json!({ "type": "create", "recurringRuleId": item["id"] });
     assert_eq!(env.choose(&batch, 2, pays)["recurringRuleId"], item["id"]);
 }
+
+/// F70: with its format gone there is nothing to remember the names for.
+#[test]
+fn the_names_of_a_deleted_format_serve_only_for_this_import() {
+    let mut env = Env::new("names-deleted");
+    let csv = "Fecha;Detalle;Monto;Categoría\n10/11/2026;KIOSCO;-5000;Rubro raro\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(env.unknown(&batch)[0]["isRemembered"], true);
+    env.ok("import_profile_delete", json!({ "id": batch["profileId"] }));
+    assert_eq!(env.unknown(&batch)[0]["isRemembered"], false);
+}
