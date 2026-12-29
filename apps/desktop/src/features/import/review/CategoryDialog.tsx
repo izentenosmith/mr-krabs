@@ -5,15 +5,13 @@ import { ApiError } from "@mr-krabs/api-client";
 import { Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 import { categoryChoices } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
-import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
-import { cn } from "@/lib/utils";
+import { failureOf, fieldMessage, type Failure } from "@/lib/api-errors";
 
 import type { Lock } from "../ImportProvider";
-import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 
 /** "Poner categoría a {n} filas". */
 export function CategoryDialog({
@@ -35,7 +33,7 @@ export function CategoryDialog({
   const choices = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
   const [categoryId, setCategoryId] = useState("");
   const [error, setError] = useState<string>();
-  const [formError, setFormError] = useState<{ code: string; messageKey: string }>();
+  const [formError, setFormError] = useState<Failure>();
   const [isSaving, setSaving] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const refuse = (text: string) => {
@@ -51,22 +49,21 @@ export function CategoryDialog({
     try {
       await onSave(categoryId);
     } catch (raw) {
-      const refusal = ApiError.from(raw);
-      const text = fieldMessage(t, refusal.fields?.categoryId);
+      const text = fieldMessage(t, ApiError.from(raw).fields?.categoryId);
       if (text) refuse(text);
-      else setFormError({ code: refusal.code, messageKey: answerCopyKey(refusal) });
+      else setFormError(failureOf(raw));
     } finally {
       setSaving(false);
     }
   };
   return (
     <Dialog open onOpenChange={(open) => open || isSaving || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className={cn(DIALOG, "sm:max-w-md")} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle className={DIALOG_TITLE}>{t("import.review.setCategoryTitle", { count: rows })}</DialogTitle>
+          <DialogTitle>{t("import.review.setCategoryTitle", { count: rows })}</DialogTitle>
         </DialogHeader>
-        <form ref={form} onSubmit={(e) => void submit(e)} noValidate className={DIALOG_FORM}>
-          <div className={DIALOG_BODY}>
+        <form ref={form} onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
             <Field label={t("import.review.row.category")} error={error}>
               <SearchSelect
                 value={categoryId}
@@ -81,7 +78,7 @@ export function CategoryDialog({
                 emptyText={t("rules.form.noResults")}
               />
             </Field>
-          </div>
+          </DialogBody>
           <FormError code={formError?.code} messageKey={formError?.messageKey} />
           <DialogFooter>
             <LockedButton type="button" variant="outline" locked={isSaving} onClick={onCancel}>

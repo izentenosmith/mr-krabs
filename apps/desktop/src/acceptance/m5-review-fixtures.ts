@@ -5,17 +5,24 @@ import type {
   ImportBatchDto,
   ImportCandidateDto,
   ImportCategoryResolveInput,
+  ImportDroppedField,
   ImportFilter,
   ImportRowDto,
   ImportRowSelection,
   ImportRowsQuery,
+  ImportRowsShareInput,
   ImportRowsUpdateInput,
   ImportWarningDto,
   MoneyDto,
+  RuleInput,
+  SplitPreviewInput,
+  SuggestionIgnoreInput,
   UnknownCategoryDto,
 } from "@mr-krabs/api-client";
 
 import { api as base, batch, committed, db, resetImports } from "./m5-import-fixtures";
+import { accounts, boot, rule } from "./m5-rules-fixtures";
+import { percent } from "@/test/percent";
 
 export { db, deferred, report, step, undoPreview } from "./m5-import-fixtures";
 
@@ -34,6 +41,7 @@ export const row = (n: number, fileDescription: string, over: Partial<Row> = {})
   accountId: "a-home",
   categoryId: "c-food",
   categorySource: "file",
+  transfer: null,
   ruleId: null,
   memo: "",
   status: "cleared",
@@ -41,6 +49,7 @@ export const row = (n: number, fileDescription: string, over: Partial<Row> = {})
   firstDueMonth: null,
   needsFirstDueMonth: false,
   cashPrice: null,
+  purchaseTotal: null,
   hasInterest: false,
   interestCategoryId: null,
   decision: "create",
@@ -145,13 +154,14 @@ export const FILE = "cartola-dic.csv";
 /** What the fake keeps of the review. */
 export const review: { rows: Row[]; unknown: UnknownCategoryDto[]; batch: Partial<ImportBatchDto> } = { rows: [], unknown: [], batch: {} };
 
-/** Rust writes no sign on what moves between own accounts; `minor` keeps it. */
+/** Rust writes no sign on what is neither spent nor earned; `minor` keeps it. */
 const unsigned = (m: MoneyDto | null): MoneyDto | null => m && { ...m, display: m.display.replace(/^[+−]/, "") };
 const isTransfer = (r: Row) =>
   r.decision === "transfer" || r.decision === "convert" || (r.decision === "merge" && r.candidates.some((c) => c.kind === "recorded_transfer" && c.entryId === r.matchedEntryId));
 const shown = (r: Row): Row => ({
   ...r,
-  amount: isTransfer(r) ? unsigned(r.amount) : r.amount,
+  transfer: r.transfer ?? (isTransfer(r) ? "own_accounts" : null),
+  amount: r.transfer || isTransfer(r) ? unsigned(r.amount) : r.amount,
   candidates: r.candidates.map((c) => (c.kind === "recorded_transfer" ? { ...c, amount: unsigned(c.amount) } : c)),
 });
 
@@ -185,6 +195,25 @@ export function change(id: string, over: Partial<Row>) {
   sync();
 }
 
+/** The next save corrects this row: Rust starts it again, and `again` is what it asks the user to look at. */
+export function corrects(id: string, over: Partial<Row>, again?: { dropped?: ImportDroppedField[]; checkCashPrice?: boolean }) {
+  api.import.updateRows.mockImplementationOnce(() => {
+    change(id, over);
+    const now = shown(review.rows.find((r) => r.id === id)!);
+    return Promise.resolve(answer(1, 0, again ? [{ row: now, dropped: again.dropped ?? [], checkCashPrice: again.checkCashPrice ?? false }] : []));
+  });
+}
+
+/** A household of two, with a personal account each: only their new expenses can be shared. */
+export function couple() {
+  api.app.bootstrap.mockResolvedValue({ ...boot, members: [...boot.members, { id: "m-2", displayName: "Pareja Prueba", color: null }] });
+  const mine = accounts.find((a) => a.account.id === "a-mine")!;
+  const partner = { ...mine, account: { ...mine.account, id: "a-partner", name: "Cuenta pareja", ownerMemberId: "m-2" } };
+  api.account.list.mockImplementation(({ includeArchived }: { includeArchived?: boolean }) =>
+    Promise.resolve([...accounts, partner].filter((a) => includeArchived || !a.account.isArchived)),
+  );
+}
+
 const chosen = ({ rows: s }: { rows: ImportRowSelection }) =>
   review.rows.filter((r) => (s.type === "ids" ? s.ids.includes(r.id) : FITS[s.filter](r) && !s.exceptIds.includes(r.id)));
 
@@ -193,6 +222,7 @@ function refusedBy(r: Row, { choice, categoryId }: ImportRowsUpdateInput["patch"
   const isAllowed = !choice || (choice.type === "restore" ? r.canRestore : r.options.includes(choice.type));
   if (!isAllowed) return { choice: "errors.field.notAllowed" };
   const takes = ["pending", "create", "installment_purchase", "installment_rest"];
+  if (choice && ("entryId" in choice ? !choice.entryId : "accountId" in choice && !choice.accountId)) return {}; // not even read
   return categoryId && !takes.includes(choice && choice.type !== "restore" ? choice.type : r.decision) ? { categoryId: "errors.field.notAllowed" } : null;
 }
 function patched(r: Row, { choice, ...patch }: ImportRowsUpdateInput["patch"]): Row {
@@ -201,6 +231,7 @@ function patched(r: Row, { choice, ...patch }: ImportRowsUpdateInput["patch"]): 
   if (patch.description !== undefined) next.description = patch.description || r.fileDescription;
   for (const field of ["memo", "firstDueMonth", "interestCategoryId"] as const) if (patch[field] != null) Object.assign(next, { [field]: patch[field] });
   if (patch.status) next.status = patch.status;
+  if (patch.direction && r.amount) next.amount = clp(`${patch.direction === "charge" ? "−" : "+"}${r.amount.display.replace(/^[+−]/, "")}`);
   if (patch.cashPrice != null) next.cashPrice = patch.cashPrice === "" ? null : clp(`$${patch.cashPrice}`);
   if (choice?.type === "restore") Object.assign(next, { decision: "create", canRestore: false });
   else if (choice) {
@@ -267,5 +298,48 @@ export function resetReview(reject: (code: string, fields?: Record<string, strin
   api.import.setAccount.mockImplementation(({ accountId }: { accountId: string }) => {
     review.batch = { ...review.batch, accountId };
     return Promise.resolve(sync());
+  });
+  api.import.shareRows.mockImplementation((input: ImportRowsShareInput) => {
+    const asked = chosen(input);
+    const isOne = input.rows.type === "ids" && input.rows.ids.length === 1;
+    const refuse = (reason: string) => Promise.reject(reject("VALIDATION", { split: `errors.field.${reason}` }));
+    // One by filter is still "several": each row has its own amount.
+    if (input.split?.mode === "fixed" && !isOne) return refuse("notAllowed");
+    if (input.isUsual && (!input.split || input.split.mode === "fixed" || input.split.parts.some((p) => p.newParticipantName))) return Promise.reject(reject("VALIDATION", { isUsual: "errors.field.notAllowed" }));
+    const hasFriend = input.split?.parts.some((p) => !p.memberId) ?? false;
+    const why = (r: Row) => (!r.canShare ? "notAnExpense" : hasFriend && !r.options.includes("create") ? "notWithInstallments" : null);
+    const can = new Set(asked.filter((r) => !why(r)).map((r) => r.id));
+    if (can.size === 0 && isOne) return refuse(why(asked[0]!)!);
+    review.rows = review.rows.map((r) => (can.has(r.id) ? { ...r, split: input.split } : r));
+    if (input.isUsual !== undefined) review.batch = { ...review.batch, hasUsualSplit: input.isUsual };
+    return Promise.resolve(answer(can.size, asked.length - can.size));
+  });
+  api.split.preview.mockImplementation(({ split }: SplitPreviewInput) =>
+    Promise.resolve({
+      total: clp("$8.500"),
+      parts: split.parts.map((p) => ({ memberId: null, participantId: null, newParticipantName: null, ...p, amount: clp("$4.250"), percent: percent(5000, "50 %") })),
+      remainder: clp("$0"),
+      remainderKind: null,
+      isValid: true,
+    }),
+  );
+  api.suggestion.ignore.mockImplementation(({ description, categoryId }: SuggestionIgnoreInput) => {
+    review.rows = review.rows.map((r) =>
+      r.categorySource === "suggested" && r.categoryId === categoryId && r.fileDescription === description
+        ? { ...r, categoryId: null, categorySource: null, decision: "pending", pendingReason: "category_missing" }
+        : r,
+    );
+    sync();
+    return Promise.resolve(null);
+  });
+  // A rule made in a review is used on its rows that have no category or a suggested one.
+  api.rule.save.mockImplementation((input: RuleInput) => {
+    const made = rule("r-new", input.name || "Contiene «LIDER»");
+    const action = input.actions.find((a) => a.type === "category");
+    const fits = (r: Row) => !!input.reviewId && (r.categoryId === null || r.categorySource === "suggested");
+    const changed = review.rows.filter(fits).length;
+    if (action) review.rows = review.rows.map((r) => (fits(r) ? { ...r, categoryId: action.categoryId, categorySource: "rule", ruleId: made.id, decision: "create", pendingReason: null } : r));
+    sync();
+    return Promise.resolve({ rule: made, reviewRowsChanged: input.reviewId ? changed : null });
   });
 }

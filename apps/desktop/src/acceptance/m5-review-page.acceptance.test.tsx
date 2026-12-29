@@ -695,10 +695,20 @@ it("C4: a row joined with a recorded transfer is drawn as a transfer", async () 
   const joined = await amountOf("ABONO");
   expect(joined).toHaveTextContent(/^\$5\.000$/);
   expect(joined).toHaveClass("text-muted-foreground");
-  expect(joined.querySelector("svg")).toBeInTheDocument();
+  expect(joined.querySelector("svg.lucide-arrow-left-right")).toBeInTheDocument();
   const income = await amountOf("SUELDO");
   expect(income).toHaveClass("text-success");
   expect(income.querySelector("svg")).not.toBeInTheDocument();
+});
+
+it("C4: a payment between people has no sign either, and Transacciones' own icon (X-580)", async () => {
+  const paid = candidate({ entryId: "e-1", categoryId: null, amount: clp("$10.000") });
+  load([row(9, "ABONO", { decision: "merge", transfer: "between_people", matchedEntryId: "e-1", options: ["create", "merge", "skip"], candidates: [paid], amount: clp("+$10.000") })]);
+  await openTable();
+  const amount = (await rowOf("ABONO")).querySelector<HTMLElement>("[data-amount-content]")!;
+  expect(amount).toHaveTextContent(/^\$10\.000$/);
+  expect(amount).toHaveClass("text-muted-foreground");
+  expect(amount.querySelector("svg.lucide-hand-coins")).toBeInTheDocument();
 });
 
 it("C4: a longer amount scrolled into view widens its column", async () => {
