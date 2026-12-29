@@ -117,7 +117,7 @@ M1/DEC-6 from C0's brief.)*
 | | `fx_rate_import_csv` | `{ path, base, quote, overwrite }` (`fecha;valor`, all-or-nothing) | `{ added, replaced, unchanged }` |
 | **Accounts** | `account_list` | `{ query: { view, includeArchived? } }` | `AccountSummaryDto[]` (with balance) |
 | | `account_get` | `{ id }` | `AccountDetailDto` |
-| | `account_create` / `account_update` | `AccountInput`; while the account has an open review, its currency and its kind are refused with `lockedByPostings` *(N-546, N-547)* | `AccountDto` |
+| | `account_create` / `account_update` | `AccountInput`; while the account has an open review, its currency and its kind are refused with `underReview` *(N-546, N-547)* | `AccountDto` |
 | | `account_archive` / `account_unarchive` | `{ id }` (this account only; a linked USD section keeps its own state) | `AccountDto` |
 | **Categories** | `category_tree` | `{ kind? }` | `CategoryNodeDto[]` |
 | | `category_create` | `CategoryInput { kind, parentId?, name, icon? }` | `CategoryDto` |
