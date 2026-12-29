@@ -39,7 +39,7 @@ export function ExportCsvButton({ query, locked }: ExportCsvButtonProps) {
       if (path === null) return; // cancelled: nothing happens
       setExporting(true);
       const { rows } = await api.tx.exportCsv({ query, path });
-      toast.success(t("tx.export.done", { count: rows, file: fileName(path) }));
+      toast(t("tx.export.done", { count: rows, file: fileName(path) }));
     } catch (raw) {
       const e = ApiError.from(raw);
       const onPath = e.code === "VALIDATION" && e.fields?.path !== undefined;

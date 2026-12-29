@@ -27,7 +27,7 @@ import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberOptions } from "@/components/form/MemberOptions";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, errorCopyKey, fieldMessage } from "@/lib/api-errors";
@@ -39,7 +39,7 @@ import { DetailsForm, type DetailsDraft } from "./DetailsForm";
 import { hasHiddenAccount, hiddenOwnerId, isDetailsOnly, isHalfHiddenPayment, nameOf } from "./hiddenEntry";
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { initialSplit, splitText, toSplitInput } from "./splitForm";
+import { initialSplit, splitText, toSplitInput, TOTAL_LINE_MESSAGE } from "./splitForm";
 import { useSplitField } from "./useSplitField";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
@@ -182,9 +182,8 @@ export function TxDialog(props: TxDialogProps) {
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
-        // Bounded to the window: the fields scroll between header and footer (transactions.md
-        // Scrolling); wide enough for the five type labels at 1024×700 (#30, DEC-115).
-        className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-xl"
+        // Wide enough for the five type labels at 1024×700 (#30, DEC-115).
+        className="sm:max-w-xl"
         aria-busy={busy || undefined}
         onCloseAutoFocus={props.onCloseAutoFocus}
         // Esc closes an open name list first, the dialog only on a second Esc (transactions.md Keyboard).
@@ -363,18 +362,18 @@ function ReadOnlyBody({
   const canDelete = !!onDelete && (!hasHiddenAccount(detail) || isHalfHiddenPayment(detail));
   return (
     <>
-      <div className="min-h-0 overflow-y-auto">
+      <DialogBody>
         <TxSummary detail={detail} accounts={accounts} members={members} categories={categories} categoryName={categoryName} />
-      </div>
+      </DialogBody>
       {notice}
       <DeleteRefusal error={refusal} />
       <DialogFooter>
         {canDelete && (
           <DeleteButton buttonRef={button} disabled={deleting} deleting={deleting} onClick={() => void remove()} />
         )}
-        <Button ref={closeRef} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
+        <LockedButton ref={closeRef} type="button" variant="outline" locked={deleting} onClick={() => onOpenChange(false)}>
           {t("tx.form.close")}
-        </Button>
+        </LockedButton>
       </DialogFooter>
     </>
   );
@@ -542,6 +541,15 @@ function TxForm({
     };
   }, [partsShown, shareable, personal, splitAmount, sourceId, source, split, payerId]);
   const splitPreview = useLivePreview(splitInput, previewSplit);
+  // A household account or a type that can't share (transactions.md "Type changes").
+  const noPreview = householdSource || !shareable;
+  // "Revisa la línea de total" goes with that line (MASTER §7.1, Design/DEC-1016), whichever came first.
+  const totalLineShown = partsShown && !noPreview;
+  const { messages: splitMessages, setMessages: setSplitMessages } = splitField;
+  useEffect(() => {
+    if (!totalLineShown && splitMessages.includes(TOTAL_LINE_MESSAGE))
+      setSplitMessages((keys) => keys.filter((key) => key !== TOTAL_LINE_MESSAGE));
+  }, [totalLineShown, splitMessages, setSplitMessages]);
   // The preview's per-part refusal shows while it answers the split on screen.
   const rowErrors = splitField.rowErrors(
     payerId,
@@ -754,8 +762,7 @@ function TxForm({
           participants={participants}
           payerId={payerId}
           currency={source?.currency ?? ""}
-          // A household account or a type that can't share (transactions.md "Type changes").
-          noPreview={householdSource || !shareable}
+          noPreview={noPreview}
           waitingInstallments={waitingInstallments}
           waitingTotal={type === "installment_purchase" && preview.status === "ready" && preview.busy}
           preview={splitPreview}
@@ -809,7 +816,7 @@ function TxForm({
 
   return (
     <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
-      <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1 pb-1">
+      <DialogBody className="grid">
         <fieldset
           ref={typeGroup}
           className="flex gap-1 rounded-md border p-1"
@@ -914,8 +921,7 @@ function TxForm({
             {textFields}
           </>
         )}
-
-      </div>
+      </DialogBody>
       {/* Outside the scrolling fields: a form-level answer is always in view (transactions.md Scrolling). */}
       <FormError
         code={formState.errors.root?.server?.type as string | undefined}
@@ -942,19 +948,12 @@ function TxForm({
         {onDelete && (
           <DeleteButton buttonRef={deleteButton} disabled={busy} deleting={deleting} onClick={() => void remove()} />
         )}
-        <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+        <LockedButton type="button" variant="outline" locked={busy} onClick={() => onOpenChange(false)}>
           {t("tx.form.cancel")}
-        </Button>
-        {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
-        <Button
-          type="submit"
-          disabled={deleting}
-          aria-disabled={saving || membersBlockSave || undefined}
-          aria-busy={saving || undefined}
-          onClick={(e) => (saving || membersBlockSave) && e.preventDefault()}
-        >
+        </LockedButton>
+        <LockedButton type="submit" locked={busy || membersBlockSave} aria-busy={saving || undefined}>
           {t("tx.form.save")}
-        </Button>
+        </LockedButton>
       </DialogFooter>
     </form>
   );

@@ -128,4 +128,76 @@ describe("CutText", () => {
     act(() => screen.getByRole("button").focus());
     expect((await screen.findByRole("tooltip")).textContent).toBe(why);
   });
+
+  // X-1016: a row's button takes its width once the row holds focus, and cuts the name only then.
+  describe("a name cut only after its row took focus", () => {
+    const original = globalThis.ResizeObserver;
+    let resized: (() => void)[] = [];
+    beforeEach(() => {
+      resized = [];
+      globalThis.ResizeObserver = class {
+        constructor(run: ResizeObserverCallback) {
+          resized.push(() => run([], this as unknown as ResizeObserver));
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+    });
+    afterEach(() => void (globalThis.ResizeObserver = original));
+    const layout = () => act(() => resized.forEach((run) => run()));
+
+    it("opens its tooltip; Escape still closes it, and a later layout doesn't open it again", async () => {
+      render(<Row />);
+      fireEvent.keyDown(document, { key: "Tab" });
+      act(() => screen.getByRole("button").focus());
+      await settle();
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+      cut.add(name);
+      layout();
+      expect(await screen.findByRole("tooltip", { name })).toBeInTheDocument();
+      expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+      fireEvent.keyDown(document, { key: "Escape" });
+      layout();
+      await settle();
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    });
+
+    it("joins the row's one list, held by the first cut name", async () => {
+      cut.add(sub);
+      render(<Row />);
+      fireEvent.keyDown(document, { key: "Tab" });
+      act(() => screen.getByRole("button").focus());
+      expect(await screen.findByRole("tooltip", { name: sub })).toBeInTheDocument();
+      cut.add(name);
+      layout();
+      await settle();
+      const tip = screen.getByRole("tooltip");
+      expect([...tip.querySelectorAll("span.block")].map((s) => s.textContent)).toEqual([name, sub]);
+    });
+
+    it("focus in the row's input opens none, whatever the layout does", async () => {
+      render(<Row />);
+      fireEvent.keyDown(document, { key: "Tab" });
+      act(() => screen.getByRole("textbox", { name: "Monto" }).focus());
+      cut.add(name);
+      layout();
+      await settle();
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    });
+  });
+
+  it("two names with the same explanation say it once (M7/X-729 B2)", async () => {
+    render(
+      <div {...CUT_ROW}>
+        <button type="button">
+          <CutText explanation={why}>{name}</CutText>
+        </button>
+        <CutText explanation={why}>{sub}</CutText>
+      </div>,
+    );
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button").focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(why);
+  });
 });

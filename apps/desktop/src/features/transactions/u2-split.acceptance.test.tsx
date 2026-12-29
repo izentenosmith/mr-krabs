@@ -653,7 +653,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
   });
 
-  it("AC15 preview VALIDATION keeps the last answer on screen, aria-busy, and shows Rust's message", async () => {
+  it("AC15 a preview VALIDATION after a mode change leaves no earlier answer on screen (Design/DEC-1009)", async () => {
     renderPage();
     const d = await sharedExpense();
     expect(await person(d, "Ana Prueba").findByText("$15.000")).toBeInTheDocument();
@@ -661,8 +661,9 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     api.split.preview.mockRejectedValue(splitInvalid("invalidPercent"));
     fireEvent.change(person(d, "Ana Prueba").getByRole("textbox", { name: /^Porcentaje de / }), { target: { value: "abc" } });
     await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(remainderLine(d)).toHaveAttribute("aria-busy", "true"));
-    expect(remainderLine(d)).toHaveTextContent(/Total \$30\.000.*Cuadra/);
+    await waitFor(() => expect(remainderLine(d)).toHaveTextContent(/^Revisa las partes\.$/));
+    expect(person(d, "Ana Prueba").getByText("—")).toBeInTheDocument();
+    expect(parts(d).queryByText("$15.000")).toBeNull();
   });
 
   it("AC15 a preview VALIDATION naming a part (split.parts.<i>) shows its message under that row until the values answer", async () => {
@@ -677,7 +678,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     expect(await person(d, "Pedro Prueba").findByText("Monto no válido")).toBeInTheDocument();
     expect(person(d, "Ana Prueba").queryByText("Monto no válido")).toBeNull();
     expect(pedro).toHaveAttribute("aria-invalid", "true");
-    expect(remainderLine(d)).toHaveAttribute("aria-busy", "true");
+    expect(remainderLine(d)).toHaveTextContent(/^Revisa las partes\.$/); // Design/DEC-1009
 
     api.split.preview.mockResolvedValue(evenTwo);
     fireEvent.change(pedro, { target: { value: "15.000" } });
