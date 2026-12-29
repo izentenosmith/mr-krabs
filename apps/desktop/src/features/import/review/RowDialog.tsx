@@ -7,19 +7,17 @@ import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { SearchSelect } from "@/components/form/SearchSelect";
 import { isNegative } from "@/components/report/ReportAmount";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { LockedButton } from "@/components/LockedButton";
 import { categoryChoices, withCurrent } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 import { failureOf, fieldMessage, type Failure } from "@/lib/api-errors";
 import { addMonths, currentMonth, monthOf } from "@/lib/period";
-import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
 import { inLine } from "../inLine";
 import { CellFields } from "./CellFields";
-import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
 import { answerIn, answersOf, asksDescription, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, laterCuota, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
@@ -60,7 +58,7 @@ export function RowDialog({ onCloseAutoFocus, ...props }: RowDialogProps) {
     <Dialog open onOpenChange={(open) => open || saving || props.onCancel()}>
       <DialogContent
         showCloseButton={false}
-        className={cn(DIALOG, "sm:max-w-xl")}
+        className="sm:max-w-xl"
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={onCloseAutoFocus}
       >
@@ -271,7 +269,7 @@ function RowFields({
   return (
     <>
       <DialogHeader>
-        <DialogTitle ref={title} tabIndex={-1} className={cn(DIALOG_TITLE, "break-words focus-visible:outline-hidden")}>
+        <DialogTitle ref={title} tabIndex={-1} className="break-words focus-visible:outline-hidden">
           {row.fileDescription}
         </DialogTitle>
         <DialogDescription>{[row.date && dates.dayShortYear(row.date), row.amount?.display, account?.name].filter(Boolean).join(" · ")}</DialogDescription>
@@ -282,9 +280,9 @@ function RowFields({
           void save(false);
         }}
         noValidate
-        className={DIALOG_FORM}
+        className="flex min-h-0 flex-col gap-4"
       >
-        <div ref={body} className={DIALOG_BODY}>
+        <DialogBody ref={body}>
           {issues.length > 0 && (
             <div className="flex flex-col gap-1 text-sm">
               <p>{t("import.review.row.badRow", { n: row.line, reason: [...new Set(issues.map((i) => t(`import.issue.${i.code}`)))].join("; ") })}</p>
@@ -413,7 +411,7 @@ function RowFields({
               </select>
             </Field>
           )}
-        </div>
+        </DialogBody>
         <FormError code={formError?.code} messageKey={formError?.messageKey} />
         <DialogFooter>
           <LockedButton type="button" variant="outline" locked={isSaving} onClick={onCancel}>

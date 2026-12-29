@@ -7,7 +7,7 @@ import { api, type AccountDto, type ImportBatchDto, type ImportRowDto, type Memb
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { FormError } from "@/components/form/FormError";
 import { MemberDot } from "@/components/MemberDot";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 import { useBootstrap } from "@/features/shell/bootstrap";
 import { SplitEditor } from "@/features/transactions/SplitEditor";
@@ -21,7 +21,6 @@ import { cn } from "@/lib/utils";
 
 import { inLine } from "../inLine";
 import type { Lock } from "../ImportProvider";
-import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { withoutSign } from "./rowForm";
 
 interface ShareDialogProps {
@@ -140,9 +139,9 @@ function ShareForm({
   const accountName = accountOf(undefined)?.name;
   return (
     <Dialog open onOpenChange={(open) => open || isSaving || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className={cn(DIALOG, "sm:max-w-xl")} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} className="sm:max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle className={DIALOG_TITLE}>{t(isForSeveral ? "import.review.shareRows" : "import.review.shareRow", { n: rows.length })}</DialogTitle>
+          <DialogTitle>{t(isForSeveral ? "import.review.shareRows" : "import.review.shareRow", { n: rows.length })}</DialogTitle>
         </DialogHeader>
         <form
           onSubmit={(e: SubmitEvent) => {
@@ -150,9 +149,9 @@ function ShareForm({
             void save(input);
           }}
           noValidate
-          className={DIALOG_FORM}
+          className="flex min-h-0 flex-col gap-4"
         >
-          <div className={DIALOG_BODY}>
+          <DialogBody>
             {payer ? (
               <p className="flex items-center gap-1 text-xs">
                 <MemberDot color={payer.color} />
@@ -192,7 +191,7 @@ function ShareForm({
                 </label>
               </div>
             )}
-          </div>
+          </DialogBody>
           {field.messages.length > 0 && (
             <ErrorAlert>
               {field.messages.map((key) => (

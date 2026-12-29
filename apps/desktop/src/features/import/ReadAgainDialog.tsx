@@ -5,11 +5,9 @@ import { api, ApiError, type ImportBatchDto, type ImportFilter } from "@mr-krabs
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
-import { cn } from "@/lib/utils";
 
 import { useRunningImport } from "./ImportProvider";
 import { refusalKey } from "./refusal";
-import { DIALOG, DIALOG_TITLE } from "./review/dialogStyle";
 
 /** "Volver a leer el archivo": no copy of it is kept, so its columns can't be matched again without it. */
 export function ReadAgainDialog({ batch, filter, onClose, focusOpener }: { batch: ImportBatchDto; filter?: ImportFilter; onClose: () => void; focusOpener: () => void }) {
@@ -45,7 +43,7 @@ export function ReadAgainDialog({ batch, filter, onClose, focusOpener }: { batch
     <Dialog open onOpenChange={(open) => open || leave()}>
       <DialogContent
         showCloseButton={false}
-        className={cn(DIALOG, "sm:max-w-md")}
+        className="sm:max-w-md"
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           button.current?.focus();
@@ -56,7 +54,7 @@ export function ReadAgainDialog({ batch, filter, onClose, focusOpener }: { batch
         }}
       >
         <DialogHeader>
-          <DialogTitle className={DIALOG_TITLE}>{t("import.readAgain.title")}</DialogTitle>
+          <DialogTitle>{t("import.readAgain.title")}</DialogTitle>
           <DialogDescription>{t("import.readAgain.body")}</DialogDescription>
         </DialogHeader>
         {refusal && <ErrorAlert>{refusal}</ErrorAlert>}
