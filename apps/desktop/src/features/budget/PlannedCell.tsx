@@ -99,7 +99,7 @@ export function PlannedCell({
         aria-label={name}
         onDoubleClick={() => onStart()}
         onKeyDown={onKeyDown}
-        className="hover:bg-accent focus-visible:ring-ring/50 h-8 w-full rounded-md px-2 text-right tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
+        className="hover:bg-accent focus-visible:ring-ring/50 -mx-2 block h-8 w-[calc(100%+1rem)] rounded-md px-2 text-right tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
       >
         {display}
       </button>
@@ -121,36 +121,48 @@ export function PlannedCell({
   };
 
   return (
-    <div className="relative">
-      <MoneyInput
-        ref={input}
-        currency={currency}
-        aria-label={inputLabel}
-        value={edit.text}
-        readOnly={edit.saving}
-        aria-busy={edit.saving || undefined}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : hint ? hintId : undefined}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={onKeyDown}
-        onBlur={() => onCommit("blur")}
-        className={cn("h-8", error && "border-destructive")}
-      />
-      {hint && (
-        <p id={hintId} className="text-muted-foreground mt-1 text-left text-xs">
-          {hint}
-        </p>
-      )}
-      {error && (
-        <div
-          id={errorId}
-          role={error.announce ? "alert" : undefined}
-          className="bg-popover text-destructive absolute top-full left-0 z-40 mt-1 flex items-center gap-1 rounded-md border px-2 py-1 text-left text-xs shadow-md"
-        >
-          <CircleAlert aria-hidden className="size-3 shrink-0" />
-          {error.message}
-        </div>
-      )}
+    // The amount stays underneath, unseen, so the column keeps the width it had; the input lies over
+    // it, on the button's own box, and the messages float (pages/budget.md: 136px columns, 36px rows).
+    <div className="relative h-8">
+      <span aria-hidden className="invisible">
+        {display}
+      </span>
+      <div className="absolute inset-y-0 -right-2 -left-2">
+        <MoneyInput
+          ref={input}
+          currency={currency}
+          aria-label={inputLabel}
+          value={edit.text}
+          readOnly={edit.saving}
+          aria-busy={edit.saving || undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={[hint && hintId, error && errorId].filter(Boolean).join(" ") || undefined}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={() => onCommit("blur")}
+          className={cn("h-8 pr-10 pl-2", error && "border-destructive")}
+        />
+        {(hint || error) && (
+          // MASTER §7.2's cell popover: a group's hint first, the error below it (N-1013).
+          <div className="bg-popover absolute top-full left-0 z-40 mt-1 flex w-max flex-col gap-1 rounded-md border px-2 py-1 text-left text-xs font-normal shadow-md">
+            {hint && (
+              <p id={hintId} className="text-muted-foreground">
+                {hint}
+              </p>
+            )}
+            {error && (
+              <div
+                id={errorId}
+                role={error.announce ? "alert" : undefined}
+                className="text-destructive flex items-center gap-1"
+              >
+                <CircleAlert aria-hidden className="size-3 shrink-0" />
+                {error.message}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

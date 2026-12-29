@@ -162,6 +162,17 @@ describe("PlannedCell + usePlannedEdit", () => {
     expect(input()).not.toHaveAttribute("aria-invalid");
   });
 
+  it("a group's hint and its error are both the input's description, the hint first (N-1013)", async () => {
+    setup(() => Promise.resolve({ status: "invalid", message: "Monto no válido" }));
+    fireEvent.doubleClick(cellButton(/Transporte/));
+    expect(input()).toHaveAccessibleDescription("Monto propio del grupo");
+    fireEvent.change(input(), { target: { value: "abc" } });
+    await act(async () => void fireEvent.keyDown(input(), { key: "Enter" }));
+    expect(input()).toHaveAccessibleDescription("Monto propio del grupo Monto no válido");
+    // Only the error is announced: the hint was already read with the input.
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Monto no válido$/);
+  });
+
   it("invalid after a blur commit takes focus back, without role=alert (read through the description)", async () => {
     setup(() => Promise.resolve({ status: "invalid", message: "Monto no válido" }));
     fireEvent.doubleClick(cellButton(/Supermercado/));

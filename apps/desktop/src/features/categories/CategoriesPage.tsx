@@ -15,6 +15,7 @@ import {
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { NotAvailable } from "@/components/NotAvailable";
+import { PageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { Button } from "@/components/ui/button";
 import { GridPage } from "@/components/treegrid/GridRegion";
@@ -134,14 +135,15 @@ export function CategoriesPage() {
 
   /** Focus `request` once its row is shown, unless the user has switched kind meanwhile. */
   const requestFocus = (request: TreegridFocus, forKind: CategoryKind) => {
-    if (kindNow.current === forKind) setFocusRequest(request);
+    if (kindNow.current !== forKind) return;
+    setFocusNew(false); // the latest request wins
+    setFocusRequest(request);
   };
 
   /** Focus a row once it is shown, or the "Nueva categoría" button when there is none. */
   const focusRowOrNew = (id: string | undefined, forKind: CategoryKind) => {
-    if (kindNow.current !== forKind) return;
-    if (id) setFocusRequest({ rowKey: id, col: null });
-    else setFocusNew(true);
+    if (id) requestFocus({ rowKey: id, col: null }, forKind);
+    else if (kindNow.current === forKind) setFocusNew(true);
   };
 
   /** Expands `id` and every ancestor, so a row placed under it is shown (ledger F9). */
@@ -161,21 +163,31 @@ export function CategoriesPage() {
 
   const create = async (input: CategoryInput) => {
     const created = await api.category.create(input).catch(refetchOnNotFound);
-    setDialog(null);
+    closeSaved();
     reveal(input.parentId);
-    requestFocus({ rowKey: created.id, col: null }, input.kind);
     await refresh();
+    requestFocus({ rowKey: created.id, col: null }, input.kind);
   };
+
+  /** The row the open dialog was opened from; none for "Nueva categoría". */
+  const openedFrom = () =>
+    (dialog === null ? null : dialog.type === "create" ? dialog.parentId : dialog.node.id) ?? undefined;
 
   /** A cancelled dialog gives focus back to the row it was opened from, else "Nueva categoría",
    *  never the page body (F21). A click outside dismisses on pointerdown, and that press's
    *  mousedown could still move focus to the body: the focus waits for it, as Radix's own
    *  close focus does (F15). */
   const cancelDialog = () => {
-    const from = dialog === null ? null : dialog.type === "create" ? dialog.parentId : dialog.node.id;
+    const from = openedFrom();
     const forKind = kind;
     setDialog(null);
-    setTimeout(() => focusRowOrNew(from ?? undefined, forKind), 0);
+    setTimeout(() => focusRowOrNew(from, forKind), 0);
+  };
+
+  /** A saved dialog closes and focus rests on what opened it while the tree reloads (MASTER §7.3 R6). */
+  const closeSaved = () => {
+    setDialog(null);
+    focusRowOrNew(openedFrom(), kind);
   };
 
   const startRename = (node: CategoryNodeDto) => {
@@ -284,13 +296,13 @@ export function CategoriesPage() {
       // merge target names its field: the form says so under "Mover a" (ledger F34).
       const error = ApiError.from(raw);
       if (error.code !== "NOT_FOUND" || error.fields?.mergeIntoId) refetchOnNotFound(raw);
-      setDialog(null);
+      closeSaved();
       actionFailed(raw);
       await refresh();
       focusRowOrNew(after, forKind);
       return;
     }
-    setDialog(null);
+    closeSaved();
     toast(t("categories.deletedToast"));
     await refresh();
     focusRowOrNew(after, forKind);
@@ -301,7 +313,7 @@ export function CategoriesPage() {
   return (
     <GridPage>
       <header className="flex h-11 items-center gap-3">
-        <h2 className="text-xl font-semibold">{t("categories.title")}</h2>
+        <PageTitle takeLostFocus>{t("categories.title")}</PageTitle>
         <ToggleGroup
           type="single"
           variant="outline"

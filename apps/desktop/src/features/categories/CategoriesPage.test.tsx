@@ -1,0 +1,204 @@
+// Categorías (pages/categories.md), through the whole App at /categories against a mocked `api`:
+// where focus is while a dialog saves and after it, the way back from Reglas, and cut names.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
+
+import { renderApp, testQueryClient, withHousehold } from "@/acceptance/harness";
+import { expectNoAxeViolations } from "@/test/axe";
+
+const api = vi.hoisted(() => ({
+  app: { health: vi.fn(), bootstrap: vi.fn() },
+  account: { list: vi.fn() },
+  category: { tree: vi.fn(), create: vi.fn(), update: vi.fn(), move: vi.fn(), archive: vi.fn(), delete: vi.fn() },
+  recurring: { sinceLastRun: vi.fn() },
+  rule: { list: vi.fn() },
+  tx: { list: vi.fn() },
+}));
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api,
+  transport: "http",
+}));
+
+const node = (id: string, name: string, children: CategoryNodeDto[] = []): CategoryNodeDto => ({
+  id,
+  parentId: null,
+  kind: "expense",
+  name,
+  icon: null,
+  isArchived: false,
+  sortOrder: 0,
+  children,
+});
+const under = (parentId: string, child: CategoryNodeDto) => ({ ...child, parentId });
+const TREE = [node("food", "Comida", [under("food", node("market", "Supermercado"))]), node("bus", "Transporte")];
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
+}
+
+beforeEach(() => {
+  api.app.bootstrap.mockResolvedValue(withHousehold);
+  api.account.list.mockResolvedValue([]);
+  api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
+  api.rule.list.mockResolvedValue([]);
+  api.tx.list.mockResolvedValue({ items: [], nextCursor: null });
+  api.category.tree.mockResolvedValue(TREE);
+});
+afterEach(() => vi.resetAllMocks());
+
+const rowOf = (name: string) =>
+  screen.getByRole("rowheader", { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]')!;
+const title = () => screen.getByRole("heading", { level: 2, name: "Categorías" });
+const newButton = () => screen.getByRole("button", { name: "Nueva categoría" });
+
+async function openPage() {
+  const history = createMemoryHistory({ initialEntries: ["/categories"] });
+  const view = renderApp("/categories", testQueryClient(), history);
+  await screen.findByRole("treegrid", { name: "Categorías" });
+  return { ...view, history };
+}
+
+async function openFromMenu(row: string, item: string) {
+  const trigger = screen.getByRole("button", { name: `Más acciones para ${row}` });
+  act(() => trigger.focus());
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+  return screen.findByRole("dialog");
+}
+
+/** Each category dialog, opened and ready to send, with the command it sends. */
+const DIALOGS = [
+  {
+    what: "create",
+    command: api.category.create,
+    submit: "Crear",
+    open: async () => {
+      act(() => newButton().focus());
+      fireEvent.click(newButton());
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Mascotas" } });
+      return dialog;
+    },
+    opener: newButton,
+  },
+  {
+    what: "move",
+    command: api.category.move,
+    submit: "Mover",
+    open: () => openFromMenu("Supermercado", "Mover…"),
+    opener: () => rowOf("Supermercado"),
+  },
+  {
+    what: "delete",
+    command: api.category.delete,
+    submit: "Eliminar",
+    open: () => openFromMenu("Transporte", "Eliminar…"),
+    opener: () => rowOf("Transporte"),
+  },
+] as const;
+
+describe("Categorías' dialogs (DEC-1005, DEC-1006)", () => {
+  it.each(DIALOGS)("$what: both buttons keep focus and ignore presses while it saves", async ({ command, submit, open }) => {
+    await openPage();
+    const answer = deferred<never>();
+    command.mockReturnValue(answer.promise);
+    const dialog = await open();
+    const send = within(dialog).getByRole("button", { name: submit });
+    const cancel = within(dialog).getByRole("button", { name: "Cancelar" });
+    act(() => send.focus());
+    fireEvent.click(send);
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+
+    for (const button of [send, cancel]) {
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).not.toBeDisabled(); // R4: native `disabled` drops focus
+    }
+    expect(send).toHaveAttribute("aria-busy", "true");
+    expect(send).toHaveFocus();
+    fireEvent.click(send);
+    fireEvent.click(cancel);
+    fireEvent.keyDown(send, { key: "Escape" });
+    await act(async () => {});
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(dialog).toBeInTheDocument();
+
+    // A refusal leaves the dialog open, its buttons working and focus inside it.
+    await act(async () => answer.reject(new ApiError("INTERNAL", "x")));
+    expect(send).not.toHaveAttribute("aria-disabled");
+    expect(send).not.toHaveAttribute("aria-busy");
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it.each(DIALOGS)("$what: the fields scroll between the title and the buttons", async ({ submit, open }) => {
+    await openPage();
+    const dialog = await open();
+    const body = dialog.querySelector<HTMLElement>('[data-slot="dialog-body"]')!;
+    expect(within(body).getByRole("combobox", { name: /Dentro de|Mover a/ })).toBeInTheDocument();
+    expect(within(body).queryByRole("heading")).not.toBeInTheDocument();
+    expect(within(body).queryByRole("button", { name: submit })).not.toBeInTheDocument();
+    await expectNoAxeViolations();
+  });
+
+  it.each(DIALOGS)("$what: once saved, focus rests on what opened it until the tree is back", async ({ command, submit, open, opener }) => {
+    await openPage();
+    command.mockResolvedValue({ id: "bus" });
+    const dialog = await open();
+    const reload = deferred<CategoryNodeDto[]>();
+    api.category.tree.mockReturnValue(reload.promise);
+    fireEvent.click(within(dialog).getByRole("button", { name: submit }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener()).toHaveFocus());
+    await act(async () => reload.resolve(TREE.slice(0, 1)));
+    await waitFor(() => expect(document.body).not.toHaveFocus());
+  });
+
+  it("a created category's row takes focus once the tree shows it", async () => {
+    await openPage();
+    api.category.create.mockResolvedValue({ id: "pets" });
+    const dialog = await DIALOGS[0].open();
+    api.category.tree.mockResolvedValue([...TREE, node("pets", "Mascotas")]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Crear" }));
+    await waitFor(() => expect(rowOf("Mascotas")).toHaveFocus());
+  });
+});
+
+describe("Categorías' title (R11 d, R13)", () => {
+  it("Back from Reglas puts focus on it", async () => {
+    const { history } = await openPage();
+    const link = screen.getByRole("link", { name: "Reglas" });
+    act(() => link.focus());
+    fireEvent.click(link);
+    await screen.findByRole("heading", { level: 2, name: "Reglas de movimientos" });
+    act(() => history.back());
+    await screen.findByRole("treegrid", { name: "Categorías" });
+    await waitFor(() => expect(title()).toHaveFocus());
+  });
+
+  it("does not take focus from a renamed row", async () => {
+    await openPage();
+    api.category.update.mockResolvedValue({ id: "bus" });
+    fireEvent.click(screen.getByRole("button", { name: "Renombrar Transporte" }));
+    const input = screen.getByRole("textbox", { name: "Renombrar Transporte" });
+    fireEvent.change(input, { target: { value: "Transporte público" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(within(rowOf("Transporte")).getByRole("rowheader")).toHaveFocus());
+  });
+});
+
+describe("Categorías' rows", () => {
+  it("names carry no native title: the app's tooltip shows a cut one (DEC-247)", async () => {
+    await openPage();
+    expect(within(rowOf("Comida")).getByRole("rowheader")).not.toHaveAttribute("title");
+  });
+
+  it("the page has no axe violations", async () => {
+    await openPage();
+    await expectNoAxeViolations();
+  });
+});

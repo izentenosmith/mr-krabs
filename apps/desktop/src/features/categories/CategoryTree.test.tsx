@@ -1,5 +1,5 @@
 // Ledger F57: the keyboard model handed to the kit keeps its identity while the rows do.
-import { render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { CategoryNodeDto } from "@mr-krabs/api-client";
 import { describe, expect, it, vi } from "vitest";
 
@@ -50,5 +50,38 @@ describe("CategoryTree", () => {
     expect(hook.mock.lastCall![0].rows).toBe(first);
     rerender(<CategoryTree {...props} rows={[...rows]} />);
     expect(hook.mock.lastCall![0].rows).not.toBe(first);
+  });
+
+  it("X-1007: a refetch that removes the row being scrolled in sends focus to a row in its place, never the body", async () => {
+    const nodes = Array.from({ length: 80 }, (_, i) => node(`c${i}`, `Categoría ${i}`));
+    const shown = (list: CategoryNodeDto[]) => visibleRows(list, "expense", { showArchived: false, collapsed: new Set() });
+    const noop = () => {};
+    const props: CategoryTreeProps = {
+      rows: shown(nodes),
+      renaming: null,
+      focusRequest: null,
+      onFocused: noop,
+      onToggle: noop,
+      onAdd: noop,
+      onStartRename: noop,
+      onRename: noop,
+      onCancelRename: noop,
+      onReorder: noop,
+      onMove: noop,
+      onArchive: noop,
+      onDelete: noop,
+    };
+    // Frames run only when told to, so the refetch lands while the row is still on its way.
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => frames.push(f));
+    const { rerender } = render(<CategoryTree {...props} />);
+    expect(screen.queryByRole("rowheader", { name: "Categoría 70" })).not.toBeInTheDocument();
+    const runFrames = () => act(() => frames.splice(0).forEach((f) => f(0)));
+
+    rerender(<CategoryTree {...props} focusRequest={{ rowKey: "c70", col: null }} />);
+    expect(document.body).toHaveFocus(); // still on its way
+    rerender(<CategoryTree {...props} rows={shown(nodes.filter((n) => n.id !== "c70"))} />);
+    for (let i = 0; i < 12; i++) runFrames();
+    expect(document.activeElement).toHaveAttribute("data-treegrid-row", "c71");
   });
 });
