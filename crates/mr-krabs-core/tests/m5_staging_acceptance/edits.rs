@@ -1961,3 +1961,33 @@ fn a_category_sent_with_a_choice_wins_over_a_rule_changed_since() {
     env.change(&batch, &[2], new_in(&pharmacy()));
     assert_eq!(env.row(&batch, 2)["categoryId"], json!(pharmacy()));
 }
+
+/// F60: a row shown as a plain one stays so, whatever category it takes.
+#[test]
+fn a_refund_that_takes_an_income_category_pays_no_item() {
+    let mut env = Env::new("refund-item");
+    let item = json!({ "name": "Sueldo", "kind": "income",
+        "template": { "type": "income", "accountId": env.accounts["checking"],
+            "categoryId": salary() },
+        "recurrence": { "freq": "monthly", "interval": 1, "monthDay": 5 },
+        "startDate": "2026-11-05", "amount": { "mode": "exact", "amount": clp(400_000) } });
+    let item = env.ok("recurring_upsert", json!({ "input": item }));
+    let csv = "Fecha;Detalle;Monto\n05/11/2026;SUELDO;400000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    assert_eq!(env.row(&batch, 2)["recurringRuleId"], item["id"]);
+    env.change(&batch, &[2], json!({ "categoryId": food() }));
+    let refund = env.row(&batch, 2);
+    assert_eq!(
+        json!([refund["isRefund"], refund["recurringRuleId"]]),
+        json!([true, null])
+    );
+    env.change(&batch, &[2], json!({ "categoryId": salary() }));
+    let row = env.row(&batch, 2);
+    assert_eq!(
+        json!([decision(&row), row["categoryId"], row["recurringRuleId"]]),
+        json!([["create", null], salary(), null])
+    );
+    // The user can still say that it pays it.
+    let pays = json!({ "type": "create", "recurringRuleId": item["id"] });
+    assert_eq!(env.choose(&batch, 2, pays)["recurringRuleId"], item["id"]);
+}

@@ -341,6 +341,10 @@ pub(crate) fn by_the_user(decision: ImportDecision) -> ImportOutcome {
     }
 }
 
+fn pays_an_item(row: &ImportRowRow) -> bool {
+    row.outcome.recurring_rule_id.is_some()
+}
+
 /// What a choice decides; `None` for the one that gives the row back to the app.
 fn outcome_of(choice: &Choice) -> Option<ImportOutcome> {
     use ImportDecision as D;
@@ -412,6 +416,12 @@ impl Editor<'_> {
                 if !had_the_rules {
                     self.preparer.refresh(&mut row, old)?;
                 }
+            }
+            // A refund shows no item to pay: with another category it is still the plain one shown.
+            let is_plain = self.patch.choice.is_none() && dto.recurring_rule_id.is_none();
+            if is_plain && self.patch.category_id.is_some() && pays_an_item(&row) {
+                decide(&mut row, by_the_user(ImportDecision::Create));
+                row.item_json = None;
             }
             self.set_entered(&mut row);
             self.check_entered(&mut row)?;
