@@ -38,6 +38,7 @@ pub use workbook::{
 mod cells;
 mod csv;
 mod days;
+mod entries;
 mod formulas;
 mod grid;
 mod headings;
@@ -48,8 +49,10 @@ mod pdf;
 mod quiet;
 mod row_names;
 mod rows;
+mod sections;
 mod spreadsheet;
 mod suggest;
+mod sums;
 mod titles;
 mod workbook;
 mod xls;

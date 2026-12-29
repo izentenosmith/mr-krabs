@@ -3,8 +3,8 @@
 use mrk_domain::category::normalize_name;
 
 use super::Refusal;
+use super::entries::SUMS;
 use super::grid::{Cell, Grid, Line};
-use super::month_sheet::SUMS;
 
 const LAST_DAY: u32 = 31;
 /// The days of the shortest month, which any row of days has.

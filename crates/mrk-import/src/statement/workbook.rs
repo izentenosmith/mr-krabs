@@ -11,9 +11,10 @@ use mrk_money::{Currency, Money};
 
 use super::days::Columns;
 use super::grid::Cell;
-use super::month_sheet::{Month, Section, SheetLines, months};
+use super::month_sheet::{Month, SheetLines, months};
 use super::notes::Notes;
 use super::row_names::RowNames;
+use super::sections::Section;
 use super::{
     CellIssue, Field, IssueCode, MAX_ROWS, ReadError, Refusal, Source, SourceFile, Spent, cells,
     quiet,
