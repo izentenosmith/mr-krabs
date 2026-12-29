@@ -475,3 +475,21 @@ describe("C9: what is on screen couldn't be read again", () => {
     expect(document.body).not.toHaveFocus();
   });
 });
+
+it("C24: when neither the change of account nor the read after it answers, Commit waits until its account is known", async () => {
+  load(two);
+  await openTable();
+  api.import.setAccount.mockImplementationOnce(() => {
+    load(review.rows, { accountId: "a-save" });
+    api.import.get.mockRejectedValueOnce(refuse("INTERNAL"));
+    return Promise.reject(refuse("INTERNAL"));
+  });
+  await moveTo("Ahorro casa");
+  fireEvent.click((await dialog("Cambiar cuenta")).getByRole("button", { name: "Cancelar" }));
+  await dialogGone();
+  await expectLocked("Importar 2 en Visa Hogar", "Algo salió mal. Intenta de nuevo.");
+  fireEvent.click(await button("Importar 2 en Visa Hogar"));
+  expect(api.import.commit).not.toHaveBeenCalled();
+  await press("Reintentar");
+  expect(await button("Importar 2 en Ahorro casa")).not.toHaveAttribute("aria-disabled", "true");
+});

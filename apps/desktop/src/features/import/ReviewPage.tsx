@@ -105,7 +105,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
         </div>
       )}
       {isOpen && batch.kind === "statement" ? (
-        primarySlot && <Review batch={batch} filter={filter} primarySlot={primarySlot} />
+        primarySlot && <Review batch={batch} review={review} filter={filter} primarySlot={primarySlot} />
       ) : (
         <>
           {isOpen && <p className="text-muted-foreground text-sm break-words">{batch.fileName}</p>}

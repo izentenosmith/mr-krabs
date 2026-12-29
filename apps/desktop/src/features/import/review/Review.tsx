@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
@@ -40,9 +40,9 @@ type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean } | { type: 
 
 /**
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
- * primary goes in the page's header, which is there before the review is: `primarySlot`.
+ * primary goes in the page's header, which is there before the review is: `primarySlot`. `review` read it.
  */
-export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBatchDto; filter?: ImportFilter; primarySlot: HTMLElement }) {
+export function Review({ batch, review, filter: asked, primarySlot }: { batch: ImportBatchDto; review: UseQueryResult<ImportBatchDto>; filter?: ImportFilter; primarySlot: HTMLElement }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -247,14 +247,14 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
 
   // What is on screen and couldn't be read again: it may be old by now.
   const unknowns = useQuery(unknownQuery(batchId));
-  const stale = [query, unknowns].filter((q) => q.isError && q.data !== undefined && !(q === query && query.isFetchNextPageError));
+  const stale = [review, query, unknowns].filter((q) => q.isError && q.data !== undefined && !(q === query && query.isFetchNextPageError));
 
-  const ids = { left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account` };
+  const ids = { stale: `${id}-stale`, left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account` };
   const { unresolved } = batch.counts;
   const isMissing = query.isError && query.data === undefined && isNotImplemented(query.error);
-  const waits = lock.locked || isMissing || !account; // Commit names the account it writes to
+  const waits = lock.locked || isMissing || !account || review.isError; // Commit names the account it writes to
   const isStopped = unresolved > 0 || isArchived || !batch.canCommit;
-  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, !account && ids.account, unresolved > 0 && ids.left, ...archived.map((accountId) => archivedNotice(ids.archived, accountId))];
+  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, review.isError && ids.stale, !account && ids.account, unresolved > 0 && ids.left, ...archived.map((accountId) => archivedNotice(ids.archived, accountId))];
   const press = () => {
     if (waits) return;
     if (unresolved > 0) void goToUnresolved();
@@ -348,7 +348,11 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
         </ErrorAlert>
       )}
       <RetryArea isBusy={stale.some((q) => q.isFetching)} primary={primary}>
-        {stale.length > 0 && <LoadError error={stale[0]!.error} onRetry={() => stale.forEach((q) => void q.refetch())} />}
+        {stale.length > 0 && (
+          <div id={ids.stale}>
+            <LoadError error={stale[0]!.error} onRetry={() => stale.forEach((q) => void q.refetch())} />
+          </div>
+        )}
       </RetryArea>
       <Notices
         batch={batch}
