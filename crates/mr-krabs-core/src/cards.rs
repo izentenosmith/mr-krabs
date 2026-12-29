@@ -1040,7 +1040,7 @@ fn schedule_dto(plan: &InstallmentPlan) -> Vec<InstallmentDto> {
 
 /// A plan refusal as `VALIDATION` on the field it concerns (X-102: a negative interest
 /// names "Valor cuota").
-fn plan_error(e: CardError) -> ApiError {
+pub(crate) fn plan_error(e: CardError) -> ApiError {
     let (field, reason) = match &e {
         CardError::InstallmentsOutOfRange(_) => ("installments", FieldReason::OutOfRange),
         CardError::BelowPrice => ("installmentAmount", FieldReason::BelowPrice),
