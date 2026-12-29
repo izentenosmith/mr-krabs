@@ -572,7 +572,7 @@ mod tests {
         assert_eq!(heard(&mut ear), 1, "awake, it is announced");
         mac.act(Instant::now(), made.later(300));
         assert_eq!(heard(&mut ear), 0);
-        assert!(!mac.links[0].has_announced);
+        assert!(!mac.links[0].has_announced && !mac.links[0].is_open());
     }
 
     #[test]
@@ -640,7 +640,8 @@ mod tests {
         let works = |mac: &mut Worker| {
             mac.links[0].works = true;
             mac.network = mac.network();
-            mac.links[0].works = false;
+            mac.links[0].say(b"hola", now); // It fails: no machine has that address.
+            assert!(!mac.links[0].works);
             mac.network() == Network::Working
         };
         assert!(works(&mut mac), "one failure says nothing yet");
