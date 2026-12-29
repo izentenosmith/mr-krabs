@@ -1939,3 +1939,25 @@ fn the_last_cuota_counts_itself_and_dollars_have_their_sign() {
 
 const KIOSK_AND_MORE: &str =
     "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-900\n11/11/2026;TIENDA;-700\n";
+
+/// F59: the category sent with a choice is the one recorded, though its rule changed since.
+#[test]
+fn a_category_sent_with_a_choice_wins_over_a_rule_changed_since() {
+    let mut env = Env::new("seen-category");
+    env.spend("checking", "2026-11-10", "Kiosco", 5_000);
+    env.category_rule("kiosco");
+    let csv = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5000\n";
+    let batch = env.stage_csv("nov.csv", "checking", csv);
+    let seen = env.row(&batch, 2);
+    assert_eq!(
+        json!([seen["decision"], seen["categoryId"]]),
+        json!(["merge", pharmacy()])
+    );
+    let mut rule = env.ok("rule_list", json!({}))[0].clone();
+    rule["actions"] = json!([{ "type": "category", "categoryId": food() }]);
+    let rule = json!({ "id": rule["id"], "name": rule["name"], "isEnabled": true,
+        "scope": rule["scope"], "conditions": rule["conditions"], "actions": rule["actions"] });
+    env.ok("rule_save", json!({ "input": rule }));
+    env.change(&batch, &[2], new_in(&pharmacy()));
+    assert_eq!(env.row(&batch, 2)["categoryId"], json!(pharmacy()));
+}
