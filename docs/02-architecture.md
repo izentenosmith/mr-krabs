@@ -187,6 +187,8 @@ flowchart LR
 
 Data location: `~/Library/Application Support/cl.mrkrabs.app/` (`mrkrabs.sqlite`, and the last three `mrkrabs.pre-restore-*.sqlite` copies a restore keeps). Backups go to the folder the user picks ([ADR-0017](adr/0017-backup-file-format.md)).
 
+A backup or pre-restore copy made while an import is under review keeps that import's bank text, even after the review is finished or discarded. Backups are encrypted; pre-restore copies are plain SQLite files. The app keeps the newest three pre-restore copies, and you can delete them from this folder by hand.
+
 ## Cross-cutting concerns
 
 | Concern | Approach |
