@@ -737,3 +737,21 @@ it("C16: a next one opened from another filter gives focus back to the row it ca
   const el = await rowOf("AHORRO");
   await waitFor(() => expect(el).toHaveFocus());
 });
+
+it("C15: a match taken since the dialog opened reads the rows again", async () => {
+  load([doubtful(9, "FARMACIA")]);
+  await openTable();
+  const d = await openRow("FARMACIA");
+  choose(d, MERGE);
+  choose(d, /Farmacia/);
+  const taken = [candidate({ entryId: "e-1", isUsedByAnotherReview: true }), candidate({ entryId: "e-2", description: "Remedios" })];
+  load([doubtful(9, "FARMACIA", { candidates: taken })]);
+  api.import.updateRows.mockRejectedValueOnce(new ApiError("NOT_FOUND", "x", { "choice.entryId": "errors.field.notFound" }));
+  save(d);
+  await waitFor(() => expect(screen.getByRole("dialog").querySelector('[aria-invalid="true"]')).toBeInTheDocument());
+  fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+  await dialogGone();
+  const again = await openRow("FARMACIA");
+  choose(again, MERGE);
+  expect(option(again, /Farmacia/)).toHaveAttribute("aria-disabled", "true");
+});

@@ -28,6 +28,7 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
       return answer;
     } catch (raw) {
       if (await isGone(raw)) return null;
+      void refreshReview(qc, batchId); // what it was refused for may have changed, or only its answer failed
       throw raw;
     } finally {
       setSaving(false);
