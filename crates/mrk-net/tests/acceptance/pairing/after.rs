@@ -3,6 +3,7 @@
 use std::thread;
 use std::time::Instant;
 
+use mrk_net::wire::Message;
 use mrk_net::*;
 use pretty_assertions::assert_eq;
 
@@ -52,6 +53,24 @@ fn ac09_a_refusal_reaches_the_other_with_its_reason_whoever_refuses() {
         confirmed(&pairing).unwrap().refuse(reason);
         assert_eq!(joining.join().unwrap(), Err(refused));
     }
+}
+
+/// Over a real network it may still be on its way, and closing would destroy it if a ping crosses.
+#[test]
+fn a_refusal_is_given_time_to_arrive_but_not_for_ever() {
+    let limits = Limits::default();
+    let host = host(limits.clone());
+    let mut slow = RawMac::joiner(host.local_address(), key(2));
+    slow.join(host.code().digits(), (TRANSPORT_VERSION, [2; 16], b""));
+    let pairing = proved(&host);
+    let start = Instant::now();
+    let refusing = thread::spawn(move || pairing.refuse(9));
+    thread::sleep(ms(300));
+    slow.say_sealed(&Message::Ping);
+    assert_eq!(slow.hear_sealed(), Some(Message::Refused(9)));
+    refusing.join().unwrap();
+    let took = start.elapsed();
+    assert!(took >= limits.farewell && took < ms(5_000), "{took:?}");
 }
 
 #[test]

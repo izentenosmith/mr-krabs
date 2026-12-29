@@ -470,7 +470,9 @@ fn ac22_no_code_key_id_card_or_address_is_logged_or_printed() {
     for code in [host_code, other_code] {
         let list = format!("{:?}", code.as_bytes());
         for form in [&code, list.trim_matches(['[', ']'])] {
-            assert!(!all.contains(form), "a code is printed");
+            // The line is safe to show: both are gone, and it says what leaked.
+            let shown = all.lines().find(|line| line.contains(form));
+            assert_eq!(shown, None, "a code is printed");
         }
     }
     for form in ["127.0.0.1".to_owned(), format!(":{}", address.port())] {

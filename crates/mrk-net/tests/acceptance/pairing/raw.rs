@@ -190,6 +190,19 @@ impl RawMac {
         }
     }
 
+    /// The next one, when it is a refusal or a word of one record.
+    pub fn hear_sealed(&mut self) -> Option<Message> {
+        let (kind, sealed) = self.raw.read().ok()?;
+        assert_eq!(kind, PAIRING);
+        let mut plaintext = vec![0; sealed.len()];
+        let noise = self.sealed.as_mut().unwrap();
+        let len = noise.read_message(&sealed, &mut plaintext).unwrap();
+        plaintext.truncate(len);
+        let refused = (0..=255).map(Message::Refused);
+        let mut all = refused.chain([Message::Ping, Message::Confirmed, Message::Accepted]);
+        all.find(|message| encode(message) == [plaintext.clone()])
+    }
+
     fn noise_message(&mut self, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![0; 65_535];
         let noise = self.noise.as_mut().unwrap();
