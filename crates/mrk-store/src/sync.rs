@@ -889,7 +889,8 @@ fn touches(group: &Group, changed: &HashSet<(&str, &str)>) -> bool {
     group.rows.iter().any(is_changed)
 }
 
-/// What changed is something this Mac would send, and the categories still form a tree.
+/// What changed is something this Mac would send, the categories still form a tree, and no account
+/// has two opening balances.
 fn check_result(
     conn: &Connection,
     payload: &Payload,
@@ -903,7 +904,28 @@ fn check_result(
     if changed.iter().any(|(table, _)| *table == "category") && has_category_loop(conn)? {
         return Err(SyncError::Storage);
     }
+    let is_opening = |g: &Group| text(&g.rows[0], "kind") == Some("opening_balance");
+    if payload
+        .groups
+        .iter()
+        .any(|g| is_opening(g) && touches(g, changed))
+        && has_two_openings(conn)?
+    {
+        return Err(SyncError::Storage);
+    }
     Ok(())
+}
+
+/// Each Mac gives an opening balance an id of its own, so no key says that an account has two.
+fn has_two_openings(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM journal_entry e JOIN posting p ON p.entry_id = e.id \
+         WHERE e.kind = 'opening_balance' AND e.deleted = 0 AND p.deleted = 0 \
+           AND p.leg = 'account' \
+         GROUP BY p.account_id HAVING count(*) > 1)",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 fn has_category_loop(conn: &Connection) -> Result<bool> {
