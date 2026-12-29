@@ -16,10 +16,10 @@ use mrk_store::{
 
 use crate::FieldReason;
 use crate::api::{
-    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCandidateKind, ImportCheckDto,
-    ImportCheckKind, ImportClosingDto, ImportCountsDto, ImportDecision, ImportField, ImportFilter,
-    ImportIssueDto, ImportKind, ImportPendingReason, ImportRowDto, ImportRowSelection,
-    ImportRowsQuery, ImportStatus, ImportWarningCode, ImportWarningDto, InstallmentRefDto,
+    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCheckDto, ImportCheckKind,
+    ImportClosingDto, ImportCountsDto, ImportDecision, ImportField, ImportFilter, ImportIssueDto,
+    ImportKind, ImportPendingReason, ImportRowDto, ImportRowSelection, ImportRowsQuery,
+    ImportStatus, ImportTransferKind, ImportWarningCode, ImportWarningDto, InstallmentRefDto,
     LegStatus, MoneyDto, Page, SharePartInput, SplitInput, TxKind,
 };
 use crate::import_checks::stored_checks;
@@ -588,6 +588,9 @@ impl App {
         let recurring = links(|c| c.recurring_rule_id.as_ref());
         let items = self.item_facts(&recurring.iter().map(String::as_str).collect())?;
         let entries = self.store.entries_of(&entry_ids)?;
+        let settled = self.store.shares_settled_by(&entry_ids)?;
+        let reimbursements = settled.into_iter().filter_map(|s| s.settled_entry_id);
+        let reimbursements = reimbursements.collect();
         let rows = self.store.import_rows_of(&row_ids)?;
         let batches = self.store.open_import_batches()?;
         let mut by_row: HashMap<String, Vec<ImportCandidateRow>> = HashMap::new();
@@ -610,6 +613,7 @@ impl App {
                 .collect(),
             cuotas,
             items,
+            reimbursements,
         })
     }
 }
@@ -625,9 +629,26 @@ struct CandidateFacts {
     plans: HashMap<String, (InstallmentPlanRow, String)>,
     cuotas: HashMap<String, InstallmentRow>,
     items: Items,
+    /// The entries with which a friend paid back their share.
+    reimbursements: HashSet<String>,
 }
 
 impl CandidateFacts {
+    /// What a recorded entry moves, when it is in no category. A side on a hidden account is no
+    /// category either.
+    fn transfer(&self, entry_id: &str) -> Option<ImportTransferKind> {
+        let entry = self.entries.get(entry_id)?;
+        let legs = self.legs.get(entry_id)?;
+        if legs.iter().any(|l| l.category_id.is_some()) {
+            return None;
+        }
+        if entry.kind == transactions::SETTLEMENT || self.reimbursements.contains(entry_id) {
+            Some(ImportTransferKind::BetweenPeople)
+        } else {
+            Some(ImportTransferKind::OwnAccounts)
+        }
+    }
+
     /// `None` when what it points at was deleted meanwhile.
     fn dto(
         &self,
@@ -695,11 +716,10 @@ impl CandidateFacts {
         let own = on_accounts().find(|l| l.account_id == batch.account_id);
         if let Some(leg) = own.or_else(|| on_accounts().next()) {
             dto.account_id = leg.account_id.clone();
-            dto.amount = Some(match dto.kind {
-                ImportCandidateKind::RecordedTransfer => {
-                    unsigned(leg.amount_minor, &leg.currency_code)?
-                }
-                _ => signed(leg.amount_minor, &leg.currency_code)?,
+            dto.amount = Some(if self.transfer(id).is_some() {
+                unsigned(leg.amount_minor, &leg.currency_code)?
+            } else {
+                signed(leg.amount_minor, &leg.currency_code)?
             });
         }
         let mut categories = legs.iter().filter_map(|l| l.category_id.as_ref());
@@ -909,6 +929,12 @@ fn row_dto(
     let total = shown.purchase.map(|p| p.total_minor);
     let cash_price =
         total.map(|total| money(row.cash_price_minor.unwrap_or(total), &row.currency_code));
+    let joined = row.outcome.matched_entry_id.as_deref();
+    let transfer = match shown.decision {
+        ImportDecision::Transfer | ImportDecision::Convert => Some(ImportTransferKind::OwnAccounts),
+        ImportDecision::Merge => joined.and_then(|entry| facts.transfer(entry)),
+        _ => None,
+    };
     let status = row.status.as_deref().map(from_wire).transpose()?;
     let seen = row.outcome.seen_before.as_deref();
     let is_omitted = shown.decision == ImportDecision::Skip;
@@ -922,7 +948,8 @@ fn row_dto(
             .edited_description
             .clone()
             .unwrap_or_else(|| row.description.clone()),
-        amount: shown_amount(shown, &candidates)?,
+        amount: shown_amount(row, transfer)?,
+        transfer,
         account_id: batch.account_id.clone(),
         category_id: shown.category_id.map(str::to_owned),
         category_source: shown.category_source,
@@ -936,6 +963,9 @@ fn row_dto(
         first_due_month: shown.first_due_month.map(str::to_owned),
         needs_first_due_month: shown.needs_first_due_month,
         cash_price: cash_price.transpose()?,
+        purchase_total: total
+            .map(|total| money(total, &row.currency_code))
+            .transpose()?,
         has_interest: has_interest(row, shown.purchase),
         interest_category_id: row.interest_category_id.clone(),
         decision: shown.decision,
@@ -969,19 +999,10 @@ fn row_dto(
 
 /// The row's money as Transacciones writes it (MASTER §2): no sign for a transfer.
 fn shown_amount(
-    shown: &Shown<'_>,
-    candidates: &[ImportCandidateDto],
+    row: &ImportRowRow,
+    transfer: Option<ImportTransferKind>,
 ) -> Result<Option<MoneyDto>, ApiError> {
-    let row = shown.row;
-    let joined = row.outcome.matched_entry_id.as_ref();
-    let is_transfer = match shown.decision {
-        ImportDecision::Transfer | ImportDecision::Convert => true,
-        ImportDecision::Merge => candidates.iter().any(|c| {
-            c.kind == ImportCandidateKind::RecordedTransfer && c.entry_id.as_ref() == joined
-        }),
-        _ => false,
-    };
-    if !is_transfer {
+    if transfer.is_none() {
         return row_amount(row);
     }
     let amount = row

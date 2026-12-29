@@ -122,7 +122,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::CurrencyMismatch,
                     "currency",
-                    FieldReason::LockedByPostings,
+                    FieldReason::UnderReview,
                     "the account has a review in its currency",
                 ));
             }
@@ -131,7 +131,7 @@ impl App {
                 return Err(field_error(
                     ErrorCode::Validation,
                     "kind",
-                    FieldReason::LockedByPostings,
+                    FieldReason::UnderReview,
                     "the account has a review open",
                 ));
             }

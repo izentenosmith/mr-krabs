@@ -10,9 +10,9 @@ import { SearchSelect } from "@/components/form/SearchSelect";
 import { CreateCategoryDialog } from "@/features/categories/CreateCategoryDialog";
 import { categoryTreeKey } from "@/features/categories/queries";
 import { parentOptions } from "@/features/categories/tree";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { categoryChoices } from "@/features/rules/names";
-import { useRuleData } from "@/features/rules/queries";
+import { profilesQuery, useRuleData } from "@/features/rules/queries";
 import { placedRows, withFocusedRow } from "@/lib/windowRows";
 
 import { useRunningImport, type Lock } from "../ImportProvider";
@@ -105,11 +105,14 @@ function useMadeCategory(batchId: string, isLocked: boolean, use: (made: Made) =
 /** The file's category names the app doesn't know (pages/importar.md "Unknown categories"). */
 export function UnknownPanel({
   batchId,
+  profileId,
   lock,
   resolve,
   focusFilters,
 }: {
   batchId: string;
+  /** The format it was read with; it may have been deleted since. */
+  profileId: string | null;
   lock: Lock;
   /** Every row with this name takes the category; says whether they did, and never rejects. */
   resolve: (name: string, appliesTo: ImportSides, categoryId: string) => Promise<boolean>;
@@ -120,6 +123,7 @@ export function UnknownPanel({
   const query = useQuery(unknownQuery(batchId));
   const names = query.data ?? NO_NAMES;
   useLeaveWhenGone(batchId, query.error);
+  const hasFormat = useQuery(profilesQuery).data?.some((p) => p.id === profileId);
   const { categories } = useRuleData();
   const both = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
   const spending = useMemo(() => categoryChoices(t, categories, ["expense"]), [t, categories]);
@@ -182,7 +186,7 @@ export function UnknownPanel({
           </button>
           {isOpen && (
             <div ref={box} className="min-h-0 overflow-y-auto px-3 pb-2">
-              {names.some((u) => !u.isRemembered) && <p className="text-muted-foreground pb-2 text-xs">{t("import.review.unknown.notRemembered")}</p>}
+              {names.some((u) => !u.isRemembered) && <p className="text-muted-foreground pb-2 text-xs">{t(hasFormat ? "import.review.unknown.notRemembered" : "import.review.unknown.onlyHere")}</p>}
               <ul ref={list} className="flex flex-col gap-1" style={{ paddingBottom: padBottom }}>
                 {drawn.map(({ unknown: u, index, padBefore }) => (
                   <li

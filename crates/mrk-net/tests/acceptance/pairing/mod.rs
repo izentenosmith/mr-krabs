@@ -3,5 +3,5 @@
 mod after;
 mod attempts;
 mod hostile;
-mod macs;
+pub mod macs;
 mod raw;

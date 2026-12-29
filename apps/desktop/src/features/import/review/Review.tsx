@@ -1,18 +1,21 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportAskedAgainDto, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowSelection, type RuleSaveDto, type SplitInput } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
-import { useRuleData } from "@/features/rules/queries";
+import { isNegative } from "@/components/report/ReportAmount";
+import { rulesQuery, useRuleData } from "@/features/rules/queries";
+import { ruleStartOf, type RuleStart } from "@/features/rules/ruleForm";
+import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
@@ -25,10 +28,11 @@ import { Filters, SelectionBar } from "./FilterBar";
 import { focusGuard, isFocusFree } from "./focusGuard";
 import { archivedNotice, Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
-import { nextUnresolved, refreshReview, resolveName, unknownQuery } from "./queries";
-import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
+import { nextUnresolved, refreshReview, unknownQuery } from "./queries";
+import { ReviewTable, type ReviewTableHandle, type RowAction, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
-import { countSelected, everything, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
+import { countSelected, everything, hasAll, isSelected, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
+import { ShareDialog } from "./ShareDialog";
 import { StaleNote } from "./StaleNote";
 import { SummaryLine } from "./SummaryLine";
 import { UnknownPanel } from "./UnknownPanel";
@@ -37,13 +41,15 @@ import { useReviewRows } from "./useReviewRows";
 import { useRowChanges } from "./useRowChanges";
 import { useRowWords } from "./words";
 
-type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
+const only = (row: ImportRowDto): ImportRowSelection => ({ type: "ids", ids: [row.id] });
+
+type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "share"; rows: ImportRowDto[]; selected: ImportRowSelection; isFromMenu?: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
 /**
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
  * primary goes in the page's header, which is there before the review is: `primarySlot`. `review` read it.
  */
-export function Review({ batch, review, filter: asked, primarySlot }: { batch: ImportBatchDto; review: UseQueryResult<ImportBatchDto>; filter?: ImportFilter; primarySlot: HTMLElement }) {
+export function Review({ batch, review, filter, primarySlot, isCovered }: { batch: ImportBatchDto; review: UseQueryResult<ImportBatchDto>; filter: ImportFilter; primarySlot: HTMLElement; /** A dialog of the page is open over it. */ isCovered: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -55,11 +61,8 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   const words = useRowWords(names);
   const account = accounts.find((a) => a.id === batch.accountId);
 
-  // It opens on what is left to do, and stays there until the user chooses another.
-  const [opensOn] = useState<ImportFilter>(() => (batch.counts.unresolved > 0 ? "unresolved" : "all"));
-  const filter = asked ?? opensOn;
   const total = batch.counts[filter];
-  const { query, rows, missing, need } = useReviewRows(batchId, filter, total);
+  const { query, rows, missing, need, readUntil } = useReviewRows(batchId, filter, total);
   const isGone = useIsGone(batchId);
   useLeaveWhenGone(batchId, query.error);
 
@@ -67,6 +70,8 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   // One made in another filter is of rows that aren't here.
   const selection = ticked.filter === filter ? ticked : picked(filter);
   const selected = countSelected(selection, total, rows);
+  const selectionNow = useRef(selection);
+  selectionNow.current = selection;
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [refusal, setRefusal] = useState<CommitRefusal | null>(null);
 
@@ -75,6 +80,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   const change = useRef<HTMLButtonElement>(null);
   const seeArchived = useRef<HTMLButtonElement>(null);
   const setCategory = useRef<HTMLButtonElement>(null);
+  const shareButton = useRef<HTMLButtonElement>(null);
   const filters = useRef<HTMLDivElement>(null);
   const focusFilters = () => filters.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"], [data-clear]')?.focus();
   const focusPrimary = () => {
@@ -83,7 +89,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   };
 
   const hasChanged = useRef(false);
-  const { write, isSaving, lock, whileRunning } = useRowChanges(batchId, () => {
+  const { isSaving, lock, whileRunning, ...changes } = useRowChanges(batchId, () => {
     setRefusal(null);
     hasChanged.current = true;
   });
@@ -129,12 +135,13 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     if (rows.length === 0 && document.activeElement === document.body && !dialog) focusPrimary();
   });
 
+  /** What was done and, when some couldn't be, how many stayed. */
+  const tell = (done: string, more?: string | false | 0 | null) => toast(more ? `${done} ${more}` : done);
+  const stayed = (count: number) => count > 0 && t("import.review.stayed", { count });
   const failedToast = (raw: unknown) => (isNotImplemented(raw) ? notAvailableToast(t) : toast.error(t(answerCopyKey(raw))));
   const failedToRead = async (raw: unknown) => {
     if (!(await isGone(raw))) failedToast(raw);
   };
-  const update = (rowsSent: Parameters<typeof api.import.updateRows>[0]["rows"], patch: ImportRowPatch) =>
-    write(() => api.import.updateRows({ batchId, rows: rowsSent, patch }));
 
   const returnTo = useRef<Target | null>(null);
   /** The row, else the one that takes its place when the filter lets it go. One that isn't here was opened from another: that one. */
@@ -144,25 +151,56 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     if (at < 0) return returnTo.current ?? { ids: [row] };
     return { ids: [...order.slice(at), ...order.slice(0, at).reverse()] };
   };
+  const isDialogOpen = useRef(false);
+  isDialogOpen.current = dialog !== null || isCovered;
+  /** What an answer opens, unless the user opened something else meanwhile: that one keeps its focus. */
+  const openLate = (back: Target, next: OpenDialog) => {
+    if (isDialogOpen.current) return;
+    returnTo.current = back;
+    setDialog(next);
+  };
   const openRow = (row: ImportRowDto) => {
     returnTo.current = near(row.id);
     setDialog({ type: "row", row, isNext: false });
   };
   const saveRow = async (row: ImportRowDto, patch: ImportRowPatch, goesOn: boolean) => {
     const back = near(row.id);
-    if (Object.keys(patch).length > 0 && !(await update({ type: "ids", ids: [row.id] }, patch))) return;
+    const answer = Object.keys(patch).length > 0 ? await changes.update(only(row), patch) : undefined;
+    if (answer === null) return;
     returnTo.current = back;
+    const asked = answer?.askedAgain.find((a) => a.row.id === row.id);
+    if (asked) return setDialog({ type: "row", row: asked.row, isNext: false, asked });
     const next = goesOn ? await nextUnresolved(batchId, row.line).catch(failedToRead) : undefined;
     if (next && typeof next === "object" && next.id !== row.id) {
       returnTo.current = near(next.id);
       setDialog({ type: "row", row: next, isNext: true });
     } else setDialog(null);
   };
-  const omit = async (row: ImportRowDto, isOmitted: boolean) => {
+  const createRule = async (row: ImportRowDto) => {
+    const back = near(row.id);
+    const proposal = await api.rule.propose({ type: "row", rowId: row.id }).catch(failedToRead);
+    if (!proposal) return;
+    openLate(back, { type: "rule", start: ruleStartOf(proposal) });
+  };
+  const ruleSaved = ({ reviewRowsChanged: count }: RuleSaveDto) => {
+    tell(t("rules.created"), count && t("import.review.ruleUsed", { count }));
+    void changes.changed();
+    void qc.invalidateQueries({ queryKey: rulesQuery.queryKey });
+    setDialog(null);
+  };
+  const act = async (row: ImportRowDto, action: RowAction) => {
+    if (action === "rule") return createRule(row);
+    if (action === "share") return openLate(near(row.id), { type: "share", rows: [row], selected: only(row), isFromMenu: true });
     const back = near(row.id);
     const mayMove = focusGuard(`[data-treegrid-row="${row.id}"]`, '[role="menu"]');
+    const patch: ImportRowPatch =
+      action === "turn" ? { direction: isNegative(row.amount!) ? "credit" : "charge" } : { choice: { type: action === "omit" ? "skip" : "restore" } };
     try {
-      if (!(await update({ type: "ids", ids: [row.id] }, { choice: { type: isOmitted ? "skip" : "restore" } }))) return;
+      const answer = action === "ignore" ? await changes.ignoreSuggestion(row) : await changes.update(only(row), patch);
+      if (!answer) return;
+      // Turned, it started again: its dialog says what that lost.
+      const asked = answer.askedAgain.find((a) => a.row.id === row.id);
+      if (asked) return openLate(back, { type: "row", row: asked.row, isNext: false, asked });
       if (seen.current.filter === filter) setAwaited({ target: back, filter, mayMove });
     } catch (raw) {
       failedToast(raw);
@@ -175,28 +213,47 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     if (table.current) table.current.focusLast();
     else focusPrimary();
   };
-  /** How many a bar action changed and, when some couldn't be, how many stayed. */
-  const tell = (key: "omitted" | "categorySet", { changed, skipped }: ImportRowsChangeDto) => {
-    const stayed = skipped > 0 && t("import.review.stayed", { count: skipped });
-    toast([t(`import.review.${key}`, { count: changed }), stayed].filter(Boolean).join(" "));
-  };
   const omitSelected = async () => {
     const mayMove = focusGuard("[data-selection-bar]");
     try {
-      const answer = await update(sent(selection), { choice: { type: "skip" } });
+      const answer = await changes.update(sent(selection), { choice: { type: "skip" } });
       if (!answer) return;
-      tell("omitted", answer);
+      tell(t("import.review.omitted", { count: answer.changed }), stayed(answer.skipped));
       endSelection(selection, mayMove);
     } catch (raw) {
       failedToast(raw);
     }
   };
   const categorise = async (categoryId: string) => {
-    const answer = await update(sent(selection), { categoryId });
+    const answer = await changes.update(sent(selection), { categoryId });
     if (!answer) return;
-    if (answer.changed === 0) toast(t("import.review.categorySetNone"));
-    else tell("categorySet", answer);
+    if (answer.changed === 0) tell(t("import.review.categorySetNone"));
+    else tell(t("import.review.categorySet", { count: answer.changed }), stayed(answer.skipped));
     setSelection(picked(filter));
+    setDialog(null);
+  };
+
+  /** Who paid, who can take part and what can be stopped depend on every row picked, loaded or not. */
+  const openShare = async () => {
+    const hasMovedOn = () => isDialogOpen.current || selectionNow.current !== selection;
+    try {
+      const read = await readUntil((soFar) => hasMovedOn() || hasAll(selection, soFar));
+      if (hasMovedOn()) return;
+      const chosen = read.filter((r) => isSelected(selection, r.id));
+      setDialog({ type: "share", rows: chosen, selected: chosen.length === 1 ? only(chosen[0]!) : sent(selection) });
+    } catch (raw) {
+      if (!hasMovedOn()) await failedToRead(raw);
+    }
+  };
+  /** Read again, a row may have been shared or stopped since the dialog opened. */
+  const loaded = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  const share = async ({ selected, isFromMenu }: Extract<OpenDialog, { type: "share" }>, split: SplitInput | null, isUsual?: boolean) => {
+    const answer = await changes.share(selected, split, isUsual);
+    if (!answer) return;
+    const { changed, skipped } = answer;
+    if (split && changed === 0) tell(t("import.review.sharedNone"));
+    else if (split) tell(t("import.review.sharedCount", { count: changed }), skipped > 0 && t("import.review.sharedStayed", { count: skipped }));
+    if (!isFromMenu) setSelection(picked(filter));
     setDialog(null);
   };
 
@@ -311,11 +368,21 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
         }}
         onSelectAll={(isAll) => setSelection(isAll ? everything(filter) : picked(filter))}
         onOpen={openRow}
-        onOmit={(row, isOmitted) => void omit(row, isOmitted)}
+        onAct={(row, action) => void act(row, action)}
       />
     );
   };
 
+  const focusBack = () => {
+    if (table.current && returnTo.current) table.current.focus(returnTo.current);
+    else focusPrimary();
+  };
+  /** To the bar's button while the bar is there, else to where the user was in the table. */
+  const focusBar = (button: HTMLButtonElement | null) => {
+    if (button) button.focus();
+    else if (table.current) table.current.focusLast();
+    else focusPrimary();
+  };
   /** Focus after a dialog closes; the table takes it when its rows are there. */
   const closing = (act: () => void) => (e: Event) => {
     e.preventDefault();
@@ -365,10 +432,11 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
       />
       <UnknownPanel
         batchId={batchId}
+        profileId={batch.profileId}
         lock={lock}
-        resolve={async (name, appliesTo, categoryId) => {
+        resolve={async (...name) => {
           try {
-            return (await write(() => resolveName(batchId, name, appliesTo, categoryId))) !== null;
+            return (await changes.resolve(...name)) !== null;
           } catch (raw) {
             failedToast(raw);
             return false;
@@ -385,6 +453,8 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
             lock={lock}
             setCategory={setCategory}
             onSetCategory={() => setDialog({ type: "category" })}
+            share={shareButton}
+            onShare={openShare}
             onOmit={omitSelected}
             onClear={() => {
               setSelection(picked(filter));
@@ -403,14 +473,26 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
         <RowDialog
           row={dialog.row}
           isNext={dialog.isNext}
+          asked={dialog.asked}
           hasNext={unresolved > (dialog.row.decision === "pending" ? 1 : 0)}
           lock={lock}
           onCancel={() => setDialog(null)}
           onSave={saveRow}
-          onCloseAutoFocus={closing(() => {
-            if (table.current && returnTo.current) table.current.focus(returnTo.current);
-            else focusPrimary();
-          })}
+          onCloseAutoFocus={closing(focusBack)}
+        />
+      )}
+      {dialog?.type === "rule" && (
+        <SaveRuleDialog start={dialog.start} reviewId={batchId} onSaved={ruleSaved} onClose={() => setDialog(null)} onCloseAutoFocus={closing(focusBack)} />
+      )}
+      {dialog?.type === "share" && (
+        <ShareDialog
+          rows={dialog.rows.map((r) => loaded.get(r.id) ?? r)}
+          batch={batch}
+          accounts={accounts}
+          lock={lock}
+          onCancel={() => setDialog(null)}
+          onSave={(split, isUsual) => share(dialog, split, isUsual)}
+          onCloseAutoFocus={closing(() => (dialog.isFromMenu ? focusBack() : focusBar(shareButton.current)))}
         />
       )}
       {dialog?.type === "category" && (
@@ -419,11 +501,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
           lock={whileRunning}
           onCancel={() => setDialog(null)}
           onSave={categorise}
-          onCloseAutoFocus={closing(() => {
-            if (setCategory.current) setCategory.current.focus();
-            else if (table.current) table.current.focusLast();
-            else focusPrimary();
-          })}
+          onCloseAutoFocus={closing(() => focusBar(setCategory.current))}
         />
       )}
       {dialog?.type === "account" && (

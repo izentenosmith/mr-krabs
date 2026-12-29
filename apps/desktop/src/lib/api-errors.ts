@@ -141,3 +141,7 @@ export function failureState(error: unknown): { status: "notAvailable" } | { sta
   const { code } = ApiError.from(error);
   return code === "NOT_IMPLEMENTED" ? { status: "notAvailable" } : { status: "error", code };
 }
+
+/** What `FormError` shows of a refusal. */
+export const failureOf = (raw: unknown) => ({ code: ApiError.from(raw).code, messageKey: answerCopyKey(raw) });
+export type Failure = ReturnType<typeof failureOf>;

@@ -5,7 +5,7 @@ import { FormError } from "@/components/form/FormError";
 import { answerCopyKey } from "@/lib/api-errors";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-import { LockedButton } from "./LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 export interface ConfirmDialogProps {
   title: string;

@@ -9,6 +9,8 @@ const undos = new Map<string | number, () => void>();
 /** A toast that offers to undo what it says; ⌘Z runs the latest one still showing. */
 export function undoToast(text: string, label: string, undo: () => void) {
   const run = () => {
+    // Sonner gives focus back when it leaves the toast: now, not from under a dialog this opens.
+    if (document.activeElement?.closest("[data-sonner-toaster]")) (document.activeElement as HTMLElement).blur();
     undos.delete(id);
     undo();
   };

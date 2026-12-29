@@ -1308,6 +1308,8 @@ export type ImportRowDto = {
 	description: string,
 	/**  Signed: a charge is negative. A transfer's `display` has no sign (MASTER §2). */
 	amount: MoneyDto | null,
+	/**  `null` for an expense, an income or a row still to decide. */
+	transfer: ImportTransferKind | null,
 	accountId: string | null,
 	categoryId: string | null,
 	categorySource: CategorySource | null,
@@ -1322,6 +1324,8 @@ export type ImportRowDto = {
 	needsFirstDueMonth: boolean,
 	/**  As typed; until then, the installments added up. */
 	cashPrice: MoneyDto | null,
+	/**  What the purchase that the line would create adds up to: what is shared of it. */
+	purchaseTotal: MoneyDto | null,
 	/**  The installments add up to more than the cash price. */
 	hasInterest: boolean,
 	interestCategoryId: string | null,
@@ -1475,6 +1479,11 @@ export type ImportStep = "reading" | "matching" | "preparing" | "saving" | "undo
 
 /**  What a name in a file means: a category, or the account of a workbook's savings. */
 export type ImportTarget = { type: "category"; categoryId: string } | { type: "account"; accountId: string };
+
+/**  Money that changes place and is neither spent nor earned. Shown without a sign (MASTER §2). */
+export type ImportTransferKind = "own_accounts" | 
+/**  A settlement between members, or what a friend paid back (DEC-242). */
+"between_people";
 
 export type ImportUndoDto = { type: "undone"; batch: ImportBatchDto } | 
 /**  Something changed since the preview: nothing was written. */

@@ -6,7 +6,7 @@ import type { ImportBatchDto } from "@mr-krabs/api-client";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { cn } from "@/lib/utils";
 
 import { inLine } from "../inLine";
@@ -58,6 +58,7 @@ export function Notices({
       {t("import.review.see")}
     </LockedButton>
   );
+  const accountName = (id: string | null) => inLine(names.account(id ?? "").name);
   const firstDay = wrong.find((c) => c.kind === "day_balance");
   return (
     <>
@@ -80,9 +81,10 @@ export function Notices({
             })}
           </Notice>
         ))}
+      {batch.arrivedSplit && <Notice tone="info">{t("import.review.arrivedShared", { account: accountName(batch.accountId) })}</Notice>}
       {batch.totalsExcludePayments && <Notice tone="info">{t("import.review.noPayments")}</Notice>}
       {warnings.map((w, i) => {
-        const account = (id: string | undefined) => inLine(names.account(id ?? batch.accountId ?? "").name);
+        const account = (id: string | undefined) => accountName(id ?? batch.accountId);
         switch (w.code) {
           case "workbook_months": {
             const months = w.months.map((m, at) => (at === 0 ? dates.label(m) : dates.inText(m)));

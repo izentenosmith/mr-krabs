@@ -32,7 +32,7 @@ export function LanguageToggle({ className }: { className?: string }) {
           key={item.value}
           value={item.value}
           aria-label={item.name}
-          className="text-muted-foreground data-[state=on]:text-foreground h-6 min-w-8 px-1.5 text-xs"
+          className="text-muted-foreground data-[state=on]:text-foreground h-6 min-w-8 px-2 text-xs"
         >
           {item.label}
         </ToggleGroupItem>

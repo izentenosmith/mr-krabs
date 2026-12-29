@@ -2,6 +2,7 @@
 
 use pretty_assertions::assert_eq;
 
+use super::commit::expense;
 use super::commit_since::new_in;
 use super::*;
 
@@ -2049,4 +2050,63 @@ fn a_month_typed_before_the_card_had_its_days_is_not_used() {
     env.record(&batch);
     let tx = env.tx_at(&batch, 2);
     assert_eq!(tx["installment"]["firstDueMonth"], "2026-12");
+}
+
+/// X-580: a payment between people is in no category, so it is neither an income nor an expense.
+#[test]
+fn a_payment_between_people_shows_no_sign() {
+    let mut env = Env::new("between-people");
+    let split = env.household();
+    let partner = split["parts"][1]["memberId"].clone();
+    env.account(
+        "theirs",
+        json!({ "kind": "checking", "scope": "personal", "ownerMemberId": partner,
+                "visibility": "shared_full" }),
+    );
+    let settled = json!({ "fromAccountId": env.accounts["theirs"],
+        "toAccountId": env.accounts["mine"], "amount": clp(1_000), "date": "2026-11-20" });
+    env.ok("settlement_create", json!({ "input": settled }));
+    let mut shared = expense(&env, "mine", "2026-11-01", "Antes", 4_000);
+    shared["split"] = split;
+    shared["split"]["parts"][1] = json!({ "newParticipantName": "Amistad Inventada" });
+    env.ok("tx_create", json!({ "input": shared }));
+    let friend = env.ok("participant_list", json!({}))[0]["id"].clone();
+    let shares = env.lines("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+    let paid = json!({ "participantId": friend, "shareIds": shares,
+        "toAccountId": env.accounts["mine"], "date": "2026-11-25" });
+    env.ok("reimbursement_create", json!({ "input": paid }));
+
+    let csv = "Fecha;Detalle;Monto\n20/11/2026;ABONO;1.000\n25/11/2026;ABONO;2.000\n26/11/2026;SUELDO;9.000\n";
+    let batch = env.stage_csv("nov.csv", "mine", csv);
+    for (line, display) in [(2, "$1.000"), (3, "$2.000")] {
+        let row = env.row(&batch, line);
+        let candidate = &row["candidates"][0];
+        assert_eq!(
+            json!([
+                row["decision"],
+                row["transfer"],
+                row["amount"]["display"],
+                candidate["amount"]["display"]
+            ]),
+            json!(["merge", "between_people", display, display])
+        );
+    }
+    let income = env.row(&batch, 4);
+    assert_eq!(
+        json!([income["transfer"], income["amount"]["display"]]),
+        json!([null, "+$9.000"])
+    );
+}
+
+#[test]
+fn a_purchase_says_its_total_before_its_first_month() {
+    let mut env = Env::new("total-before-month");
+    env.account("plain", json!({ "kind": "credit_card" }));
+    let csv = "Fecha;Detalle;Monto;Cuota\n20/11/2026;SOFA;-10.000;01/03\n21/11/2026;MESA;-10.000;02/03\n22/11/2026;PAN;-10.000;\n";
+    let batch = env.stage_csv("tarjeta.csv", "plain", csv);
+    let total = |env: &mut Env, line| env.row(&batch, line)["purchaseTotal"]["display"].clone();
+    assert_eq!(env.row(&batch, 2)["needsFirstDueMonth"], true);
+    assert_eq!(total(&mut env, 2), "$30.000");
+    assert_eq!(total(&mut env, 3), "$20.000");
+    assert_eq!(total(&mut env, 4), json!(null));
 }

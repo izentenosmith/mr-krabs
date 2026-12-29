@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import { ArchiveIcon, InboxIcon, PencilIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link } from "@tanstack/react-router";
+import { useLinkProps } from "@tanstack/react-router";
 import type { AccountSummaryDto, MemberDto, View } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
@@ -106,7 +106,7 @@ export function AccountsSidebar({
           <ErrorAlert>
             <p>{t(errorCopyKey(state.code))}</p>
           </ErrorAlert>
-          <Button variant="ghost" size="sm" onClick={onRetry}>
+          <Button variant="outline" size="sm" onClick={onRetry}>
             {t("shell.retry")}
           </Button>
         </div>
@@ -210,16 +210,14 @@ function AccountRow({
 }) {
   const { t } = useTranslation();
   return (
-    <li {...CUT_ROW} className="group hover:bg-accent flex h-8 items-center gap-2 rounded-md px-2">
+    <li
+      {...CUT_ROW}
+      // §5's active style while its link is the current page; the marker's room is always kept.
+      className="group hover:bg-accent has-[[aria-current=page]]:bg-accent has-[[aria-current=page]]:border-brand flex h-8 items-center gap-2 rounded-md border-l-[3px] border-transparent pr-2 pl-[5px] has-[[aria-current=page]]:font-medium"
+    >
       <span className={cn("flex min-w-0 flex-1 items-center gap-1.5 text-sm", account.isArchived && "text-muted-foreground")}>
         {page ? (
-          <Link
-            to="/cards/$accountId"
-            params={{ accountId: page }}
-            className="focus-visible:ring-ring/50 min-w-0 rounded-sm outline-none hover:underline focus-visible:ring-[3px]"
-          >
-            <CutText className="block">{account.name}</CutText>
-          </Link>
+          <CardLink page={page} own={page === account.id} name={account.name} />
         ) : (
           <CutText>{account.name}</CutText>
         )}
@@ -246,9 +244,9 @@ function AccountRow({
         <Button
           variant="ghost"
           size="icon"
-          // No width until the row is hovered or holds focus, still a Tab stop (DEC-250):
-          // the name gets that space.
-          className="h-6 w-0 overflow-hidden opacity-0 group-focus-within:w-6 group-focus-within:opacity-100 group-hover:w-6 group-hover:opacity-100 focus-visible:opacity-100"
+          // No width, nor the row's gap, until the row is hovered or holds focus, still a Tab stop
+          // (DEC-250): the name gets that space and every balance ends at the same edge.
+          className="-ml-2 h-6 w-0 overflow-hidden opacity-0 group-focus-within:ml-0 group-focus-within:w-6 group-focus-within:opacity-100 group-hover:ml-0 group-hover:w-6 group-hover:opacity-100 focus-visible:opacity-100"
           aria-label={t("accounts.edit", { name: account.name })}
           data-account-edit={account.id}
           onClick={() => onEdit(account.id)}
@@ -257,6 +255,23 @@ function AccountRow({
         </Button>
       )}
     </li>
+  );
+}
+
+/**
+ * A card's name, a link to its page. The router marks every link to the open page as current; a
+ * linked USD section's opens its CLP card's page (not its `own`), so it never is (MASTER §5.1).
+ */
+function CardLink({ page, own, name }: { page: string; own: boolean; name: string }) {
+  const link = useLinkProps({ to: "/cards/$accountId", params: { accountId: page } });
+  return (
+    <a
+      {...link}
+      aria-current={own ? link["aria-current"] : undefined}
+      className="focus-visible:ring-ring/50 min-w-0 rounded-sm outline-none hover:underline focus-visible:underline focus-visible:ring-[3px]"
+    >
+      <CutText className="block">{name}</CutText>
+    </a>
   );
 }
 

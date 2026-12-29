@@ -324,3 +324,22 @@ describe("ReportGrid sticky bottom rows (X-28 browser check)", () => {
     expect(["A", "B", "C"].map(bottomOf)).toEqual(["72px", "36px", "0px"]);
   });
 });
+
+describe("ReportGrid summary line (budget.md: summary rows after a 2px border-t)", () => {
+  it.each([
+    ["the second pinned", (k: string) => k === "B"],
+    ["both pinned, as in Calendario", () => true],
+  ])("only the first summary row has it, on every cell: %s", (_, isPinned) => {
+    render(
+      <Grid
+        summaryRows={["A", "B"].map((k) => ({ key: k, label: `Fila ${k}`, data: { amount: "$1" }, stickyBottom: isPinned(k) }))}
+      />,
+    );
+    const cells = (name: RegExp) => {
+      const row = screen.getByRole("row", { name });
+      return [within(row).getByRole("rowheader"), ...within(row).getAllByRole("gridcell")];
+    };
+    for (const cell of cells(/^Fila A/)) expect(cell).toHaveClass("border-t-2");
+    for (const cell of [...cells(/^Fila B/), ...cells(/Cat sueldo/)]) expect(cell).not.toHaveClass("border-t-2");
+  });
+});

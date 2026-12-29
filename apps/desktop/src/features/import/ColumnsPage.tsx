@@ -9,7 +9,7 @@ import { FormError } from "@/components/form/FormError";
 import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { fieldMessage } from "@/lib/api-errors";
 
 import { AccountField, useFileAccounts } from "./AccountField";
@@ -203,7 +203,7 @@ function MatchColumns({ matching }: { matching: Matching }) {
             <Button
               type="button"
               variant="outline"
-              onClick={() => void (replaces ? navigate({ to: "/import/$batchId", params: { batchId: replaces.id } }) : navigate({ to: "/import" }))}
+              onClick={() => void (replaces ? navigate({ to: "/import/$batchId", params: { batchId: replaces.id }, search: { filter: replaces.filter } }) : navigate({ to: "/import" }))}
             >
               {t("import.cancel")}
             </Button>

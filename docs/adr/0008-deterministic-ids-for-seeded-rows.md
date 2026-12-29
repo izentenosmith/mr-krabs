@@ -1,6 +1,6 @@
 # ADR-0008 · Deterministic ids for seeded rows
 
-**Status:** Accepted (2026-11-22, with the schema review proposal rev. 3) · amended 2026-12-28, see [Amendment](#amendment-2026-12-28)
+**Status:** Accepted (2026-11-22, with the schema review proposal rev. 3) · amended 2026-12-28, see [Amendment](#amendment-2026-12-28) · amended by [ADR-0021](0021-what-the-exchange-sends.md): a Mac that joins a household gets these rows by sync and seeds none
 
 ## Context
 The household starts with a default category tree and default savings/investment accounts (docs/01). Each paired device creates them on its own: on household creation, and on adoption when a second device joins. With random UUIDv7 ids, two devices would produce two copies of every default row, and pairing would duplicate the whole tree.

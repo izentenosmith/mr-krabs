@@ -198,6 +198,7 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 ┌──────────────────────┬──────────────────────────────────────────┐
 │ ● Mr Krabs           │ Transacciones  [controls]        [Nuevo] │  page header row, 44px
 │ [Mío | Hogar | Todo] │                                          │  lens switcher
+│ ──────────────────── │                                          │  below: scrolls as one block
 │ Resumen              │ content (tables, matrices, charts)       │
 │ Transacciones        │                                          │
 │ Presupuesto          │                                          │
@@ -210,7 +211,7 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 │ Tasas de cambio      │                                          │
 │ ─ Cuentas ──────  +  │                                          │
 │ accounts, balances   │                                          │
-│ (scrolls)            │                                          │
+│ ──────────────────── │                                          │  above: scrolls as one block
 │ ⚙            ES EN   │                                          │  sidebar footer
 └──────────────────────┴──────────────────────────────────────────┘
 ```
@@ -226,15 +227,19 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
   notice above the grid, as `pages/budget.md` says), and the grid's region fills the rest of the
   window's height and scrolls inside itself on both axes, so its sticky header row, first column
   and bottom rows hold and long grids virtualize (§7). The window itself does not scroll on these
-  pages, and the sidebar scrolls on its own. Every other page
+  pages. Every other page
   keeps window scroll.
+- **The sidebar never leaves the window**, on any page: the brand and lens switcher stay at its top
+  and the footer (Ajustes, ES/EN) at its bottom. Between them the menu and the accounts scroll
+  together, as one block *(approved, Design/DEC-1036)*. The sketch's two rules mark where that
+  block starts and ends; they are not drawn.
 
 ### Keyboard (NFR-11)
 
 | Shortcut | Action |
 |---|---|
 | ⌘K | Command palette. **Not built**, no milestone (Design/DEC-1003) |
-| ⌘N | New transaction (Design/DEC-1003) |
+| ⌘N | New transaction (Design/DEC-1003). In Transacciones, what "Nuevo" does; from another page it goes to Transacciones, with no filter added, and opens the dialog there *(approved, Design/DEC-1035)* |
 | ⌘1 / ⌘2 / ⌘3 | Lens: Personal / Household / Combined |
 | ⌘F | Focus search. **Not built**, no milestone: no view has a search yet (Design/DEC-1003) |
 | ↑ ↓ / Enter / Esc | Move in tables / open / close |
@@ -330,7 +335,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 - **What it is:** the lens is the view every report and list reads (M2/DEC-30 Q9, extended by
   DEC-200 Q2): **Mío** = `personal`, **Hogar** = `household`, **Todo** = `combined`
   ("Mío | Hogar | Todo", en "Mine | Household | All"). docs/03 says what each includes.
-- **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width, three equal items) at
+- **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width; three items, equal in
+  Spanish, each as wide as its label needs in English *(approved, Design/DEC-1030)*) at
   the top of the sidebar, under the brand mark and above the nav (§5's sketch). The group's
   `aria-label` is "Vista" / "View". It is Radix `ToggleGroup type="single"` as installed: the root
   is `role="radiogroup"` and each item `role="radio"` with `aria-checked` (no `aria-pressed`), plus
@@ -398,8 +404,8 @@ that line with `aria-describedby`, so a screen reader reads the reason with the 
 
 **Scrolling**
 
-- The switcher is fixed at the top of the sidebar; the sidebar's account list scrolls under it
-  (§5). A switch scrolls nothing itself: window pages and grid regions keep their scroll
+- The switcher is fixed at the top of the sidebar; the menu and the accounts scroll together
+  under it (§5) *(approved, Design/DEC-1036)*. A switch scrolls nothing itself: window pages and grid regions keep their scroll
   position (R1) unless the swap to "Cargando…" makes the content shorter, which clamps it; the
   position is not restored when the answer arrives *(approved, M3/DEC-219)*.
 
@@ -734,6 +740,7 @@ sidebar's adds the Conflictos item and a balance-only row.
 - CSS transitions only (no animation library).
 - Durations: micro feedback 120ms · enter 200ms · exit 140ms. Easing `ease-out` on enter,
   `ease-in` on exit.
+- Dialogs enter with motion and close at once; menus and lists have both *(approved, Design/DEC-1031)*.
 - Animate `opacity` and `transform` only. Never block input.
 - `prefers-reduced-motion: reduce` → transitions off (global rule in `index.css`).
 
@@ -766,7 +773,7 @@ writing another:
 | `PageTitle` | The page's `h2`, the last target of R11. |
 | `LoadError` / `ErrorAlert` | A failed load with "Reintentar" / a form-level error (§7.1). |
 | `NotAvailable` | §7.2's not-yet-available block. |
-| `LockedButton` | A button whose write is in flight (§7.3 R4). Today in `features/recurring/`; it belongs in `src/components/`. |
+| `LockedButton` | A button whose write is in flight (§7.3 R4). It lives in `src/components/`. |
 | `Field`, `FormError`, `MoneyInput`, `SearchSelect`, `MemberOptions` | Form fields (§7.1). |
 
 Not built: the import row suggested by AI (`Sparkles` + "Propuesto", §2), which comes with M6.

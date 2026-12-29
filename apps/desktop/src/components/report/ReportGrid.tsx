@@ -140,10 +140,12 @@ export function ReportGrid<R>({
       else next.add(key);
       return next;
     });
-  const { body, bottom } = useMemo(() => {
+  const { body, bottom, firstSummary } = useMemo(() => {
     const visible = reportGridRows(rows, summaryRows, collapsed);
     const sticky = (r: ReportGridRow<R>) => r.type === "summary" && r.stickyBottom;
-    return { body: visible.filter((r) => !sticky(r)), bottom: visible.filter(sticky) };
+    const body = visible.filter((r) => !sticky(r));
+    const bottom = visible.filter(sticky);
+    return { body, bottom, firstSummary: [...body, ...bottom].find((r) => r.type === "summary")?.key };
   }, [rows, summaryRows, collapsed]);
   const hasHeaderStop = columns.some((c) => c.headerFocusable);
   const endColumn = columns.find((c) => c.sticky === "end");
@@ -235,6 +237,7 @@ export function ReportGrid<R>({
           ? r.category.name
           : r.label;
     const expanded = r.type === "summary" ? undefined : r.expanded;
+    const topLine = r.key === firstSummary && "border-t-2"; // budget.md "Summary rows"
     return (
       <tr
         key={r.key}
@@ -259,6 +262,7 @@ export function ReportGrid<R>({
             rowRing(columns.length === 0 ? "only" : "first"),
             r.type === "section" && "text-muted-foreground text-xs font-medium",
             r.type === "summary" && "font-medium",
+            topLine,
             expanded !== undefined && "cursor-pointer",
             ring,
           )}
@@ -293,6 +297,7 @@ export function ReportGrid<R>({
                 // Every cell paints its row's surface: sticky cells (end column, bottom rows) must
                 // hide what scrolls under them (F9).
                 "border-b px-3 whitespace-nowrap",
+                topLine,
                 surface(r),
                 rowRing(i === columns.length - 1 ? "last" : "middle"),
                 c.align === "end" && "text-right",

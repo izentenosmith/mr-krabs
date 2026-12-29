@@ -5,7 +5,8 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { answer, api, bare, deferred, doubtful, ID, load, resetReview, review, row, unknown } from "./m5-review-fixtures";
+import { profile } from "./m5-import-fixtures";
+import { answer, api, bare, db, deferred, doubtful, ID, load, resetReview, review, row, unknown } from "./m5-review-fixtures";
 import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, layOut, openRow, openTable, pickCategory, pickIn, press, primary, rowOf, save } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -87,6 +88,7 @@ describe("C10: names the app doesn't know", () => {
 
   it("says that they serve only this import when Rust doesn't remember them, and only then", async () => {
     const text = "Sirven solo para esta importación: el formato es del hogar y la cuenta no se comparte completa.";
+    db.profiles = [profile("p-1", "Banco Prueba")]; // with its format gone, the text is another (F106)
     load([bare(9, "KIOSCO")], {}, [unknown("Super", 14, 0, { isRemembered: false })]);
     const first = await openTable();
     expect(await screen.findByText(text)).toBeInTheDocument();

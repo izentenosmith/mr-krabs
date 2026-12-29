@@ -49,6 +49,7 @@ field_reasons! {
     Cycle => "cycle",
     FullNumber => "fullNumber",
     LockedByPostings => "lockedByPostings",
+    UnderReview => "underReview",
     NotEditable => "notEditable",
     HouseholdAccount => "householdAccount",
     NotAnExpense => "notAnExpense",

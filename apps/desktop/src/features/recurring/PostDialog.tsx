@@ -13,7 +13,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 import { percentText } from "@/lib/percent";
 
-import { LockedButton } from "./LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 /** `recurring_candidates` as the dialog sees it. */
 export type CandidatesState =

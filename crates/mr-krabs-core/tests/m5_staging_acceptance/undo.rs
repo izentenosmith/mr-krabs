@@ -245,6 +245,24 @@ fn c29_what_the_user_changed_is_deleted_and_what_they_deleted_is_left() {
     assert_eq!(of_gone(&env), before);
 }
 
+/// The sync tells by this order whether a posting died with its entry (docs/05).
+#[test]
+fn an_undone_import_deletes_an_entry_before_its_postings() {
+    let mut env = Env::new("undo-order");
+    let batch = env.recorded("nov.csv", "checking", KIOSK);
+    let entry = text(&env.row(&batch, 2)["matchedEntryId"]);
+    env.undo(&batch);
+    let order = env.lines(&format!(
+        "SELECT CAST(ce.hlc < cp.hlc AS TEXT) FROM posting p
+         JOIN field_clock ce ON ce.entity = 'journal_entry' AND ce.entity_id = p.entry_id
+             AND ce.field = 'deleted'
+         JOIN field_clock cp ON cp.entity = 'posting' AND cp.entity_id = p.id
+             AND cp.field = 'deleted'
+         WHERE p.entry_id = '{entry}' AND p.deleted = 1"
+    ));
+    assert_eq!(order, ["1", "1"]);
+}
+
 #[test]
 fn c30_a_merged_transaction_is_pending_again_only_if_nobody_changed_it() {
     let mut env = Env::new("undo-30");

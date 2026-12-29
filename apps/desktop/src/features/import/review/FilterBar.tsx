@@ -4,7 +4,7 @@ import type { ImportBatchDto, ImportFilter } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
@@ -39,7 +39,7 @@ export function Filters({
           value={f}
           aria-disabled={lock.locked || undefined}
           aria-describedby={lock["aria-describedby"]}
-          className="flex-none px-3 aria-disabled:opacity-50"
+          className="flex-none px-3 aria-disabled:opacity-50 aria-disabled:data-[state=off]:hover:bg-transparent aria-disabled:data-[state=off]:hover:text-inherit"
         >
           {t(`import.review.filter.${f}`)} <span className="text-muted-foreground tabular-nums">{count(counts[f])}</span>
         </ToggleGroupItem>
@@ -54,6 +54,8 @@ export function SelectionBar({
   lock,
   setCategory,
   onSetCategory,
+  share,
+  onShare,
   onOmit,
   onClear,
 }: {
@@ -62,6 +64,9 @@ export function SelectionBar({
   /** The button that opens the dialog, for its focus. */
   setCategory: Ref<HTMLButtonElement>;
   onSetCategory: () => void;
+  share: Ref<HTMLButtonElement>;
+  /** Never rejects. It may have rows to read before its dialog opens. */
+  onShare: () => Promise<void>;
   /** Never rejects: it says itself what failed. */
   onOmit: () => Promise<void>;
   onClear: () => void;
@@ -73,6 +78,13 @@ export function SelectionBar({
     await onOmit();
     setOmitting(false);
   };
+  const [isOpening, setOpening] = useState(false);
+  const openShare = async () => {
+    if (isOpening) return;
+    setOpening(true);
+    await onShare();
+    setOpening(false);
+  };
   const text = t("import.review.selected", { count: selected });
   return (
     <div role="group" aria-label={text} data-selection-bar="" className="flex items-center gap-2 text-sm">
@@ -81,6 +93,9 @@ export function SelectionBar({
       </span>
       <LockedButton {...lock} ref={setCategory} variant="outline" size="sm" onClick={onSetCategory}>
         {t("import.review.setCategory")}
+      </LockedButton>
+      <LockedButton {...lock} ref={share} variant="outline" size="sm" aria-busy={isOpening || undefined} onClick={() => void openShare()}>
+        {t("import.review.share")}
       </LockedButton>
       <LockedButton {...lock} variant="outline" size="sm" aria-busy={isOmitting || undefined} onClick={() => void omit()}>
         {t("import.review.skip")}
