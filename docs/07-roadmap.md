@@ -38,7 +38,7 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
-| M8 Sync network | Not started |
+| M8 Sync network | In progress: `mrk-net` can find, pair and connect two Macs, and the app doesn't use it yet; the sync loop and the screens are to come |
 | M9 Hardening and release | In progress: encrypted backup and restore, CSV export and the `.dmg` build merged |
 | Design alignment | In progress: the docs, the design system and the app are being made to agree |
 
@@ -171,7 +171,7 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 - Simulation property tests with 2–3 in-process peers.
 
 ### M8 · Sync network
-- `mdns-sd` discovery, SPAKE2 pairing (typed code), Noise XX transport (`snow`), live push while connected, unpair/revoke.
+- mDNS discovery, SPAKE2 pairing (typed code), Noise XX transport (`snow`), live push while connected, unpair/revoke.
 - **Done when:** two Macs edited offline for a week converge after one sync, with zero lost edits and duplicates flagged.
 
 ### M9 · Hardening & release

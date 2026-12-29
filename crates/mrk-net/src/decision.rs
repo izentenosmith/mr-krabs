@@ -217,7 +217,7 @@ impl Heard {
         info!(code = ended.code(), "pairing ended");
         lock(&self.state).ended = Some(ended);
         self.changed.notify_all();
-        link.close();
+        link.close_between_sends();
     }
 
     /// Notes that the word has come, if it was due.
@@ -230,5 +230,61 @@ impl Heard {
             self.changed.notify_all();
         }
         is_due
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    /// The two sides of one, with keys of nobody.
+    fn both() -> (Decision, Decision) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (far, _) = listener.accept().unwrap();
+        let noise = || snow::Builder::new("Noise_NN_25519_ChaChaPoly_BLAKE2s".parse().unwrap());
+        let mut host = noise().build_responder().unwrap();
+        let mut joiner = noise().build_initiator().unwrap();
+        let (mut sent, mut read) = ([0; 100], [0; 100]);
+        let len = joiner.write_message(&[], &mut sent).unwrap();
+        host.read_message(&sent[..len], &mut read).unwrap();
+        let len = host.write_message(&[], &mut sent).unwrap();
+        joiner.read_message(&sent[..len], &mut read).unwrap();
+        let (host, joiner) = (host.into_transport_mode(), joiner.into_transport_mode());
+        let limits = Limits::default();
+        (
+            Decision::of_host(near.into(), host.unwrap(), &limits).unwrap(),
+            Decision::of_joiner(far.into(), joiner.unwrap(), &limits).unwrap(),
+        )
+    }
+
+    /// Or macOS may say that the answer went out, and drop it: this Mac would be paired alone.
+    #[test]
+    fn a_refusal_does_not_close_while_the_answer_is_being_sent() {
+        let (host, joiner) = both();
+        let link = &host.open.0;
+        let sending = link.hold_sends();
+        let refusing = thread::spawn(move || joiner.refuse(1));
+        let ended = wait_while(
+            &host.heard.changed,
+            &host.heard.state,
+            Duration::from_secs(15),
+            |state| state.ended.is_none(),
+        )
+        .ended;
+        assert_eq!(ended, Some(PairingError::Refused { reason: 1 }));
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(link.check_open(), Ok(()));
+        drop(sending);
+        let start = Instant::now();
+        while link.check_open().is_ok() {
+            assert!(start.elapsed() < Duration::from_secs(15), "it stays open");
+            thread::sleep(Duration::from_millis(10));
+        }
+        refusing.join().unwrap();
     }
 }
