@@ -1182,6 +1182,51 @@ fn what_is_not_merged_yet_an_account_handed_over_and_what_its_owner_paid_from_it
     );
 }
 
+/// The person who paid from it undoes the split, and both Macs go on.
+#[test]
+fn undoing_what_was_paid_releases_an_account_handed_over() {
+    let (a, mut b) = couple("handed-released");
+    let account = a.account("De Ana", "shared_full");
+    sync(&a, &b);
+    a.ok(
+        "account_update",
+        json!({ "id": account, "input": { "name": "De Ana", "kind": "checking",
+            "currency": "CLP", "scope": "household" } }),
+    );
+    let entry = b.spend(&account, &food(), "1000", "pan");
+    b.edit(&entry, json!({ "split": b.halves() }));
+    assert_neither_takes(&a, &b);
+    b.tick();
+    b.delete(&entry);
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+}
+
+/// One person alone undoes a split and then hands the account over, and a cut comes between the
+/// two: accounts go in the first batch, and the entry in a later one.
+#[test]
+fn an_account_handed_over_arrives_before_the_split_undone_for_it() {
+    let (a, b) = couple("handed-cut");
+    let a = a.with_batch_rows(1);
+    let account = a.account("De Ana", "shared_full");
+    let other = a.account("Otra", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    a.edit(&entry, json!({ "split": a.halves() }));
+    sync(&a, &b);
+    for amount in ["2000", "3000"] {
+        a.spend(&other, &food(), amount, "antes");
+    }
+    a.delete(&entry);
+    a.ok(
+        "account_update",
+        json!({ "id": account, "input": { "name": "De Ana", "kind": "checking",
+            "currency": "CLP", "scope": "household" } }),
+    );
+    assert!(push(&a, &b) > 1);
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+}
+
 /// Two people tidy up the same duplicate, each the other way: no category would be left.
 #[test]
 fn what_is_not_merged_yet_two_categories_merged_into_each_other() {
@@ -1212,6 +1257,32 @@ fn an_entry_deleted_on_both_macs_stops_nothing() {
     assert_eq!(answers, [None, None]);
     sync(&a, &b);
     assert_eq!(a.shared(), b.shared());
+}
+
+/// Only the deletion is the same on both. What each changed before it still counts, for when the
+/// entry is restored.
+#[test]
+fn an_entry_whose_money_changed_on_both_macs_is_not_merged_by_deleting_it() {
+    for is_edited_twice in [false, true] {
+        let (a, mut b) = couple("edited-and-deleted");
+        let account = a.account("Corriente", "shared_full");
+        let entry = a.spend(&account, &food(), "1000", "pan");
+        sync(&a, &b);
+        b.tick();
+        let to = |amount: &str| json!({ "amount": { "amount": amount, "currency": "CLP" } });
+        a.edit(&entry, to("2000"));
+        if is_edited_twice {
+            b.edit(&entry, to("3000"));
+        }
+        a.delete(&entry);
+        b.delete(&entry);
+        if is_edited_twice {
+            assert_neither_takes(&a, &b);
+        } else {
+            sync(&a, &b);
+            assert_eq!(a.shared(), b.shared());
+        }
+    }
 }
 
 /// Each Mac adds one partner, as it may: only both together make three members.
@@ -1741,7 +1812,34 @@ fn a_settlement_with_oneself_and_a_transfer_to_the_same_account_are_refused() {
     );
 }
 
-/// The other Mac held the account once, and asks with one stamp after another.
+/// The account came with a batch that was cut, and its last change could not be claimed yet: the
+/// next batch brings it again, and nothing in it is new.
+#[test]
+fn an_account_made_private_between_two_batches_stops_nothing() {
+    let (a, b) = couple("private-between");
+    let b = b.with_batch_rows(1);
+    let account = b.account("Conjunta", "shared_full");
+    let other = b.account("De Beto", "shared_full");
+    for amount in ["1000", "2000", "3000"] {
+        b.spend(&other, &food(), amount, "pan");
+    }
+    b.ok("account_archive", json!({ "id": account }));
+    let first = b.batch_for(&a, &a.hello_for(&b)).unwrap();
+    assert!(first.remaining > 0);
+    a.take(&b, &first).unwrap();
+    a.ok(
+        "account_update",
+        json!({ "id": account, "input": { "name": "Conjunta", "kind": "checking",
+            "currency": "CLP", "scope": "personal", "visibility": "private" } }),
+    );
+    assert!(push(&b, &a) > 0);
+    assert_eq!(
+        a.int("SELECT count(*) FROM journal_entry WHERE kind = 'regular'"),
+        3
+    );
+}
+
+/// The other Mac held the account once, and asks with one stamp after another, of either Mac.
 #[test]
 fn when_a_private_account_changed_is_not_told() {
     let (mut a, mut b) = couple("private-when");
@@ -1760,7 +1858,7 @@ fn when_a_private_account_changed_is_not_told() {
     b.tick();
     b.ok("account_archive", json!({ "id": account }));
     let sent = b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes;
-    let ask = |hlc: i64| {
+    let ask = |device: &str, hlc: i64| {
         let mut batch: Value = serde_json::from_slice(&sent).unwrap();
         batch["from"] = json!({});
         batch["to"] = json!({});
@@ -1770,11 +1868,14 @@ fn when_a_private_account_changed_is_not_told() {
             field.as_array_mut().unwrap().truncate(1);
         }
         let field = rows[0]["fields"]["visibility"].as_array_mut().unwrap();
-        field.extend([json!(hlc), json!(a.device)]);
+        field.extend([json!(hlc), json!(device)]);
         let bytes = serde_json::to_vec(&batch).unwrap();
         a.engine.apply(&b.peer(), &bytes).map(|x| x.changed)
     };
-    assert_eq!(ask(made_private + 1), ask(made_private - 1));
+    for device in [&a.device, &b.device] {
+        let [before, after] = [-1, 1].map(|by| ask(device, made_private + by));
+        assert_eq!(before, after, "{device}");
+    }
 }
 
 /// The other Mac can't know of the link, which is never sent, so it did nothing wrong.

@@ -4,16 +4,18 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use mrk_domain::{Leg, normalize_name, validate_balanced, validate_civil_date, validate_period};
+use mrk_domain::{
+    Leg, StoredLeg, normalize_name, roles, validate_balanced, validate_civil_date, validate_period,
+};
 use mrk_money::{Money, parse_rate_stored};
-use mrk_store::Write;
+use mrk_store::{EntryRow, Write};
 use mrk_sync::wire::{FORMAT, Payload, Row, State, Value};
 use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, Position, SyncEngine, SyncError};
 
-use crate::App;
 use crate::members::MAX_MEMBERS;
-use crate::support::{check_id, currency_code, sort_order, stored_leg};
-use crate::transactions::has_known_shape;
+use crate::support::{currency_code, sort_order, stored_leg};
+use crate::transactions::{SETTLEMENT, has_known_shape};
+use crate::{ApiError, App, ErrorCode};
 
 /// One Mac's side of a sync. Locks the app for one call at a time, never while waiting.
 pub struct SyncHandle {
@@ -45,8 +47,21 @@ impl SyncHandle {
     }
 
     /// Runs `f` in one transaction, once `peer` is known to be paired. A panic in `f` rolls it back
-    /// and leaves the app usable.
+    /// and leaves the app usable. What stops a sync is always in the log.
     fn call<T>(
+        &self,
+        peer: &PeerId,
+        f: impl FnOnce(&App, &Write<'_>) -> Result<T, SyncError>,
+    ) -> Result<T, SyncError> {
+        let out = self.locked(peer, f);
+        if let Err(e) = &out {
+            // Ids and sizes, never values.
+            tracing::warn!(error = %e, "sync call refused");
+        }
+        out
+    }
+
+    fn locked<T>(
         &self,
         peer: &PeerId,
         f: impl FnOnce(&App, &Write<'_>) -> Result<T, SyncError>,
@@ -102,7 +117,10 @@ impl SyncEngine for SyncHandle {
         self.call(peer, |app, w| {
             let payload = Payload::decode(batch, app.store.schema_version()?)?;
             let seen = payload.groups.iter().map(|g| &g.seen);
-            if !seen.chain([&payload.from, &payload.to]).all(names_devices) {
+            if !seen
+                .chain([&payload.from, &payload.to, &payload.held])
+                .all(names_devices)
+            {
                 return Err(SyncError::Malformed);
             }
             let mine = app.store.household()?;
@@ -115,16 +133,17 @@ impl SyncEngine for SyncHandle {
                 if !payload.rows().all(is_valid) {
                     return Err(SyncError::Malformed);
                 }
-                let merged = w.merge(&payload)?;
+                let merged = w.merge(&payload, peer.as_str())?;
                 for entry in &merged.entries {
                     app.check_entry(entry)?;
                 }
                 if !merged.entries.is_empty() {
-                    app.ensure_balances(false).map_err(malformed)?;
+                    app.ensure_balances(false).map_err(refused)?;
                 }
-                if app.store.household()?.is_none() || app.store.members()?.len() > MAX_MEMBERS {
+                if app.store.household()?.is_none() {
                     return Err(SyncError::Malformed);
                 }
+                app.check_members(peer, &payload.held)?;
                 changed = merged.changed;
             }
             Ok(Applied {
@@ -150,8 +169,47 @@ impl App {
         })
     }
 
+    /// A household has two members. When each Mac added one that the other didn't know, neither did
+    /// anything wrong.
+    fn check_members(&self, peer: &PeerId, held: &Position) -> Result<(), SyncError> {
+        let members = self.store.members()?;
+        if members.len() <= MAX_MEMBERS {
+            return Ok(());
+        }
+        for m in &members {
+            if !self
+                .store
+                .is_known_to(peer.as_str(), held, "member", &m.id)?
+            {
+                return Err(SyncError::Storage);
+            }
+        }
+        Err(SyncError::Malformed)
+    }
+
+    /// Who paid a shared expense or a settlement owns the account it was paid from (DEC-203), and a
+    /// settlement goes to an account of the other member. The other Mac may have handed the account
+    /// over meanwhile, so breaking this is nobody's fault.
+    fn check_payer(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<(), SyncError> {
+        let owner = |leg: &StoredLeg| match &leg.posting.leg {
+            Leg::Account(id) => self.payer_of_account(id).map_err(refused),
+            _ => Ok(None),
+        };
+        let (from, to) = roles(legs).map_err(malformed)?;
+        let is_paid_by_owner = owner(from)? == entry.payer_member_id;
+        let is_paid_to_other = entry.kind != SETTLEMENT || {
+            let payee = owner(to)?;
+            payee.is_some() && payee != entry.payer_member_id
+        };
+        if is_paid_by_owner && is_paid_to_other {
+            Ok(())
+        } else {
+            Err(SyncError::Storage)
+        }
+    }
+
     /// A live entry that came from another Mac is one the app could have made: its legs fit its kind
-    /// and add up to zero, and its shares to what it spent.
+    /// and add up to zero, and its shares, none below zero, to what it spent.
     fn check_entry(&self, id: &str) -> Result<(), SyncError> {
         let entry = self.store.entry(id)?.ok_or(SyncError::Malformed)?;
         if entry.deleted {
@@ -169,6 +227,9 @@ impl App {
         let shares = self.store.shares_of_entry(id)?;
         if !has_known_shape(&entry, &legs, !shares.is_empty()) {
             return Err(SyncError::Malformed);
+        }
+        if entry.kind == SETTLEMENT || !shares.is_empty() {
+            self.check_payer(&entry, &legs)?;
         }
         let Some(first) = shares.first() else {
             return Ok(());
@@ -189,7 +250,7 @@ impl App {
         {
             spent = spent.checked_add(p.amount).map_err(malformed)?;
         }
-        if shared == spent {
+        if shared == spent && spent.minor > 0 && shares.iter().all(|s| s.amount_minor >= 0) {
             Ok(())
         } else {
             Err(SyncError::Malformed)
@@ -198,7 +259,13 @@ impl App {
 }
 
 fn names_devices(position: &Position) -> bool {
-    position.iter().all(|(device, _)| check_id(device).is_ok())
+    position.iter().all(|(device, _)| is_id(device))
+}
+
+/// A UUID as this app writes it. Ids are compared as text, so one written another way would be
+/// another id.
+fn is_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id)
 }
 
 /// The rules of a row that the schema doesn't have and a command or a screen relies on. A missing
@@ -213,8 +280,8 @@ fn is_valid(row: &Row) -> bool {
         Some(Value::Int(i)) => sort_order(*i).is_ok(),
         _ => false,
     };
-    check_id(&row.id).is_ok()
-        && row.stamps().all(|s| check_id(&s.device).is_ok())
+    is_id(&row.id)
+        && row.stamps().all(|s| is_id(&s.device))
         && match row.table.as_str() {
             "account" => is_placed(),
             "category" => is_placed() && text("name_key") == normalize_name(text("name")),
@@ -226,6 +293,15 @@ fn is_valid(row: &Row) -> bool {
             }
             _ => true,
         }
+}
+
+/// What came breaks one of the app's rules, unless it is this Mac's data that can't be read.
+fn refused(e: ApiError) -> SyncError {
+    if e.code == ErrorCode::Internal {
+        SyncError::Storage
+    } else {
+        SyncError::Malformed
+    }
 }
 
 /// What came breaks one of the app's rules.

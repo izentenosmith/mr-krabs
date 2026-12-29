@@ -1713,14 +1713,19 @@ fn tx_kind(
 /// lists and the settling up can show it.
 pub(crate) fn has_known_shape(entry: &EntryRow, legs: &[StoredLeg], is_shared: bool) -> bool {
     let counter = || roles(legs).ok().map(|(_, counter)| &counter.posting.leg);
+    let is_between_accounts = || {
+        roles(legs).is_ok_and(|(from, to)| {
+            matches!(to.posting.leg, Leg::Account(_)) && from.posting.leg != to.posting.leg
+        })
+    };
     let has_payer = entry.payer_member_id.is_some();
     match entry.kind.as_str() {
         REGULAR => match counter() {
             Some(Leg::Category(_)) => !is_shared || has_payer,
-            Some(Leg::Account(_)) => !is_shared,
+            Some(Leg::Account(_)) => !is_shared && is_between_accounts(),
             _ => false,
         },
-        SETTLEMENT => !is_shared && has_payer && matches!(counter(), Some(Leg::Account(_))),
+        SETTLEMENT => !is_shared && has_payer && is_between_accounts(),
         OPENING_BALANCE => !is_shared && counter() == Some(&Leg::FxTrading),
         FX_EXCHANGE => !is_shared && fx_exchange_legs(legs).is_ok(),
         _ => false,

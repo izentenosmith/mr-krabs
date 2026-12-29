@@ -1,5 +1,6 @@
 //! How long the exchange takes with a large ledger (REQ-719). It prints the times and checks no
-//! limit: that is the owner's to choose.
+//! limit, because a slow machine would fail it. The owner's limits for one call (DEC-732): 0.5 s in
+//! normal use, 2 s while a Mac joins. On 2026-12-28 the slowest took 0.35 s and 1.6 s.
 //!
 //! `cargo test --release --locked -p mr-krabs-core --test sync_exchange -- --ignored --nocapture
 //! --test-threads=1 time_of`

@@ -112,8 +112,9 @@ impl Mac {
         Payload::decode(&batch.bytes, self.store.schema_version().unwrap()).unwrap()
     }
 
+    /// Who sent it matters only to payments and members, which `mr-krabs-core` tests.
     fn merge(&self, payload: &Payload) -> Result<Merged, SyncError> {
-        self.store.write(|w| w.merge(payload))
+        self.store.write(|w| w.merge(payload, "sender"))
     }
 
     fn text(&self, sql: &str) -> String {

@@ -188,6 +188,7 @@ mod tests {
             household: "h1".into(),
             from,
             to: Position::default(),
+            held: Position::default(),
             catalogue,
             groups: Vec::new(),
         }

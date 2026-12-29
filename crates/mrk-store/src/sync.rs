@@ -36,6 +36,8 @@ struct Table {
     place: Place,
     /// Columns that are never sent, whatever they hold: a missing one tells nothing.
     withheld: &'static [&'static str],
+    /// Columns that no command changes once the row is there.
+    fixed: &'static [&'static str],
     /// Columns of an entry that merge one by one. The others are its money side, which changes as
     /// a whole.
     descriptive: &'static [&'static str],
@@ -44,9 +46,15 @@ struct Table {
 /// The tables that travel. One that is not here is never sent, and is refused when it comes.
 /// The catalogue goes first: what the entries need is read before them.
 static TABLES: [Table; 9] = [
-    table("household", Place::Catalogue),
+    Table {
+        fixed: &["base_currency_code"],
+        ..table("household", Place::Catalogue)
+    },
     table("member", Place::Catalogue),
-    table("category", Place::Catalogue),
+    Table {
+        fixed: &["kind"],
+        ..table("category", Place::Catalogue)
+    },
     Table {
         withheld: &["linked_account_id", "usual_split_json"],
         ..table("account", Place::Catalogue)
@@ -81,6 +89,7 @@ const fn table(name: &'static str, place: Place) -> Table {
         name,
         place,
         withheld: &[],
+        fixed: &[],
         descriptive: &[],
     }
 }
@@ -112,11 +121,19 @@ impl Table {
     }
 
     /// `is_retyped`: an entry's category is part of its money side while its type changes.
-    fn money_stamps<'r>(&self, row: &'r Row, is_retyped: bool) -> impl Iterator<Item = &'r Stamp> {
+    /// `is_gone`: deleted on both Macs, so its deletion is nothing they disagree on.
+    fn money_stamps<'r>(
+        &self,
+        row: &'r Row,
+        is_retyped: bool,
+        is_gone: bool,
+    ) -> impl Iterator<Item = &'r Stamp> {
         row.fields
             .iter()
-            .filter(move |(name, _)| {
-                (is_retyped && *name == "category_id") || !self.descriptive.contains(&name.as_str())
+            .filter(move |(name, _)| match name.as_str() {
+                "deleted" => !is_gone,
+                "category_id" if is_retyped => true,
+                name => !self.descriptive.contains(&name),
             })
             .filter_map(|(_, f)| f.stamp.as_ref())
     }
@@ -158,6 +175,15 @@ impl Store {
         )?)
     }
 
+    /// `peer`, which holds `held` of the others' changes, knew every change of this row.
+    pub fn is_known_to(&self, peer: &str, held: &Position, table: &str, id: &str) -> Result<bool> {
+        let row = match Table::named(table) {
+            Some(table) => read(&self.conn, table, id)?,
+            None => None,
+        };
+        Ok(row.is_none_or(|r| knows(peer, held, &[r])))
+    }
+
     /// `held`, of another Mac, names a change of this one that is not in its log: the database was
     /// put back.
     pub fn has_lost_changes(&self, held: &Position) -> Result<bool> {
@@ -190,13 +216,14 @@ impl Store {
             household: household.to_owned(),
             from,
             to: Position::default(),
+            held: self.held()?,
             catalogue: Vec::new(),
             groups: Vec::new(),
         };
         // This Mac may have one of a third device's later changes and still lack an earlier one. A
         // batch claims no more than its sender holds, or the peer would never ask for that one.
         let me = self.local_device_id().ok_or(StoreError::NoLocalDevice)?;
-        let held = self.held()?;
+        let held = payload.held.clone();
         let can_claim = |s: &Stamp| s.device == me || held.holds(s);
         let mut lacks = Vec::new();
         let mut pending = Vec::new();
@@ -337,6 +364,12 @@ fn lacking(rows: &[Row], peer: &str, held: &Position) -> Vec<Stamp> {
     stamps.into_iter().cloned().collect()
 }
 
+/// `peer`, which holds `held` of the others' changes, has every change in `rows`.
+fn knows(peer: &str, held: &Position, rows: &[Row]) -> bool {
+    let mut stamps = rows.iter().flat_map(Row::stamps);
+    stamps.all(|s| s.device == peer || held.holds(s))
+}
+
 /// One of these postings took a new currency from an account in `converted`. The two must arrive
 /// together: a posting's currency is its account's.
 fn follows_a_currency(rows: &[Row], converted: &HashSet<String>) -> bool {
@@ -386,12 +419,14 @@ fn shared_rows(conn: &Connection, table: &Table, id: &str) -> Result<Option<Vec<
 
 /// Whether both members see this row, on its own terms: an entry also depends on its parts. An
 /// account the app keeps for itself is never one of these, whatever its visibility, and nothing
-/// deletes a household or a member.
+/// deletes a household, a member or an account.
 fn is_shared(conn: &Connection, row: &Row) -> Result<bool> {
     Ok(match row.table.as_str() {
         "household" | "member" => !is_dead(row),
         "account" => {
-            text(row, "visibility") == Some("shared_full") && text(row, "system_role").is_none()
+            !is_dead(row)
+                && text(row, "visibility") == Some("shared_full")
+                && text(row, "system_role").is_none()
         }
         "budget_line" => text(row, "scope") == Some("household"),
         "entry_share" => text(row, "participant_id").is_none(),
@@ -548,9 +583,9 @@ struct Change<'p> {
 }
 
 impl Write<'_> {
-    /// Merges a batch that leaves no gap, and moves what this Mac holds. The caller checks who
-    /// sent it and for which household.
-    pub fn merge(&self, payload: &Payload) -> SyncResult<Merged> {
+    /// Merges a batch of `peer` that leaves no gap, and moves what this Mac holds. The caller checks
+    /// who sent it and for which household.
+    pub fn merge(&self, payload: &Payload, peer: &str) -> SyncResult<Merged> {
         let conn: &Connection = self.tx();
         let me = self
             .store()
@@ -558,12 +593,33 @@ impl Write<'_> {
             .ok_or(StoreError::NoLocalDevice)?;
         check_shape(conn, payload)?;
 
+        let hidden = hidden_roots(conn, payload)?;
+        let catalogue = payload.catalogue.iter().map(std::slice::from_ref);
+        let groups = payload.groups.iter().map(|g| g.rows.as_slice());
+        let mut open_rows: Vec<&Row> = Vec::new();
+        for rows in catalogue.chain(groups) {
+            if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
+                open_rows.extend(rows);
+            } else if !self.is_old_news(rows, me)? {
+                return Err(SyncError::Malformed);
+            }
+        }
+
         let mut changes = Vec::new();
-        for theirs in payload.rows() {
+        for theirs in open_rows {
             let table = Table::named(&theirs.table).ok_or(SyncError::Malformed)?;
             let mine = read(conn, table, &theirs.id)?;
             let is_moved = |m: &Row| text(m, "entry_id") != text(theirs, "entry_id");
             if table.place == Place::Part && mine.as_ref().is_some_and(is_moved) {
+                return Err(SyncError::Malformed);
+            }
+            let is_refixed = |m: &Row| {
+                table
+                    .fixed
+                    .iter()
+                    .any(|f| m.fields[*f].value != theirs.fields[*f].value)
+            };
+            if mine.as_ref().is_some_and(is_refixed) {
                 return Err(SyncError::Malformed);
             }
             let won = winners(mine.as_ref(), theirs, me, self.store().now_ms())?;
@@ -580,12 +636,6 @@ impl Write<'_> {
             .iter()
             .map(|c| (c.table.name, c.theirs.id.as_str()))
             .collect();
-        // What this Mac keeps to itself, the other doesn't change, not even to open it.
-        for (table, id) in changed_roots(payload, &changed)? {
-            if read(conn, table, id)?.is_some() && shared_rows(conn, table, id)?.is_none() {
-                return Err(SyncError::Malformed);
-            }
-        }
         if changes.iter().any(mixes_currencies) {
             return Err(SyncError::Storage);
         }
@@ -608,6 +658,11 @@ impl Write<'_> {
         }
 
         check_result(conn, payload, &changed)?;
+        for c in changes.iter().filter(|c| is_handed_over(c)) {
+            if has_unknown_payment(conn, &c.theirs.id, peer, &payload.held)? {
+                return Err(SyncError::Storage);
+            }
+        }
         self.hold(&payload.to, me)?;
         Ok(Merged {
             changed: changes.len() as u64,
@@ -618,6 +673,28 @@ impl Write<'_> {
                 .map(|g| g.rows[0].id.clone())
                 .collect(),
         })
+    }
+
+    /// These rows hold no change this Mac hasn't had. It is told from what the sender knows already,
+    /// never from the stamps here: about a row this Mac keeps to itself, the answer to one stamp
+    /// after another would say when it changed.
+    fn is_old_news(&self, rows: &[Row], me: &str) -> Result<bool> {
+        let held = self.store().held()?;
+        // One that came with a batch that could not claim it yet.
+        let mut logged = self.tx().prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM change_log WHERE device_id = ?1 AND hlc = ?2)",
+        )?;
+        for s in rows.iter().flat_map(Row::stamps) {
+            if s.device != me
+                && !held.holds(s)
+                && !logged.query_row(params![s.device, column_hlc(s.hlc)], |r| {
+                    r.get::<_, bool>(0)
+                })?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn write_change(&self, c: &Change<'_>) -> SyncResult<()> {
@@ -790,6 +867,66 @@ fn sent_columns(conn: &Connection, table: &Table) -> Result<BTreeMap<String, Col
         .collect())
 }
 
+/// The rows of a batch, each standing for its group, that this Mac has and keeps to itself: the
+/// other doesn't change them, not even to open them.
+fn hidden_roots<'p>(
+    conn: &Connection,
+    payload: &'p Payload,
+) -> SyncResult<HashSet<(&'p str, &'p str)>> {
+    let mut hidden = HashSet::new();
+    let groups = payload.groups.iter().map(|g| &g.rows[0]);
+    for root in payload.catalogue.iter().chain(groups) {
+        let table = Table::named(&root.table).ok_or(SyncError::Malformed)?;
+        if read(conn, table, &root.id)?.is_some() && shared_rows(conn, table, &root.id)?.is_none() {
+            hidden.insert((table.name, root.id.as_str()));
+        }
+    }
+    Ok(hidden)
+}
+
+/// An account that got another owner, or became the household's.
+fn is_handed_over(c: &Change<'_>) -> bool {
+    c.table.name == "account"
+        && c.mine.as_ref().is_some_and(|mine| {
+            ["scope", "owner_member_id"]
+                .iter()
+                .any(|f| c.won.contains(f) && mine.fields[*f].value != c.theirs.fields[*f].value)
+        })
+}
+
+/// This account has a shared expense or a settlement that `peer`, which holds `held`, didn't know:
+/// its payer is the owner the account had. One that `peer` knew was undone there before the account
+/// was handed over, and that comes in this batch or a later one.
+fn has_unknown_payment(
+    conn: &Connection,
+    account: &str,
+    peer: &str,
+    held: &Position,
+) -> SyncResult<bool> {
+    let entries = Table::named("journal_entry").ok_or(SyncError::Storage)?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT DISTINCT e.id FROM posting p JOIN journal_entry e ON e.id = p.entry_id \
+             WHERE p.account_id = ?1 AND p.deleted = 0 AND e.deleted = 0 \
+               AND (e.kind = 'settlement' OR EXISTS \
+                    (SELECT 1 FROM entry_share s WHERE s.entry_id = e.id AND s.deleted = 0))",
+        )
+        .map_err(StoreError::from)?;
+    let paid: Vec<String> = stmt
+        .query_map([account], |r| r.get(0))
+        .and_then(Iterator::collect)
+        .map_err(StoreError::from)?;
+    for id in paid {
+        // One that is never sent waits for slice 5 (docs/05).
+        if let Some(rows) = shared_rows(conn, entries, &id)?
+            && !knows(peer, held, &rows)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// An account's currency from one Mac and its credit limit from the other: the limit would become
 /// another amount.
 fn mixes_currencies(c: &Change<'_>) -> bool {
@@ -806,8 +943,8 @@ fn mixes_currencies(c: &Change<'_>) -> bool {
 }
 
 /// The money side of this entry changed on both Macs, neither knowing the other's change. Its
-/// deletion is part of it. Only what both Macs have counts: the other can't know a change of a part
-/// that was never sent.
+/// deletion is part of it, unless both deleted it. Only what both Macs have counts: the other can't
+/// know a change of a part that was never sent.
 fn money_side_met(conn: &Connection, payload: &Payload, theirs: &Group) -> Result<bool> {
     let (Some(entry), Some(table)) = (theirs.rows.first(), Table::named("journal_entry")) else {
         return Ok(false);
@@ -819,10 +956,11 @@ fn money_side_met(conn: &Connection, payload: &Payload, theirs: &Group) -> Resul
         return Ok(false);
     };
     let is_retyped = is_retyped(conn, payload, &mine, &theirs.rows)?;
+    let is_gone = is_dead(entry) && mine.first().is_some_and(is_dead);
     let money = |rows: &'_ [Row]| -> Vec<Stamp> {
         rows.iter()
             .filter_map(|r| Some((Table::named(&r.table)?, r)))
-            .flat_map(|(t, r)| t.money_stamps(r, is_retyped))
+            .flat_map(|(t, r)| t.money_stamps(r, is_retyped, is_gone))
             .cloned()
             .collect()
     };
@@ -889,8 +1027,8 @@ fn touches(group: &Group, changed: &HashSet<(&str, &str)>) -> bool {
     group.rows.iter().any(is_changed)
 }
 
-/// What changed is something this Mac would send, the categories still form a tree, and no account
-/// has two opening balances.
+/// What changed is something this Mac would send, the categories still form a tree and none was
+/// merged into itself by way of others, and no account has two opening balances.
 fn check_result(
     conn: &Connection,
     payload: &Payload,
@@ -901,7 +1039,9 @@ fn check_result(
             return Err(SyncError::Malformed);
         }
     }
-    if changed.iter().any(|(table, _)| *table == "category") && has_category_loop(conn)? {
+    if changed.iter().any(|(table, _)| *table == "category")
+        && (has_category_loop(conn, "parent_id")? || has_category_loop(conn, "merged_into_id")?)
+    {
         return Err(SyncError::Storage);
     }
     let is_opening = |g: &Group| text(&g.rows[0], "kind") == Some("opening_balance");
@@ -928,15 +1068,17 @@ fn has_two_openings(conn: &Connection) -> Result<bool> {
     )?)
 }
 
-fn has_category_loop(conn: &Connection) -> Result<bool> {
-    let mut stmt =
-        conn.prepare("SELECT id, parent_id FROM category WHERE parent_id IS NOT NULL")?;
-    let parents: HashMap<String, String> = stmt
+/// Going from category to category by `column` never ends.
+fn has_category_loop(conn: &Connection, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, {column} FROM category WHERE {column} IS NOT NULL"
+    ))?;
+    let next: HashMap<String, String> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<std::result::Result<_, _>>()?;
-    Ok(parents.keys().any(|start| {
-        let above = std::iter::successors(Some(start), |id| parents.get(*id));
-        above.take(parents.len() + 2).count() > parents.len() + 1
+    Ok(next.keys().any(|start| {
+        let path = std::iter::successors(Some(start), |id| next.get(*id));
+        path.take(next.len() + 2).count() > next.len() + 1
     }))
 }
 

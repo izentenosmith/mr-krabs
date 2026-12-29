@@ -68,6 +68,9 @@ pub struct Payload {
     pub from: Position,
     /// What the receiver holds after it.
     pub to: Position,
+    /// What the sender holds of other devices' changes, as in its hello: a change of the receiver
+    /// past this is one the sender didn't know of.
+    pub held: Position,
     /// The household, members, accounts and categories the receiver lacks, all of them.
     pub catalogue: Vec<Row>,
     pub groups: Vec<Group>,
@@ -220,6 +223,7 @@ mod tests {
             household: "h1".into(),
             from: position("a", 5),
             to: position("a", 7),
+            held: position("b", 3),
             catalogue: vec![],
             groups: vec![Group {
                 seen: position("a", 7),
@@ -234,7 +238,7 @@ mod tests {
         assert_eq!(Payload::decode(&bytes, SCHEMA), Ok(payload()));
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
-            r#"{"format":1,"schema":10,"household":"h1","from":{"a":5},"to":{"a":7},"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
+            r#"{"format":1,"schema":10,"household":"h1","from":{"a":5},"to":{"a":7},"held":{"b":3},"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
         );
     }
 
