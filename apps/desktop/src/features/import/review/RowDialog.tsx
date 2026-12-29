@@ -37,10 +37,11 @@ export interface RowDialogProps {
   onCloseAutoFocus: (e: Event) => void;
 }
 
-/** From the purchase's month, before which Rust takes none, to a year later, and the one already chosen. */
+/** From the purchase's month, before which Rust takes none, to a year after this cuota's, and the one already chosen. */
 function firstDueMonths(row: ImportRowDto) {
   const from = row.date ? monthOf(row.date) : currentMonth();
-  const months = Array.from({ length: 13 }, (_, n) => addMonths(from, n));
+  // A later cuota still has the day of the purchase (DEC-574).
+  const months = Array.from({ length: 12 + (row.installment?.number ?? 1) }, (_, n) => addMonths(from, n));
   return row.firstDueMonth && !months.includes(row.firstDueMonth) ? [...months, row.firstDueMonth].sort() : months;
 }
 

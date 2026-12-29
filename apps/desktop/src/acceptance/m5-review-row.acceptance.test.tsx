@@ -326,6 +326,16 @@ describe("C19: a card's lines", () => {
     expect(patch().patch).toMatchObject({ firstDueMonth: "2027-01", interestCategoryId: "c-health" });
   });
 
+  it.each([
+    [1, "installment_purchase", "Diciembre 2027", 13],
+    [3, "installment_rest", "Febrero 2028", 15],
+    [20, "installment_rest", "Julio 2029", 32],
+  ] as const)("offers twelve months and one more for each cuota up to number %i", async (number, decision, last, count) => {
+    const d = await opened({ installment: { number, total: 24 }, restCount: 25 - number, decision, needsFirstDueMonth: true, options: [decision, "skip"] });
+    const months = within(d.getByRole("combobox", { name: "Primera cuota" })).getAllByRole("option").slice(1);
+    expect([months[0]?.textContent, months.at(-1)?.textContent, months.length]).toEqual(["Diciembre 2026", last, count]);
+  });
+
   it("keeps a month already chosen, however late", async () => {
     const d = await opened({ ...first, decision: "installment_purchase", needsFirstDueMonth: true, firstDueMonth: "2029-03", options: ["installment_purchase", "skip"] });
     expect(d.getByRole("combobox", { name: "Primera cuota" })).toHaveDisplayValue("Marzo 2029");
