@@ -1188,6 +1188,28 @@ fn a_wrong_batch_is_refused_whole() {
     b.engine.apply(&a.peer(), &good).unwrap();
 }
 
+/// Whoever a stamp or a position names is kept and sent back in every hello.
+#[test]
+fn a_device_whose_id_is_not_a_uuid_is_malformed() {
+    let (a, b) = couple("device-ids");
+    a.category("Mascotas");
+    let state = b.hello_for(&a);
+    let good = a.batch_for(&b, &state).unwrap().bytes;
+    for wrong in ["otro".to_owned(), "x".repeat(65_536)] {
+        let renamed = |bytes: &[u8]| {
+            let text = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(text.contains(&a.device));
+            text.replace(&a.device, &wrong).into_bytes()
+        };
+        assert_refused(&a, &b, &renamed(&good), &SyncError::Malformed);
+        let before = a.everything();
+        let answer = a.engine.next_batch(&b.peer(), &renamed(&state));
+        assert_eq!(answer.map(|b| b.is_some()), Err(SyncError::Malformed));
+        assert_eq!(a.everything(), before);
+    }
+    assert!(b.engine.apply(&a.peer(), &good).unwrap().changed > 0);
+}
+
 #[test]
 fn bytes_that_cannot_be_read_are_malformed_and_never_a_panic() {
     let (a, b) = couple("bytes-fuzz");
