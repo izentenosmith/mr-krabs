@@ -1,0 +1,150 @@
+//! How long the exchange takes with a large ledger (REQ-719). It prints the times and checks no
+//! limit: that is the owner's to choose.
+//!
+//! `cargo test --release --locked -p mr-krabs-core --test sync_exchange -- --ignored --nocapture
+//! --test-threads=1 time_of`
+
+use std::time::{Duration, Instant};
+
+use mrk_store::Visibility;
+use mrk_sync::SyncEngine;
+
+use super::mac::{Mac, couple, food};
+
+/// `count` expenses of 1.000 on `account`, each logged as the app logs one: an entry and its two
+/// postings, and the two members' shares when `is_split`. The description has `letters` letters.
+fn spend_many(mac: &Mac, account: &str, count: u64, letters: usize, is_split: bool) {
+    let mut raw = mac.raw();
+    raw.ensure_local_device().unwrap();
+    raw.set_now_ms(Some(mac.now() + 1_000));
+    let (food, text) = (food(), "x".repeat(letters));
+    let members = mac.lines("SELECT id FROM member ORDER BY id");
+    let tx = raw.connection().unchecked_transaction().unwrap();
+    let add = |entity: &str, id: &str, sql: &str| {
+        raw.track(&tx, entity, id, Visibility::Household, |tx| {
+            tx.execute(sql, [])?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    for n in 0..count {
+        let [entry, spent, paid] =
+            [1, 2, 3].map(|part| format!("0190e000-0000-7000-800{part}-{n:012x}"));
+        add(
+            "journal_entry",
+            &entry,
+            &format!(
+                "INSERT INTO journal_entry (id, entry_date, description, hlc, hlc_device)
+                 VALUES ('{entry}', '2026-{:02}-{:02}', '{text}', 0, '')",
+                1 + n % 12,
+                1 + n % 28
+            ),
+        );
+        for (id, leg, target, amount, status) in [
+            (&spent, "category", &food, 1_000, "NULL"),
+            (&paid, "account", &account.to_owned(), -1_000, "'cleared'"),
+        ] {
+            add(
+                "posting",
+                id,
+                &format!(
+                    "INSERT INTO posting (id, entry_id, leg, {leg}_id, amount_minor, currency_code,
+                         status, hlc, hlc_device)
+                     VALUES ('{id}', '{entry}', '{leg}', '{target}', {amount}, 'CLP', {status}, 0, '')"
+                ),
+            );
+        }
+        for (part, member) in (4..).zip(members.iter().filter(|_| is_split)) {
+            let id = format!("0190e000-0000-7000-800{part}-{n:012x}");
+            add(
+                "entry_share",
+                &id,
+                &format!(
+                    "INSERT INTO entry_share (id, entry_id, member_id, amount_minor, currency_code,
+                         hlc, hlc_device)
+                     VALUES ('{id}', '{entry}', '{member}', 500, 'CLP', 0, '')"
+                ),
+            );
+        }
+    }
+    tx.commit().unwrap();
+}
+
+/// Sends all `a` has, and prints the first batch, the slowest call and the whole.
+fn send_all(what: &str, a: &Mac, b: &Mac) {
+    let (mut makes, mut applies) = (Vec::new(), Vec::new());
+    let mut state = b.hello_for(a);
+    let mut first = None;
+    loop {
+        let start = Instant::now();
+        let batch = a.engine.next_batch(&b.peer(), &state).unwrap();
+        makes.push(start.elapsed());
+        let Some(batch) = batch else { break };
+        first.get_or_insert((batch.bytes.len(), batch.remaining));
+        let start = Instant::now();
+        state = b.engine.apply(&a.peer(), &batch.bytes).unwrap().receipt;
+        applies.push(start.elapsed());
+    }
+    let (bytes, left) = first.unwrap();
+    println!("{what}: {} batches", applies.len());
+    println!("  first batch: {bytes} bytes, {left} rows left after it");
+    for (call, times) in [("next_batch", &makes), ("apply", &applies)] {
+        println!(
+            "  {call}: first {:?}, slowest {:?}, last {:?}, all {:?}",
+            times[0],
+            times.iter().max().unwrap(),
+            times.last().unwrap(),
+            times.iter().sum::<Duration>()
+        );
+        let every_tenth: Vec<_> = times.iter().step_by(10).map(Duration::as_millis).collect();
+        println!("    every tenth, in ms: {every_tenth:?}");
+    }
+}
+
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+fn time_of_one_batch_at_the_caps() {
+    for (what, count, letters) in [("1,000 rows", 333, 20), ("4 MiB", 300, 13_000)] {
+        let (a, b) = couple(&format!("time-caps-{letters}"));
+        let account = a.account("Corriente", "shared_full");
+        spend_many(&a, &account, count, letters, false);
+        send_all(what, &a, &b);
+    }
+}
+
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+fn time_of_next_batch_over_20_000_private_changes() {
+    let (a, b) = couple("time-private");
+    let account = a.account("Reservada", "private");
+    spend_many(&a, &account, 20_000, 20, false);
+    let state = b.hello_for(&a);
+    for _ in 0..3 {
+        let start = Instant::now();
+        let batch = a.engine.next_batch(&b.peer(), &state).unwrap();
+        println!("20,000 private entries: next_batch {:?}", start.elapsed());
+        assert!(batch.is_none());
+    }
+}
+
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+fn time_of_sending_20_000_transactions() {
+    let (a, b) = couple("time-all");
+    let account = a.account("Corriente", "shared_full");
+    spend_many(&a, &account, 20_000, 20, false);
+    send_all("20,000 transactions", &a, &b);
+    assert_eq!(a.shared(), b.shared());
+}
+
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+fn time_of_sending_2_000_split_transactions() {
+    for is_split in [false, true] {
+        let (a, b) = couple("time-split");
+        let account = a.account("Corriente", "shared_full");
+        spend_many(&a, &account, 2_000, 20, is_split);
+        send_all(&format!("2,000 transactions, split: {is_split}"), &a, &b);
+        assert_eq!(a.shared(), b.shared());
+    }
+}

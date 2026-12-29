@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 
 #[path = "sync_exchange/mac.rs"]
 mod mac;
+#[path = "sync_exchange/measure.rs"]
+mod measure;
 #[path = "sync_exchange/simulation.rs"]
 mod simulation;
 
