@@ -11,6 +11,8 @@ use crate::{Position, Stamp};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EntryVersion {
+    /// It is the deletion of the entry, and has no parts or shares.
+    pub is_deleted: bool,
     pub kind: String,
     pub payer_member_id: Option<String>,
     pub attributed_member_id: Option<String>,
@@ -23,13 +25,16 @@ impl EntryVersion {
     /// type.
     pub fn of(rows: &[Row]) -> Option<Self> {
         let (entry, rest) = rows.split_first()?;
+        let is_deleted = is_dead(rows);
         let live = |table: &'static str| {
             rest.iter().filter(move |r| {
-                r.table == table
+                !is_deleted
+                    && r.table == table
                     && r.fields.get("deleted").map(|f| &f.value) == Some(&Value::Int(0))
             })
         };
         Some(Self {
+            is_deleted,
             kind: text(entry, "kind")?,
             payer_member_id: text(entry, "payer_member_id"),
             attributed_member_id: text(entry, "attributed_member_id"),
@@ -40,6 +45,28 @@ impl EntryVersion {
                 .map(VersionShare::of)
                 .collect::<Option<_>>()?,
         })
+    }
+
+    /// Whether both say the same, whatever ids their parts have. The category and the status count
+    /// only between versions of different types (`is_retyped`). Two deletions are the same.
+    pub fn has_same_money(&self, other: &Self, is_retyped: bool) -> bool {
+        if self.is_deleted || other.is_deleted {
+            return self.is_deleted == other.is_deleted;
+        }
+        let said = |version: &Self| {
+            let mut version = version.clone();
+            for part in &mut version.parts {
+                part.id.clear();
+                if !is_retyped {
+                    part.category_id = None;
+                    part.status = None;
+                }
+            }
+            version.parts.sort();
+            version.shares.sort();
+            version
+        };
+        said(self) == said(other)
     }
 }
 
@@ -293,13 +320,11 @@ fn lost(
         Holder::Both => return None,
     };
     let is_answer = last_change(lost.rows).is_some_and(|s| answers.contains(s));
-    if is_dead(lost.rows) || is_answer {
+    let versions = EntryVersion::of(won.rows).zip(EntryVersion::of(lost.rows));
+    if is_answer || versions.is_some_and(|(won, lost)| won.has_same_money(&lost, is_retyped)) {
         return None;
     }
     let is_to_delete = is_dead(won.rows);
-    if !is_to_delete && has_same_money(won.rows, lost.rows, is_retyped) {
-        return None;
-    }
     let counts = |row: &Row, field: &str| match nature(row, field) {
         Nature::Money => true,
         Nature::OfItsType => is_retyped || is_to_delete,
@@ -318,24 +343,6 @@ fn lost(
 fn is_dead(entry: &[Row]) -> bool {
     let deleted = entry.first().and_then(|e| e.fields.get("deleted"));
     deleted.is_some_and(|f| f.value == Value::Int(1))
-}
-
-/// Whether two versions say the same, whatever ids their parts and shares have.
-fn has_same_money(a: &[Row], b: &[Row], is_retyped: bool) -> bool {
-    let said = |rows| {
-        let mut version = EntryVersion::of(rows)?;
-        for part in &mut version.parts {
-            part.id.clear();
-            if !is_retyped {
-                part.category_id = None;
-                part.status = None;
-            }
-        }
-        version.parts.sort();
-        version.shares.sort();
-        Some(version)
-    };
-    said(a).is_some_and(|a| Some(a) == said(b))
 }
 
 fn is_same(a: &Row, b: &Row) -> bool {
@@ -688,6 +695,28 @@ mod tests {
         }
         assert_eq!(
             lost(copy(&dead, &knows_a), copy(&both, &knows_b), &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_deletion_that_loses_to_a_restore_made_without_knowing_it_is_a_conflict() {
+        // "b" deleted it at 5. "a" had deleted it at 4 and undid that at 6.
+        let (mut a, mut b) = (expense(), expense());
+        for id in ["e", "p1", "p2"] {
+            set(&mut a, id, "deleted", Value::Int(0), "a6");
+            set(&mut b, id, "deleted", Value::Int(1), "b5");
+        }
+        let (knows_a, knows_b) = (seen(&["a6", "b1"]), seen(&["a1", "b5"]));
+        assert_eq!(
+            lost(copy(&a, &knows_a), copy(&b, &knows_b), &[]),
+            Some(('b', false, stamp("b5")))
+        );
+        // Undone after seeing it, or when it was an answer.
+        let knows_both = seen(&["a6", "b5"]);
+        assert_eq!(lost(copy(&a, &knows_both), copy(&b, &knows_b), &[]), None);
+        assert_eq!(
+            lost(copy(&a, &knows_a), copy(&b, &knows_b), &[stamp("b5")]),
             None
         );
     }
