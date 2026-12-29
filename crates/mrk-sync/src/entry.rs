@@ -87,7 +87,11 @@ pub fn merge<'a>(mine: Copy<'a>, theirs: Copy<'a>) -> EntryMerge<'a> {
             continue;
         };
         let taken = row.fields.iter().filter(|(name, field)| {
-            holder == Holder::Theirs && mine.fields.get(*name) != Some(field)
+            let my = mine.fields.get(*name);
+            match nature(row, name) {
+                Nature::Money => holder == Holder::Theirs && my != Some(field),
+                Nature::OfItsType | Nature::Free => my.is_none_or(|my| field.stamp > my.stamp),
+            }
         });
         let names: Vec<&str> = taken.map(|(name, _)| name.as_str()).collect();
         if !names.is_empty() {
@@ -106,9 +110,39 @@ fn is_same(a: &Row, b: &Row) -> bool {
     a.table == b.table && a.id == b.id
 }
 
-/// What orders the versions of an entry's money: its last change.
-fn version(rows: &[Row]) -> Option<&Stamp> {
-    rows.iter().flat_map(Row::stamps).max()
+/// How a field of an entry merges.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Nature {
+    /// With the rest of the money.
+    Money,
+    /// One by one, unless the two versions are of different types: a transfer has no category.
+    OfItsType,
+    /// One by one.
+    Free,
+}
+
+fn nature(row: &Row, field: &str) -> Nature {
+    match (row.table.as_str(), field) {
+        ("journal_entry", "entry_date" | "description" | "memo") | ("posting", "memo") => {
+            Nature::Free
+        }
+        ("posting", "category_id" | "status") => Nature::OfItsType,
+        _ => Nature::Money,
+    }
+}
+
+/// What orders the versions of an entry's money: when it was last deleted or restored, and then its
+/// last change. An order of every pair, so the way they arrive doesn't matter.
+fn version(rows: &[Row]) -> (Option<&Stamp>, Option<&Stamp>) {
+    let deleted = rows.first().and_then(|entry| entry.fields.get("deleted"));
+    let money = rows.iter().flat_map(|r| {
+        let fields = r.fields.iter();
+        fields.filter(|(name, _)| nature(r, name) == Nature::Money)
+    });
+    (
+        deleted.and_then(|f| f.stamp.as_ref()),
+        money.filter_map(|(_, f)| f.stamp.as_ref()).max(),
+    )
 }
 
 #[cfg(test)]
@@ -257,5 +291,48 @@ mod tests {
         let mut later = expense();
         spend(&mut later, 200, "a7");
         assert_eq!(both(&later, &b), later, "the shares of the other went");
+    }
+
+    #[test]
+    fn a_deletion_or_a_restore_counts_before_any_other_change() {
+        let dead = |change: &str| {
+            let mut rows = expense();
+            for id in ["e", "p1", "p2"] {
+                set(&mut rows, id, "deleted", Value::Int(1), change);
+            }
+            rows
+        };
+        let mut edited = expense();
+        spend(&mut edited, 200, "b9");
+        assert_eq!(both(&dead("a5"), &edited), dead("a5"));
+
+        let mut restored = dead("a5");
+        for id in ["e", "p1", "p2"] {
+            set(&mut restored, id, "deleted", Value::Int(0), "b6");
+        }
+        assert_eq!(both(&dead("a5"), &restored), restored);
+        assert_eq!(both(&edited, &restored), restored, "no circle of three");
+    }
+
+    #[test]
+    fn the_other_fields_go_one_by_one_whichever_money_holds() {
+        let (mut a, mut b) = (expense(), expense());
+        spend(&mut a, 200, "a8");
+        set(&mut a, "e", "description", text("de a"), "a3");
+        set(&mut a, "p2", "category_id", text("fun"), "a4");
+        set(&mut a, "p1", "status", text("pending"), "a4");
+        spend(&mut b, 300, "b7");
+        set(&mut b, "e", "memo", text("de b"), "b9");
+        set(&mut b, "e", "entry_date", text("2026-11-06"), "b9");
+        set(&mut b, "p2", "category_id", text("pets"), "b5");
+        set(&mut b, "p1", "status", text("cleared"), "b3");
+        set(&mut b, "p2", "memo", text("de b"), "b2");
+
+        let mut merged = a.clone();
+        set(&mut merged, "e", "memo", text("de b"), "b9");
+        set(&mut merged, "e", "entry_date", text("2026-11-06"), "b9");
+        set(&mut merged, "p2", "category_id", text("pets"), "b5");
+        set(&mut merged, "p2", "memo", text("de b"), "b2");
+        assert_eq!(both(&a, &b), merged);
     }
 }
