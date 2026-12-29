@@ -255,11 +255,11 @@ export function RatesPage({ requested, onChoose }: { requested?: string; onChoos
           )}
         </>
       ) : listNotAvailable ? (
-        <NotAvailable className="rounded-lg border p-4" />
+        <NotAvailable className="bg-card rounded-lg border p-4" />
       ) : list.isError ? (
         <LoadError error={list.error} onRetry={() => retry(list)} retryRef={retryButton} />
       ) : (
-        <p aria-busy className="text-muted-foreground text-sm">
+        <p aria-busy className="bg-card text-muted-foreground rounded-lg border p-4 text-sm">
           {t("shell.loading")}
         </p>
       )}

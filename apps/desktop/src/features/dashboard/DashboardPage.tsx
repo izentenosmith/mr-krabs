@@ -20,6 +20,7 @@ import { useBootstrap } from "@/features/shell/bootstrap";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { isNotImplemented } from "@/lib/api-errors";
 import { monthWindow } from "@/lib/period";
+import { cn } from "@/lib/utils";
 
 import { CashFlowChart } from "./CashFlowChart";
 import { SpendingByGroup } from "./SpendingByGroup";
@@ -65,10 +66,10 @@ function Empty({ member }: { member?: MemberDto }) {
   );
 }
 
-function Loading() {
+function Loading({ className }: { className?: string }) {
   const { t } = useTranslation();
   return (
-    <p aria-busy className="text-muted-foreground text-sm">
+    <p aria-busy className={cn("text-muted-foreground text-sm", className)}>
       {t("shell.loading")}
     </p>
   );
@@ -164,9 +165,9 @@ export function DashboardPage() {
       {shown ? (
         <StatTiles month={shown} busy={cashFlow.isPlaceholderData} />
       ) : cashFlowNotAvailable ? (
-        <NotAvailable className="rounded-lg border p-4" />
+        <NotAvailable className="bg-card rounded-lg border p-4" />
       ) : cashFlow.isPending ? (
-        <Loading />
+        <Loading className="bg-card rounded-lg border p-4" />
       ) : null}
 
       {/* M4 "Próximos": after the tiles, before the chart; it ignores the stepper (dashboard.md). */}

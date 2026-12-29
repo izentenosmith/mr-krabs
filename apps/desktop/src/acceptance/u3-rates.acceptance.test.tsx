@@ -7,6 +7,7 @@ import { ApiError, type FxImportResultDto, type FxRateDto, type FxRateQuery } fr
 import { createMemoryHistory } from "@tanstack/react-router";
 
 import i18n from "@/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
 import { today } from "@/lib/period";
 
@@ -102,7 +103,7 @@ describe("U3 B — Tasas de cambio", () => {
     expect(api.fx.list).toHaveBeenCalledWith({ base: "USD", quote: "CLP" });
     const toggle = screen.getByRole("radiogroup", { name: "Moneda" });
     expect(within(toggle).getAllByRole("radio").map((r) => r.textContent)).toEqual(["USD", "EUR", "UF"]);
-    expect(within(t).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Fecha", "Valor", "Origen", ""]);
+    expect(within(t).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Fecha", "Valor", "Origen", "Acciones"]);
     const rows = within(t).getAllByRole("row").slice(1);
     expect(rows.map((r) => within(r).getAllByRole("cell").slice(0, 3).map((c) => c.textContent))).toEqual([
       ["12 nov 2026", "1 USD = 950,12", "Manual"],
@@ -469,6 +470,21 @@ describe("U3 B — Tasas de cambio, round 2", () => {
     fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "500" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await focusOnMenuOf("2 ene 2010");
+  });
+
+  it("P3 (DEC-1016): Valor's description is its hint, and the error with it when there is one", async () => {
+    api.fx.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { rate: "errors.field.nope" }));
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
+    const dialog = await screen.findByRole("dialog");
+    const value = within(dialog).getByLabelText("Valor");
+    const hint = "Si ya hay una tasa para esa fecha, se reemplaza.";
+    expect(value).toHaveAccessibleDescription(hint);
+    fireEvent.change(value, { target: { value: "0" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(value).toHaveAccessibleDescription(`${hint} Revisa este campo`));
+    await expectNoAxeViolations();
   });
 
   it("F4/F6: while a save is in flight Guardar keeps focus, aria-disabled + aria-busy; Esc and Cancelar do nothing", async () => {

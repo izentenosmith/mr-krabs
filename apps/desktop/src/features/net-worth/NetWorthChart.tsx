@@ -135,7 +135,8 @@ function Plot({
               dataKey="net"
               stroke="var(--color-net)"
               strokeWidth={2}
-              dot={{ r: 4, fill: "var(--color-net)", stroke: "var(--card)", strokeWidth: 2 }}
+              // The 2px ring is centred on the edge: r 5 leaves an 8px dot inside it (MASTER §8).
+              dot={{ r: 5, fill: "var(--color-net)", stroke: "var(--card)", strokeWidth: 2 }}
               activeDot={false}
               isAnimationActive={false}
             />
