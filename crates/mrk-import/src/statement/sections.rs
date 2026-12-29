@@ -37,7 +37,7 @@ pub(super) struct SheetRow<'a> {
 pub(super) struct Sections<'e, 'a> {
     done: Vec<Section<'a>>,
     open: Section<'a>,
-    /// The lines of its rows that have something, in order.
+    /// The lines of its rows that have something, in order, without its heading's.
     used_lines: Vec<i64>,
     /// Its heading's line, if it has typed amounts.
     own: Option<&'e Entry<'a>>,
@@ -100,23 +100,35 @@ impl<'e, 'a> Sections<'e, 'a> {
         });
     }
 
-    /// What the heading of the open section has typed on its days. Whether its rows add up to that is
-    /// known at its end.
+    /// What the heading of the open section has typed on its days. It is a row that may be the sum of
+    /// the others, which is known at the section's end.
     pub(super) fn own_amounts(&mut self, entry: &'e Entry<'a>) {
+        self.row(entry, true, true);
+        // The other rows can be added up without it.
+        self.used_lines.clear();
         self.own = Some(entry);
     }
 
     /// The heading's amounts are left out only if they are what all its rows add up to, and none of
-    /// them is unread. If not, the section has them, and nobody says what they are.
+    /// them is unread. If not, they are one more row, and nobody says what they are.
     fn settle_own(&mut self) {
         let Some(own) = self.own.take() else { return };
-        if own.unread == 0 && self.of_section.is(own) {
-            self.subtotals += 1;
-        } else {
-            self.row(own, true, true);
-            // Its line is before those of its rows.
-            self.open.rows.rotate_right(1);
+        if own.unread != 0 || !self.of_section.is_of_others(own) {
+            return;
         }
+        self.subtotals += 1;
+        self.open.rows.remove(0);
+        for tally in self.tallies_of_open() {
+            tally.take_out(own);
+        }
+    }
+
+    /// Those that have the rows of the open section.
+    fn tallies_of_open(&mut self) -> impl Iterator<Item = &mut Tally> {
+        let part = self.open.part;
+        let of_part = part.map(|part| self.of_parts.entry(part).or_default());
+        let tallies = [&mut self.of_section, &mut self.of_sheet];
+        tallies.into_iter().chain(of_part)
     }
 
     /// After a line that closes a section, nobody says what comes until the next heading.
@@ -168,7 +180,10 @@ impl<'e, 'a> Sections<'e, 'a> {
             *last > own || *first < begins && *last > i64::from(self.days_line)
         };
         // Calculated from the only row there is, it may be its tip.
+        let is_named = |line: i64| sources.iter().any(|(a, b)| (*a..=*b).contains(&line));
+        let has_own = || self.own.is_some_and(|own| is_named(own.line.number.into()));
         let can_be_all = self.used_lines.len() > 1
+            || has_own()
             || entry.refers == Some(Refers::SumOfAbove)
             || !entry.has_amounts;
         // Both are in order, and no row is in two runs.
@@ -227,14 +242,7 @@ impl<'e, 'a> Sections<'e, 'a> {
     }
 
     pub(super) fn row(&mut self, entry: &Entry<'a>, is_unsure: bool, may_be_sum: bool) {
-        let of_part = self
-            .open
-            .part
-            .map(|part| self.of_parts.entry(part).or_default());
-        for tally in [&mut self.of_section, &mut self.of_sheet]
-            .into_iter()
-            .chain(of_part)
-        {
+        for tally in self.tallies_of_open() {
             tally.add(entry, may_be_sum);
         }
         if entry.has_amounts || entry.is_only_a_total() {

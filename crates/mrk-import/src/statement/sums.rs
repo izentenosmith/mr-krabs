@@ -33,6 +33,18 @@ impl SumOfRows {
         }
     }
 
+    /// The same without one of its rows, which has no unread cell.
+    fn without(&self, entry: &Entry) -> Self {
+        let mut rest = self.clone();
+        rest.rows -= u32::from(entry.has_amounts);
+        rest.total = rest.total.saturating_sub(entry.total_or_days());
+        for (day, amount) in entry.days.iter().enumerate() {
+            rest.days[day] = rest.days[day].saturating_sub(*amount);
+            rest.rounded[day] -= i64::from(entry.rounded >> day & 1);
+        }
+        rest
+    }
+
     /// Whether nothing of it was lost, so that a sum of it has just its days.
     pub(super) fn is_exact(&self) -> bool {
         self.unread == 0 && self.rounded == [0; 32]
@@ -88,8 +100,18 @@ impl Tally {
         }
     }
 
+    /// Takes out a row that was added as one that may be a sum, and turned out to be one.
+    pub(super) fn take_out(&mut self, entry: &Entry) {
+        self.all = self.all.without(entry);
+    }
+
     pub(super) fn is(&self, entry: &Entry) -> bool {
         self.rows.is(entry) || self.all.is(entry)
+    }
+
+    /// Whether it is the sum of the others, being one of them that may be a sum.
+    pub(super) fn is_of_others(&self, entry: &Entry) -> bool {
+        self.rows.is(entry) || self.all.without(entry).is(entry)
     }
 }
 

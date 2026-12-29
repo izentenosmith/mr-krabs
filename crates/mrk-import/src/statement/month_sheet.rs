@@ -265,7 +265,11 @@ impl<'a> Table<'a> {
                 reading.heading(entry, part(&entry.short_key));
                 month.of_heading(entry, &mut reading);
             } else {
+                let is_repeated = headings.is_repeated_by(entry);
                 self.other(entry, states_totals, &mut month, &mut reading);
+                if is_repeated {
+                    reading.close(entry);
+                }
             }
         }
         let (sections, subtotals) = reading.finish();

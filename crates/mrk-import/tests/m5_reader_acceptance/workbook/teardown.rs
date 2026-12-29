@@ -1,8 +1,8 @@
 //! What the teardown of the confirmed headings found (iteration 5), each by its criterion.
 
 use super::headings::{
-    DEPENDS, Given, NONE, NOT, OUT, as_answers, asking, asks, known, labels, list_of, read,
-    read_exactly, with_its_days,
+    DEPENDS, Given, IN, Label, NONE, NOT, OUT, as_answers, asking, asks, known, labels, list_of,
+    read, read_exactly, with_its_days,
 };
 use super::*;
 use pretty_assertions::assert_eq;
@@ -271,9 +271,12 @@ fn reads_in_time(sheets: &[Sheet], given: Given) -> Workbook {
     let list = file.workbook_headings(YEAR, Currency::CLP, &none, &mut Spent::default());
     assert_eq!(list.unwrap().headings.len(), given.len());
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
-    read_exactly(&bytes, YEAR, &as_answers(given))
+    let start = std::time::Instant::now();
+    let read = read_exactly(&bytes, YEAR, &as_answers(given))
         .expect("rows")
-        .0
+        .0;
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    read
 }
 
 /// F152: one heading over many lines that close its section.
@@ -321,4 +324,234 @@ fn workbook_ac15_many_sections_with_rounded_amounts_are_no_work() {
     let read = reads_in_time(&sheets, &[("planta", OUT)]);
     // What there was no time to compare may be a sum, so it asks.
     assert_eq!((read.rows.len(), read.counts.unsure), (10_000, 1));
+}
+
+// ─── what the reader of those fixes found ───
+
+/// These lines in April, and in the other months the same names with nothing.
+fn in_april(lines: &[Line<'static>], given: Given) -> (Vec<Label>, Workbook) {
+    let read = read(&only(4, lines), given);
+    (labels(&read), read)
+}
+
+/// F174: the amounts of a heading are part of what a typed sum adds up.
+#[test]
+fn workbook_ac47_a_sum_with_a_heading_s_own_amounts_asks_and_closes() {
+    use SheetPart::{Expense, Income};
+    let own = |name, day, amount| heading(name).with(day, Cell::Number(amount));
+    // Of a part, over two sections.
+    let spent = line("Gastado ficticio", &[(5, "20"), (6, "30"), (7, "5")]);
+    let lines = [
+        heading("GASTOS"),
+        line("Luz inventada", &[(5, "20")]),
+        heading("INGRESOS"),
+        pay(),
+        own("COMIDA", 6, "30"),
+        line("Pan ficticio", &[(7, "5")]),
+        spent,
+    ];
+    let (labels, read) = in_april(&lines, &[("comida", OUT)]);
+    assert!(labels.contains(&asks("Gastado ficticio", Some(Expense))));
+    // Its line comes before those of its rows.
+    let names: Vec<_> = rows_of(&read).into_iter().map(|row| row.2).collect();
+    let order = [
+        "Luz inventada",
+        "Sueldo inventado",
+        "COMIDA",
+        "Pan ficticio",
+    ];
+    assert_eq!(names[..4], order);
+
+    // Of a section, which ends there, by its days, its total or a formula.
+    let days = line("Gastado ficticio", &[(4, "100"), (5, "20")]);
+    let formula = heading("Gastado ficticio").with(1, Cell::Of("AG4+AG5*1", "120"));
+    for sum in [days, typed("Gastado ficticio", "120"), formula] {
+        let lines = [
+            heading("INGRESOS"),
+            pay(),
+            own("GASTOS", 4, "100"),
+            line("Luz inventada", &[(5, "20")]),
+            sum,
+            line("Devolución ficticia", &[(8, "50")]),
+        ];
+        // It is of no heading there, and of GASTOS in the other months.
+        let (labels, _) = in_april(&lines, &[(NONE, IN)]);
+        assert!(
+            labels.contains(&asks("Devolución ficticia", Some(Income))),
+            "{labels:?}"
+        );
+    }
+    // The heading's sum of its rows still is none of them, with a subtotal at the end.
+    let lines = [
+        line("GASTOS", &[(2, "20"), (3, "30")]),
+        light(),
+        water(),
+        line("Gastado ficticio", &[(2, "20"), (3, "30")]),
+    ];
+    let (labels, read) = in_april(&lines, &[]);
+    assert_eq!(read.counts.sums, 1);
+    assert_eq!(labels[2..], [asks("Gastado ficticio", Some(Expense))]);
+}
+
+/// F175: only a line in the heading's place begins its section.
+#[test]
+fn workbook_ac45_a_summary_gives_its_part_to_no_row() {
+    let gift = || line("Aguinaldo ficticio", &[(2, "300")]);
+    let summary = [
+        total("INGRESOS", "AG90*1", "1"),
+        total("GASTOS", "AG91*1", "1"),
+        days_line("", 31, false),
+    ];
+    // Above the days, with no heading written below them in December.
+    let sheets = year(|month| {
+        let rows = match month {
+            12 => vec![pay(), gift(), light()],
+            _ => vec![heading("INGRESOS"), pay(), heading("GASTOS"), light()],
+        };
+        [&summary[..], &rows[..]].concat()
+    });
+    let none = |sheets: &[Sheet]| {
+        let list = list_of(&bytes(sheets), YEAR, &HeadingAnswers::new());
+        let none = list.headings.into_iter().find(|h| h.key == NONE);
+        none.map(|h| h.rows).unwrap_or_default()
+    };
+    let rows = ["Sueldo inventado", "Aguinaldo ficticio", "Luz inventada"];
+    assert_eq!(none(&with_days_in(sheets)), rows);
+    // With another line of its name in the month, nobody knows which one is the heading.
+    let sheets = year(|month| match month {
+        12 => vec![
+            heading("INGRESOS"),
+            pay(),
+            line("Bono ficticio", &[(2, "10")]),
+            total("GASTOS", "AG3*0.5", "500"),
+            light(),
+            gift(),
+            typed("GASTOS", "80"),
+        ],
+        _ => vec![heading("INGRESOS"), pay(), heading("GASTOS"), light()],
+    });
+    assert_eq!(none(&sheets), ["Luz inventada", "Aguinaldo ficticio"]);
+}
+
+fn with_days_in(mut sheets: Vec<Sheet<'static>>) -> Vec<Sheet<'static>> {
+    let months = sheets[1..].iter_mut();
+    months.for_each(|sheet| sheet.has_days = false);
+    sheets
+}
+
+/// F176: whatever its remarks are.
+#[test]
+fn workbook_ac47_a_name_with_remarks_asks_when_its_heading_is_missing() {
+    let sheets = year(|month| {
+        let car = line("Cuota (auto)", &[(4, "70")]);
+        match month {
+            3 => vec![heading("INGRESOS"), pay(), car],
+            _ => vec![
+                heading("INGRESOS"),
+                pay(),
+                heading("GASTOS"),
+                car,
+                line("Cuota (casa)", &[(5, "80")]),
+            ],
+        }
+    });
+    let read = read(&sheets, &[]);
+    let march = read.rows.iter().find(|row| row.month == 3 && row.day == 4);
+    assert!(read.labels[march.unwrap().label].is_unsure);
+}
+
+/// F145: what no test told apart when it was broken on purpose.
+#[test]
+fn workbook_ac07_only_the_lines_of_a_heading_say_that_it_is_one() {
+    let keys = |sheets: &[Sheet]| {
+        let list = list_of(&bytes(sheets), YEAR, &HeadingAnswers::new());
+        let keys = list.headings.into_iter().map(|h| h.key);
+        keys.collect::<Vec<_>>()
+    };
+    // The sum at its end has its name.
+    let sum = total("PLANTA", "SUM(AG5:AG6)", "50")
+        .with(2, Cell::Of("SUM(C5:C6)", "20"))
+        .with(3, Cell::Of("SUM(D5:D6)", "30"));
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        heading("PLANTA"),
+        light(),
+        water(),
+        sum,
+    ];
+    assert_eq!(keys(&all_year(&lines)), ["ingresos", "planta"]);
+    // A total of its own in most months is a row's.
+    let sheets = year(|month| {
+        let own = if month < 6 {
+            heading("PLANTA")
+        } else {
+            typed("PLANTA", "7")
+        };
+        vec![heading("INGRESOS"), pay(), own, light()]
+    });
+    assert_eq!(keys(&sheets), ["ingresos"]);
+}
+
+#[test]
+fn workbook_ac45_what_adds_up_the_whole_sheet_closes_its_last_section() {
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        heading("GASTOS"),
+        light(),
+        water(),
+        line("Todo ficticio", &[(1, "1000"), (2, "20"), (3, "30")]),
+        shop(),
+    ];
+    let list = list_of(&bytes(&all_year(&lines)), YEAR, &HeadingAnswers::new());
+    assert_eq!(list.headings.last().unwrap().rows, ["Farmacia"]);
+    // The same total as an earlier section of one row is no sum: it is counted apart.
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        heading("GASTOS"),
+        light(),
+        water(),
+        typed("Arriendo ficticio", "1000"),
+    ];
+    let counts = read(&all_year(&lines), &[]).counts;
+    assert_eq!((counts.only_total, counts.sums), (12, 0));
+}
+
+#[test]
+fn workbook_ac46_a_name_over_its_rows_can_be_made_a_heading() {
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        total("Casa y otros", "SUM(AG5:AG6)", "50"),
+        light(),
+        water(),
+    ];
+    let list = list_of(&bytes(&all_year(&lines)), YEAR, &HeadingAnswers::new());
+    let unused: Vec<_> = list.unused.iter().map(|name| &*name.name).collect();
+    assert_eq!(unused, ["Casa y otros"]);
+}
+
+#[test]
+fn workbook_ac07_the_list_is_refused_or_has_no_total_when_it_can_t_tell() {
+    let large = |name| line(name, &[(1, "9000000000000000000")]);
+    let sheets = only(
+        4,
+        &[
+            heading("GASTOS"),
+            large("Uno ficticio"),
+            large("Dos ficticio"),
+        ],
+    );
+    let list = list_of(&bytes(&sheets), YEAR, &HeadingAnswers::new());
+    assert_eq!(list.headings[0].total, None);
+    let mut spent = Spent::default();
+    let nameless = bytes(&only(
+        4,
+        &[line("", &[(1, "10")]), heading("GASTOS"), light()],
+    ));
+    let file = open_bytes(&nameless, "xlsx", &mut spent).unwrap();
+    let list = file.workbook_headings(YEAR, Currency::CLP, &HeadingAnswers::new(), &mut spent);
+    assert_eq!(list.err(), Some(Refusal::DaysUnreadable));
 }

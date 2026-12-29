@@ -86,16 +86,23 @@ impl Headings {
     }
 
     /// Whether each of a month's lines begins a heading's section. One that is calculated from others
-    /// is a summary's, unless the month has no other line for its heading.
+    /// does when it is in the heading's place: below the days, in a month without another line for it.
     pub(super) fn begin_at(&self, entries: &[Entry]) -> Vec<bool> {
         let can_begin =
             |entry: &Entry| self.has(&entry.short_key) && entry.refers != Some(Refers::SumOfAbove);
         let written = entries.iter().filter(|e| can_begin(e) && !is_calculated(e));
         let written: HashSet<&str> = written.map(|entry| entry.short_key.as_str()).collect();
-        let begins = |entry: &Entry| {
-            can_begin(entry) && (!is_calculated(entry) || !written.contains(&*entry.short_key))
-        };
+        let is_in_place =
+            |entry: &Entry| entry.place == Place::Below && !written.contains(&*entry.short_key);
+        let begins =
+            |entry: &Entry| can_begin(entry) && (!is_calculated(entry) || is_in_place(entry));
         entries.iter().map(begins).collect()
+    }
+
+    /// Whether a line that begins no section says a heading's name again, calculated: it may be a
+    /// summary's or the heading itself, so nobody knows what is under it.
+    pub(super) fn is_repeated_by(&self, entry: &Entry) -> bool {
+        self.has(&entry.short_key) && is_calculated(entry) && entry.place == Place::Below
     }
 }
 

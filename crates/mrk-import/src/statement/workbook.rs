@@ -16,7 +16,7 @@ use super::heading_list::heading_list;
 use super::headings::Headings;
 use super::month_sheet::{Month, SheetLines, headings, months, tables};
 use super::notes::Notes;
-use super::row_names::RowNames;
+use super::row_names::{RowNames, short_key};
 use super::sections::Section;
 use super::words::MONTHS;
 use super::{
@@ -581,17 +581,18 @@ impl Reading {
     /// A name that is only income in some months, and never in others, may be under the wrong heading
     /// in one of them.
     fn ask_about_both_ways(&mut self) {
-        // Of its income and of the rest: the months that have it, and those with some amount.
-        let mut names: HashMap<&str, [(u16, u16); 2]> = HashMap::new();
+        // Of its income and of the rest: the months that have it, and those with some amount. A name
+        // may have lost its remarks on one side only.
+        let mut names: HashMap<String, [(u16, u16); 2]> = HashMap::new();
         for ((name, part), place) in &self.places {
             let Some(part) = part else { continue };
-            let ways = names.entry(name).or_default();
+            let ways = names.entry(short_key(name)).or_default();
             let way = &mut ways[usize::from(*part != SheetPart::Income)];
             way.0 |= self.label_months[*place];
             way.1 |= self.amount_months[*place];
         }
         for ((name, part), place) in &self.places {
-            let [income, rest] = names.get(name.as_str()).copied().unwrap_or_default();
+            let [income, rest] = names.get(&short_key(name)).copied().unwrap_or_default();
             // One amount is enough, if the name is alone on the other side in some month.
             let is_apart =
                 |one: (u16, u16), other: (u16, u16)| one.1 & !other.0 != 0 && other.0 & !one.0 != 0;
