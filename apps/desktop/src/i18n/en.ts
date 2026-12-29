@@ -398,8 +398,7 @@ export const en: Messages<typeof esCL> = {
       noText: "The PDF has no text we can read. Download the transactions as Excel or CSV.",
       unknownLayout: "We don't read this type of PDF yet. Download the transactions as Excel or CSV.",
       sheetsMissing: "We couldn't find the twelve monthly sheets. Check that it is the household workbook.",
-      daysUnreadable:
-        "We couldn't read the workbook's days. Each month needs a row with the days 1, 2, 3… and a name on every row with amounts.",
+      daysUnreadable: "We couldn't read the workbook's days. Each month needs a row with the days 1, 2, 3… and a name on every row with amounts.",
       oldExcel: "The file is from a very old version of Excel. Open it and save it as .xlsx.",
       notATable: "The file doesn't look like a list of transactions. Check that it's the right one.",
       noDates: "We couldn't read any date. Check the date column and its format.",
