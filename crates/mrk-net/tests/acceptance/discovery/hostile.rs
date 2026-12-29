@@ -177,7 +177,9 @@ fn ac18_nothing_found_or_said_is_logged_or_printed() {
     let mac = air.mac(quick());
     let mark = "Computador de Pudahuel";
     let mut printed = format!("{:?} {:?}", mac, named(mark));
-    let announcement = Announcement::showing_code(40_026, named(mark));
+    let host = host(Limits::default());
+    let port = host.local_address().port().to_string();
+    let announcement = Announcement::showing_code(&host, named(mark));
     printed += &format!("{announcement:?}");
     let showing = mac.announce(announcement).unwrap();
     let searching = air.search(&mac);
@@ -234,7 +236,7 @@ fn ac18_nothing_found_or_said_is_logged_or_printed() {
         "en-roto",
         "127.0.0.1",
         "192.0.2.1",
-        "40026",
+        &port,
         "40027",
     ] {
         assert!(!all.contains(place), "a place is printed: {place}");

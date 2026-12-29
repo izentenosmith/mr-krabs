@@ -18,6 +18,7 @@ fn ac01_two_processes_find_each_other_and_one_connects() {
     let air = Air::new();
     let other = Command::new(example("discovery_peer"))
         .arg(air.port.to_string())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn();
     let mut other = Ended(other.unwrap());
@@ -35,6 +36,7 @@ fn ac01_two_processes_find_each_other_and_one_connects() {
     let _announcing = mac.announce(Announcement::paired(40_001)).unwrap();
     assert_eq!(said.next().unwrap().unwrap(), "127.0.0.1:40001 true");
     TcpStream::connect(found.macs[0].addresses[0]).unwrap();
+    drop(other.0.stdin.take());
     assert!(other.0.wait().unwrap().success());
 }
 
@@ -104,14 +106,16 @@ fn ac04_every_byte_sent_is_one_of_the_four_records() {
     soon("an answer", || air.count(&paired.packet()) == 2);
 
     let name = named("MacBook Air de Ana");
-    let showing = mac.announce(Announcement::showing_code(40_005, name));
+    let shown = host(Limits::default());
+    let port = shown.local_address().port();
+    let showing = mac.announce(Announcement::showing_code(&shown, name));
     drop(announcing); // Replaced already, so this one ends nothing.
     let is_new = |p: &Vec<u8>| *p != paired.packet();
     soon("the code", || air.announced().iter().any(is_new));
     let code = air.announced().into_iter().find(is_new).unwrap();
     let showing_code = Said::showing(
         &paired.id,
-        40_005,
+        port,
         &mark_in(&code),
         "MacBook Air de Ana".as_bytes(),
     );
@@ -121,7 +125,7 @@ fn ac04_every_byte_sent_is_one_of_the_four_records() {
     // It says neither the name nor the mark again.
     let goodbye = Said {
         ttl: 0,
-        ..Said::paired(&paired.id, 40_005)
+        ..Said::paired(&paired.id, port)
     };
     soon("goodbye", || air.count(&goodbye.packet()) == 2);
     assert_eq!(air.heard().len(), 5, "something else was said");
@@ -145,7 +149,9 @@ fn ac05_the_readable_name_is_said_only_while_a_code_shows() {
         let name = named("MacBook Air de Ana");
         // After the last round's goodbye.
         let before = air.announced().len();
-        let _showing = mac.announce(Announcement::showing_code(40_006, name));
+        let host = host(Limits::default());
+        let port = host.local_address().port();
+        let _showing = mac.announce(Announcement::showing_code(&host, name));
         let code = || {
             let mut new = air.announced().into_iter().skip(before);
             new.find(|p| find(p, b"code="))
@@ -156,8 +162,8 @@ fn ac05_the_readable_name_is_said_only_while_a_code_shows() {
         let mark = mark_in(&packet);
         assert!(!marks.contains(&mark), "a new code has the same mark");
         marks.push(mark);
-        let _paired = mac.announce(Announcement::paired(40_006)).unwrap();
-        let paired = Said::paired(&id_in(&packet), 40_006).packet();
+        let _paired = mac.announce(Announcement::paired(port)).unwrap();
+        let paired = Said::paired(&id_in(&packet), port).packet();
         soon("no code any more", || air.heard().last() == Some(&paired));
         for later in air.said_in(ms(500)) {
             assert!(!find(&later, b"MacBook") && !find(&later, b"code="));
@@ -174,17 +180,25 @@ fn a_readable_name_ends_with_its_code_and_nobody_has_to_say_so() {
     };
     let mac = air.mac(short.clone());
     let start = Instant::now();
-    let _showing = mac.announce(Announcement::showing_code(40_034, named("Mac de Ana")));
+    let host = host(short.clone());
+    let port = host.local_address().port();
+    let _showing = mac.announce(Announcement::showing_code(&host, named("Mac de Ana")));
     let goodbye = Said {
         ttl: 0,
-        ..Said::paired(&id_in(&air.first_announced()), 40_034)
+        ..Said::paired(&id_in(&air.first_announced()), port)
     };
     soon("goodbye", || air.count(&goodbye.packet()) == 2);
     assert!(start.elapsed() >= short.code_life);
     assert_eq!(air.said_in(ms(1_000)), Vec::<Vec<u8>>::new());
 
+    // Nor does announcing it late, or again, give it more time.
+    for _ in 0..2 {
+        let _again = mac.announce(Announcement::showing_code(&host, named("Mac de Ana")));
+        assert_eq!(air.said_in(ms(500)), Vec::<Vec<u8>>::new());
+    }
+
     // That of a paired Mac has no end.
-    let _paired = mac.announce(Announcement::paired(40_034)).unwrap();
+    let _paired = mac.announce(Announcement::paired(port)).unwrap();
     air.said_in(ms(1_500));
     assert!(!air.said_in(ms(1_000)).is_empty());
 }
@@ -192,11 +206,14 @@ fn a_readable_name_ends_with_its_code_and_nobody_has_to_say_so() {
 #[test]
 fn ac06_the_random_name_is_new_for_each_launch_and_kept_during_it() {
     let air = Air::new();
-    for launch in 0..3 {
+    // All open until the end, or two could have the same port.
+    let hosts = [(); 6].map(|()| host(Limits::default()));
+    for hosts in hosts.chunks(2) {
         let mac = air.mac(quick());
-        for port in [40_100 + launch, 40_200 + launch] {
+        for host in hosts {
+            let port = host.local_address().port();
             let name = named("Mac mini");
-            let _showing = mac.announce(Announcement::showing_code(port, name));
+            let _showing = mac.announce(Announcement::showing_code(host, name));
             let is_there = |p: &Vec<u8>| find(p, &port.to_be_bytes());
             soon("the code", || air.announced().iter().any(is_there));
         }
@@ -265,7 +282,8 @@ fn ac09_a_mac_never_finds_itself() {
     let mac = air.mac(quick());
     let _searching = air.search(&mac);
     let name = named("Este Mac");
-    let _showing = mac.announce(Announcement::showing_code(40_013, name));
+    let host = host(Limits::default());
+    let _showing = mac.announce(Announcement::showing_code(&host, name));
     let own = air.first_announced();
     air.say(&own);
     air.say(&Said::paired(&id(1), 40_014).packet());

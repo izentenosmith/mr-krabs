@@ -10,6 +10,7 @@ use mrk_net::discovery::{Interface, Interfaces};
 use mrk_net::*;
 use socket2::{Domain, Socket, Type};
 
+pub use crate::pairing::macs::host;
 use crate::support::*;
 
 const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);

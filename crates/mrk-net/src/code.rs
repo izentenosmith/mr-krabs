@@ -132,6 +132,10 @@ impl Validity {
         }
     }
 
+    pub(crate) fn made(&self) -> Moment {
+        self.made
+    }
+
     /// Counts an attempt, if the code still allows one.
     pub(crate) fn start(&mut self, now: Moment) -> bool {
         let is_valid = !self.time_left(now).is_zero();

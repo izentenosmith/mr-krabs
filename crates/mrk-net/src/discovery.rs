@@ -22,7 +22,7 @@ pub use interfaces::{Interface, Interfaces, choose};
 pub use name::ReadableName;
 
 use crate::code::Moment;
-use crate::{Limits, NetError, lock, wait_while};
+use crate::{Limits, NetError, PairingHost, lock, wait_while};
 use packet::Said;
 use worker::Worker;
 
@@ -92,7 +92,8 @@ impl Nearby {
 #[derive(Clone)]
 pub struct Announcement {
     port: u16,
-    name: Option<ReadableName>,
+    /// With the moment its code was made.
+    name: Option<(ReadableName, Moment)>,
 }
 
 impl Announcement {
@@ -101,14 +102,15 @@ impl Announcement {
         Self { port, name: None }
     }
 
-    /// `port` is where its [`PairingHost`](crate::PairingHost) listens. Everybody on the network
-    /// can read the name, so it ends by itself [`Limits::code_life`] after it is announced, the
-    /// time asleep included. Announce as soon as there is a code, and stop once it is used.
-    /// Announce again for each new code, so that the others can tell.
-    pub fn showing_code(port: u16, name: ReadableName) -> Self {
+    /// While `host` shows its code. Everybody on the network can read the name, so it ends by
+    /// itself with the code's time, [`Limits::code_life`] after the code was made, however late or
+    /// often it is announced. The time asleep counts, except that a clock set back meanwhile may
+    /// add as much as it was set back. Stop once the code is used: nothing here knows it. Announce
+    /// again for each new code, so that the others can tell.
+    pub fn showing_code(host: &PairingHost, name: ReadableName) -> Self {
         Self {
-            port,
-            name: Some(name),
+            port: host.local_address().port(),
+            name: Some((name, host.made())),
         }
     }
 }
@@ -199,8 +201,10 @@ impl Discovery {
     /// Says it until what this gives is dropped, or the name has had its time, and then says
     /// goodbye, with no name. Another call replaces it.
     pub fn announce(&self, announcement: Announcement) -> Result<Announcing, NetError> {
-        let (mark, made) = (CodeMark(random()?), Moment::now());
-        let code = announcement.name.map(|name| ShownCode { name, mark });
+        let mark = CodeMark(random()?);
+        let (name, made) = announcement.name.unzip();
+        let code = name.map(|name| ShownCode { name, mark });
+        let made = made.unwrap_or_else(Moment::now);
         let (id, port) = (self.id, announcement.port);
         let ticket = self.order(|state, ticket| {
             let said = Said { id, port, code };
