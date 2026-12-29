@@ -693,3 +693,16 @@ it("C4: a longer amount scrolled into view widens its column", async () => {
   expect(width()).toBe("196px");
   undo();
 });
+
+it("C12: Page Down from a menu to a line of $0 goes to the line", async () => {
+  const undo = layOut(30);
+  const nothing = { decision: "skip", canRestore: false, isNotMovement: true, options: ["skip"] } as const;
+  load(Array.from({ length: 30 }, (_, i) => row(i + 1, `FILA ${i + 1}`, i === 6 || i === 7 ? { ...nothing, options: ["skip"] } : {})));
+  await openTable();
+  const menu = within(await rowOf("FILA 1")).getByRole("button");
+  act(() => menu.focus());
+  fireEvent.keyDown(menu, { key: "PageDown" });
+  await waitFor(() => expect(document.activeElement).toHaveTextContent(/FILA [78]/));
+  expect(document.querySelectorAll('[role="treegrid"] [tabindex="0"]')).toHaveLength(1);
+  undo();
+});

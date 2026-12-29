@@ -95,7 +95,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
 
   const go = (index: number, col: number | null) => {
     const at = Math.min(Math.max(index, 0), slots.length - 1);
-    if (at < rows.length) kb.setFocus({ rowKey: rows[at]!.id, col }, { dom: true });
+    if (at < rows.length) kb.setFocus({ rowKey: rows[at]!.id, col: colIn(rows[at]!, col) }, { dom: true });
     else aim({ index: at, col });
   };
   const onKey = (e: KeyboardEvent, at: TreegridFocus) => {
@@ -144,7 +144,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
     const found = "index" in to ? rows[to.index] : firstHere(to.ids, rows);
     if (found) {
       setTarget(null);
-      setFocus({ rowKey: found.id, col: "index" in to ? to.col : null }, { dom: true });
+      setFocus({ rowKey: found.id, col: "index" in to ? colIn(found, to.col) : null }, { dom: true });
     } else if (missing === 0 || !("index" in to || to.isAwaited)) setTarget(null);
   }, [target, rows, missing, setFocus]);
 
@@ -236,6 +236,9 @@ const linksToRule = (row: ImportRowDto, words: RowWords) => {
 
 /** A line of $0 has nothing to offer (DEC-553). */
 const hasMenu = (row: ImportRowDto) => row.decision !== "skip" || row.canRestore;
+
+/** A place in a row, or the row itself when it has nothing there. */
+const colIn = (row: ImportRowDto, col: number | null) => (col === MENU && !hasMenu(row) ? null : col);
 
 /** The amount is never cut: when it grows, Qué se hará gives way and then Categoría, down to 6rem. */
 function useWidths(region: { current: HTMLDivElement | null }) {
