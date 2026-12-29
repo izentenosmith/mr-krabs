@@ -3864,3 +3864,235 @@ fn workbook_ac07_what_is_no_ordinary_row_leaves_those_below_unsure() {
         assert_eq!(asked(&sheets), ["Sueldo inventado"], "{days}");
     }
 }
+
+/// Only June with these lines, and without a row of days of its own but theirs.
+fn june(lines: Vec<Line<'static>>) -> Vec<Sheet<'static>> {
+    let mut sheets = only(6, &[]);
+    sheets[6].has_days = false;
+    sheets[6].lines = lines;
+    sheets
+}
+
+/// F100: a line of weekdays is one of days, above the row of days or below it.
+#[test]
+fn workbook_ac04_a_line_of_weekdays_is_no_row() {
+    let week = |name, words: [&'static str; 7]| {
+        let days = (1..=31).zip(words.into_iter().cycle());
+        days.fold(heading(name), |line, (day, word)| {
+            line.with(day, Cell::Text(word))
+        })
+    };
+    let letters = ["L", "M", "M", "J", "V", "S", "D"];
+    let short = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+    let long = [
+        "Lunes",
+        "Martes",
+        "Miércoles",
+        "Jueves",
+        "Viernes",
+        "Sábado",
+        "Domingo",
+    ];
+    let two = ["Lu.", "Ma.", "Mi.", "Ju.", "Vi.", "Sa.", "Do."];
+    let x = ["L", "M", "X", "J", "V", "S", "D"];
+    for words in [letters, short, long, two, x] {
+        let week = || week("", words);
+        let lines = vec![days_line("", 31, false), week(), heading("GASTOS"), light()];
+        assert_eq!(rows(&june(lines)), 1, "{words:?}");
+        let lines = vec![week(), days_line("GASTOS", 31, false), light()];
+        let read = june(lines);
+        assert_eq!((rows(&read), asked(&read).len()), (1, 0));
+        // Below other rows it says as little as a row of days.
+        let lines = [heading("INGRESOS"), pay(), week(), light()];
+        assert_eq!(asked(&all_year(&lines)), ["Luz inventada"]);
+    }
+    // Its name can be the heading.
+    let lines = [heading("INGRESOS"), pay(), week("GASTOS", letters), light()];
+    assert!(asked(&all_year(&lines)).is_empty());
+    // With an amount or a remark it is a row, and so is one with a few letters.
+    let marked = |day, cell| week("Turnos", letters).with(day, cell);
+    for (line, count) in [
+        (marked(4, Cell::Number("5")), 31),
+        (marked(4, Cell::Text("pagado")), 31),
+        (heading("Turnos").with(1, Cell::Text("L")), 1),
+    ] {
+        let lines = vec![days_line("GASTOS", 31, false), line];
+        assert_eq!(rows(&june(lines)), count);
+    }
+}
+
+fn rows(sheets: &[Sheet]) -> usize {
+    read_bytes(&bytes(sheets), YEAR).unwrap().rows.len()
+}
+
+/// F103: the year of a title, in any currency, and nothing else.
+#[test]
+fn workbook_ac04_only_the_year_of_a_title_is_no_amount() {
+    let with = |currency, name, number| {
+        let above = heading(name).with(3, Cell::Number(number));
+        let sheets = june(vec![above, days_line("GASTOS", 31, false), light()]);
+        let mut spent = Spent::default();
+        let file = open_bytes(&bytes(&sheets), "xlsx", &mut spent).unwrap();
+        let go_on = &mut |_| ControlFlow::Continue(());
+        let read = file.read_workbook(YEAR, currency, &mut spent, go_on);
+        read.ok().map(|read| read.rows.len())
+    };
+    for currency in [Currency::CLP, Currency::USD] {
+        for title in ["", "Planilla", "PLANILLA ENERO", "Junio"] {
+            assert_eq!(with(currency, title, "2026"), Some(1), "{title}");
+        }
+        // Another number, or beside a name that is no title, is money.
+        assert_eq!(with(currency, "Propina", "2026"), Some(2));
+        assert_eq!(with(currency, "Planilla", "2000"), Some(2));
+        assert_eq!(with(currency, "", "2025"), None);
+        assert_eq!(with(currency, "Planilla", "20.26"), Some(2));
+    }
+}
+
+/// F109 and F108: what looks like a year, and one row that fits by chance.
+#[test]
+fn workbook_ac04_a_month_that_fits_by_chance_is_refused() {
+    let july = |before: u32, lines: &[Line<'static>]| {
+        let mut sheets = all_year(lines);
+        sheets[7].has_days = false;
+        sheets[7].before = before;
+        refused(&bytes(&sheets))
+    };
+    let unreadable = Some(Refusal::DaysUnreadable);
+    let two = |name, amount| line(name, &[(3, amount), (31, amount)]);
+    let year = line("Luz inventada", &[(2, "2026")]);
+    assert_eq!(july(2, &[heading("GASTOS"), year.clone()]), unreadable);
+    assert_eq!(july(1, &[heading("GASTOS"), year]), None);
+    // One column aside, its 31st stands where the total would, and its total after it.
+    let parking = two("Estacionamiento", "500");
+    assert_eq!(july(2, &[heading("GASTOS"), parking.clone()]), unreadable);
+    assert_eq!(
+        july(2, &[heading("GASTOS"), parking.clone(), light()]),
+        unreadable
+    );
+    assert_eq!(july(1, &[heading("GASTOS"), parking.clone()]), None);
+    // A number after the total is not another place by itself.
+    let noted = light().with(TOTAL + 1, Cell::Number("7"));
+    assert_eq!(july(1, &[heading("GASTOS"), noted]), None);
+    // More rows that say no than rows that say yes.
+    let wrong = |name| line(name, &[(3, "5")]).with(TOTAL, Cell::Number("6"));
+    let lines = [heading("GASTOS"), light(), wrong("Pan"), wrong("Té")];
+    assert_eq!(july(1, &lines), unreadable);
+}
+
+/// F106: nothing that stands for an amount is left out without a word.
+#[test]
+fn workbook_ac04_a_cell_that_cannot_be_read_around_the_days_is_not_lost() {
+    let above = |cell| {
+        let sheets = june(vec![
+            heading("Sueldo inventado").with(5, cell),
+            days_line("GASTOS", 31, false),
+            light(),
+        ]);
+        let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+        read.rows.iter().filter(|r| !r.issues.is_empty()).count()
+    };
+    let after = |cell| {
+        let last = light().with(31, cell);
+        let mut sheets = only(1, &[]);
+        sheets[1].has_days = false;
+        sheets[1].lines = vec![days_line("GASTOS", 30, false), last];
+        refused(&bytes(&sheets))
+    };
+    for cell in [
+        Cell::Formula(None),
+        Cell::Text("1.2.3"),
+        Cell::Text("12/13"),
+    ] {
+        assert_eq!(above(cell), 1);
+        assert_eq!(after(cell), Some(Refusal::DaysUnreadable));
+    }
+    // A date in the place of an amount, too; above the days it says when.
+    assert_eq!(after(Cell::Date(46_000)), Some(Refusal::DaysUnreadable));
+    assert_eq!(above(Cell::Date(46_000)), 0);
+    // Words, a dash and a 0 are none.
+    for cell in [Cell::Text("Junio 2026"), Cell::Text("-"), Cell::Number("0")] {
+        assert_eq!((above(cell), after(cell)), (0, None));
+    }
+}
+
+/// F107.
+#[test]
+fn workbook_ac08_a_date_before_the_days_is_no_name() {
+    let mut sheets = all_year(&[heading("GASTOS"), light()]);
+    sheets.iter_mut().skip(1).for_each(|sheet| sheet.before = 2);
+    let mut parts = parts(&sheets);
+    for month in 2..=13 {
+        let part = format!("xl/worksheets/month{month}.xml");
+        let due = 46_000 + 30 * month;
+        let date = format!("<c r=\"B3\" s=\"1\"><v>{due}</v></c><c r=\"D3\"");
+        replace(&mut parts, &part, "<c r=\"D3\"", &date);
+    }
+    let wanted = [sure("Luz inventada", SheetPart::Expense)];
+    assert_eq!(told_of(&zipped(&parts)), wanted);
+}
+
+/// F110, F111 and F112.
+#[test]
+fn workbook_ac13_each_kind_of_typed_sum_asks() {
+    let fair = || line("Feria ficticia", &[(1, "10")]);
+    // Two rows of one day.
+    let lines = [
+        heading("COMIDA"),
+        fair(),
+        line("Luz inventada", &[(1, "5")]),
+        line("Gasto diario", &[(1, "15")]),
+    ];
+    assert_eq!(asked(&all_year(&lines)), ["Gasto diario"]);
+    // Income and expenses together.
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        heading("GASTOS"),
+        light(),
+        line("Todo", &[(1, "1000"), (2, "20")]),
+    ];
+    assert_eq!(asked(&all_year(&lines)), ["Todo"]);
+    // A subtotal ends at a row of days and counts no sum below it.
+    let ends = |last: Line<'static>| {
+        let lines = [typed("COMIDA", "10"), fair(), last];
+        let (total, sums, asks) = seen(&lines);
+        (total, sums, asks.len())
+    };
+    assert_eq!(ends(typed("Total", "10")), (Some(-10), 24, 0));
+    assert_eq!(ends(heading("OCIO")), (Some(-10), 12, 0));
+    let lines = [
+        typed("COMIDA", "10"),
+        fair(),
+        days_line("", 31, false),
+        heading("GASTOS"),
+        light(),
+    ];
+    assert_eq!(seen(&lines), (Some(-30), 12, vec![]));
+    let lines = [
+        typed("COMIDA", "10"),
+        fair(),
+        days_line("GASTOS", 31, false),
+        light(),
+    ];
+    assert_eq!(seen(&lines), (Some(-30), 12, vec![]));
+}
+
+/// F112: a formula with a line that doesn't move, copied to the next day.
+#[test]
+fn workbook_ac13_a_copy_beside_the_first_one_does_the_same() {
+    let sum = heading("Suma")
+        .with(1, Cell::Of("x", "10"))
+        .with(2, Cell::Of("y", "5"));
+    let fair = line("Feria ficticia", &[(1, "10"), (2, "5")]);
+    let mut parts = parts(&all_year(&[heading("GASTOS"), fair, sum]));
+    for month in 2..=13 {
+        let part = format!("xl/worksheets/month{month}.xml");
+        let first = "<f t=\"shared\" ref=\"B4:C4\" si=\"0\">SUM(B$3:B$3)</f>";
+        replace(&mut parts, &part, "<f>x</f>", first);
+        replace(&mut parts, &part, "<f>y</f>", "<f t=\"shared\" si=\"0\"/>");
+    }
+    let read = read_bytes(&zipped(&parts), YEAR).unwrap();
+    let counts = (read.counts.sums, read.counts.unsure, read.rows.len());
+    assert_eq!(counts, (12, 0, 24));
+}

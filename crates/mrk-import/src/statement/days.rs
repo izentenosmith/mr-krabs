@@ -71,13 +71,13 @@ impl Columns {
         Some((column, line.cell(column)?))
     }
 
-    /// The texts before its days, but for their spaces, as the sheet writes them. A number there is
-    /// no name.
+    /// The texts before its days, but for their spaces, as the sheet writes them. A number or a
+    /// date there is no name.
     pub(super) fn names(self, line: &Line) -> Vec<String> {
         let before = line
             .cells()
             .take_while(|(column, _)| *column < self.first_day);
-        let texts = before.filter(|(_, cell)| !is_number(cell));
+        let texts = before.filter(|(_, cell)| matches!(cell, Cell::Text(_)));
         let texts = texts.map(|(_, cell)| {
             let text = cell.text();
             text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -102,9 +102,20 @@ impl Columns {
         (self.last_day + 1..end).filter_map(|column| line.cell(column))
     }
 
-    /// Whether a column is of its days or after them.
-    pub(super) fn is_from_days(self, column: u32) -> bool {
-        column >= self.first_day
+    /// The cells of its days and all those after them, with their columns.
+    pub(super) fn days_and_after(self, line: &Line) -> impl Iterator<Item = (u32, &Cell)> {
+        line.cells().filter(move |(at, _)| *at >= self.first_day)
+    }
+
+    /// Whether a column is after the one of the total.
+    pub(super) fn is_after_total(self, column: u32) -> bool {
+        self.total.is_some_and(|total| column > total)
+    }
+
+    /// Whether a line only has weekdays on its days, a week of them at least.
+    pub(super) fn are_weekdays(self, line: &Line) -> bool {
+        let has_a_week = self.days(line).nth(DAYS_IN_A_ROW as usize - 1).is_some();
+        has_a_week && self.days(line).all(|(_, _, cell)| is_weekday(cell))
     }
 
     /// Numbers that are neither a day's nor the total.
@@ -117,6 +128,24 @@ impl Columns {
 
 pub(super) fn is_number(cell: &Cell) -> bool {
     matches!(cell, Cell::Number(_))
+}
+
+/// Whole, such as "Lunes", or cut to three, two or one of its letters.
+fn is_weekday(cell: &Cell) -> bool {
+    const DAYS: [&str; 7] = [
+        "lunes",
+        "martes",
+        "miercoles",
+        "jueves",
+        "viernes",
+        "sabado",
+        "domingo",
+    ];
+    let word = normalize_name(&cell.text());
+    let word = word.trim_end_matches('.');
+    let is_cut = |day: &str| (1..=3).contains(&word.len()) && day.starts_with(word);
+    // An X tells Wednesday from Tuesday.
+    word == "x" || DAYS.contains(&word) || DAYS.iter().any(|day| is_cut(day))
 }
 
 /// Written `1`, `01` or as a date of that month.

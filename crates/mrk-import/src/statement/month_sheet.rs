@@ -12,8 +12,8 @@ use super::days::{Columns, DayRows, columns_of_all, day_rows, is_number};
 use super::formulas::{Formulas, Refers};
 use super::grid::{Cell, Grid, Line};
 use super::headings::{
-    Beside, Headings, Kind, Named, is_called_a_sum, is_heading_of_days, looks_like_heading,
-    parts_of, says_a_part, says_nothing_of_days,
+    Beside, Headings, Kind, Named, is_called_a_sum, is_heading_of_days, is_title,
+    looks_like_heading, parts_of, says_a_part, says_nothing_of_days,
 };
 use super::{MAX_NAME_BYTES, Refusal, SheetPart, cells};
 
@@ -60,18 +60,24 @@ type Days = [i64; 32];
 enum Place {
     /// Above the first row of days.
     Above,
+    /// It says the days or their weekdays.
     OfDays,
     Below,
 }
 
 impl Place {
-    fn of(line: &Line, day_rows: &[u32]) -> Self {
-        match day_rows.first() {
-            Some(first) if line.number < *first => Self::Above,
-            _ if day_rows.binary_search(&line.number).is_ok() => Self::OfDays,
-            _ => Self::Below,
+    fn of(line: &Line, columns: Columns, day_rows: &[u32]) -> Self {
+        let is_of_days = day_rows.binary_search(&line.number).is_ok() || columns.are_weekdays(line);
+        match is_above(line, day_rows) {
+            _ if is_of_days => Self::OfDays,
+            true => Self::Above,
+            false => Self::Below,
         }
     }
+}
+
+fn is_above(line: &Line, day_rows: &[u32]) -> bool {
+    day_rows.first().is_some_and(|first| line.number < *first)
 }
 
 struct Entry<'a> {
@@ -182,7 +188,7 @@ pub(super) fn months(
         let columns = days.columns.or(others).ok_or(Refusal::DaysUnreadable)?;
         let is_right = match days.columns {
             Some(_) => !has_unsaid_days(&sheet.grid, columns, (year, month), currency),
-            None => fits(&sheet.grid, columns, currency),
+            None => fits(&sheet.grid, columns, year, currency),
         };
         if !is_right {
             return Err(Refusal::DaysUnreadable);
@@ -192,7 +198,7 @@ pub(super) fn months(
         if names_size > MAX_NAME_BYTES {
             return Err(Refusal::NotATable);
         }
-        Ok(Table::new(sheet, columns, &days.lines, currency))
+        Ok(Table::new(sheet, columns, &days.lines, (year, currency)))
     });
     let tables = tables.collect::<Result<Vec<Table>, Refusal>>()?;
     let entries = tables.iter().flat_map(|table| &table.entries);
@@ -217,28 +223,37 @@ fn has_unsaid_days(grid: &Grid, columns: Columns, month: (i16, u8), currency: Cu
     let mut lines = grid.lines.iter();
     lines.any(|line| {
         let mut unsaid = columns.unsaid_days(line, days);
-        unsaid.any(|cell| is_amount(cell, currency))
+        unsaid.any(|cell| matches!(cell, Cell::Date(_)) || stands_for_amount(cell, currency))
     })
 }
 
 /// Whether a sheet without a row of days has the columns of the others: some row's days must add up
-/// to its total there, unless the sheet has no amounts.
-fn fits(grid: &Grid, columns: Columns, currency: Currency) -> bool {
+/// to its total there, and no more rows say otherwise, unless the sheet has no amounts.
+fn fits(grid: &Grid, columns: Columns, year: i16, currency: Currency) -> bool {
     let lines = || {
-        grid.lines
-            .iter()
-            .filter(|l| !is_title(columns, l, currency))
+        let lines = grid.lines.iter();
+        lines.filter(|line| !has_only_its_year(columns, line, year, currency))
     };
     let has_amounts = lines().any(|line| {
-        let mut cells = line.cells().filter(|(at, _)| columns.is_from_days(*at));
+        let mut cells = columns.days_and_after(line);
         cells.any(|(_, cell)| is_amount(cell, currency))
     });
-    let is_added_up = |line: &Line| {
-        let sum = sum_of_days(&shown(columns, line, currency));
+    let agrees = |line: &Line| {
+        // What adds up to a number after the total is all the days: they are somewhere else.
+        let mut sum = 0_i64;
+        for (column, cell) in columns.days_and_after(line) {
+            let amount = minor(cell, currency).unwrap_or(0);
+            if columns.is_after_total(column) && sum != 0 && amount == sum {
+                return Some(false);
+            }
+            sum = sum.saturating_add(amount);
+        }
+        let days = sum_of_days(&shown(columns, line, currency));
         let total = columns.total(line).and_then(|(_, c)| minor(c, currency));
-        sum != 0 && total == Some(sum)
+        total.filter(|_| days != 0).map(|total| total == days)
     };
-    !has_amounts || lines().any(is_added_up)
+    let (yes, no): (Vec<bool>, Vec<bool>) = lines().filter_map(agrees).partition(|agrees| *agrees);
+    !has_amounts || !yes.is_empty() && yes.len() >= no.len()
 }
 
 /// What is above the first row of days: only titles, unless one of its lines has amounts.
@@ -250,10 +265,11 @@ struct Above<'a> {
 }
 
 impl<'a> Above<'a> {
-    fn of(lines: Vec<&'a Line>, columns: Columns, currency: Currency) -> Self {
+    fn of(lines: Vec<&'a Line>, columns: Columns, year: i16, currency: Currency) -> Self {
+        let is_title = |line: &&Line| has_only_its_year(columns, line, year, currency);
         let has_amounts = |line: &&Line| {
             let mut days = columns.days(line);
-            !is_title(columns, line, currency) && days.any(|(_, _, c)| is_amount(c, currency))
+            !is_title(line) && days.any(|(_, _, c)| stands_for_amount(c, currency))
         };
         if !lines.iter().any(has_amounts) {
             return Self {
@@ -262,7 +278,6 @@ impl<'a> Above<'a> {
                 titles: lines,
             };
         }
-        let is_title = |line: &&Line| is_title(columns, line, currency);
         let (titles, rows) = lines.into_iter().partition(is_title);
         Self {
             title: None,
@@ -273,18 +288,25 @@ impl<'a> Above<'a> {
 }
 
 impl<'a> Table<'a> {
-    fn new(sheet: &'a SheetLines, columns: Columns, day_rows: &[u32], currency: Currency) -> Self {
-        let is_above = |line: &&Line| Place::of(line, day_rows) == Place::Above;
-        let (above, lines): (Vec<&Line>, Vec<&Line>) = sheet.grid.lines.iter().partition(is_above);
+    fn new(
+        sheet: &'a SheetLines,
+        columns: Columns,
+        day_rows: &[u32],
+        year_and_currency: (i16, Currency),
+    ) -> Self {
+        let (year, currency) = year_and_currency;
+        let lines = sheet.grid.lines.iter();
+        let (above, lines): (Vec<&Line>, Vec<&Line>) =
+            lines.partition(|line| is_above(line, day_rows));
         let Above {
             title,
             rows: rows_above,
             titles,
-        } = Above::of(above, columns, currency);
+        } = Above::of(above, columns, year, currency);
         let mut entries: Vec<Entry> = rows_above
             .into_iter()
             .chain(lines)
-            .map(|line| (line, Place::of(line, day_rows)))
+            .map(|line| (line, Place::of(line, columns, day_rows)))
             .map(|line| Entry::new(sheet, columns, line, currency))
             .collect();
         // The rows between each line and the next name that looks like a heading.
@@ -618,14 +640,20 @@ fn begins_expenses(entry: &Entry, headings: &Headings) -> bool {
     is_heading && says_a_part(&entry.key) && parts_of(&entry.key).contains(&SheetPart::Expense)
 }
 
-/// Whether the only number on a line's days is a year, as in "Planilla 2026", and it has no total.
-fn is_title(columns: Columns, line: &Line, currency: Currency) -> bool {
-    let amounts = columns
-        .days(line)
-        .filter_map(|(_, _, c)| minor(c, currency));
-    let amounts: Vec<i64> = amounts.collect();
-    let is_year = matches!(amounts[..], [year] if (1900..=2100).contains(&year));
-    is_year && columns.total(line).is_none()
+/// Whether the only number on a line's days is the workbook's year, beside a title or no name, as in
+/// "Planilla 2026", and it has no total.
+fn has_only_its_year(columns: Columns, line: &Line, year: i16, currency: Currency) -> bool {
+    let days = columns.days(line).map(|(_, _, cell)| cell);
+    let mut amounts = days.filter_map(|cell| minor(cell, currency));
+    let year = Cell::Number(year.to_string().into());
+    let is_year = amounts
+        .next()
+        .is_some_and(|a| Some(a) == minor(&year, currency));
+    let is_titled = || {
+        let key = normalize_name(&columns.names(line).join(" "));
+        key.is_empty() || is_title(&key)
+    };
+    is_year && amounts.next().is_none() && columns.total(line).is_none() && is_titled()
 }
 
 fn shown(columns: Columns, line: &Line, currency: Currency) -> Days {
@@ -650,6 +678,21 @@ fn is_nothing(cell: &Cell, currency: Currency) -> bool {
 
 fn is_amount(cell: &Cell, currency: Currency) -> bool {
     minor(cell, currency).is_some_and(|amount| amount != 0)
+}
+
+/// Whether it is an amount, or was one: a formula without a result, or digits that nobody can read.
+fn stands_for_amount(cell: &Cell, currency: Currency) -> bool {
+    let is_spoiled = || match cell {
+        Cell::NoResult => true,
+        Cell::Text(text) => {
+            text.contains(|c: char| c.is_ascii_digit()) && !text.contains(char::is_alphabetic)
+        }
+        Cell::Number(_) | Cell::Date(_) => false,
+    };
+    match minor(cell, currency) {
+        Some(amount) => amount != 0,
+        None => is_spoiled(),
+    }
 }
 
 /// What the formulas of a line do with others: those of its days, or of its total when it has no
