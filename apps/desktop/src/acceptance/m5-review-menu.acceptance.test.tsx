@@ -39,7 +39,7 @@ const closeMenu = async () => {
 describe("C34: the row menu", () => {
   it("has its items in order, and the suggestion's only on a suggested category", async () => {
     couple();
-    load([row(9, "LIDER", { categorySource: "suggested", canShare: true }), row(10, "CINE")]);
+    load([row(9, "LIDER", { categorySource: "suggested", canShare: true }), row(10, "CINE", { canShare: true })]);
     await openTable();
     await rowOf("CINE");
     await menuItem("LIDER", "Omitir");

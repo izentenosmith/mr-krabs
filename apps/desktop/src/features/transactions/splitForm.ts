@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import type {
   FieldErrors,
   MemberDto,
+  ParticipantDto,
   RuleSplitDto,
   ShareMode,
   SplitInput,
@@ -61,6 +62,8 @@ interface StoredPart {
   memberId?: string | null;
   participantId?: string | null;
   participantName?: string | null;
+  /** A friend typed by name, who isn't recorded yet. */
+  newParticipantName?: string | null;
   value: string;
 }
 
@@ -74,11 +77,11 @@ function storedSplit(members: MemberDto[], mode: ShareMode, parts: StoredPart[],
     return memberRow(m, { included: !!part, value: part?.value ?? absent });
   });
   for (const p of parts) {
-    if (!p.participantId) continue;
+    if (!p.participantId && !p.newParticipantName) continue;
     rows.push({
-      key: `friend-${p.participantId}`,
-      participantId: p.participantId,
-      name: p.participantName ?? "",
+      key: p.participantId ? `friend-${p.participantId}` : newRowKey(),
+      participantId: p.participantId ?? undefined,
+      name: p.participantName ?? p.newParticipantName ?? "",
       included: true,
       value: p.value,
     });
@@ -92,6 +95,13 @@ export function initialSplit(members: MemberDto[], detail?: TxDetailDto): SplitS
   if (!split) return offSplit(members);
   const parts = split.shares.map((s) => ({ ...s, value: split.mode === "equal" ? "" : s.amount.display }));
   return storedSplit(members, split.mode, parts);
+}
+
+/** A split as it was sent, on (a row under review); with none, equal parts for every member. */
+export function sentSplit(members: MemberDto[], participants: ParticipantDto[], split: SplitInput | null): SplitState {
+  if (!split) return { ...offSplit(members), on: true };
+  const nameOf = (id: string | null | undefined) => participants.find((p) => p.id === id)?.name;
+  return storedSplit(members, split.mode, split.parts.map((p) => ({ ...p, participantName: nameOf(p.participantId), value: p.value ?? "" })));
 }
 
 /** Members first, the payer (the paying account's owner) before the other; then friends. */

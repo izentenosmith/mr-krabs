@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, CircleAlert, MoreHorizontal, Users } from "lucide-react";
@@ -55,7 +55,7 @@ interface Slot {
 }
 
 /** What the row's menu does. */
-export type RowAction = "turn" | "rule" | "ignore" | "omit" | "restore";
+export type RowAction = "share" | "turn" | "rule" | "ignore" | "omit" | "restore";
 
 interface Props {
   rows: ImportRowDto[];
@@ -242,7 +242,7 @@ const hasMenu = (row: ImportRowDto) => row.decision !== "skip" || row.canRestore
 
 /** The menu's items and their texts, in order (pages/importar.md "The row menu"). */
 function actionsOf(row: ImportRowDto) {
-  const items: [RowAction, "toCredit" | "toCharge" | "createRule" | "ignoreSuggestion" | "restore" | "skip"][] = [];
+  const items: [RowAction, "share" | "toCredit" | "toCharge" | "createRule" | "ignoreSuggestion" | "restore" | "skip"][] = [["share", "share"]];
   if (row.amount && !isZero(row.amount)) items.push(["turn", isNegative(row.amount) ? "toCredit" : "toCharge"]);
   items.push(["rule", "createRule"]);
   if (row.categorySource === "suggested") items.push(["ignore", "ignoreSuggestion"]);
@@ -317,6 +317,7 @@ function ReviewRow({
 } & Pick<Props, "lock" | "onSelect" | "onOpen" | "onAct">) {
   const { t } = useTranslation();
   const name = row.fileDescription;
+  const reasonId = useId();
   /** Its menu closes because of a choice, not Escape. */
   const hasActed = useRef(false);
   const decision = words.decision(row);
@@ -446,21 +447,31 @@ function ReviewRow({
                 kb.setFocus({ rowKey: row.id, col: null }, { dom: true });
               }}
             >
-              {actionsOf(row).map(([action, label]) => (
-                <DropdownMenuItem
-                  key={action}
-                  aria-disabled={lock.locked || undefined}
-                  aria-describedby={lock["aria-describedby"]}
-                  className="aria-disabled:opacity-50"
-                  onSelect={(e) => {
-                    if (lock.locked) return e.preventDefault();
-                    hasActed.current = true;
-                    onAct(row, action);
-                  }}
-                >
-                  {t(`import.review.${label}`)}
-                </DropdownMenuItem>
-              ))}
+              {actionsOf(row).map(([action, label]) => {
+                const cantShare = action === "share" && !row.canShare;
+                return (
+                  <DropdownMenuItem
+                    key={action}
+                    aria-disabled={lock.locked || cantShare || undefined}
+                    aria-describedby={[lock["aria-describedby"], cantShare && reasonId].filter(Boolean).join(" ") || undefined}
+                    className="aria-disabled:opacity-50"
+                    onSelect={(e) => {
+                      if (lock.locked || cantShare) return e.preventDefault();
+                      hasActed.current = true;
+                      onAct(row, action);
+                    }}
+                  >
+                    <span className="min-w-0">
+                      {t(`import.review.${label}`)}
+                      {cantShare && (
+                        <span id={reasonId} aria-hidden className="block max-w-56 text-xs">
+                          {t("import.review.cantShare")}
+                        </span>
+                      )}
+                    </span>
+                  </DropdownMenuItem>
+                );
+              })}
             </DropdownMenuContent>
           </DropdownMenu>
         )}

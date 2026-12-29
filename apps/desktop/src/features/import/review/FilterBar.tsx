@@ -54,6 +54,8 @@ export function SelectionBar({
   lock,
   setCategory,
   onSetCategory,
+  share,
+  onShare,
   onOmit,
   onClear,
 }: {
@@ -62,6 +64,8 @@ export function SelectionBar({
   /** The button that opens the dialog, for its focus. */
   setCategory: Ref<HTMLButtonElement>;
   onSetCategory: () => void;
+  share: Ref<HTMLButtonElement>;
+  onShare: () => void;
   /** Never rejects: it says itself what failed. */
   onOmit: () => Promise<void>;
   onClear: () => void;
@@ -81,6 +85,9 @@ export function SelectionBar({
       </span>
       <LockedButton {...lock} ref={setCategory} variant="outline" size="sm" onClick={onSetCategory}>
         {t("import.review.setCategory")}
+      </LockedButton>
+      <LockedButton {...lock} ref={share} variant="outline" size="sm" onClick={onShare}>
+        {t("import.review.share")}
       </LockedButton>
       <LockedButton {...lock} variant="outline" size="sm" aria-busy={isOmitting || undefined} onClick={() => void omit()}>
         {t("import.review.skip")}

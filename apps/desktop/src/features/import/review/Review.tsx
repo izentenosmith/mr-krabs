@@ -5,7 +5,7 @@ import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-q
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type ImportAskedAgainDto, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto, type RuleSaveDto } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportAskedAgainDto, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto, type RuleSaveDto, type SplitInput } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LoadError } from "@/components/LoadError";
@@ -32,7 +32,8 @@ import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview, resolveName, unknownQuery } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type RowAction, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
-import { countSelected, everything, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
+import { countSelected, everything, isSelected, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
+import { ShareDialog } from "./ShareDialog";
 import { StaleNote } from "./StaleNote";
 import { SummaryLine } from "./SummaryLine";
 import { UnknownPanel } from "./UnknownPanel";
@@ -41,7 +42,7 @@ import { useReviewRows } from "./useReviewRows";
 import { useRowChanges } from "./useRowChanges";
 import { useRowWords } from "./words";
 
-type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
+type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "share"; row?: ImportRowDto } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
 /**
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
@@ -79,6 +80,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   const change = useRef<HTMLButtonElement>(null);
   const seeArchived = useRef<HTMLButtonElement>(null);
   const setCategory = useRef<HTMLButtonElement>(null);
+  const shareButton = useRef<HTMLButtonElement>(null);
   const filters = useRef<HTMLDivElement>(null);
   const focusFilters = () => filters.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"], [data-clear]')?.focus();
   const focusPrimary = () => {
@@ -189,6 +191,10 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   };
   const act = async (row: ImportRowDto, action: RowAction) => {
     if (action === "rule") return createRule(row);
+    if (action === "share") {
+      returnTo.current = near(row.id);
+      return setDialog({ type: "share", row });
+    }
     const back = near(row.id);
     const mayMove = focusGuard(`[data-treegrid-row="${row.id}"]`, '[role="menu"]');
     const patch: ImportRowPatch =
@@ -236,6 +242,19 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     if (answer.changed === 0) toast(t("import.review.categorySetNone"));
     else tell("categorySet", answer);
     setSelection(picked(filter));
+    setDialog(null);
+  };
+
+  /** From a row's menu, or for the rows picked. */
+  const share = async (row: ImportRowDto | undefined, split: SplitInput | null, isUsual?: boolean) => {
+    const answer = await write(() => api.import.shareRows({ batchId, rows: row ? { type: "ids", ids: [row.id] } : sent(selection), split, ...(isUsual !== undefined && { isUsual }) }));
+    if (!answer) return;
+    const { changed, skipped } = answer;
+    if (split) {
+      const stayed = skipped > 0 && t("import.review.sharedStayed", { count: skipped });
+      toast(changed === 0 ? t("import.review.sharedNone") : [t("import.review.sharedCount", { count: changed }), stayed].filter(Boolean).join(" "));
+    }
+    if (!row) setSelection(picked(filter));
     setDialog(null);
   };
 
@@ -359,6 +378,12 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     if (table.current && returnTo.current) table.current.focus(returnTo.current);
     else focusPrimary();
   };
+  /** To the bar's button while the bar is there, else to where the user was in the table. */
+  const focusBar = (button: HTMLButtonElement | null) => {
+    if (button) button.focus();
+    else if (table.current) table.current.focusLast();
+    else focusPrimary();
+  };
   /** Focus after a dialog closes; the table takes it when its rows are there. */
   const closing = (act: () => void) => (e: Event) => {
     e.preventDefault();
@@ -429,6 +454,11 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
             lock={lock}
             setCategory={setCategory}
             onSetCategory={() => setDialog({ type: "category" })}
+            share={shareButton}
+            onShare={() => {
+              need(total); // who paid and what can be split depends on all of them
+              setDialog({ type: "share" });
+            }}
             onOmit={omitSelected}
             onClear={() => {
               setSelection(picked(filter));
@@ -458,17 +488,25 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
       {dialog?.type === "rule" && (
         <SaveRuleDialog start={dialog.start} reviewId={batchId} onSaved={ruleSaved} onClose={() => setDialog(null)} onCloseAutoFocus={closing(focusBack)} />
       )}
+      {dialog?.type === "share" && (
+        <ShareDialog
+          rows={dialog.row ? [dialog.row] : rows.filter((r) => isSelected(selection, r.id))}
+          count={dialog.row ? 1 : selected}
+          batch={batch}
+          accounts={accounts}
+          lock={lock}
+          onCancel={() => setDialog(null)}
+          onSave={(split, isUsual) => share(dialog.row, split, isUsual)}
+          onCloseAutoFocus={closing(() => (dialog.row ? focusBack() : focusBar(shareButton.current)))}
+        />
+      )}
       {dialog?.type === "category" && (
         <CategoryDialog
           count={selected}
           lock={whileRunning}
           onCancel={() => setDialog(null)}
           onSave={categorise}
-          onCloseAutoFocus={closing(() => {
-            if (setCategory.current) setCategory.current.focus();
-            else if (table.current) table.current.focusLast();
-            else focusPrimary();
-          })}
+          onCloseAutoFocus={closing(() => focusBar(setCategory.current))}
         />
       )}
       {dialog?.type === "account" && (
