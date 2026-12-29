@@ -27,8 +27,9 @@ pub(super) enum Place {
 }
 
 impl Place {
-    pub(super) fn of(line: &Line, columns: Columns, day_rows: &[u32]) -> Self {
-        let is_of_days = day_rows.binary_search(&line.number).is_ok() || columns.are_weekdays(line);
+    pub(super) fn of(line: &Line, columns: Columns, day_rows: &[u32], currency: Currency) -> Self {
+        let is_of_days =
+            day_rows.binary_search(&line.number).is_ok() || columns.are_weekdays(line, currency);
         match is_above(line, day_rows) {
             _ if is_of_days => Self::OfDays,
             true => Self::Above,

@@ -1,9 +1,10 @@
 //! Where a month's sheet has its days and its total.
 
 use mrk_domain::category::normalize_name;
+use mrk_money::Currency;
 
 use super::Refusal;
-use super::entries::SUMS;
+use super::entries::{SUMS, stands_for_amount};
 use super::grid::{Cell, Grid, Line};
 
 const LAST_DAY: u32 = 31;
@@ -17,6 +18,8 @@ const DAYS_IN_A_ROW: u32 = 7;
 pub(super) struct Columns {
     first_day: u32,
     last_day: u32,
+    /// Up to where its dates go on into the next month.
+    last_date: u32,
     total: Option<u32>,
 }
 
@@ -31,9 +34,16 @@ impl Columns {
             (days >= FEWEST_DAYS).then_some((first, days))
         })?;
         let last_day = first_day + days - 1;
+        let is_other_date = |column: &u32| match line.cell(*column) {
+            Some(Cell::Date(date)) => date.month() != u32::from(month),
+            _ => false,
+        };
+        let last_date = (last_day + 1..).take_while(is_other_date).last();
         // A day that can't be read is not the end of them.
-        let next = line.cell(last_day + 1).map(Cell::text).unwrap_or_default();
-        if days < LAST_DAY && next.contains(|c: char| c.is_ascii_digit()) {
+        let next = line.cell(last_day + 1).filter(|_| last_date.is_none());
+        let next = next.map(Cell::text).unwrap_or_default();
+        let is_total = normalize_name(&next).starts_with("total");
+        if days < LAST_DAY && !is_total && next.contains(|c: char| c.is_ascii_digit()) {
             return None;
         }
         let after = line.cells().filter(|(at, _)| *at > last_day);
@@ -44,6 +54,7 @@ impl Columns {
         Some(Self {
             first_day,
             last_day,
+            last_date: last_date.unwrap_or(last_day),
             total: total.map(|(column, _)| column),
         })
     }
@@ -85,19 +96,10 @@ impl Columns {
         texts.filter(|text| !text.is_empty()).collect()
     }
 
-    /// The bytes of the texts and numbers before its days.
-    pub(super) fn names_size(self, line: &Line) -> usize {
-        let before = line.cells().take_while(|(at, _)| *at < self.first_day);
-        let size = |cell: &Cell| match cell {
-            Cell::Text(text) | Cell::Number(text) => text.len(),
-            Cell::Date(_) | Cell::NoResult => 0,
-        };
-        before.map(|(_, cell)| size(cell)).sum()
-    }
-
-    /// The cells after its days and before its total, up to where a month of `days` would end.
+    /// The cells after its days and before its total, up to where a month of `days` would end or
+    /// the dates of the next one do.
     pub(super) fn unsaid_days(self, line: &Line, days: u32) -> impl Iterator<Item = &Cell> {
-        let end = self.first_day + days;
+        let end = (self.first_day + days).max(self.last_date + 1);
         let end = self.total.map_or(end, |total| total.min(end));
         (self.last_day + 1..end).filter_map(|column| line.cell(column))
     }
@@ -112,10 +114,19 @@ impl Columns {
         self.total.is_some_and(|total| column > total)
     }
 
-    /// Whether a line only has weekdays on its days, a week of them at least.
-    pub(super) fn are_weekdays(self, line: &Line) -> bool {
+    /// Whether a line only has weekdays on its days, in their order and a week of them at least, and
+    /// adds nothing up.
+    pub(super) fn are_weekdays(self, line: &Line, currency: Currency) -> bool {
         let has_a_week = self.days(line).nth(DAYS_IN_A_ROW as usize - 1).is_some();
-        has_a_week && self.days(line).all(|(_, _, cell)| is_weekday(cell))
+        let has_total = self.total(line).is_some_and(|(_, cell)| {
+            !matches!(cell, Cell::NoResult) && stands_for_amount(cell, currency)
+        });
+        // Any day of the week may be the first of the month.
+        let are_from = |first: usize| {
+            let mut days = self.days(line);
+            days.all(|(day, _, cell)| is_weekday(cell, (first + usize::from(day)) % 7))
+        };
+        has_a_week && !has_total && (0..7).any(are_from)
     }
 
     /// Numbers that are neither a day's nor the total.
@@ -130,8 +141,9 @@ pub(super) fn is_number(cell: &Cell) -> bool {
     matches!(cell, Cell::Number(_))
 }
 
-/// Whole, such as "Lunes", or cut to three, two or one of its letters.
-fn is_weekday(cell: &Cell) -> bool {
+/// Whether it is that day of the week, from Monday: whole, such as "Lunes", or cut to three, two or
+/// one of its letters.
+fn is_weekday(cell: &Cell, day: usize) -> bool {
     const DAYS: [&str; 7] = [
         "lunes",
         "martes",
@@ -143,9 +155,9 @@ fn is_weekday(cell: &Cell) -> bool {
     ];
     let word = normalize_name(&cell.text());
     let word = word.trim_end_matches('.');
-    let is_cut = |day: &str| (1..=3).contains(&word.len()) && day.starts_with(word);
+    let is_cut = (1..=3).contains(&word.len()) && DAYS[day].starts_with(word);
     // An X tells Wednesday from Tuesday.
-    word == "x" || DAYS.contains(&word) || DAYS.iter().any(|day| is_cut(day))
+    word == DAYS[day] || is_cut || word == "x" && DAYS[day] == "miercoles"
 }
 
 /// Written `1`, `01` or as a date of that month.
@@ -173,15 +185,18 @@ fn number_in(cell: &Cell) -> Option<u32> {
     numbers.next().is_none().then_some(number)
 }
 
-/// Whether a line says days, though it may not be known where.
+/// Whether a line says days, though it may not be known where: some of them one after another, from
+/// any of them, since one may be missing.
 fn seems_of_days(line: &Line) -> bool {
-    let mut in_a_row = 0;
+    let (mut last, mut in_a_row) = (None, 0);
     line.cells().any(|(_, cell)| {
-        in_a_row = match number_in(cell) {
-            Some(number) if number == in_a_row + 1 => number,
-            Some(1) => 1,
-            _ => 0,
+        let day = number_in(cell).filter(|day| (1..=LAST_DAY).contains(day));
+        in_a_row = match (last, day) {
+            (Some(last), Some(day)) if day == last + 1 => in_a_row + 1,
+            (_, Some(_)) => 1,
+            (_, None) => 0,
         };
+        last = day;
         in_a_row == DAYS_IN_A_ROW
     })
 }

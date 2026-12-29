@@ -4288,3 +4288,188 @@ fn workbook_ac13_typed_sums_of_neighbouring_rows_ask() {
     let asks = asked(&all_year(&lines));
     assert_eq!(asks.len(), 4, "{asks:?}");
 }
+
+/// F121: one slip, wherever it is, doesn't make amounts of the days.
+#[test]
+fn workbook_ac04_a_row_of_days_with_any_slip_is_refused() {
+    for slip in 1..=31 {
+        for wrong in [None, Some("x"), Some("44")] {
+            for name in ["Detalle", ""] {
+                let mut days = days_line(name, 31, false);
+                days.cells.remove(&slip);
+                if let Some(wrong) = wrong {
+                    days = days.with(slip, Cell::Text(wrong));
+                }
+                let first = refused(&bytes(&june(vec![
+                    days.clone(),
+                    heading("GASTOS"),
+                    light(),
+                ])));
+                // Without its last days, it is one of a shorter month.
+                if slip < 29 || wrong == Some("44") {
+                    assert_eq!(first, Some(Refusal::DaysUnreadable), "{slip} {wrong:?}");
+                }
+                if slip < 29 {
+                    let mut sheets = all_year(&[heading("GASTOS"), light()]);
+                    sheets[4].lines.insert(1, days);
+                    let second = refused(&bytes(&sheets));
+                    assert_eq!(second, Some(Refusal::DaysUnreadable), "{slip} {wrong:?}");
+                }
+            }
+        }
+    }
+    // Six in a row are amounts, as before.
+    let few = (1..=6).fold(heading("Pan"), |line, day| {
+        let day_s: &'static str = Box::leak((day + 10).to_string().into_boxed_str());
+        line.with(day, Cell::Number(day_s))
+    });
+    assert_eq!(rows(&only(4, &[heading("GASTOS"), few])), 6);
+}
+
+/// F130: what follows the last day of a short month.
+#[test]
+fn workbook_ac04_a_short_month_may_have_a_number_after_its_last_day() {
+    let april = |title| {
+        let mut sheets = only(4, &[]);
+        sheets[4].has_days = false;
+        let mut days = days_line("", 30, true);
+        days.cells.insert(31, Cell::Text(title));
+        let light = light().without_total().with(31, Cell::Number("20"));
+        sheets[4].lines = vec![days, heading("GASTOS"), light];
+        read_bytes(&bytes(&sheets), YEAR).map(|r| r.sheet_totals[3].map(|t| t.minor))
+    };
+    assert_eq!(april("TOTAL 2026"), Ok(Some(-20)));
+    let unreadable = ReadError::Refused(Refusal::DaysUnreadable);
+    assert_eq!(april("3l"), Err(unreadable));
+    // February's dates go on into March, where the others have 29, 30 and 31.
+    let february = |lines: Vec<Line<'static>>| {
+        let days = (1..=31).fold(heading(""), |line, day| {
+            line.with(day, Cell::Date(46_053 + day))
+        });
+        let mut sheets = only(2, &[]);
+        sheets[2].has_days = false;
+        sheets[2].lines = vec![days.with(TOTAL, Cell::Text("TOTAL")), heading("GASTOS")];
+        sheets[2].lines.extend(lines);
+        bytes(&sheets)
+    };
+    let read = read_bytes(&february(vec![light()]), YEAR).unwrap();
+    assert_eq!(rows_of(&read), [row(2, 2, "Luz inventada", -20)]);
+    assert_eq!(read.sheet_totals[1].map(|t| t.minor), Some(-20));
+    // An amount there is of no day of the month.
+    for day in 29..=31 {
+        let light = line("Luz inventada", &[(day, "20")]);
+        assert_eq!(
+            refused(&february(vec![light])),
+            Some(Refusal::DaysUnreadable)
+        );
+    }
+}
+
+/// F129.
+#[test]
+fn workbook_ac04_the_year_of_a_title_is_no_amount_without_a_row_of_days() {
+    let title = |name| heading(name).with(3, Cell::Number("2026"));
+    for name in ["Planilla", "", "PLANILLA JUNIO"] {
+        let sheets = june(vec![title(name), heading("GASTOS"), light()]);
+        let read = read_bytes(&bytes(&sheets), YEAR).unwrap();
+        assert_eq!(rows_of(&read), [row(6, 2, "Luz inventada", -20)], "{name}");
+        assert_eq!(asked(&sheets).len(), 0);
+        assert_eq!(read.counts.numbers_outside, 1);
+    }
+    // Beside another name, or below the first lines, it is money.
+    for lines in [
+        vec![title("Propina"), heading("GASTOS"), light(), water()],
+        vec![heading("GASTOS"), light(), water(), title("")],
+    ] {
+        assert_eq!(rows(&june(lines)), 3);
+    }
+}
+
+/// F131: long texts are counted before anything is made of them, wherever they are.
+#[test]
+fn workbook_ac15_long_texts_anywhere_are_refused_at_once() {
+    let long: &'static str = Box::leak("a".repeat(99_000).into_boxed_str());
+    // On the days, and after the total.
+    for column in [1, TOTAL + 1] {
+        let line = light().with(column, Cell::Text(long));
+        let few = only(4, &[heading("GASTOS"), line.clone()]);
+        assert_eq!(refused(&bytes(&few)), None);
+        let many = only(4, &vec![line; 30]);
+        assert_eq!(refused(&bytes(&many)), Some(Refusal::NotATable));
+    }
+    // Before looking for the days, which no sheet has.
+    let mut sheets = year(|_| vec![heading(long); 2]);
+    sheets.iter_mut().for_each(|sheet| sheet.has_days = false);
+    assert_eq!(refused(&bytes(&sheets)), Some(Refusal::NotATable));
+}
+
+/// F132: a coincidence says little when most rows state no total.
+#[test]
+fn workbook_ac04_a_month_that_mostly_states_no_total_is_refused() {
+    let july = |before: u32, lines: &[Line<'static>]| {
+        let mut sheets = all_year(&[heading("GASTOS"), light()]);
+        sheets[7].has_days = false;
+        sheets[7].before = before;
+        sheets[7].lines = lines.to_vec();
+        refused(&bytes(&sheets))
+    };
+    let unreadable = Some(Refusal::DaysUnreadable);
+    let parking = || line("Estacionamiento", &[(3, "500"), (31, "500")]).without_total();
+    let lines = [heading("GASTOS"), parking(), light().without_total()];
+    assert_eq!(july(2, &lines), unreadable);
+    // Where it should be, most rows say so and one says nothing.
+    let lines = [heading("GASTOS"), light(), water(), pay().without_total()];
+    assert_eq!(july(1, &lines), None);
+    // A formula without a result says nothing either.
+    let silent = |line: Line<'static>| line.with(TOTAL, Cell::Formula(None));
+    let lines = [heading("GASTOS"), light(), silent(water()), silent(pay())];
+    assert_eq!(july(1, &lines), unreadable);
+}
+
+/// F137: marks are no weekdays, and neither is a line with a total.
+#[test]
+fn workbook_ac04_marks_on_the_days_are_no_weekdays() {
+    let marks = |name, words: &[&'static str], count| {
+        let days = (1..=count).zip(words.iter().cycle());
+        days.fold(heading(name), |line, (day, word)| {
+            line.with(day, Cell::Text(word))
+        })
+    };
+    let bad = |lines: &[Line<'static>]| {
+        let read = read_bytes(&bytes(&only(4, lines)), YEAR).unwrap();
+        let bad = read.rows.iter().filter(|r| !r.issues.is_empty());
+        bad.count()
+    };
+    let cost = Cell::Number("40000");
+    let gym = |words: &[&'static str]| marks("Gimnasio", words, 8).with(TOTAL, cost);
+    for words in [&["x"] as &[_], &["L", "M", "X", "J", "V", "S", "D"], &["d"]] {
+        assert_eq!(
+            bad(&[heading("GASTOS"), gym(words), light()]),
+            8,
+            "{words:?}"
+        );
+    }
+    for words in [
+        &["x"] as &[_],
+        &["M"],
+        &["L", "J"],
+        &["D", "S", "V", "J", "X", "M", "L"],
+    ] {
+        let health = marks("Gastos medicos", words, 14);
+        let lines = [heading("INGRESOS"), pay(), health, water()];
+        assert_eq!(bad(&lines), 14, "{words:?}");
+    }
+    // A week without its weekend, or that starts on any day, still is one; so is one whose
+    // total is a formula's 0 or has no result.
+    let words = ["V", "S", "D", "L", "M", "M", "J"];
+    for total in [Cell::Number("0"), Cell::Formula(None), Cell::Text("TOTAL")] {
+        let mut week = marks("", &words, 31).with(TOTAL, total);
+        assert_eq!(bad(&[week.clone(), heading("GASTOS"), light()]), 0);
+        for day in 1..=31 {
+            if [2, 3].contains(&(day % 7)) {
+                week.cells.remove(&day);
+            }
+        }
+        assert_eq!(bad(&[week, heading("GASTOS"), light()]), 0);
+    }
+}

@@ -80,8 +80,8 @@ pub const MAX_MOVED_BYTES: u64 = 2_000_000_000;
 pub const MAX_SEARCHED_BYTES: u64 = 2 * MAX_UNPACKED_BYTES;
 /// Longest description of a transaction, in characters.
 const MAX_DESCRIPTION: usize = 500;
-/// Most bytes of the names of a workbook's rows, each time one is written. They are gone through many
-/// times to tell them apart; 1,000 rows a month of 160 letters fit.
+/// Most bytes of the texts of a workbook's months, each time one is written. They are gone through
+/// many times to tell them apart; 1,000 rows a month with names of 160 letters fit.
 const MAX_NAME_BYTES: usize = 2_000_000;
 /// Most notes on the cells of a workbook: one for each row it may have.
 pub const MAX_NOTES: u64 = MAX_ROWS as u64;

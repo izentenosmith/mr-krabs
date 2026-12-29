@@ -20,6 +20,9 @@ use super::sections::{Section, Sections};
 use super::sums::compare;
 use super::{MAX_NAME_BYTES, Refusal, SheetPart};
 
+/// More than the digits of any amount.
+const LONGEST_NUMBER: usize = 100;
+
 /// The lines of a sheet, and what its formulas refer to.
 pub(super) struct SheetLines {
     pub(super) grid: Grid,
@@ -52,25 +55,23 @@ pub(super) fn months(
     year: i16,
     currency: Currency,
 ) -> Result<Vec<Month<'_>>, Refusal> {
+    let sizes = sheets.iter().map(|sheet| texts_size(&sheet.grid));
+    if sizes.sum::<usize>() > MAX_NAME_BYTES {
+        return Err(Refusal::NotATable);
+    }
     let own = (1..)
         .zip(sheets)
         .map(|(month, sheet)| day_rows(&sheet.grid, month));
     let own = own.collect::<Result<Vec<DayRows>, Refusal>>()?;
     let others = columns_of_all(&own);
-    let mut names_size = 0;
     let tables = (1..).zip(sheets).zip(own).map(|((month, sheet), days)| {
         let columns = days.columns.or(others).ok_or(Refusal::DaysUnreadable)?;
         let is_right = match days.columns {
-            Some(_) => !has_unsaid_days(&sheet.grid, columns, (year, month), currency),
+            Some(_) => !has_unsaid_days(&sheet.grid, &days, (year, month), currency),
             None => fits(&sheet.grid, columns, year, currency),
         };
         if !is_right {
             return Err(Refusal::DaysUnreadable);
-        }
-        let sizes = sheet.grid.lines.iter().map(|line| columns.names_size(line));
-        names_size += sizes.sum::<usize>();
-        if names_size > MAX_NAME_BYTES {
-            return Err(Refusal::NotATable);
         }
         Ok(Table::new(sheet, columns, &days.lines, (year, currency)))
     });
@@ -89,12 +90,28 @@ pub(super) fn months(
         .collect())
 }
 
-/// Whether there is an amount on a day that the month has and its row of days doesn't say.
-fn has_unsaid_days(grid: &Grid, columns: Columns, month: (i16, u8), currency: Currency) -> bool {
+/// The bytes of a sheet's texts. A number has few, unless it is none.
+fn texts_size(grid: &Grid) -> usize {
+    let size = |cell: &Cell| match cell {
+        Cell::Text(text) => text.len(),
+        Cell::Number(digits) if digits.len() > LONGEST_NUMBER => digits.len(),
+        Cell::Number(_) | Cell::Date(_) | Cell::NoResult => 0,
+    };
+    let cells = grid.lines.iter().flat_map(|line| line.cells());
+    cells.map(|(_, cell)| size(cell)).sum()
+}
+
+/// Whether there is an amount on a day that the month has and its row of days doesn't say, or under
+/// a date of the next month.
+fn has_unsaid_days(grid: &Grid, own: &DayRows, month: (i16, u8), currency: Currency) -> bool {
+    let Some(columns) = own.columns else {
+        return false;
+    };
     let (year, month) = month;
     let has_day = |day: &u32| Date::new(year.into(), month.into(), *day).is_some();
     let days = (28..=31).rev().find(has_day).unwrap_or(28);
-    let mut lines = grid.lines.iter();
+    let is_row = |line: &&Line| own.lines.binary_search(&line.number).is_err();
+    let mut lines = grid.lines.iter().filter(is_row);
     lines.any(|line| {
         let mut unsaid = columns.unsaid_days(line, days);
         unsaid.any(|cell| matches!(cell, Cell::Date(_)) || stands_for_amount(cell, currency))
@@ -102,7 +119,8 @@ fn has_unsaid_days(grid: &Grid, columns: Columns, month: (i16, u8), currency: Cu
 }
 
 /// Whether a sheet without a row of days has the columns of the others: some row's days must add up
-/// to its total there, and no more rows say otherwise, unless the sheet has no amounts.
+/// to its total there, no more rows say otherwise and fewer say nothing, unless the sheet has no
+/// amounts.
 fn fits(grid: &Grid, columns: Columns, year: i16, currency: Currency) -> bool {
     let lines = || {
         let lines = grid.lines.iter();
@@ -127,7 +145,12 @@ fn fits(grid: &Grid, columns: Columns, year: i16, currency: Currency) -> bool {
         total.filter(|_| days != 0).map(|total| total == days)
     };
     let (yes, no): (Vec<bool>, Vec<bool>) = lines().filter_map(agrees).partition(|agrees| *agrees);
-    !has_amounts || !yes.is_empty() && yes.len() >= no.len()
+    let says_nothing = |line: &&Line| {
+        let has_days = || shown(columns, line, currency).iter().any(|day| *day != 0);
+        agrees(line).is_none() && has_days()
+    };
+    let silent = lines().filter(says_nothing).count();
+    !has_amounts || yes.len() >= no.len() && yes.len() > silent
 }
 
 /// What is above the first row of days: only titles, unless one of its lines has amounts.
@@ -170,17 +193,23 @@ impl<'a> Table<'a> {
     ) -> Self {
         let (year, currency) = year_and_currency;
         let lines = sheet.grid.lines.iter();
-        let (above, lines): (Vec<&Line>, Vec<&Line>) =
+        let (above, mut lines): (Vec<&Line>, Vec<&Line>) =
             lines.partition(|line| is_above(line, day_rows));
         let Above {
             title,
             rows: rows_above,
-            titles,
+            mut titles,
         } = Above::of(above, columns, year, currency);
+        if day_rows.is_empty() {
+            // Nothing says where its rows begin, so only its first lines can be titles.
+            let is_title = |line: &&&Line| has_only_its_year(columns, line, year, currency);
+            let first_row = lines.iter().take_while(is_title).count();
+            titles.extend(lines.drain(..first_row));
+        }
         let mut entries: Vec<Entry> = rows_above
             .into_iter()
             .chain(lines)
-            .map(|line| (line, Place::of(line, columns, day_rows)))
+            .map(|line| (line, Place::of(line, columns, day_rows, currency)))
             .map(|line| Entry::new(sheet, columns, line, currency))
             .collect();
         compare(&mut entries, columns, currency);
