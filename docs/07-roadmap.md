@@ -157,7 +157,7 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
   - K1, staging and the review, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows`, `import_rows_update`, `import_rows_share`, `import_unknown_categories`, `import_category_resolve` and `import_discard`.
   - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); showing them is U2's.
   - K2, Commit and undo, answers `import_commit`, `import_undo_preview` and `import_undo`. Undoing opening balances comes with W1.
-  - W1 in three PRs: the workbook's reader first, in `mrk-import`; its commands, and recording and undoing it, come next.
+  - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Its commands, one more to list the headings among them, and recording and undoing it, come next.
   - Not started: U2, U4 and J1. Only the three `import_workbook_*` commands still answer `NOT_IMPLEMENTED`.
 
 ### Reconciliation (after M5, not scheduled)

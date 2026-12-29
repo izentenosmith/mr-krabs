@@ -4,7 +4,7 @@
 use mrk_money::Currency;
 
 use super::days::Columns;
-use super::entries::{Days, Entry, is_nothing};
+use super::entries::{Days, Entry, Place, is_nothing};
 use super::formulas::Refers;
 use super::grid::Cell;
 use super::headings::Beside;
@@ -96,18 +96,60 @@ impl Tally {
 /// Says of each line what it is beside its name, and whether it adds up others. It needs the lines
 /// around it, so all of them must be there.
 pub(super) fn compare(entries: &mut [Entry], columns: Columns, currency: Currency) {
-    // The rows between each line and the next name that looks like a heading.
+    // The rows between each line and the next heading.
     let mut below = SumOfRows::default();
-    for entry in entries.iter_mut().rev() {
+    let mut steps = MOST_STEPS;
+    for at in (0..entries.len()).rev() {
+        let (above, after) = entries.split_at_mut(at + 1);
+        let entry = &mut above[at];
+        // Two rows with the same amounts are no sum of each other.
+        entry.adds_up_others = below.rows > 1 && below.is(entry);
         entry.beside = beside(columns, entry, &below, currency);
-        entry.adds_up_others = below.is(entry);
-        if entry.is_of_days() || entry.looks_like_heading() {
+        let may_be_subtotal = matches!(entry.beside, Beside::OtherTotal | Beside::Something)
+            && entry.refers.is_none()
+            && entry.looks_like_heading;
+        if may_be_subtotal && is_subtotal(entry, after, &mut steps) {
+            entry.beside = Beside::SumOfBelow;
+        }
+        if entry.begins_a_section() {
             below = SumOfRows::default();
-        } else if !entry.is_sum() {
+        } else if is_row(entry) {
             below.add(entry);
         }
     }
     mark_sums_of_run(entries);
+}
+
+/// Whether it can be one of the rows that a heading adds up.
+fn is_row(entry: &Entry) -> bool {
+    !entry.only_says_names() && !entry.is_sum() && entry.beside != Beside::SumOfBelow
+}
+
+/// Whether a heading's own amounts are the sum of the rows below it, up to some name that looks like
+/// another heading, or a row of days.
+fn is_subtotal(heading: &Entry, after: &[Entry], steps: &mut u32) -> bool {
+    let mut below = SumOfRows::default();
+    let is_of_heading = |below: &SumOfRows| match heading.has_amounts {
+        true => below.is(heading),
+        false => heading.total == Some(below.total),
+    };
+    for entry in after {
+        let Some(left) = steps.checked_sub(1) else {
+            return false;
+        };
+        *steps = left;
+        let may_end = entry.looks_like_heading || entry.place == Place::OfDays;
+        if may_end && is_of_heading(&below) {
+            return true;
+        }
+        if entry.begins_a_section() {
+            return false;
+        }
+        if is_row(entry) {
+            below.add(entry);
+        }
+    }
+    is_of_heading(&below)
 }
 
 /// Most rows that a run has, and of them, that may be sums of others.
@@ -122,12 +164,8 @@ const MOST_STEPS: u32 = 2_000_000;
 /// Marks each row whose days are the sum of two or more rows right before it or right after it. A
 /// row between them that may be a sum itself, or just looks like one, is tried in and out.
 fn mark_sums_of_run(entries: &mut [Entry]) {
-    let is_row = |at: &usize| {
-        let entry = &entries[*at];
-        let is_known = entry.is_of_days() || entry.is_sum() || entry.beside == Beside::SumOfBelow;
-        entry.has_amounts && !is_known
-    };
-    let rows: Vec<usize> = (0..entries.len()).filter(is_row).collect();
+    let is_of_run = |at: &usize| entries[*at].has_amounts && is_row(&entries[*at]);
+    let rows: Vec<usize> = (0..entries.len()).filter(is_of_run).collect();
     let has_same_days = |a: usize, b: usize| entries[rows[a]].days == entries[rows[b]].days;
     // The subtotal of one row is no sum by itself, since two purchases can cost the same.
     let is_like_next: Vec<bool> = (1..rows.len())
@@ -214,21 +252,26 @@ fn beside(columns: Columns, entry: &Entry, below: &SumOfRows, currency: Currency
         return Beside::SumOfBelow;
     }
     if entry.has_amounts {
-        return match entry.days.iter().any(|amount| *amount != 0) {
-            true => Beside::Something,
-            false => Beside::Unclear,
-        };
+        return Beside::Something;
+    }
+    if entry.place == Place::OfDays {
+        return Beside::Nothing;
     }
     match columns.total(entry.line) {
         None => return Beside::Nothing,
         Some((_, Cell::NoResult)) => return Beside::EmptyTotal,
-        Some((_, cell)) if is_nothing(cell, currency) => return Beside::EmptyTotal,
+        Some((_, cell)) if is_nothing(cell, currency) => {
+            return match below.rows {
+                0 => Beside::EmptyTotalOfNothing,
+                _ => Beside::EmptyTotal,
+            };
+        }
         Some(_) => {}
     }
     // The same total as one row's proves nothing, unless its name is a heading's.
-    let can_be_subtotal = entry.looks_like_heading() || below.rows > 1;
+    let can_be_subtotal = entry.looks_like_heading || below.rows > 1;
     match can_be_subtotal && entry.total == Some(below.total) {
         true => Beside::SumOfBelow,
-        false => Beside::Unclear,
+        false => Beside::OtherTotal,
     }
 }

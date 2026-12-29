@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
+use std::rc::Rc;
 
 use calamine::XlsxFormulaMetadata;
 
@@ -19,10 +20,58 @@ pub(super) enum Refers {
     Elsewhere,
 }
 
+/// Most runs of lines of one formula that are kept, since many cells can copy it.
+const MOST_RUNS: usize = 100;
+
+/// The lines of its own sheet that a formula names, in order and without repeating any.
+#[derive(Clone)]
+pub(super) struct Sources {
+    /// `None` when it isn't known which.
+    lines: Option<Rc<[(u32, u32)]>>,
+    /// How many lines below the one that was written it was copied.
+    moved: i64,
+}
+
+impl Sources {
+    fn of(formula: &str) -> Self {
+        let formula: String = formula.chars().filter(|c| !c.is_whitespace()).collect();
+        let own = names(&formula).filter(|word| !word.contains('!'));
+        let lines: Option<Vec<(u32, u32)>> = own.map(lines_named).collect();
+        let lines = lines.map(|mut lines| {
+            lines.sort_unstable();
+            lines.dedup_by(|next, last| {
+                let goes_on = next.0 <= last.1.saturating_add(1);
+                if goes_on {
+                    last.1 = last.1.max(next.1);
+                }
+                goes_on
+            });
+            lines
+        });
+        let lines = lines.filter(|lines| lines.len() <= MOST_RUNS);
+        Self {
+            lines: lines.map(Into::into),
+            moved: 0,
+        }
+    }
+
+    /// The first and the last of each run of them.
+    pub(super) fn lines(&self) -> Option<impl Iterator<Item = (i64, i64)>> {
+        let at = |line: u32| i64::from(line) + self.moved;
+        let lines = self.lines.as_deref()?;
+        Some(
+            lines
+                .iter()
+                .map(move |(first, last)| (at(*first), at(*last))),
+        )
+    }
+}
+
 /// What the formula that others copy does.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Shared {
     refers: Option<Refers>,
+    sources: Sources,
     line: u32,
     column: u32,
     has_fixed_column: bool,
@@ -41,7 +90,7 @@ impl Shared {
 /// By line, from 1, and column, from 0.
 #[derive(Default)]
 pub(super) struct Formulas {
-    cells: HashMap<(u32, u32), Refers>,
+    cells: HashMap<(u32, u32), (Refers, Sources)>,
     /// By its number.
     shared: HashMap<usize, Shared>,
 }
@@ -56,8 +105,14 @@ impl Formulas {
     }
 
     fn add(&mut self, line: u32, column: u32, formula: &XlsxFormulaMetadata) {
-        let refers = match formula {
-            XlsxFormulaMetadata::Normal { formula } => refers(formula, line, column),
+        let unknown = Sources {
+            lines: None,
+            moved: 0,
+        };
+        let (refers, sources) = match formula {
+            XlsxFormulaMetadata::Normal { formula } => {
+                (refers(formula, line, column), Sources::of(formula))
+            }
             XlsxFormulaMetadata::Shared {
                 shared_index,
                 formula,
@@ -72,31 +127,41 @@ impl Formulas {
                         is_fixed
                     })
                 };
+                let sources = Sources::of(formula);
                 let shared = Shared {
                     refers,
+                    sources: sources.clone(),
                     line,
                     column,
                     has_fixed_column: fixed(|c| c.is_ascii_alphabetic()),
                     has_fixed_line: fixed(|c| c.is_ascii_digit()),
                 };
                 self.shared.insert(*shared_index, shared);
-                refers
+                (refers, sources)
             }
             XlsxFormulaMetadata::SharedDerived { shared_index } => {
                 match self.shared.get(shared_index) {
-                    Some(first) if first.does_the_same_at(line, column) => first.refers,
-                    _ => Some(Refers::Otherwise),
+                    Some(first) if first.does_the_same_at(line, column) => {
+                        let moved = i64::from(line) - i64::from(first.line);
+                        let lines = first.sources.lines.clone();
+                        (first.refers, Sources { lines, moved })
+                    }
+                    _ => (Some(Refers::Otherwise), unknown),
                 }
             }
-            _ => Some(Refers::Otherwise),
+            _ => (Some(Refers::Otherwise), unknown),
         };
         if let Some(refers) = refers {
-            self.cells.insert((line, column), refers);
+            self.cells.insert((line, column), (refers, sources));
         }
     }
 
     pub(super) fn get(&self, line: u32, column: u32) -> Option<Refers> {
-        self.cells.get(&(line, column)).copied()
+        self.cells.get(&(line, column)).map(|(refers, _)| *refers)
+    }
+
+    pub(super) fn sources(&self, line: u32, column: u32) -> Option<&Sources> {
+        self.cells.get(&(line, column)).map(|(_, sources)| sources)
     }
 }
 
@@ -118,33 +183,48 @@ fn refers(formula: &str, line: u32, column: u32) -> Option<Refers> {
 }
 
 /// Functions that only look at the cells they name.
-const PLAIN: [&str; 10] = [
-    "ABS", "AVERAGE", "IF", "INT", "MAX", "MIN", "PRODUCT", "ROUND", "ROUNDUP", "SUM",
+const PLAIN: [&str; 11] = [
+    "ABS", "AVERAGE", "IF", "INT", "MAX", "MIN", "PRODUCT", "ROUND", "ROUNDUP", "SUBTOTAL", "SUM",
 ];
+
+/// The words of a formula that name cells, or something that isn't known.
+fn names(formula: &str) -> impl Iterator<Item = &str> {
+    let is_word =
+        |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || "$._!':\"[]#{}@\\?".contains(c);
+    let mut rest = formula;
+    std::iter::from_fn(move || {
+        loop {
+            let word = &rest[rest.find(is_word)?..];
+            let end = word.find(|c| !is_word(c)).unwrap_or(word.len());
+            let (word, after) = word.split_at(end);
+            rest = after;
+            let is_number = word.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+            let is_plain = after.starts_with('(') && PLAIN.contains(&&*word.to_ascii_uppercase());
+            if !is_number && !is_plain {
+                return Some(word);
+            }
+        }
+    })
+}
+
+/// The first and the last line of `B3` or `B3:C9`.
+fn lines_named(word: &str) -> Option<(u32, u32)> {
+    let of_cell = |cell: &str| place(&cell.replace('$', "")).map(|(line, _)| line);
+    let (first, last) = word.split_once(':').unwrap_or((word, word));
+    let (first, last) = (of_cell(first)?, of_cell(last)?);
+    Some((first.min(last), first.max(last)))
+}
 
 /// Whether something of a formula is not of its own line. Whatever isn't known could be of another.
 fn otherwise(formula: &str, line: u32) -> Option<Refers> {
-    let is_word =
-        |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || "$._!':\"[]#{}@\\?".contains(c);
     let mut found = None;
-    let mut rest = formula;
-    while let Some(start) = rest.find(is_word) {
-        let word = &rest[start..];
-        let end = word.find(|c| !is_word(c)).unwrap_or(word.len());
-        let (word, after) = word.split_at(end);
-        rest = after;
-        let is_number = word.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-        if is_number || after.starts_with('(') && PLAIN.contains(&&*word.to_ascii_uppercase()) {
-            continue;
-        }
-        let of_cell = |cell: &str| place(&cell.replace('$', "")).map(|(line, _)| line);
-        let (first, last) = word.split_once(':').unwrap_or((word, word));
-        match (of_cell(first), of_cell(last)) {
-            (Some(first), Some(last)) if first == line && last == line => {}
-            (Some(_), Some(_)) => return Some(Refers::Otherwise),
+    for word in names(formula) {
+        match lines_named(word) {
+            Some(lines) if lines == (line, line) => {}
+            Some(_) => return Some(Refers::Otherwise),
             // `3:4` or `C:C` are of this sheet too.
-            _ if word.contains(':') && !word.contains('!') => return Some(Refers::Otherwise),
-            _ => found = Some(Refers::Elsewhere),
+            None if word.contains(':') && !word.contains('!') => return Some(Refers::Otherwise),
+            None => found = Some(Refers::Elsewhere),
         }
     }
     found

@@ -11,7 +11,8 @@ use mrk_money::{Currency, Money};
 
 use super::days::Columns;
 use super::grid::Cell;
-use super::month_sheet::{Month, SheetLines, months};
+use super::heading_list::heading_list;
+use super::month_sheet::{Month, SheetLines, headings, months, tables};
 use super::notes::Notes;
 use super::row_names::RowNames;
 use super::sections::Section;
@@ -95,7 +96,8 @@ pub const ROWS_SHOWN: usize = 3;
 #[derive(Clone, PartialEq, Eq)]
 pub struct WorkbookLabel {
     pub name: String,
-    /// `None` when its heading's answer is that it depends on the row.
+    /// `None` when its heading's answer is that it depends on the row, or when it has no rows and
+    /// its heading doesn't say.
     pub part: Option<SheetPart>,
     /// Whether the sheet doesn't say what some row of it is, so that the user must (DEC-571,
     /// DEC-573).
@@ -211,34 +213,33 @@ impl SourceFile {
     /// one says nothing.
     pub fn workbook_headings(
         &self,
-        _year: i16,
-        _currency: Currency,
-        _answers: &HeadingAnswers,
-        _spent: &mut Spent,
+        year: i16,
+        currency: Currency,
+        answers: &HeadingAnswers,
+        spent: &mut Spent,
     ) -> Result<WorkbookHeadings, Refusal> {
-        Ok(WorkbookHeadings {
-            headings: Vec::new(),
-            unused: Vec::new(),
-        })
+        let (sheets, _) = self.month_lines(spent)?;
+        heading_list(&tables(&sheets, year, currency)?, answers, currency)
     }
 
     /// Reads every amount of its months as of `year`, telling `on_row` how many there are so far;
-    /// it can stop the reading. A workbook without amounts gives no rows.
+    /// it can stop the reading. A workbook without amounts gives no rows. Each of its headings must
+    /// have its answer, and nothing else may have one.
     pub fn read_workbook(
         &self,
         year: i16,
         currency: Currency,
-        _answers: &HeadingAnswers,
+        answers: &HeadingAnswers,
         spent: &mut Spent,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<Workbook, ReadError> {
-        let Source::Xlsx(book) = &self.source else {
-            return Err(Refusal::SheetsMissing.into());
-        };
-        let places = month_places(&self.sheets).ok_or(Refusal::SheetsMissing)?;
-        let read = quiet::while_reading(|| book.months(&places, spent))?;
-        let (sheets, notes): (Vec<SheetLines>, Vec<Notes>) = read.into_iter().unzip();
-        let months = months(&sheets, year, currency)?;
+        let (sheets, notes) = self.month_lines(spent)?;
+        let tables = tables(&sheets, year, currency)?;
+        let list = heading_list(&tables, answers, currency)?;
+        if !are_all_answered(&list, answers) {
+            return Err(Refusal::HeadingsChanged.into());
+        }
+        let months = months(&tables, &headings(&tables, answers, false), answers);
         let mut reading = Reading::new(&months, year, currency);
         for ((number, month), notes) in (1..).zip(&months).zip(notes) {
             reading.notes = notes;
@@ -247,6 +248,25 @@ impl SourceFile {
         }
         Ok(reading.finish())
     }
+
+    fn month_lines(&self, spent: &mut Spent) -> Result<(Vec<SheetLines>, Vec<Notes>), Refusal> {
+        let Source::Xlsx(book) = &self.source else {
+            return Err(Refusal::SheetsMissing);
+        };
+        let places = month_places(&self.sheets).ok_or(Refusal::SheetsMissing)?;
+        let read = quiet::while_reading(|| book.months(&places, spent))?;
+        Ok(read.into_iter().unzip())
+    }
+}
+
+fn are_all_answered(list: &WorkbookHeadings, answers: &HeadingAnswers) -> bool {
+    let is_answered = |heading: &WorkbookHeading| match answers.get(&heading.key) {
+        // What no heading has can't be told that it is none.
+        Some(Some(HeadingAnswer::NotHeading)) => heading.name.is_some(),
+        Some(answer) => answer.is_some(),
+        None => false,
+    };
+    list.headings.len() == answers.len() && list.headings.iter().all(is_answered)
 }
 
 /// Where the sheet of each month is, when each has one.
@@ -279,7 +299,7 @@ fn year_in(name: &str) -> Option<i16> {
     years.next().is_none().then_some(year)
 }
 
-fn count(things: usize) -> u32 {
+pub(super) fn count(things: usize) -> u32 {
     u32::try_from(things).unwrap_or(u32::MAX)
 }
 
@@ -288,6 +308,8 @@ struct MonthTotal {
     /// `None` when it is too much to add.
     sum: Option<i64>,
     is_stated: bool,
+    /// Whether some row's direction isn't known.
+    is_doubtful: bool,
 }
 
 impl MonthTotal {
@@ -305,7 +327,7 @@ impl MonthTotal {
 
     /// `None` when no row states one.
     fn stated(self) -> Option<i64> {
-        self.sum.filter(|_| self.is_stated)
+        self.sum.filter(|_| self.is_stated && !self.is_doubtful)
     }
 }
 
@@ -315,7 +337,7 @@ struct Place {
     column: u32,
     month: u8,
     day: u8,
-    part: SheetPart,
+    part: Option<SheetPart>,
     /// `None` when neither its row nor a heading has a name.
     label: Option<usize>,
     has_name: bool,
@@ -329,9 +351,11 @@ struct Reading {
     /// Those of the month being read that no row took yet.
     notes: Notes,
     /// Where each label is in the workbook's, by its name's key and its part.
-    places: HashMap<(String, SheetPart), usize>,
+    places: HashMap<(String, Option<SheetPart>), usize>,
     /// The months that have each label, one bit for each.
     label_months: Vec<u16>,
+    /// Those where it has some amount.
+    amount_months: Vec<u16>,
     workbook: Workbook,
 }
 
@@ -341,6 +365,7 @@ impl Reading {
             without_days: count(months.iter().filter(|m| !m.has_days).count()),
             numbers_outside: count(months.iter().map(|m| m.numbers_outside).sum()),
             sums: count(months.iter().map(|m| m.sums).sum()),
+            only_total: count(months.iter().map(|m| m.only_total).sum()),
             ..WorkbookCounts::default()
         };
         Self {
@@ -350,6 +375,7 @@ impl Reading {
             notes: Notes::new(),
             places: HashMap::new(),
             label_months: Vec::new(),
+            amount_months: Vec::new(),
             workbook: Workbook {
                 labels: Vec::new(),
                 sheet_totals: [None; 12],
@@ -368,6 +394,7 @@ impl Reading {
         let mut total = MonthTotal {
             sum: Some(0),
             is_stated: false,
+            is_doubtful: false,
         };
         for section in &month.sections {
             self.section(number, month.columns, section, &mut total, on_row)?;
@@ -386,11 +413,14 @@ impl Reading {
         month_total: &mut MonthTotal,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<(), ReadError> {
-        let part = section.part;
         // Of its rows without a name. Found once: a long heading may have many.
         let mut heading_label = None;
         for row in &section.rows {
             let before = self.workbook.rows.len();
+            let part = match &row.name {
+                Some(name) => self.names.part(name, section.part),
+                None => section.part,
+            };
             // Even without amounts, so that they are in the file's order.
             let label = match &row.name {
                 Some(name) => {
@@ -406,16 +436,16 @@ impl Reading {
                     heading_label
                 }
             };
-            for (day, at, cell) in columns.days(row.line) {
+            for (day, at, cell) in &row.cells {
                 let place = Place {
                     line: row.line.number,
-                    column: at,
+                    column: *at,
                     month: number,
-                    day,
+                    day: *day,
                     part,
                     label,
                     has_name: row.name.is_some(),
-                    is_unsure: row.is_unsure,
+                    is_unsure: row.is_unsure || section.part.is_none(),
                 };
                 self.cell(place, cell, on_row)?;
             }
@@ -424,12 +454,14 @@ impl Reading {
             if total.is_none() && row.name.is_some() {
                 self.workbook.counts.without_total += 1;
             }
+            let is_empty = row.cells.is_empty() && total.is_none_or(|total| total.minor == 0);
+            month_total.is_doubtful |= section.part.is_none() && !is_empty;
             month_total.add(total, &self.workbook.rows[before..]);
         }
         Ok(())
     }
 
-    /// The row of a day's cell, unless it has nothing.
+    /// The row of a day's cell.
     fn cell(
         &mut self,
         place: Place,
@@ -440,9 +472,6 @@ impl Reading {
             month, day, part, ..
         } = place;
         let amount = self.amount(cell, part);
-        if amount.is_some_and(|a| a.minor == 0) || cells::is_dash(cell) {
-            return Ok(());
-        }
         let rows = count(self.workbook.rows.len());
         if rows >= MAX_ROWS {
             return Err(Refusal::TooManyRows.into());
@@ -451,6 +480,7 @@ impl Reading {
         let label = place.label.ok_or(Refusal::DaysUnreadable)?;
         self.workbook.labels[label].is_unsure |= place.is_unsure;
         self.label_months[label] |= 1 << month;
+        self.amount_months[label] |= 1 << month;
         self.workbook.counts.without_name += u32::from(!place.has_name);
         let date = Date::new(self.year.into(), month.into(), day.into());
         let mut issues = Vec::new();
@@ -470,7 +500,7 @@ impl Reading {
                 },
                 field: Field::Amount,
                 cell: Some(cell.text()).filter(|text| !text.is_empty()),
-                is_charge: Some(part != SheetPart::Income),
+                is_charge: part.map(|part| part != SheetPart::Income),
             });
         }
         self.workbook.rows.push(WorkbookRow {
@@ -488,31 +518,52 @@ impl Reading {
         }
     }
 
-    /// Money out is negative.
-    fn amount(&self, cell: &Cell, part: SheetPart) -> Option<Money> {
+    /// Money out is negative. Without a part, it is as its cell says.
+    fn amount(&self, cell: &Cell, part: Option<SheetPart>) -> Option<Money> {
         let shown = cells::amount(cell, ',', self.currency)?;
         let minor = match part {
-            SheetPart::Income => shown.minor,
-            SheetPart::Expense | SheetPart::Savings => shown.minor.checked_neg()?,
+            Some(SheetPart::Income) | None => shown.minor,
+            Some(SheetPart::Expense | SheetPart::Savings) => shown.minor.checked_neg()?,
         };
         Some(Money::new(minor, shown.currency))
     }
 
     /// The place of a label, which is called as it was the first time.
-    fn label(&mut self, name: String, part: SheetPart) -> usize {
+    fn label(&mut self, name: String, part: Option<SheetPart>) -> usize {
         let place = self.places.entry((normalize_name(&name), part));
         *place.or_insert_with(|| {
             self.workbook.labels.push(WorkbookLabel {
                 name,
-                part: Some(part),
+                part,
                 is_unsure: false,
             });
             self.label_months.push(0);
+            self.amount_months.push(0);
             self.label_months.len() - 1
         })
     }
 
-    fn finish(self) -> Workbook {
+    /// A name that is only income in some months, and never in others, may be under the wrong heading
+    /// in one of them.
+    fn ask_about_both_ways(&mut self) {
+        // Of its income and of the rest: the months that have it, and those with some amount.
+        let mut names: HashMap<&str, [(u16, u16); 2]> = HashMap::new();
+        for ((name, part), place) in &self.places {
+            let Some(part) = part else { continue };
+            let ways = names.entry(name).or_default();
+            let way = &mut ways[usize::from(*part != SheetPart::Income)];
+            way.0 |= self.label_months[*place];
+            way.1 |= self.amount_months[*place];
+        }
+        for ((name, part), place) in &self.places {
+            let [income, rest] = names.get(name.as_str()).copied().unwrap_or_default();
+            let is_both = income.1 & !rest.0 != 0 && rest.1 & !income.0 != 0;
+            self.workbook.labels[*place].is_unsure |= part.is_some() && is_both;
+        }
+    }
+
+    fn finish(mut self) -> Workbook {
+        self.ask_about_both_ways();
         let mut workbook = self.workbook;
         // Those of spare rows without a name, which nobody used.
         let is_used = |place: usize| self.label_months[place] != 0;

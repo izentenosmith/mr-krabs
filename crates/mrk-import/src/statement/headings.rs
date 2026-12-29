@@ -1,14 +1,15 @@
-//! Which names of the household's workbook are headings, seen over its whole year (DEC-571, DEC-573,
-//! DEC-574).
+//! Which names of the household's workbook are headings, seen over its whole year, and the part that
+//! each one's words say (DEC-576 to DEC-580).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
-use mrk_domain::category::normalize_name;
-
-use super::SheetPart;
+use super::entries::{Entry, Place};
+use super::formulas::Refers;
 use super::row_names::without_remarks;
+use super::{HeadingAnswer, HeadingAnswers, SheetPart};
 
-/// What titles the sheet or its names, and is no heading.
+/// What titles the sheet or its names.
 const TITLES: [&str; 13] = [
     "categoria",
     "categorias",
@@ -26,7 +27,7 @@ const TITLES: [&str; 13] = [
 ];
 
 /// The first words of what adds others up or takes them away.
-const SUM_WORDS: [&str; 8] = [
+const SUM_WORDS: [&str; 14] = [
     "total",
     "totales",
     "subtotal",
@@ -35,42 +36,204 @@ const SUM_WORDS: [&str; 8] = [
     "saldos",
     "balance",
     "balances",
+    "disponible",
+    "disponibles",
+    "sobrante",
+    "sobrantes",
+    "diferencia",
+    "diferencias",
 ];
 
-/// The part that a word says.
-fn part_said(word: &str) -> Option<SheetPart> {
-    match word {
-        "gasto" | "gastos" | "egreso" | "egresos" | "impuesto" | "impuestos" => {
-            Some(SheetPart::Expense)
-        }
-        "ingreso" | "ingresos" | "haberes" | "sueldos" | "entradas" | "remuneraciones" => {
-            Some(SheetPart::Income)
-        }
-        "ahorro" | "ahorros" | "inversion" | "inversiones" => Some(SheetPart::Savings),
-        _ => None,
-    }
+/// What households spend on (DEC-579), as `normalize_name` leaves it. Left out on purpose: what can
+/// be income too, such as rents, loans or refunds.
+static SPENDING: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    HashSet::from([
+        "alimentacion",
+        "alimentaciones",
+        "comida",
+        "comidas",
+        "supermercado",
+        "supermercados",
+        "feria",
+        "ferias",
+        "almacen",
+        "almacenes",
+        "restaurante",
+        "restaurantes",
+        "delivery",
+        "deliveries",
+        "casa",
+        "casas",
+        "hogar",
+        "hogares",
+        "aseo",
+        "aseos",
+        "limpieza",
+        "limpiezas",
+        "mueble",
+        "muebles",
+        "mantencion",
+        "mantenciones",
+        "reparacion",
+        "reparaciones",
+        "cuenta",
+        "cuentas",
+        "servicio",
+        "servicios",
+        "luz",
+        "luces",
+        "agua",
+        "aguas",
+        "gas",
+        "gases",
+        "internet",
+        "telefono",
+        "telefonos",
+        "celular",
+        "celulares",
+        "suscripcion",
+        "suscripciones",
+        "subscripcion",
+        "subscripciones",
+        "seguro",
+        "seguros",
+        "deuda",
+        "deudas",
+        "tarjeta",
+        "tarjetas",
+        "comision",
+        "comisiones",
+        "multa",
+        "multas",
+        "transporte",
+        "transportes",
+        "movilizacion",
+        "movilizaciones",
+        "auto",
+        "autos",
+        "vehiculo",
+        "vehiculos",
+        "bencina",
+        "bencinas",
+        "combustible",
+        "combustibles",
+        "peaje",
+        "peajes",
+        "estacionamiento",
+        "estacionamientos",
+        "salud",
+        "medico",
+        "medicos",
+        "farmacia",
+        "farmacias",
+        "dentista",
+        "dentistas",
+        "educacion",
+        "colegio",
+        "colegios",
+        "universidad",
+        "universidades",
+        "curso",
+        "cursos",
+        "hijo",
+        "hijos",
+        "niño",
+        "niños",
+        "mascota",
+        "mascotas",
+        "ropa",
+        "ropas",
+        "vestuario",
+        "vestuarios",
+        "belleza",
+        "peluqueria",
+        "peluquerias",
+        "deporte",
+        "deportes",
+        "gimnasio",
+        "gimnasios",
+        "ocio",
+        "entretencion",
+        "entretenciones",
+        "diversion",
+        "diversiones",
+        "salida",
+        "salidas",
+        "paseo",
+        "paseos",
+        "viaje",
+        "viajes",
+        "vacacion",
+        "vacaciones",
+        "regalo",
+        "regalos",
+        "compra",
+        "compras",
+    ])
+});
+
+/// What only says more of another word.
+const BESIDE_ANOTHER: [&str; 18] = [
+    "basico",
+    "basicos",
+    "basica",
+    "basicas",
+    "fijo",
+    "fijos",
+    "fija",
+    "fijas",
+    "variable",
+    "variables",
+    "personal",
+    "personales",
+    "familiar",
+    "familiares",
+    "mensual",
+    "mensuales",
+    "extra",
+    "extras",
+];
+
+const PREPOSITIONS: [&str; 10] = [
+    "a", "al", "de", "del", "en", "para", "por", "sobre", "con", "sin",
+];
+const ARTICLES: [&str; 4] = ["el", "la", "los", "las"];
+
+/// What a word of a name says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Word {
+    Part(SheetPart),
+    Spending,
+    /// Nothing by itself.
+    More,
+    /// "y", or a sign such as `/` in its place.
+    And,
+    Of,
+    Unknown,
 }
 
-/// The parts that a key says by its words, each once. What comes after a preposition only says more
-/// of what is before it: a tax on income is an expense.
-fn parts_said(key: &str) -> Vec<SheetPart> {
-    let (mut parts, mut says_more) = (Vec::new(), false);
-    for word in words(key) {
-        match (part_said(word), word) {
-            (Some(part), _) => {
-                if !parts.contains(&part) && (parts.is_empty() || !says_more) {
-                    parts.push(part);
-                }
-                says_more = false;
+impl Word {
+    fn of(word: &str) -> Self {
+        match word {
+            "gasto" | "gastos" | "egreso" | "egresos" | "impuesto" | "impuestos" => {
+                Self::Part(SheetPart::Expense)
             }
-            (None, "a" | "al" | "de" | "del" | "en" | "para" | "por" | "sobre" | "con" | "sin") => {
-                says_more = true;
+            "ingreso" | "ingresos" | "haberes" | "sueldos" | "remuneraciones" => {
+                Self::Part(SheetPart::Income)
             }
-            (None, "y" | "e" | "o" | "u") => says_more = false,
-            (None, _) => {}
+            "ahorro" | "ahorros" | "inversion" | "inversiones" => Self::Part(SheetPart::Savings),
+            "y" | "e" | "o" | "u" => Self::And,
+            _ if SPENDING.contains(word) => Self::Spending,
+            _ if BESIDE_ANOTHER.contains(&word) => Self::More,
+            _ if ARTICLES.contains(&word) => Self::More,
+            _ if PREPOSITIONS.contains(&word) => Self::Of,
+            _ => Self::Unknown,
         }
     }
-    parts
+
+    fn is_spending(self) -> bool {
+        matches!(self, Self::Spending | Self::Part(SheetPart::Expense))
+    }
 }
 
 fn words(key: &str) -> impl Iterator<Item = &str> {
@@ -78,24 +241,66 @@ fn words(key: &str) -> impl Iterator<Item = &str> {
     words.filter(|word| !word.is_empty())
 }
 
-pub(super) fn says_a_part(key: &str) -> bool {
-    !parts_said(key).is_empty()
+/// What each word of a key says, with the signs that join them.
+fn said(key: &str) -> Vec<Word> {
+    let words = key.split_inclusive(|c: char| !c.is_alphanumeric());
+    let words = words.flat_map(|word| {
+        let and = word.ends_with(['/', '+', '&', '-', ',']);
+        let word = word.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let word = (!word.is_empty()).then(|| Word::of(word));
+        word.into_iter().chain(and.then_some(Word::And))
+    });
+    words.collect()
 }
 
-/// Those that its words say, or an expense's.
-pub(super) fn parts_of(key: &str) -> Vec<SheetPart> {
-    let parts = parts_said(key);
-    match parts.is_empty() {
-        true => vec![SheetPart::Expense],
-        false => parts,
+/// The part that the first word says, with an "otros" before it or not. None if something that is
+/// added to it may be of another.
+fn part_said(key: &str) -> Option<SheetPart> {
+    let first = words(key).next()?;
+    let is_other = matches!(first, "otro" | "otros" | "otra" | "otras");
+    let said = said(key);
+    let mut said = said.into_iter().skip(usize::from(is_other));
+    let Some(Word::Part(part)) = said.next() else {
+        return None;
+    };
+    let fits = |word: Word| match word {
+        Word::Part(other) => other == part,
+        Word::Spending => part == SheetPart::Expense,
+        _ => false,
+    };
+    // What comes after a preposition only says more of what is before it: a tax on income is an
+    // expense.
+    let (mut is_added, mut says_more) = (false, false);
+    for word in said {
+        match word {
+            Word::And => (is_added, says_more) = (true, false),
+            Word::Of => says_more = true,
+            Word::More => {}
+            word if says_more || fits(word) => {}
+            Word::Part(_) => return None,
+            Word::Spending | Word::Unknown if is_added => return None,
+            Word::Spending | Word::Unknown => {}
+        }
     }
+    Some(part)
+}
+
+/// Whether all its words are of what households spend on.
+fn is_all_spending(key: &str) -> bool {
+    let said = said(key);
+    let is_known =
+        |word: &Word| word.is_spending() || !matches!(word, Word::Part(_) | Word::Unknown);
+    said.iter().any(|word| word.is_spending()) && said.iter().all(is_known)
+}
+
+fn part_proposed(key: &str) -> Option<SheetPart> {
+    part_said(key).or_else(|| is_all_spending(key).then_some(SheetPart::Expense))
 }
 
 /// Whether it is called as a sum or a balance, such as "Total gastos" (DEC-573).
 pub(super) fn is_called_a_sum(key: &str) -> bool {
-    words(key)
-        .next()
-        .is_some_and(|word| SUM_WORDS.contains(&word))
+    let first = words(key).next();
+    first.is_some_and(|word| SUM_WORDS.contains(&word))
 }
 
 fn is_in_capitals(name: &str) -> bool {
@@ -103,37 +308,31 @@ fn is_in_capitals(name: &str) -> bool {
     name.chars().any(char::is_uppercase) && !name.chars().any(char::is_lowercase)
 }
 
-/// Whether a name looks like a heading's: it is in capitals, or its words say its part.
-pub(super) fn looks_like_heading(name: &str, key: &str) -> bool {
-    is_in_capitals(name) || says_a_part(key)
+/// Whether it says a part and nothing else, such as "Ingresos" or "Ahorro e inversiones".
+fn says_only_a_part(key: &str) -> bool {
+    let is_part = |word: &Word| matches!(word, Word::Part(_) | Word::And);
+    part_said(key).is_some() && said(key).iter().all(is_part)
 }
 
-/// Whether it says a part and nothing else, such as "Ingresos (líquidos)" or "Ahorro e inversiones".
-fn says_only_a_part(name: &str) -> bool {
-    let key = normalize_name(without_remarks(name));
-    let mut words = words(&key);
-    parts_said(&key).len() == 1
-        && words.all(|word| part_said(word).is_some() || matches!(word, "y" | "e"))
+/// Whether a name looks like a heading's: it is in capitals, or all its words say its part.
+pub(super) fn looks_like_heading(name: &str, short_key: &str) -> bool {
+    let is_known = || says_only_a_part(short_key) || is_all_spending(short_key);
+    !is_called_a_sum(short_key) && (is_in_capitals(name) || is_known())
 }
 
-/// Whether it titles a sheet or its names, such as "Planilla enero", and so is no heading.
+/// Whether it does, and says its part, so that a total of its own doesn't make it a row.
+pub(super) fn is_known_heading(name: &str, short_key: &str) -> bool {
+    let is_clear = is_in_capitals(name) || says_only_a_part(short_key);
+    is_clear && !is_called_a_sum(short_key) && part_proposed(short_key).is_some()
+}
+
+/// Whether it titles a sheet or its names, such as "Planilla enero".
 pub(super) fn is_title(key: &str) -> bool {
     words(key).any(|word| {
         TITLES.contains(&word)
             || super::workbook::MONTHS.contains(&word)
             || word.bytes().all(|b| b.is_ascii_digit())
     })
-}
-
-/// Whether a name on the row of days, or above it, is the heading of what is below: it says one
-/// part, and is no title (DEC-573).
-pub(super) fn is_heading_of_days(key: &str) -> bool {
-    parts_said(key).len() == 1 && !is_title(key)
-}
-
-/// Whether a name there says nothing of what is below.
-pub(super) fn says_nothing_of_days(key: &str) -> bool {
-    key.is_empty() || is_title(key) && !says_a_part(key)
 }
 
 /// What a line has beside its name.
@@ -143,129 +342,129 @@ pub(super) enum Beside {
     Nothing,
     /// Only a total that is 0, a dash or a formula without a result.
     EmptyTotal,
+    /// The same, with no amounts below it either.
+    EmptyTotalOfNothing,
     /// What the rows below it add up to.
     SumOfBelow,
-    /// Another total, or cells of its days that nobody can read.
-    Unclear,
-    /// An amount on a day, as an ordinary row.
+    /// Another total.
+    OtherTotal,
+    /// Something on a day, as an ordinary row, even if it can't be read.
     Something,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    Heading,
-    Row,
-    /// Nothing says which, though the first seems likelier.
-    HeadingOrRow,
-    RowOrHeading,
-    /// Neither: a title, or a sum's name with nothing beside it.
-    Title,
-}
-
-/// A line of the year that has a name.
-pub(super) struct Named<'a> {
-    pub(super) name: &'a str,
-    pub(super) key: &'a str,
-    pub(super) beside: Beside,
-    /// Whether its formulas refer to other rows, so that it is not an ordinary one.
-    pub(super) is_calculated: bool,
-}
-
-/// What each name is, by its key. One that isn't there is a row's.
-pub(super) struct Headings<'a>(HashMap<&'a str, Kind>);
-
-#[derive(Clone, Copy, Default)]
+/// How many lines of a name have each thing, in the year.
+#[derive(Default)]
 struct Seen {
-    is_in_capitals: bool,
-    says_only_a_part: bool,
-    nothing: bool,
-    empty_total: bool,
-    sum: bool,
-    unclear: bool,
-    something: bool,
-    is_calculated: bool,
+    looks_like_heading: bool,
+    is_known: bool,
+    free: u32,
+    totals: u32,
+    empty_totals_of_nothing: u32,
+    something: u32,
+    calculated_totals: u32,
 }
 
-impl<'a> Headings<'a> {
-    /// Of every line of the year with a name. Whatever could be of either kind says so (DEC-573).
-    pub(super) fn of(lines: impl Iterator<Item = Named<'a>>) -> Self {
+struct Heading {
+    /// What its words say, if nothing else it has makes it doubtful.
+    proposed: Option<SheetPart>,
+    /// Whether even its calculated totals begin it: it has no other lines.
+    is_only_calculated: bool,
+}
+
+/// The names that are headings, by their short key, as the answers so far leave them.
+pub(super) struct Headings(HashMap<String, Heading>);
+
+impl Headings {
+    /// Of every line of the year. `with_rejected` has those that the user said are none.
+    pub(super) fn of<'e, 'a: 'e>(
+        entries: impl Iterator<Item = &'e Entry<'a>>,
+        answers: &HeadingAnswers,
+        with_rejected: bool,
+    ) -> Self {
         let mut names: HashMap<&str, Seen> = HashMap::new();
-        let mut has_other_rows = false;
-        for line in lines {
-            let is_in_capitals = is_in_capitals(line.name);
-            let seen = names.entry(line.key).or_default();
-            seen.is_in_capitals |= is_in_capitals;
-            seen.says_only_a_part |= says_only_a_part(line.name);
-            match line.beside {
-                Beside::Something | Beside::Unclear if line.is_calculated => {
-                    seen.is_calculated = true;
-                }
-                Beside::Nothing => seen.nothing = true,
-                Beside::EmptyTotal => seen.empty_total = true,
-                Beside::SumOfBelow => seen.sum = true,
-                Beside::Unclear => seen.unclear = true,
-                Beside::Something => {
-                    seen.something = true;
-                    has_other_rows |= !is_in_capitals && !is_called_a_sum(line.key);
-                }
-            }
-        }
-        for seen in names.values_mut() {
-            // A calculated line, as in a summary, doesn't stop another one from being a heading.
-            let is_else = seen.nothing || seen.empty_total || seen.sum || seen.unclear;
-            seen.something |= seen.is_calculated && !is_else;
-        }
-        let is_heading = |(key, seen): (&&str, &Seen)| {
-            seen.is_in_capitals && !seen.something && !seen.unclear && !is_title(key)
-        };
-        let has_headings_in_capitals = names.iter().any(is_heading);
-        let kind = |(key, seen): (&'a str, Seen)| {
-            let is_known = says_a_part(key);
-            let has_only_nothing =
-                !(seen.something || seen.unclear || seen.sum || seen.empty_total);
-            let kind = if is_called_a_sum(key) {
-                match has_only_nothing {
-                    true => Kind::Title,
-                    false => Kind::Row,
-                }
-            } else if seen.something {
-                // An ordinary row has something in some months.
-                let looks_like_both = seen.is_in_capitals
-                    && (seen.nothing || seen.sum || seen.unclear || has_other_rows);
-                match is_known || looks_like_both {
-                    true => Kind::RowOrHeading,
-                    false => Kind::Row,
-                }
-            } else if seen.unclear {
-                Kind::RowOrHeading
-            } else if is_title(key) && (seen.sum || has_only_nothing) {
-                Kind::Title
-            } else if seen.sum {
-                match is_known || seen.is_in_capitals {
-                    true => Kind::Heading,
-                    false => Kind::RowOrHeading,
-                }
-            } else if seen.empty_total {
-                match is_known && (seen.is_in_capitals || seen.says_only_a_part) {
-                    true => Kind::HeadingOrRow,
-                    false => Kind::RowOrHeading,
-                }
-            } else if seen.is_in_capitals {
-                Kind::Heading
-            } else if is_known {
-                match seen.says_only_a_part && !has_headings_in_capitals {
-                    true => Kind::Heading,
-                    false => Kind::HeadingOrRow,
-                }
-            } else {
-                Kind::RowOrHeading
+        for entry in entries.filter(|e| !e.short_key.is_empty() && !is_called_a_sum(&e.short_key)) {
+            let seen = names.entry(&entry.short_key).or_default();
+            seen.looks_like_heading |= entry.looks_like_heading;
+            seen.is_known |= entry.is_known_heading;
+            let of_line = match entry.beside {
+                _ if entry.refers == Some(Refers::SumOfAbove) => continue,
+                Beside::Nothing | Beside::SumOfBelow => &mut seen.free,
+                // A summary's, which doesn't stop another line from being a heading.
+                _ if is_calculated(entry) && !entry.has_amounts => &mut seen.calculated_totals,
+                Beside::Something if is_calculated(entry) => continue,
+                Beside::Something => &mut seen.something,
+                Beside::EmptyTotal | Beside::OtherTotal => &mut seen.totals,
+                Beside::EmptyTotalOfNothing => &mut seen.empty_totals_of_nothing,
             };
-            (key, kind)
-        };
-        Self(names.into_iter().map(kind).collect())
+            *of_line += 1;
+        }
+        let headings = names.into_iter().filter_map(|(key, seen)| {
+            let answer = answers.get(key);
+            let is_heading = match answer {
+                Some(Some(HeadingAnswer::NotHeading)) => with_rejected && seen.is_heading(key),
+                Some(_) => seen.is_heading(key) || seen.something == 0,
+                None => seen.is_heading(key),
+            };
+            is_heading.then(|| (key.to_owned(), seen.heading(key)))
+        });
+        Self(headings.collect())
     }
 
-    pub(super) fn kind(&self, key: &str) -> Kind {
-        self.0.get(key).copied().unwrap_or(Kind::Row)
+    pub(super) fn proposed(&self, key: &str) -> Option<SheetPart> {
+        self.0.get(key)?.proposed
+    }
+
+    /// Whether a line begins a heading's section.
+    pub(super) fn begin_at(&self, entry: &Entry) -> bool {
+        let Some(heading) = self.0.get(&entry.short_key) else {
+            return false;
+        };
+        entry.refers != Some(Refers::SumOfAbove)
+            && (!is_calculated(entry) || heading.is_only_calculated && !entry.has_amounts)
+    }
+}
+
+/// Whether it comes from other rows, and isn't what those below it add up to.
+fn is_calculated(entry: &Entry) -> bool {
+    let is_so = matches!(entry.refers, Some(Refers::Otherwise | Refers::Elsewhere));
+    is_so && entry.beside != Beside::SumOfBelow && entry.place != Place::OfDays
+}
+
+impl Seen {
+    /// It has nothing beside it in most of its lines (DEC-580). A total of its own is a row's,
+    /// unless the name is known and nothing else says that it is one.
+    fn is_heading(&self, key: &str) -> bool {
+        let totals = self.totals + self.empty_totals_of_nothing;
+        let is_known = self.is_known && (self.something == 0 || part_said(key).is_some());
+        let (free, other) = match is_known {
+            true => (self.free + totals, self.something),
+            false if self.free > 0 => (self.free, self.something + self.totals),
+            false => (0, self.something + totals),
+        };
+        self.looks_like_heading && (free > other || self.is_only_calculated() && self.is_known)
+    }
+
+    fn is_only_calculated(&self) -> bool {
+        let others = [
+            self.free,
+            self.totals,
+            self.empty_totals_of_nothing,
+            self.something,
+        ];
+        self.calculated_totals > 0 && others.iter().all(|lines| *lines == 0)
+    }
+
+    fn heading(&self, key: &str) -> Heading {
+        let is_only_calculated = self.is_only_calculated();
+        let is_doubtful = self.totals > 0 || is_only_calculated;
+        let proposed = match self.something {
+            0 => part_proposed(key),
+            // Then it may be what the rows are, and not what they are under.
+            _ => part_said(key),
+        };
+        Heading {
+            proposed: proposed.filter(|_| !is_doubtful),
+            is_only_calculated,
+        }
     }
 }

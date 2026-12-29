@@ -1,12 +1,12 @@
 # Page: Importar planilla (the household workbook)
 
 > **Status:** approved by the owner (DEC-513), without budgets since DEC-559 and without savings transfers since DEC-565, and with
-> unsure rows since DEC-571. The
+> unsure rows since DEC-571. The user confirms each heading since DEC-576; its step and texts are DEC-577 and DEC-579. The
 > behaviour is ruled by DEC-503 Q8 as those changed it, and FR-IM-06; a detail no earlier ruling settled is marked *(DEC-513)*. Builder: U4.
 
 Overrides and extends [MASTER.md](../MASTER.md) and [importar.md](importar.md): choosing the file, refusals,
 progress, cancelling, the review, Commit, discard and undo are specified there and only the differences are
-here. Data (C0's names): `import_workbook_stage`, `import_workbook_get`, `import_workbook_update`, then
+here. Data (C0's names): `import_workbook_headings`, `import_workbook_stage`, `import_workbook_get`, `import_workbook_update`, then
 `import_rows` and the review's commands. Every amount and balance is Rust's.
 
 **Lens (M3):** lens-independent, as importar.md.
@@ -26,9 +26,29 @@ Cuenta por defecto  [Cuenta del hogar ▾]
                               [Cancelar] [Continuar]
 ```
 
-"Continuar" (primary) calls `import_workbook_stage` with the year and the account, in one request. The dialog
+"Continuar" (primary) calls `import_workbook_headings` with the year; the button is `aria-busy` and the fields ignore input
+meanwhile. The same dialog then shows its second step *(DEC-577, DEC-579)*:
+
+```
+Importar planilla del hogar
+Confirma qué hay bajo cada encabezado.
+
+INGRESOS                                 [Ingresos ▾]
+  Sueldo, Bono · 14 montos en 12 meses · $9.600.000
+GASTOS FIJOS                             [Gastos   ▾]
+  Luz, Agua, Gas y 2 más · 60 montos en 12 meses · $2.400.000
+PLANTA                                   [Elige    ▾]
+  Horas extra · 3 montos en 3 meses · $180.000
+Sin encabezado                           [Elige    ▾]
+  Arriendo · 1 monto en 1 mes · $300.000
+
+Sin montos en el año: Gas, Varios · Es un encabezado
+                                  [Volver] [Confirmar]
+```
+
+"Confirmar" (primary) calls `import_workbook_stage` with the year, the account and an answer for each heading, in one request. The dialog
 closes at once, its fields kept in memory, and the progress block takes Importar's cards. Ready, it opens
-`/import/{batchId}/workbook`. Refused, the dialog comes back with its fields and the message; if the user left meanwhile, it does so
+`/import/{batchId}/workbook`. Refused, the dialog comes back at the step the message belongs to, with its fields and the message; if the user left meanwhile, it does so
 when they return to Importar, after the toast "Falta un paso para importar {archivo}.". Cancelled, Importar stays.
 
 ```
@@ -66,8 +86,26 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   in one `import_workbook_update`; a failure shows in the dialog, which stays open. A changed account prepares the rows again: the choices on this page stay, those made in the
   review are lost, and when there are any (`hasChoices`) the dialog says "La revisión se prepara de nuevo y se pierde lo que elegiste."
   under Cuenta. "Cambiar año…" asks for the
-  year and the file (importar.md, "Reading an open review again").
-- **Header row:** title "Planilla {año}", the actions menu (those two and "Descartar…"), and the primary
+  year and the file (importar.md, "Reading an open review again"), and "Cambiar encabezados…" for the file. Both show the headings again,
+  proposed as the first time, with "La revisión se prepara de nuevo y se pierde lo que elegiste." above them *(DEC-579)*.
+- **Encabezados** *(DEC-576 to DEC-580)*, the dialog's second step. Nothing is saved before it is confirmed, and Rust refuses to prepare a
+  review while a heading has no answer.
+  - One line per heading of the year, in the file's order, all from Rust: its name, its select, and under them (`text-xs
+    text-muted-foreground`) its first three names and how many more, its amounts, its months and their total. The total has no sign,
+    because its direction is what is being asked. docs/06 says which names are listed.
+  - **Choices:** Ingresos, Gastos, Ahorro and "No es un encabezado". It starts with what Rust proposes, or empty, showing "Elige".
+    A heading that is twice in one month, and "Sin encabezado", also have "Depende de la fila": each of its rows then
+    starts with Tipo empty. "Sin encabezado" has no "No es un encabezado".
+  - "Sin encabezado" is there only when some rows have no heading: above the first one, or after a line that adds others up.
+  - **The last line** names those without amounts all year that are not on the list, each with "Es un encabezado" *(DEC-579)*.
+    It isn't there when there are none, and needs no answer.
+  - "No es un encabezado" and "Es un encabezado" ask Rust for the list again, because the counts of the others change. The answers
+    already given stay. One that was said to be none stays on the list, so it can be changed back.
+  - "Volver" goes to the first step and keeps the answers; with another year they are asked again. Closing the dialog loses them, and
+    nothing is remembered for next year's file.
+  - The file changed since the list was read (`headingsChanged`): the new list, with "La planilla cambió. Confirma los encabezados
+    de nuevo." above it (`role="alert"`).
+- **Header row:** title "Planilla {año}", the actions menu ("Cambiar cuenta…", "Cambiar encabezados…", "Cambiar año…" and "Descartar…"), and the primary
   "Revisar movimientos", `aria-disabled` while a row without a target has movements in a ticked month, described by the visible line "Falta {n} fila por asociar.".
 - Three cards *(DEC-513, DEC-559)* in that order. Every change is saved at once with
   `import_workbook_update`; there is no save button. The page opens again as it was left, with a Tipo whose Va a is not chosen yet included. The page can be left and is in "Sin terminar", where
@@ -81,7 +119,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 
 - One row per label of the workbook, unmatched ones first, then the file's order. A label is its name and the part of the sheet it is
   in (DEC-511), so "Otros" can be there twice, each row with its own Tipo, Va a and Cuenta. Every row says its part under the name:
-  "Ingresos", "Gastos" or "Ahorro" (`text-xs text-muted-foreground`). The part is what the sheet says and never changes, also when
+  "Ingresos", "Gastos" or "Ahorro" (`text-xs text-muted-foreground`). The part is the one confirmed for its heading, and a row under
+  "Depende de la fila" may have none. It never changes here, also when
   the user picks another Tipo. Wherever else a label is named (control names, "¿Cambiar «{nombre}»?", Reglas), the
   part follows in parentheses when the name is in more than one: "Otros (Ingresos)". **Tipo** (Gasto, Ingreso,
   No importar) is preset by Rust and can be changed (FR-IM-06). A row of Ahorro starts as "No importar": there are no savings transfers
@@ -95,7 +134,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
   every movement of that label; a single movement's account is changed in the review (below).
 - "No importar" leaves the label out *(DEC-513)*.
-- **An unsure row** *(DEC-571, DEC-573, DEC-574)*: a row is sure only when the sheet says what it is. When it doesn't (docs/06 says when), its label starts with Tipo empty,
+- **A row that asks** *(DEC-571, DEC-577)*: only one that could count twice, or that the sheet doesn't place (docs/06 lists them), and
+  those under "Depende de la fila". The rows around it don't ask. Its label starts with Tipo empty,
   showing "Elige un tipo" *(DEC-572)*, and counts as a row without a target. The user picks Gasto, Ingreso or No importar before going on.
   An empty Tipo goes before any other start: also in Ahorro, which otherwise starts as "No importar", and also when last year's Tipo is
   remembered, because the doubt is about this file.
@@ -112,6 +152,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - A month that already has transactions starts unticked and says how many (DEC-503). Ticking it brings its rows to
   the review, where the duplicate rule applies row by row (DEC-501 Q3), and shows "Solo se buscan
   duplicados en la cuenta de cada fila.": what is recorded in another account is not found (DEC-565).
+- A month with rows under "Depende de la fila" has no total to compare: the file doesn't say their direction.
 - A month whose rows do not add up to its sheet's total shows `TriangleAlert` in `warning` with "No cuadra con el
   total de la hoja" and, below, "Las filas suman {filas}; la hoja dice {hoja}." It does not block.
 
@@ -184,6 +225,16 @@ before Commit (DEC-503).
 | page title | Planilla {año} | Workbook {year} |
 | to review | Revisar movimientos | Review transactions |
 | change account / year | Cambiar cuenta… / Cambiar año… | Change account… / Change year… |
+| headings lead | Confirma qué hay bajo cada encabezado. | Confirm what is under each heading. |
+| headings choices | Ingresos / Gastos / Ahorro / No es un encabezado | Income / Expenses / Savings / Not a heading |
+| headings depends | Depende de la fila | It depends on the row |
+| headings empty | Elige | Choose |
+| headings counts | {n} montos en {m} meses | {n} amounts in {m} months |
+| headings none | Sin encabezado | No heading |
+| headings last line | Sin montos en el año: {nombres} · Es un encabezado | No amounts this year: {names} · It's a heading |
+| headings changed | La planilla cambió. Confirma los encabezados de nuevo. | The workbook changed. Confirm the headings again. |
+| headings buttons | Volver / Confirmar | Back / Confirm |
+| change headings | Cambiar encabezados… | Change headings… |
 | year missing | Escribe un año. | Enter a year. |
 | pick account | Elige una cuenta. | Choose an account. |
 | format name | Planilla del hogar | Household workbook |
@@ -230,6 +281,8 @@ before Commit (DEC-503).
 
 | Key | es-CL | en |
 |---|---|---|
+| headings counts | {n} monto en {m} meses | {n} amount in {m} months |
+| headings counts, one month | {n} montos en {m} mes | {n} amounts in {m} month |
 | month count | {n} movimiento | {n} transaction |
 | month in use | Ya tienes {n} movimiento en este mes | You already have {n} transaction this month |
 | commit transactions only | Importar {n} movimiento | Import {n} transaction |
@@ -240,7 +293,7 @@ before Commit (DEC-503).
 
 - No grid: Tab goes through the header, then each card in order. In Filas, each row's Tipo, Va a and Cuenta are tab
   stops named with the label ("Tipo de Supermercado"). Months are checkboxes (Space).
-- From file to Commit: dialog → Enter → the first unmatched row's Va a → Meses → "Revisar movimientos" → the review's
+- From file to Commit: dialog → Enter → the headings → "Confirmar" → the first unmatched row's Va a → Meses → "Revisar movimientos" → the review's
   own path (importar.md).
 
 ## Focus (MASTER §7.3)
@@ -249,6 +302,8 @@ before Commit (DEC-503).
   and nothing is kept.
 - The dialog back after a refusal: Año when the message is under it, else "Continuar". While the block shows and when cancelled:
   importar.md's rules.
+- The headings' step opens on the first empty select, else on "Confirmar". "Confirmar" is `aria-disabled` while one is empty; pressing it then
+  moves focus to the first. "Volver": Año. A list made again keeps focus on the select that asked, or on the new heading's.
 - "Crear categoría…" cancelled or created: that row's Va a. "¿Cambiar «{nombre}»?" cancelled or confirmed: the control that opened it.
 - Arriving from "Ver planilla" with a target archived: the first control that says so.
 - Arriving at the page: its title (R13). Arriving at the review from it: the review's title (R13); "Ver planilla" back
@@ -258,11 +313,12 @@ before Commit (DEC-503).
 - A month's checkbox keeps focus (R4: it ignores input while saving).
 - "Revisar movimientos" is `aria-disabled` while rows are missing; pressing it then moves focus to the first
   unmatched row that blocks: to its Tipo when that is empty, else to its Va a.
-- "Cambiar cuenta…" opens on Cuenta por defecto. It and "Cambiar año…" cancelled: the actions menu button (R11 b);
+- "Cambiar cuenta…" opens on Cuenta por defecto. It, "Cambiar encabezados…" and "Cambiar año…" cancelled: the actions menu button (R11 b);
   saved: the page title.
 
 ## Scrolling
 
+- The headings' list scrolls inside the dialog; its lead and its buttons stay in view.
 - Window scroll (R1); the cards do not scroll inside. Filas virtualizes with the window over 50 rows and keeps the
   focused row rendered (R3).
 - Widths at 1024×700 (704px inside a card): Fila the rest (min 9rem) · Tipo 112 · Va a 208 · Cuenta 176. Saldos: Cuenta
@@ -282,6 +338,6 @@ before Commit (DEC-503).
 
 ## Accessibility (axe)
 
-- U4's Vitest tests include an axe check (M9/DEC-903 Q8) on the dialog; the page with unmatched rows, a month in use and a
+- U4's Vitest tests include an axe check (M9/DEC-903 Q8) on both steps of the dialog; the page with unmatched rows, a month in use and a
   month that doesn't add up; and the review of a workbook.
 - U4 records real-browser numbers at 1024×700 with more than 50 rows (DEC-500).

@@ -18,6 +18,8 @@ const DAYS_IN_A_ROW: u32 = 7;
 pub(super) struct Columns {
     first_day: u32,
     last_day: u32,
+    /// Up to where there are no other titles, as if it said 31.
+    last_cell: u32,
     /// Up to where its dates go on into the next month.
     last_date: u32,
     total: Option<u32>,
@@ -51,9 +53,12 @@ impl Columns {
         let totals = titles.filter(|(_, title)| title.starts_with("total"));
         // The first one, but one that only says so goes before a "total acumulado".
         let total = totals.min_by_key(|(_, title)| !SUMS.contains(&title.as_str()));
+        let is_free = |column: &u32| line.cell(*column).is_none() || is_other_date(column);
+        let unsaid = (last_day + 1..first_day + LAST_DAY).take_while(is_free);
         Some(Self {
             first_day,
             last_day,
+            last_cell: unsaid.last().unwrap_or(last_day),
             last_date: last_date.unwrap_or(last_day),
             total: total.map(|(column, _)| column),
         })
@@ -65,15 +70,18 @@ impl Columns {
     }
 
     fn day(self, column: u32) -> Option<u8> {
-        let is_day = (self.first_day..=self.last_day).contains(&column);
+        let is_day = (self.first_day..=self.last_cell).contains(&column);
         u8::try_from(column.checked_sub(self.first_day)? + 1)
             .ok()
             .filter(|_| is_day)
     }
 
-    /// The cells of a line's days, each with its day and its column.
+    /// The cells of a line's days, each with its day and its column. After the last day that is
+    /// said, only what may be an amount.
     pub(super) fn days(self, line: &Line) -> impl Iterator<Item = (u8, u32, &Cell)> {
+        let is_said = move |column| column <= self.last_day;
         let cells = line.cells();
+        let cells = cells.filter(move |(at, cell)| is_said(*at) || has_digits(cell));
         cells.filter_map(move |(column, cell)| Some((self.day(column)?, column, cell)))
     }
 
@@ -134,6 +142,15 @@ impl Columns {
         let numbers = line.cells().filter(|(_, cell)| is_number(cell));
         let is_outside = |column| self.day(column).is_none() && Some(column) != self.total;
         numbers.filter(|(column, _)| is_outside(*column)).count()
+    }
+}
+
+/// Whether a cell has a number, whatever else it says, or had one.
+pub(super) fn has_digits(cell: &Cell) -> bool {
+    match cell {
+        Cell::Number(_) | Cell::NoResult => true,
+        Cell::Text(text) => text.contains(|c: char| c.is_ascii_digit()),
+        Cell::Date(_) => false,
     }
 }
 
@@ -234,6 +251,7 @@ pub(super) fn columns_of_all(own: &[DayRows]) -> Option<Columns> {
         let last_day = longest.last_day.max(columns.last_day);
         is_same.then_some(Columns {
             last_day,
+            last_cell: longest.last_cell.min(columns.last_cell).max(last_day),
             ..longest
         })
     })

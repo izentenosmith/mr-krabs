@@ -1,6 +1,5 @@
-//! One month of the household's workbook: which of its lines are headings, rows or sums, and which
-//! rows it can't be sure of (DEC-571, DEC-573). A row is sure only if every line since a certain
-//! heading is known: an ordinary row, an empty line or a sum of rows above (DEC-574).
+//! The months of the household's workbook: which of the lines of each are headings, rows or sums, and
+//! which rows the user must be asked about (DEC-576 to DEC-580).
 
 use mrk_domain::category::normalize_name;
 use mrk_domain::recurring::Date;
@@ -8,17 +7,14 @@ use mrk_money::Currency;
 
 use super::days::{Columns, DayRows, columns_of_all, day_rows, is_number};
 use super::entries::{
-    Entry, Place, is_above, is_amount, minor, shown, stands_for_amount, sum_of_days,
+    DayCell, Entry, Place, is_amount, minor, says_money, shown, stands_for_amount, sum_of_days,
 };
 use super::formulas::Formulas;
 use super::grid::{Cell, Grid, Line};
-use super::headings::{
-    Beside, Headings, Kind, Named, is_called_a_sum, is_heading_of_days, is_title, parts_of,
-    says_a_part, says_nothing_of_days,
-};
+use super::headings::{Beside, Headings, is_called_a_sum, is_title};
 use super::sections::{Section, Sections};
 use super::sums::compare;
-use super::{MAX_NAME_BYTES, MAX_ROWS, Refusal, SheetPart};
+use super::{HeadingAnswer, HeadingAnswers, MAX_NAME_BYTES, MAX_ROWS, Refusal};
 
 /// The lines of a sheet, and what its formulas refer to.
 pub(super) struct SheetLines {
@@ -31,27 +27,36 @@ pub(super) struct Month<'a> {
     /// Whether its columns are its own, and not taken from the other months.
     pub(super) has_days: bool,
     pub(super) sections: Vec<Section<'a>>,
+    /// The names of its lines without amounts, but for the headings' and the sums'.
+    pub(super) unused: Vec<Unused>,
     pub(super) numbers_outside: usize,
     /// Lines whose sums are left out.
     pub(super) sums: usize,
+    /// Named lines that only have a total.
+    pub(super) only_total: usize,
+}
+
+pub(super) struct Unused {
+    pub(super) line: u32,
+    pub(super) name: String,
 }
 
 /// A sheet whose headings aren't known yet.
-struct Table<'a> {
+pub(super) struct Table<'a> {
     columns: Columns,
     has_days: bool,
-    /// The heading above its row of days.
-    title: Option<String>,
+    /// Where its first row of days is, or 0.
+    days_line: u32,
     entries: Vec<Entry<'a>>,
     numbers_outside: usize,
 }
 
 /// January to December.
-pub(super) fn months(
+pub(super) fn tables(
     sheets: &[SheetLines],
     year: i16,
     currency: Currency,
-) -> Result<Vec<Month<'_>>, Refusal> {
+) -> Result<Vec<Table<'_>>, Refusal> {
     let sizes = sheets.iter().map(|sheet| texts_size(&sheet.grid));
     if sizes.sum::<usize>() > MAX_NAME_BYTES {
         return Err(Refusal::NotATable);
@@ -74,26 +79,37 @@ pub(super) fn months(
     });
     let mut tables = tables.collect::<Result<Vec<Table>, Refusal>>()?;
     let entries = tables.iter().flat_map(|table| &table.entries);
-    let rows = entries.filter(|entry| !entry.is_of_days() && !entry.is_sum());
+    let rows = entries.filter(|entry| !entry.is_sum());
     // Before they are compared with each other.
-    if rows.map(|row| row.amounts).sum::<usize>() > MAX_ROWS as usize {
+    if rows.map(|row| row.cells.len()).sum::<usize>() > MAX_ROWS as usize {
         return Err(Refusal::TooManyRows);
     }
     for table in &mut tables {
         compare(&mut table.entries, table.columns, currency);
     }
+    Ok(tables)
+}
+
+/// Which names are headings in the whole year. `with_rejected` has those that the user said are
+/// none too.
+pub(super) fn headings(
+    tables: &[Table],
+    answers: &HeadingAnswers,
+    with_rejected: bool,
+) -> Headings {
     let entries = tables.iter().flat_map(|table| &table.entries);
-    let named = entries.filter(|e| !e.is_of_days() && !e.name.is_empty() && !e.is_sum());
-    let headings = Headings::of(named.map(|entry| Named {
-        name: &entry.name,
-        key: &entry.key,
-        beside: entry.beside,
-        is_calculated: entry.refers.is_some(),
-    }));
-    Ok(tables
-        .iter()
-        .map(|table| table.to_month(&headings))
-        .collect())
+    Headings::of(entries, answers, with_rejected)
+}
+
+pub(super) fn months<'a>(
+    tables: &[Table<'a>],
+    headings: &Headings,
+    answers: &HeadingAnswers,
+) -> Vec<Month<'a>> {
+    let tables = tables.iter();
+    tables
+        .map(|table| table.to_month(headings, answers))
+        .collect()
 }
 
 /// The bytes of a sheet's texts. A number never has many: the library writes its digits.
@@ -129,7 +145,7 @@ fn has_unsaid_days(grid: &Grid, own: &DayRows, month: (i16, u8), currency: Curre
 fn fits(grid: &Grid, columns: Columns, year: i16, currency: Currency) -> bool {
     let lines = || {
         let lines = grid.lines.iter();
-        lines.filter(|line| !has_only_its_year(columns, line, year, currency))
+        lines.filter(|line| !is_only_its_year(columns, line, year, currency))
     };
     let has_amounts = lines().any(|line| {
         let mut cells = columns.days_and_after(line);
@@ -158,207 +174,169 @@ fn fits(grid: &Grid, columns: Columns, year: i16, currency: Currency) -> bool {
     !has_amounts || yes.len() >= no.len() && yes.len() > silent
 }
 
-/// What is above the first row of days: only titles, unless one of its lines has amounts.
-struct Above<'a> {
-    /// The heading of the rows below, if there are only titles.
-    title: Option<String>,
-    rows: Vec<&'a Line>,
-    titles: Vec<&'a Line>,
-}
-
-impl<'a> Above<'a> {
-    fn of(lines: Vec<&'a Line>, columns: Columns, year: i16, currency: Currency) -> Self {
-        let is_title = |line: &&Line| has_only_its_year(columns, line, year, currency);
-        let has_amounts = |line: &&Line| {
-            let mut days = columns.days(line);
-            !is_title(line) && days.any(|(_, _, c)| stands_for_amount(c, currency))
-        };
-        if !lines.iter().any(has_amounts) {
-            return Self {
-                title: title_in(columns, &lines),
-                rows: Vec::new(),
-                titles: lines,
-            };
-        }
-        let (titles, rows) = lines.into_iter().partition(is_title);
-        Self {
-            title: None,
-            rows,
-            titles,
-        }
-    }
-}
-
 impl<'a> Table<'a> {
     fn new(
         sheet: &'a SheetLines,
         columns: Columns,
         day_rows: &[u32],
-        year_and_currency: (i16, Currency),
+        (year, currency): (i16, Currency),
     ) -> Self {
-        let (year, currency) = year_and_currency;
-        let lines = sheet.grid.lines.iter();
-        let (above, mut lines): (Vec<&Line>, Vec<&Line>) =
-            lines.partition(|line| is_above(line, day_rows));
-        let Above {
-            title,
-            rows: rows_above,
-            mut titles,
-        } = Above::of(above, columns, year, currency);
-        if day_rows.is_empty() {
-            // Nothing says where its rows begin, so only its first lines can be titles.
-            let is_title = |line: &&&Line| has_only_its_year(columns, line, year, currency);
-            let first_row = lines.iter().take_while(is_title).count();
-            titles.extend(lines.drain(..first_row));
-        }
-        let entries: Vec<Entry> = rows_above
-            .into_iter()
-            .chain(lines)
-            .map(|line| (line, Place::of(line, columns, day_rows, currency)))
-            .map(|line| Entry::new(sheet, columns, line, currency))
-            .collect();
-        let of_titles = titles.iter().flat_map(|line| line.cells());
-        let of_titles = of_titles.filter(|(_, cell)| is_number(cell)).count();
-        let rows = entries.iter().filter(|entry| !entry.is_of_days());
-        let of_rows: usize = rows.map(|e| columns.numbers_outside(e.line)).sum();
+        let is_title = |line: &&Line| {
+            // Without a row of days nothing says where its rows begin: only its first lines can be.
+            day_rows.is_empty() && is_only_its_year(columns, line, year, currency)
+        };
+        let titles = sheet.grid.lines.iter().take_while(is_title).count();
+        let mut numbers_outside = 0;
+        let entries = sheet.grid.lines.iter().enumerate().map(|(at, line)| {
+            let place = Place::of(line, columns, day_rows, currency);
+            let numbers = columns.numbers_outside(line);
+            let (place, cells): (Place, Vec<DayCell>) = match place {
+                Place::OfDays => (place, Vec::new()),
+                Place::Below if at >= titles => {
+                    numbers_outside += numbers;
+                    (place, columns.days(line).collect())
+                }
+                _ => {
+                    let (cells, left) = cells_above(columns, line, year, currency);
+                    let place = match cells.is_empty() {
+                        true => Place::Title,
+                        false => Place::Above,
+                    };
+                    // Nothing reads the total of a title.
+                    let total = columns.total(line).filter(|(_, cell)| is_number(cell));
+                    let unread = usize::from(total.is_some() && cells.is_empty());
+                    numbers_outside += numbers + left + unread;
+                    (place, cells)
+                }
+            };
+            Entry::new(sheet, columns, (line, place), cells, currency)
+        });
+        let entries = entries.collect();
         Self {
             columns,
             has_days: !day_rows.is_empty(),
-            title,
-            numbers_outside: of_titles + of_rows,
+            days_line: day_rows.first().copied().unwrap_or(0),
             entries,
+            numbers_outside,
         }
     }
 
-    fn to_month(&self, headings: &Headings) -> Month<'a> {
-        let columns = self.columns;
+    fn to_month(&self, headings: &Headings, answers: &HeadingAnswers) -> Month<'a> {
         let states_totals = self.states_totals(headings);
-        let mut reading = Sections::new();
-        if let Some(title) = &self.title {
-            reading.start(title, &normalize_name(title), false);
-        }
-        let begins_expenses = |entry: &Entry| begins_expenses(entry, headings);
-        let last_of_expenses = self.entries.iter().rposition(begins_expenses);
-        for (at, entry) in self.entries.iter().enumerate() {
-            if entry.is_of_days() {
-                match is_heading_of_days(&entry.key) {
-                    true => reading.start(&entry.name, &entry.key, false),
-                    false => reading.days_without_heading(&entry.key),
+        let part = |key: &str| match answers.get(key) {
+            Some(Some(HeadingAnswer::Part(part))) => Some(*part),
+            Some(Some(_)) => None,
+            // It has no amounts, or nobody has answered yet.
+            _ => headings.proposed(key),
+        };
+        let mut reading = Sections::new(self.days_line, part(""));
+        let (mut unused, mut sums, mut only_total) = (Vec::new(), 0, 0);
+        for entry in &self.entries {
+            let is_subtotal = entry.beside == Beside::SumOfBelow;
+            if headings.begin_at(entry) {
+                reading.heading(entry, part(&entry.short_key));
+                sums += usize::from(is_subtotal);
+                if entry.has_amounts && !is_subtotal {
+                    // Its section has it, and nobody says what it is.
+                    reading.row(entry, true, true);
+                } else if entry.is_only_a_total() && !is_subtotal && !entry.only_says_names() {
+                    only_total += 1;
                 }
                 continue;
             }
-            if entry.is_sum() {
-                reading.sum(entry);
-                continue;
+            let is_called_so = is_called_a_sum(&entry.key);
+            let closes = is_called_so || !entry.only_says_names() && reading.is_closed_by(entry);
+            let is_left_out = entry.is_sum()
+                || !entry.has_amounts && (is_subtotal || reading.adds_up_totals(entry));
+            let is_unused = !entry.has_amounts && !is_called_so && !entry.name.is_empty();
+            if is_unused && (is_subtotal || !is_left_out) {
+                unused.push(Unused {
+                    line: entry.line.number,
+                    name: entry.name.clone(),
+                });
             }
-            let has_its_own = matches!(entry.beside, Beside::Something | Beside::Unclear);
-            match headings.kind(&entry.key) {
-                Kind::Heading if !has_its_own => {
-                    let is_expense_later = last_of_expenses.is_some_and(|last| at < last);
-                    let may_be_income = reading.is_unknown_in_income(entry, is_expense_later);
-                    reading.heading(entry, may_be_income);
-                }
-                Kind::HeadingOrRow if !has_its_own => reading.heading(entry, true),
-                Kind::Title if !has_its_own => {
-                    reading.sums += usize::from(entry.beside == Beside::SumOfBelow);
-                    reading.may_be_any();
-                }
-                kind if entry.beside == Beside::SumOfBelow
-                    && (!entry.has_amounts
-                        || kind == Kind::RowOrHeading && entry.looks_like_heading()) =>
-                {
-                    reading.may_begin_at(entry);
-                    reading.sums += 1;
-                }
-                _ if reading.adds_up_totals(entry) => {
-                    reading.sums += 1;
-                    reading.may_be_any();
-                }
-                kind => self.row(entry, kind, states_totals, &mut reading),
+            if is_left_out {
+                sums += usize::from(!entry.only_says_names());
+            } else if !entry.only_says_names() && (entry.has_amounts || !is_called_so) {
+                self.row(entry, states_totals, &mut reading);
+                only_total += usize::from(entry.is_only_a_total() && !entry.name.is_empty());
+            }
+            if closes {
+                reading.close(entry);
             }
         }
         Month {
-            columns,
+            columns: self.columns,
             has_days: self.has_days,
             numbers_outside: self.numbers_outside,
-            sums: reading.sums,
             sections: reading.finish(),
+            unused,
+            sums,
+            only_total,
         }
     }
 
-    /// Whatever is no heading and no sum: an amount, that may be unsure or leave those below so.
-    fn row(&self, entry: &Entry<'a>, kind: Kind, states_totals: bool, reading: &mut Sections<'a>) {
-        let lacks_total = states_totals && self.columns.total(entry.line).is_none();
-        let is_empty = entry.key.is_empty() && entry.beside == Beside::Nothing;
-        let is_ordinary = kind == Kind::Row
-            && entry.names.len() < 2
-            && entry.beside != Beside::Unclear
-            && !lacks_total
-            && !entry.adds_up_others;
-        if !is_ordinary && !is_empty {
-            reading.may_begin_at(entry);
-        }
-        let is_sum =
-            entry.refers.is_some() || is_called_a_sum(&entry.key) || reading.adds_up(entry);
-        let is_unsure = is_sum
+    /// Whatever is no heading and no sum. The user must say what it is when it can be a sum of
+    /// others, or when the sheet doesn't place it as the rest.
+    fn row(&self, entry: &Entry<'a>, states_totals: bool, reading: &mut Sections<'a>) {
+        let may_be_sum = entry.refers.is_some()
+            || is_called_a_sum(&entry.key)
             || entry.adds_up_others
-            || entry.place == Place::Above
-            || entry.names.len() > 1
-            || lacks_total;
-        reading.row(entry, is_unsure, is_sum || entry.adds_up_others);
-        if is_sum {
-            reading.may_be_any();
-        }
+            || reading.adds_up(entry);
+        let lacks_total = states_totals && self.columns.total(entry.line).is_none();
+        let is_unsure =
+            may_be_sum || lacks_total || entry.place == Place::Above || entry.names.len() > 1;
+        reading.row(entry, is_unsure, may_be_sum);
     }
 
     /// Whether some row says its total, so that one without it stands out.
     fn states_totals(&self, headings: &Headings) -> bool {
-        let rows = self
-            .entries
-            .iter()
-            .filter(|e| !e.is_of_days() && !e.is_sum());
         let is_row = |e: &&Entry| {
-            let kind = headings.kind(&e.key);
-            kind == Kind::Row || kind == Kind::RowOrHeading && !e.looks_like_heading()
+            !e.only_says_names() && !e.is_sum() && !headings.begin_at(e) && !is_called_a_sum(&e.key)
         };
-        let mut rows = rows.filter(is_row);
+        let mut rows = self.entries.iter().filter(is_row);
         rows.any(|e| self.columns.total(e.line).is_some())
     }
 }
 
-/// The heading above the row of days: the nearest name that says something of what is below.
-fn title_in(columns: Columns, above: &[&Line]) -> Option<String> {
-    let names = above.iter().rev().map(|line| columns.names(line).join(" "));
-    let mut names = names.map(|name| (normalize_name(&name), name));
-    let (key, name) = names.find(|(key, _)| !says_nothing_of_days(key))?;
-    is_heading_of_days(&key).then_some(name)
+/// The day cells of a line above the days that say money, and how many others have figures that
+/// nobody reads: those of a line without a name, and the year of the workbook.
+fn cells_above(
+    columns: Columns,
+    line: &Line,
+    year: i16,
+    currency: Currency,
+) -> (Vec<DayCell<'_>>, usize) {
+    let of_year = year_of_title(columns, line, year, currency);
+    let is_named = !columns.names(line).is_empty();
+    let cells = columns.days(line).filter(|(_, at, _)| Some(*at) != of_year);
+    let money = cells.filter(|(_, _, cell)| says_money(cell, currency));
+    let (read, left): (Vec<DayCell>, Vec<DayCell>) =
+        money.partition(|(_, _, cell)| is_named || stands_for_amount(cell, currency));
+    (read, left.len() + usize::from(of_year.is_some()))
 }
 
-/// Whether a line begins expenses, or may, and says so.
-fn begins_expenses(entry: &Entry, headings: &Headings) -> bool {
-    let is_heading = match entry.is_of_days() {
-        true => is_heading_of_days(&entry.key),
-        false if entry.is_sum() => !is_called_a_sum(&entry.key),
-        false => matches!(
-            headings.kind(&entry.key),
-            Kind::Heading | Kind::HeadingOrRow
-        ),
-    };
-    is_heading && says_a_part(&entry.key) && parts_of(&entry.key).contains(&SheetPart::Expense)
-}
-
-/// Whether the only number on a line's days is the workbook's year, beside a title or no name, as in
-/// "Planilla 2026", and it has no total.
-fn has_only_its_year(columns: Columns, line: &Line, year: i16, currency: Currency) -> bool {
-    let days = columns.days(line).map(|(_, _, cell)| cell);
-    let mut amounts = days.filter_map(|cell| minor(cell, currency));
+/// Where the only amount on a line's days is, if it is the workbook's year beside a title or no
+/// name, as in "Planilla 2026", and the line has no total.
+fn year_of_title(columns: Columns, line: &Line, year: i16, currency: Currency) -> Option<u32> {
+    let amounts = columns.days(line);
+    let mut amounts = amounts.filter_map(|(_, at, cell)| Some((at, minor(cell, currency)?)));
+    let (at, amount) = amounts.next()?;
     let year = Cell::Number(year.to_string().into());
-    let is_year = amounts
-        .next()
-        .is_some_and(|a| Some(a) == minor(&year, currency));
     let is_titled = || {
         let key = normalize_name(&columns.names(line).join(" "));
         key.is_empty() || is_title(&key)
     };
-    is_year && amounts.next().is_none() && columns.total(line).is_none() && is_titled()
+    let is_year = Some(amount) == minor(&year, currency)
+        && amounts.next().is_none()
+        && columns.total(line).is_none()
+        && is_titled();
+    is_year.then_some(at)
+}
+
+/// Whether a line has nothing else on its days that says money.
+fn is_only_its_year(columns: Columns, line: &Line, year: i16, currency: Currency) -> bool {
+    let of_year = year_of_title(columns, line, year, currency);
+    let mut others = columns.days(line).filter(|(_, at, _)| Some(*at) != of_year);
+    of_year.is_some() && !others.any(|(_, _, cell)| says_money(cell, currency))
 }

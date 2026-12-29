@@ -285,6 +285,40 @@ fn workbook_ac07_the_list_has_an_entry_for_each_heading_of_the_year() {
     assert_eq!(starts, wanted(&[(NONE, None)]));
 }
 
+/// A summary has the names of the headings, calculated from their rows.
+#[test]
+fn workbook_ac07_a_summary_leaves_the_headings_as_they_are() {
+    let both = wanted(&[("ingresos", Some(IN)), ("gastos", Some(OUT))]);
+    let rows = [heading("INGRESOS"), pay(), heading("GASTOS"), light()];
+    let after = [
+        total("INGRESOS", "AG3*1", "1000"),
+        total("GASTOS", "AG5*1", "20"),
+        total("SALDO", "AG6-AG7", "980"),
+    ];
+    let sheets = all_year(&[rows.to_vec(), after.to_vec()].concat());
+    assert_eq!(proposals(&sheets), both);
+    let of_sheet = read(&sheets, &[]);
+    assert_eq!((april(&of_sheet), of_sheet.counts.sums), (Some(980), 36));
+    assert!(asking(&sheets, &[]).is_empty());
+    let before = [
+        total("INGRESOS", "AG6*1", "1000"),
+        total("GASTOS", "AG8*1", "20"),
+        days_line("", 31, false),
+    ];
+    let sheets = with_its_days(&[before.to_vec(), rows.to_vec()].concat());
+    assert_eq!(proposals(&sheets), both);
+    assert_eq!(april(&read(&sheets, &[])), Some(980));
+    // Alone, a calculated total is of a heading, though nothing proves it.
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        total("GASTOS", "AG20*1", "51"),
+        light(),
+    ];
+    let empty = wanted(&[("ingresos", Some(IN)), ("gastos", None)]);
+    assert_eq!(proposals(&all_year(&lines)), empty);
+}
+
 fn normalized(name: &str) -> String {
     let plain = |c| match c {
         'á' => 'a',
@@ -408,8 +442,8 @@ fn workbook_ac43_nothing_is_read_without_an_answer_for_each_heading() {
             }
         }
     }
-    // Eight, three and two: the template has nothing under any heading.
-    assert_eq!(removed, 13);
+    // Seven, three and two: the template has nothing under any heading.
+    assert_eq!(removed, 12);
     // What no heading has can't be told that it is no heading.
     let answers = as_answers(&[(NONE, NOT), ("planta", OUT)]);
     let read = read_exactly(&bytes(&own), YEAR, &answers);
@@ -703,8 +737,6 @@ fn workbook_ac47_only_the_rows_that_the_sheet_does_not_place_ask() {
     assert_eq!(proposed.len(), 3);
     let (workbook, _) = read_exactly(&mixed.bytes, mixed.year, &proposed).unwrap();
     assert_eq!(workbook.counts.unsure, 0);
-    let answers = list_of(&files::household_year(SEED).bytes, YEAR, &proposed);
-    assert_eq!(answers.headings.len(), 8);
 
     let pan = || line("Pan ficticio", &[(5, "3")]);
     // Between two rows of a section, whose part everyone knows.
@@ -869,6 +901,38 @@ fn workbook_ac48_nothing_is_lost_without_a_word() {
         let read = read(&all_year(&lines), &[]);
         assert_eq!((april(&read), read.counts.sums), (Some(-50), 12));
     }
+}
+
+/// A formula is kept once for each cell that copies it, and a name is looked at word by word.
+#[test]
+fn workbook_ac15_long_formulas_and_long_names_are_no_work() {
+    let start = std::time::Instant::now();
+    let long = "$C$1*".repeat(9_000)
+        + &(1..3_000)
+            .map(|n| format!("B{}*", n * 2))
+            .collect::<String>();
+    let mut lines = vec![heading("GASTOS")];
+    lines.push(line("Primera ficticia", &[(1, "10")]).with(2, Cell::Of("x", "7")));
+    let copy = line("Copia ficticia", &[(1, "10")]).with(2, Cell::Of("y", "7"));
+    lines.extend(std::iter::repeat_n(copy, 9_000));
+    let mut parts = parts(&only(4, &lines));
+    let april = "xl/worksheets/month5.xml";
+    let xml = parts[april].replace(
+        "<f>x</f>",
+        &format!("<f t=\"shared\" ref=\"C3:C9003\" si=\"0\">{long}1</f>"),
+    );
+    let xml = xml.replace("<f>y</f>", "<f t=\"shared\" si=\"0\"/>");
+    parts.insert(april.into(), xml);
+    let bytes = zipped(&parts);
+    let answers = as_answers(&[("gastos", OUT), (NONE, OUT)]);
+    let read = read_exactly(&bytes, YEAR, &answers).expect("a workbook").0;
+    assert_eq!(read.rows.len(), 18_002);
+
+    let words = "GASTOS ".repeat(14_000);
+    let many = year(|_| vec![heading(&words), light()]);
+    let list = list_of(&super::bytes(&many), YEAR, &HeadingAnswers::new());
+    assert_eq!(list.headings[0].proposed, Some(OUT));
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }
 
 // ─── the probe ───
