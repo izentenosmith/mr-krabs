@@ -4,6 +4,7 @@
 use std::net::{SocketAddr, TcpStream};
 
 use mrk_net::StaticKey;
+use mrk_net::wire::{Message, encode};
 use snow::params::{CipherChoice, DHChoice, HashChoice};
 use snow::resolvers::{CryptoResolver, DefaultResolver};
 use snow::types::{Cipher, Dh, Hash, Random};
@@ -177,6 +178,16 @@ impl RawMac {
         assert!(self.hear_proof());
         self.introduce(said);
         self.hear_joiner()
+    }
+
+    /// Once both have introduced themselves.
+    pub fn say_sealed(&mut self, message: &Message) {
+        for plaintext in encode(message) {
+            let mut sealed = vec![0; plaintext.len() + 16];
+            let noise = self.sealed.as_mut().unwrap();
+            noise.write_message(&plaintext, &mut sealed).unwrap();
+            self.raw.write(&record(PAIRING, &sealed));
+        }
     }
 
     fn noise_message(&mut self, payload: &[u8]) -> Vec<u8> {

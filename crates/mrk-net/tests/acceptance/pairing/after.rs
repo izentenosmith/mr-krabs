@@ -34,7 +34,12 @@ fn ac09_a_refusal_reaches_the_other_with_its_reason_whoever_refuses() {
     for reason in [CANCELLED, 1, 77, 255].into_iter().cycle().take(24) {
         let refused = PairingError::Refused { reason };
         let (_host, pairing, joined) = undecided(busy.clone());
+        let start = Instant::now();
         joined.refuse(reason);
+        assert!(
+            start.elapsed() < busy.farewell / 2,
+            "the other did not hang up"
+        );
         assert_eq!(pairing.next(PATIENCE).err(), Some(refused));
 
         let (_host, pairing, joined) = undecided(busy.clone());

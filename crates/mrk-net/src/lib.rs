@@ -20,6 +20,7 @@
 mod calls;
 mod closer;
 mod code;
+mod decision;
 mod dialer;
 mod error;
 mod handshake;
@@ -29,6 +30,7 @@ mod key;
 mod limits;
 mod listener;
 mod pairing;
+mod proof;
 mod session;
 mod timed;
 #[doc(hidden)] // For the tests that fuzz it, not for callers.

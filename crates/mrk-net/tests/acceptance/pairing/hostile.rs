@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::thread;
 
-use mrk_net::wire::{Stage, read_record};
+use mrk_net::wire::{Message, Stage, read_record};
 use mrk_net::*;
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
@@ -101,6 +101,43 @@ fn ac14_a_key_that_anyone_can_use_is_refused() {
         peer.write(&record(HANDSHAKE, &out[..len]));
         assert!(peer.is_cut_after(0));
         assert!(listener.next(ms(300)).unwrap().is_none());
+    }
+}
+
+/// The one who proved the code is still not trusted to follow the order.
+#[test]
+fn a_word_out_of_turn_ends_the_pairing() {
+    let malformed = PairingError::from(NetError::Malformed);
+    let hello = || Message::Frame(Frame::Hello(vec![1]));
+    // An acceptance that nobody asked for, the other side's word, and a session's frame.
+    for word in [Message::Accepted, Message::Confirmed, hello()] {
+        let (entry, address) = raw_listener();
+        let answering = thread::spawn(move || {
+            let mut peer = RawMac::host(entry.accept().unwrap().0, key(1));
+            peer.receive("123456", (TRANSPORT_VERSION, [1; 16], b""));
+            peer.say_sealed(&word);
+            peer
+        });
+        let code = Code::parse("123456").unwrap();
+        let joined = join(address, &code, Limits::default()).unwrap();
+        let _peer = answering.join().unwrap();
+        assert_eq!(joined.check(PATIENCE), Err(malformed));
+        assert_eq!(joined.confirm(), Err(malformed));
+    }
+    let twice = vec![Message::Confirmed, Message::Confirmed];
+    for words in [vec![Message::Accepted], vec![hello()], twice] {
+        let host = host(Limits::default());
+        let mut peer = RawMac::joiner(host.local_address(), key(2));
+        peer.join(host.code().digits(), (TRANSPORT_VERSION, [2; 16], b""));
+        let pairing = proved(&host);
+        words.iter().for_each(|word| peer.say_sealed(word));
+        let ended = loop {
+            match pairing.next(PATIENCE) {
+                Ok(confirmed) => drop(confirmed),
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(ended, malformed);
     }
 }
 
@@ -385,7 +422,7 @@ fn ac22_no_code_key_id_card_or_address_is_logged_or_printed() {
         device_id: std::array::from_fn(|n| seed.wrapping_mul(7).wrapping_add(n as u8 * 11)),
         card: card.as_bytes().to_vec(),
     };
-    let (first, new) = (marked(21, "Mac de la pieza"), marked(22, "Mac del living"));
+    let (first, new) = (marked(21, "Pieza-Ñuble-7"), marked(22, "Living-Ñuñoa-9"));
     let host = PairingHost::start(local(), &first, Limits::default()).unwrap();
     let address = host.local_address();
     let mut joiner = Joiner::new(&new, Limits::default()).unwrap();

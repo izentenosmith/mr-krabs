@@ -31,6 +31,15 @@ pub struct OtherMac {
     pub card: Vec<u8>,
 }
 
+impl ThisMac {
+    pub(crate) fn check(&self) -> Result<(), PairingError> {
+        if self.card.len() > MAX_CARD {
+            return Err(PairingError::CardTooLarge);
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Debug for ThisMac {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ThisMac { .. }")
