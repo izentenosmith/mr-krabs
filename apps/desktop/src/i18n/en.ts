@@ -1351,6 +1351,7 @@ export const en: Messages<typeof esCL> = {
       share: "Share…",
       shareRow: "Share row",
       shareRows: "Share {{n, number}} rows",
+      shareWithSomeone: "Add someone to share with, or cancel.",
       cantShare: "Only new expenses from a personal account can be shared.",
       stopSharing: "Stop sharing",
       usualSplit: "Always use for {{account}}",

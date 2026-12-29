@@ -1358,6 +1358,7 @@ export const esCL = {
       share: "Compartir…",
       shareRow: "Compartir fila",
       shareRows: "Compartir {{n, number}} filas",
+      shareWithSomeone: "Agrega a alguien para compartir o cancela.",
       cantShare: "Solo se comparten gastos nuevos de una cuenta personal.",
       stopSharing: "Dejar de compartir",
       usualSplit: "Usar siempre para {{account}}",

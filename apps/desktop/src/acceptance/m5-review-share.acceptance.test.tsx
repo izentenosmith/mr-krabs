@@ -178,6 +178,9 @@ describe("C30: sharing one row", () => {
     ["householdAccount", ONLY],
     ["notWithInstallments", i18n.t("errors.field.notWithInstallments")],
     ["percentNotHundred", "Los porcentajes deben sumar 100 %."],
+    ["noSecondPerson", "Agrega a alguien para compartir o cancela."],
+    ["empty", "Agrega a alguien para compartir o cancela."],
+    ["noMember", "Agrega a alguien para compartir o cancela."],
     ["noHouseholdPart", "El hogar debe quedarse con una parte; agrega a alguien del hogar o cambia los montos."],
   ])("each reason has its text: %s", async (reason, text) => {
     review([mine(9, "CINE")]);
@@ -192,7 +195,7 @@ describe("C30: sharing one row", () => {
     const d = await shareOne();
     api.import.shareRows.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { split: "errors.field.noSecondPerson" }));
     save(d);
-    expect(await d.findByText("Agrega a alguien para compartir o apaga Compartir.")).toBeInTheDocument();
+    expect(await d.findByText("Agrega a alguien para compartir o cancela.")).toBeInTheDocument();
     expect(d.getByRole("button", { name: "Guardar" })).toBeInTheDocument();
   });
 });

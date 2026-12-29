@@ -78,6 +78,10 @@ function refusalText(reason: string) {
     case "notAnExpense":
     case "householdAccount":
       return "import.review.cantShare";
+    case "noSecondPerson":
+    case "empty":
+    case "noMember":
+      return "import.review.shareWithSomeone";
     // With several rows there is no remainder to explain them.
     case "notWithInstallments":
     case "percentNotHundred":
