@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
-use crate::wire::Row;
+use crate::wire::{Row, Value};
 use crate::{Position, Stamp};
 
 /// The money of an entry, whole. Its values only: who made it and when is told beside it.
@@ -18,8 +18,71 @@ pub struct EntryVersion {
     pub shares: Vec<VersionShare>,
 }
 
+impl EntryVersion {
+    /// The version in these rows, the entry first; `None` when a column is missing or of another
+    /// type.
+    pub fn of(rows: &[Row]) -> Option<Self> {
+        let (entry, rest) = rows.split_first()?;
+        let live = |table: &'static str| {
+            rest.iter().filter(move |r| {
+                r.table == table
+                    && r.fields.get("deleted").map(|f| &f.value) == Some(&Value::Int(0))
+            })
+        };
+        Some(Self {
+            kind: text(entry, "kind")?,
+            payer_member_id: text(entry, "payer_member_id"),
+            attributed_member_id: text(entry, "attributed_member_id"),
+            parts: live("posting")
+                .map(VersionPart::of)
+                .collect::<Option<_>>()?,
+            shares: live("entry_share")
+                .map(VersionShare::of)
+                .collect::<Option<_>>()?,
+        })
+    }
+}
+
+impl VersionPart {
+    fn of(row: &Row) -> Option<Self> {
+        Some(Self {
+            id: row.id.clone(),
+            leg: text(row, "leg")?,
+            account_id: text(row, "account_id"),
+            category_id: text(row, "category_id"),
+            amount_minor: int(row, "amount_minor")?,
+            currency_code: text(row, "currency_code")?,
+            status: text(row, "status"),
+        })
+    }
+}
+
+impl VersionShare {
+    fn of(row: &Row) -> Option<Self> {
+        Some(Self {
+            member_id: text(row, "member_id")?,
+            amount_minor: int(row, "amount_minor")?,
+            currency_code: text(row, "currency_code")?,
+        })
+    }
+}
+
+fn text(row: &Row, field: &str) -> Option<String> {
+    match &row.fields.get(field)?.value {
+        Value::Text(t) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+fn int(row: &Row, field: &str) -> Option<i64> {
+    match row.fields.get(field)?.value {
+        Value::Int(i) => Some(i),
+        _ => None,
+    }
+}
+
 /// A live posting of a version, by the posting's id.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VersionPart {
     pub id: String,
@@ -32,7 +95,7 @@ pub struct VersionPart {
 }
 
 /// What one member holds of a version.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VersionShare {
     pub member_id: String,
@@ -57,6 +120,16 @@ pub enum Holder {
     Both,
 }
 
+/// A version of the money that lost to one whose Mac didn't know of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lost {
+    pub holder: Holder,
+    /// It lost to a deletion.
+    pub is_to_delete: bool,
+    /// Its last change that the Mac of the other version didn't know.
+    pub change: Stamp,
+}
+
 /// What another Mac's copy of an entry changes in this one's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryMerge<'a> {
@@ -66,12 +139,22 @@ pub struct EntryMerge<'a> {
     pub won: Vec<(&'a Row, Vec<&'a str>)>,
     /// This Mac's rows that only the version that lost had.
     pub removed: Vec<&'a Row>,
+    /// What the user may choose instead.
+    pub lost: Option<Lost>,
 }
 
 /// Merges two copies of one entry (ADR-0024). The money is one value: the later version is taken
 /// whole, with the stamps its author gave it. A deletion or a restore counts before any other
 /// change of it.
-pub fn merge<'a>(mine: Copy<'a>, theirs: Copy<'a>) -> EntryMerge<'a> {
+///
+/// `is_retyped`: the versions are of different types. `answers`: the changes that answered an
+/// earlier conflict; one that loses is no new conflict.
+pub fn merge<'a>(
+    mine: Copy<'a>,
+    theirs: Copy<'a>,
+    is_retyped: bool,
+    answers: &[Stamp],
+) -> EntryMerge<'a> {
     let holder = match version(theirs.rows).cmp(&version(mine.rows)) {
         Ordering::Greater => Holder::Theirs,
         Ordering::Less => Holder::Mine,
@@ -89,8 +172,9 @@ pub fn merge<'a>(mine: Copy<'a>, theirs: Copy<'a>) -> EntryMerge<'a> {
         let taken = row.fields.iter().filter(|(name, field)| {
             let my = mine.fields.get(*name);
             match nature(row, name) {
-                Nature::Money => holder == Holder::Theirs && my != Some(field),
-                Nature::OfItsType | Nature::Free => my.is_none_or(|my| field.stamp > my.stamp),
+                Nature::OfItsType if !is_retyped => my.is_none_or(|my| field.stamp > my.stamp),
+                Nature::Free => my.is_none_or(|my| field.stamp > my.stamp),
+                _ => holder == Holder::Theirs && my != Some(field),
             }
         });
         let names: Vec<&str> = taken.map(|(name, _)| name.as_str()).collect();
@@ -103,7 +187,66 @@ pub fn merge<'a>(mine: Copy<'a>, theirs: Copy<'a>) -> EntryMerge<'a> {
         holder,
         won,
         removed: mine.rows.iter().filter(is_gone).collect(),
+        lost: lost(mine, theirs, holder, is_retyped, answers),
     }
+}
+
+fn lost(
+    mine: Copy<'_>,
+    theirs: Copy<'_>,
+    holder: Holder,
+    is_retyped: bool,
+    answers: &[Stamp],
+) -> Option<Lost> {
+    let (won, lost, loser) = match holder {
+        Holder::Mine => (mine, theirs, Holder::Theirs),
+        Holder::Theirs => (theirs, mine, Holder::Mine),
+        Holder::Both => return None,
+    };
+    let is_answer = last_change(lost.rows).is_some_and(|s| answers.contains(s));
+    if is_dead(lost.rows) || is_answer {
+        return None;
+    }
+    let is_to_delete = is_dead(won.rows);
+    if !is_to_delete && has_same_money(won.rows, lost.rows, is_retyped) {
+        return None;
+    }
+    let counts = |row: &Row, field: &str| match nature(row, field) {
+        Nature::Money => true,
+        Nature::OfItsType => is_retyped || is_to_delete,
+        Nature::Free => is_to_delete,
+    };
+    let change = stamps(lost.rows, counts)
+        .filter(|s| !won.seen.holds(s))
+        .max()?;
+    Some(Lost {
+        holder: loser,
+        is_to_delete,
+        change: change.clone(),
+    })
+}
+
+fn is_dead(entry: &[Row]) -> bool {
+    let deleted = entry.first().and_then(|e| e.fields.get("deleted"));
+    deleted.is_some_and(|f| f.value == Value::Int(1))
+}
+
+/// Whether two versions say the same, whatever ids their parts and shares have.
+fn has_same_money(a: &[Row], b: &[Row], is_retyped: bool) -> bool {
+    let said = |rows| {
+        let mut version = EntryVersion::of(rows)?;
+        for part in &mut version.parts {
+            part.id.clear();
+            if !is_retyped {
+                part.category_id = None;
+                part.status = None;
+            }
+        }
+        version.parts.sort();
+        version.shares.sort();
+        Some(version)
+    };
+    said(a).is_some_and(|a| Some(a) == said(b))
 }
 
 fn is_same(a: &Row, b: &Row) -> bool {
@@ -135,14 +278,19 @@ fn nature(row: &Row, field: &str) -> Nature {
 /// last change. An order of every pair, so the way they arrive doesn't matter.
 fn version(rows: &[Row]) -> (Option<&Stamp>, Option<&Stamp>) {
     let deleted = rows.first().and_then(|entry| entry.fields.get("deleted"));
-    let money = rows.iter().flat_map(|r| {
-        let fields = r.fields.iter();
-        fields.filter(|(name, _)| nature(r, name) == Nature::Money)
-    });
-    (
-        deleted.and_then(|f| f.stamp.as_ref()),
-        money.filter_map(|(_, f)| f.stamp.as_ref()).max(),
-    )
+    (deleted.and_then(|f| f.stamp.as_ref()), last_change(rows))
+}
+
+/// The last change of an entry's money, its deletion included.
+pub fn last_change(rows: &[Row]) -> Option<&Stamp> {
+    stamps(rows, |row, field| nature(row, field) == Nature::Money).max()
+}
+
+fn stamps(rows: &[Row], counts: impl Fn(&Row, &str) -> bool) -> impl Iterator<Item = &Stamp> {
+    rows.iter()
+        .flat_map(|r| r.fields.iter().map(move |(name, f)| (r, name, f)))
+        .filter(move |(r, name, _)| counts(r, name))
+        .filter_map(|(_, _, f)| f.stamp.as_ref())
 }
 
 #[cfg(test)]
@@ -151,7 +299,7 @@ mod tests {
 
     use super::*;
     use crate::Hlc;
-    use crate::wire::{Field, Value};
+    use crate::wire::Field;
 
     /// The device is the first letter: `a7` is what "a" did at 7.
     fn stamp(change: &str) -> Stamp {
@@ -273,8 +421,8 @@ mod tests {
             rows,
             seen: &nothing,
         };
-        let on_a = result(a, &merge(copy(a), copy(b)));
-        let on_b = result(b, &merge(copy(b), copy(a)));
+        let on_a = result(a, &merge(copy(a), copy(b), false, &[]));
+        let on_b = result(b, &merge(copy(b), copy(a), false, &[]));
         assert_eq!(on_a, on_b);
         on_a
     }
@@ -334,5 +482,125 @@ mod tests {
         set(&mut merged, "p2", "category_id", text("pets"), "b5");
         set(&mut merged, "p2", "memo", text("de b"), "b2");
         assert_eq!(both(&a, &b), merged);
+    }
+
+    #[test]
+    fn the_category_and_the_status_go_with_the_money_when_the_type_changed() {
+        let (mut a, mut b) = (expense(), expense());
+        // "a" made it a transfer, and "b" changed the category later.
+        set(&mut a, "p2", "leg", text("account"), "a5");
+        set(&mut a, "p2", "account_id", text("bank"), "a5");
+        set(&mut a, "p2", "category_id", Value::Null, "a5");
+        set(&mut a, "p2", "status", text("cleared"), "a5");
+        set(&mut b, "p2", "category_id", text("pets"), "b9");
+        set(&mut b, "p2", "memo", text("de b"), "b9");
+        let mut merged = a.clone();
+        set(&mut merged, "p2", "memo", text("de b"), "b9");
+
+        let nothing = Position::default();
+        let copy = |rows| Copy {
+            rows,
+            seen: &nothing,
+        };
+        let on_a = merge(copy(&a), copy(&b), true, &[]);
+        let on_b = merge(copy(&b), copy(&a), true, &[]);
+        assert_eq!(result(&a, &on_a), merged);
+        assert_eq!(result(&b, &on_b), merged);
+        // Only "b" changed the category, so it is what lost.
+        let lost = |holder| Lost {
+            holder,
+            is_to_delete: false,
+            change: stamp("b9"),
+        };
+        assert_eq!(on_a.lost, Some(lost(Holder::Theirs)));
+        assert_eq!(on_b.lost, Some(lost(Holder::Mine)));
+    }
+
+    fn copy<'a>(rows: &'a [Row], seen: &'a Position) -> Copy<'a> {
+        Copy { rows, seen }
+    }
+    /// What `a` finds when `b`'s copy arrives, and the other way around: always the same.
+    fn lost(a: Copy<'_>, b: Copy<'_>, answers: &[Stamp]) -> Option<(char, bool, Stamp)> {
+        let on_a = merge(a, b, false, answers).lost;
+        let on_b = merge(b, a, false, answers).lost;
+        let named = |lost: Option<Lost>, mine, theirs| {
+            lost.map(|l| {
+                let of = if l.holder == Holder::Mine {
+                    mine
+                } else {
+                    theirs
+                };
+                (of, l.is_to_delete, l.change)
+            })
+        };
+        let (on_a, on_b) = (named(on_a, 'a', 'b'), named(on_b, 'b', 'a'));
+        assert_eq!(on_a, on_b);
+        on_a
+    }
+
+    #[test]
+    fn a_version_that_the_winner_did_not_know_is_a_conflict() {
+        let (mut a, mut b) = (expense(), expense());
+        spend(&mut a, 200, "a5");
+        spend(&mut b, 300, "b6");
+        let (knows_a, knows_b) = (seen(&["a5", "b1"]), seen(&["a1", "b6"]));
+        let b_did_not_know = lost(copy(&a, &knows_a), copy(&b, &knows_b), &[]);
+        assert_eq!(b_did_not_know, Some(('a', false, stamp("a5"))));
+        let both_known = seen(&["a5", "b6"]);
+        assert_eq!(lost(copy(&a, &knows_a), copy(&b, &both_known), &[]), None);
+        // The one that lost need not have known the other.
+        assert_eq!(
+            lost(copy(&a, &both_known), copy(&b, &knows_b), &[]),
+            b_did_not_know
+        );
+        // It was an answer: the later answer holds, and nothing is asked again.
+        assert_eq!(
+            lost(copy(&a, &knows_a), copy(&b, &knows_b), &[stamp("a5")]),
+            None
+        );
+
+        // The same values, also when each made its own shares, in another order.
+        let (mut a, mut b) = (expense(), expense());
+        for (rows, ids, change) in [(&mut a, ["s1", "s2"], "a5"), (&mut b, ["s4", "s3"], "b6")] {
+            share(rows, ids[0], "ana", 40, change);
+            share(rows, ids[1], "beto", 60, change);
+        }
+        assert_eq!(lost(copy(&a, &knows_a), copy(&b, &knows_b), &[]), None);
+        set(&mut b, "s4", "amount_minor", Value::Int(41), "b6");
+        assert!(lost(copy(&a, &knows_a), copy(&b, &knows_b), &[]).is_some());
+    }
+
+    #[test]
+    fn any_change_against_a_deletion_is_a_conflict_and_two_deletions_are_not() {
+        let mut dead = expense();
+        for id in ["e", "p1", "p2"] {
+            set(&mut dead, id, "deleted", Value::Int(1), "a5");
+        }
+        let (knows_a, knows_b) = (seen(&["a5"]), seen(&["a1", "b9"]));
+        for (id, name, value) in [
+            ("p1", "amount_minor", Value::Int(-7)),
+            ("p2", "category_id", text("pets")),
+            ("p1", "status", text("pending")),
+            ("e", "description", text("otro")),
+        ] {
+            let mut edited = expense();
+            set(&mut edited, id, name, value, "b3");
+            let found = lost(copy(&dead, &knows_a), copy(&edited, &knows_b), &[]);
+            assert_eq!(found, Some(('b', true, stamp("b3"))), "{name}");
+        }
+        assert_eq!(
+            lost(copy(&dead, &knows_a), copy(&expense(), &knows_b), &[]),
+            None
+        );
+
+        let mut both = expense();
+        spend(&mut both, 200, "b3");
+        for id in ["e", "p1", "p2"] {
+            set(&mut both, id, "deleted", Value::Int(1), "b4");
+        }
+        assert_eq!(
+            lost(copy(&dead, &knows_a), copy(&both, &knows_b), &[]),
+            None
+        );
     }
 }
