@@ -39,7 +39,7 @@ export function Filters({
           value={f}
           aria-disabled={lock.locked || undefined}
           aria-describedby={lock["aria-describedby"]}
-          className="flex-none px-3 aria-disabled:opacity-50"
+          className="flex-none px-3 aria-disabled:opacity-50 aria-disabled:data-[state=off]:hover:bg-transparent aria-disabled:data-[state=off]:hover:text-inherit"
         >
           {t(`import.review.filter.${f}`)} <span className="text-muted-foreground tabular-nums">{count(counts[f])}</span>
         </ToggleGroupItem>
