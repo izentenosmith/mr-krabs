@@ -17,7 +17,8 @@ use crate::api::{
     MemberUpdateInput, MonthCalendarQuery, NetWorthQuery, NewTxInput, OccurrenceRef,
     ParticipantRenameInput, RecurringDetectQuery, RecurringDismissInput, RecurringLinkInput,
     RecurringPostInput, RecurringRuleInput, ReimbursementInput, SettingsUpdateInput,
-    SettlementInput, SpendingQuery, SplitPreviewInput, TxExportCsvInput, TxQuery, UpcomingQuery,
+    SettlementInput, SpendingQuery, SplitPreviewInput, TxEditDetailsInput, TxExportCsvInput,
+    TxQuery, UpcomingQuery,
 };
 use crate::api::{
     ImportAccountSetInput, ImportCategoryResolveInput, ImportDetectInput, ImportMappingUpdateInput,
@@ -46,6 +47,7 @@ pub const COMMANDS: &[&str] = &[
     "tx_get",
     "tx_list",
     "tx_update",
+    "tx_edit_details",
     "tx_delete",
     "tx_restore",
     "category_create",
@@ -211,6 +213,10 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "tx_update" => {
             let a: IdInput<NewTxInput> = from_args(args)?;
             to_value(app.tx_update(a.id, a.input)?)
+        }
+        "tx_edit_details" => {
+            let a: Input<TxEditDetailsInput> = from_args(args)?;
+            to_value(app.tx_edit_details(a.input)?)
         }
         "tx_delete" => {
             let a: Id = from_args(args)?;
@@ -620,6 +626,11 @@ mod tests {
                 json!({ "query": { "view": "household", "accountId": "a", "limit": 500 } }),
             ),
             ("tx_update", json!({ "id": "t", "input": expense })),
+            (
+                "tx_edit_details",
+                json!({ "input": { "id": "t", "date": "2026-11-21", "description": "Feria",
+                                   "memo": "", "categoryId": "c" } }),
+            ),
             ("tx_delete", json!({ "id": "t" })),
             ("tx_restore", json!({ "id": "t" })),
         ]
@@ -1530,7 +1541,7 @@ mod tests {
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
         expected.extend(M5_KEYS.iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36 + 1);
+        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36 + 1 + 1);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1873,6 +1884,7 @@ mod tests {
             .register::<NewTxInput>()
             .register::<TxQuery>()
             .register::<Page<TxRowDto>>()
+            .register::<TxEditDetailsInput>()
             .register::<TxExportCsvInput>()
             .register::<TxExportCsvDto>()
             .register::<TxDetailDto>()

@@ -9,7 +9,8 @@ use crate::{Result, Store, Visibility, Write};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallmentPlanRow {
     pub id: String,
-    pub account_id: String,
+    /// The card; `None` when it is an account of the other member this Mac doesn't have.
+    pub account_id: Option<String>,
     pub purchase_date: String,
     /// installments × installment amount: what the card owes.
     pub total_minor: i64,

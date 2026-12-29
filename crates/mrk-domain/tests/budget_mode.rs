@@ -74,6 +74,7 @@ fn posting(entry: &str, date: &str, leg: Leg, amount: Money) -> ReportPosting {
         entry_date: date.into(),
         opening_balance: false,
         leg,
+        hidden_scope: None,
         amount,
     }
 }

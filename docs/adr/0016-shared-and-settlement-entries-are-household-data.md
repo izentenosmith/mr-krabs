@@ -67,3 +67,15 @@ over-share whole accounts to split one dinner.
   receive the history of "its own" account. M8 decides whether a joining member may claim the
   accounts it owns (forced when M8 builds joining).
 - What would change our mind: a sync design in which the receiver filters (it must not).
+
+## Amendment, 2026-12-28 (M7, DEC-704 Q4, DEC-712)
+M7 settles what this ADR left open: how an entry arrives balanced with its account withheld.
+
+- **A leg may travel with its account withheld.** It arrives as `leg = 'hidden'`: its amount and
+  currency, no account, no status. This replaces "never a leg with its account withheld, which
+  the posting CHECK forbids": the CHECK now allows that one form, and the entry-level amount is
+  not needed. A settlement carries its amount and direction in its two legs, hidden or not.
+- **Reimbursements and purchases in *cuotas*** arrive the same way; a plan arrives with no account.
+- **The partner sees whose account it is** ("Cuenta de {nombre}"), never its id or name (DEC-713).
+- **Who may change it:** `docs/05-sync.md`, "An entry with a hidden account".
+- The invariant stands: the receiving device never gets an unbalanced or dangling entry.

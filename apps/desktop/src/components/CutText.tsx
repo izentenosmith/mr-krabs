@@ -38,6 +38,7 @@ export function CutText({
   children,
   label,
   lines: maxLines,
+  explanation,
   className,
   ...rest
 }: {
@@ -47,6 +48,8 @@ export function CutText({
   label?: string;
   /** Wraps to two lines before it truncates (pages/reglas.md). */
   lines?: 2;
+  /** An explanatory hint (MASTER §5.1): shows whether or not the name is cut, after it. */
+  explanation?: string;
 } & Omit<ComponentProps<"span">, "children">) {
   const ref = useRef<HTMLSpanElement>(null);
   const [hint, setHintState] = useState<Hint>({ hover: false, focus: false, cut: false, list: null });
@@ -62,10 +65,17 @@ export function CutText({
     const row = el?.closest<HTMLElement>("[data-cut-row]");
     if (!el || !row) return;
     const cut = () => isCut(el);
-    // The row's cut names, in order; only the first of them holds the list.
+    // The row's cut names, in order, then its explanations (Design/DEC-1018); only the first
+    // name in it holds the list.
     const cutList = () => {
-      const cuts = [...row.querySelectorAll<HTMLElement>("[data-cut-text]")].filter(isCut);
-      return cuts[0] === el ? cuts.map((c) => ({ label: c.dataset.cutLabel ?? null, text: c.textContent ?? "" })) : null;
+      const names = [...row.querySelectorAll<HTMLElement>("[data-cut-text]")];
+      const cuts = names.filter(isCut);
+      const explained = names.filter((n) => n.dataset.cutExplanation);
+      if ((cuts[0] ?? explained[0]) !== el) return null;
+      return [
+        ...cuts.map((c) => ({ label: c.dataset.cutLabel ?? null, text: c.textContent ?? "" })),
+        ...explained.map((n) => ({ label: null, text: n.dataset.cutExplanation ?? "" })),
+      ];
     };
     const alone = () => row.querySelectorAll("[data-cut-text]").length === 1;
     const over = (e: Event) =>
@@ -106,13 +116,13 @@ export function CutText({
   }, []);
 
   // While the row holds keyboard focus only its list shows; otherwise the hovered cut name.
-  const open = hint.focus ? (hint.list?.length ?? 0) > 0 : hint.hover && hint.cut;
+  const open = hint.focus ? (hint.list?.length ?? 0) > 0 : hint.hover && (hint.cut || !!explanation);
   const lines = hint.focus && hint.list && hint.list.length > 1 ? hint.list : null;
   return (
     // Driven by the row alone: Radix's own trigger closes would hide it while the row is hovered.
     <Tooltip open={open}>
       <TooltipTrigger asChild>
-        <span ref={ref} data-cut-text="" data-cut-label={label} data-cut-lines={maxLines} className={cn(maxLines ? "line-clamp-2" : "truncate", className)} {...rest}>
+        <span ref={ref} data-cut-text="" data-cut-label={label} data-cut-lines={maxLines} data-cut-explanation={explanation} className={cn(maxLines ? "line-clamp-2" : "truncate", className)} {...rest}>
           {children}
         </span>
       </TooltipTrigger>
@@ -125,7 +135,13 @@ export function CutText({
                 {item.label ? `${item.label}: ${item.text}` : item.text}
               </span>
             ))
-          : children}
+          : explanation
+            ? [hint.cut && children, explanation].filter(Boolean).map((text, i) => (
+                <span key={i} className="block">
+                  {text}
+                </span>
+              ))
+            : children}
       </TooltipContent>
     </Tooltip>
   );

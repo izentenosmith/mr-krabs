@@ -88,6 +88,8 @@ pub(crate) struct Categorized {
     pub(crate) category_leg: PostingRow,
     /// Any of its parts is, which locks it whole (as `tx_update` does).
     is_reconciled: bool,
+    /// Part of it is on an account this Mac doesn't have.
+    has_hidden_part: bool,
     vis: Visibility,
 }
 
@@ -241,13 +243,18 @@ impl App {
                     };
                     // A purchase in installments has its interest in a second one.
                     let category_id = legs.iter().find_map(|p| p.category_id.clone());
-                    let private = own.iter().map(|(_, a)| preset_scope(Some(a)));
+                    // A hidden account is another member's personal one.
+                    let is_private = legs.iter().any(|p| p.leg == "hidden")
+                        || own
+                            .iter()
+                            .any(|(_, a)| preset_scope(Some(a)) == ShareScope::Device);
                     Ok(RuleProposalDto {
                         texts: proposal_texts(&entry.description),
-                        scope: private
-                            .into_iter()
-                            .find(|s| *s == ShareScope::Device)
-                            .unwrap_or(ShareScope::Household),
+                        scope: if is_private {
+                            ShareScope::Device
+                        } else {
+                            ShareScope::Household
+                        },
                         is_covered: covers(movement, category_id.as_deref())?,
                         category_id,
                     })
@@ -291,6 +298,7 @@ impl App {
             };
             categorized.push(Categorized {
                 is_reconciled: legs.iter().any(|p| p.status.as_deref() == Some(RECONCILED)),
+                has_hidden_part: legs.iter().any(|p| p.leg == "hidden"),
                 vis: legs
                     .iter()
                     .filter_map(|p| accounts.get(p.account_id.as_deref()?))
@@ -314,6 +322,10 @@ impl App {
 
         let mut changes = Changes::default();
         for tx in self.categorized(&self.accounts_by_id()?)? {
+            // Only a bank's line may confirm its visible side (REQ-705, DEC-727).
+            if tx.has_hidden_part {
+                continue;
+            }
             let decision = set.decide(&entry_movement(&tx.entry, &tx.account_leg)?);
             let before = tx.category_leg.category_id.as_deref();
             let status = tx.account_leg.status.as_deref().unwrap_or_default();

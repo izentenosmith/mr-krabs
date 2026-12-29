@@ -1104,6 +1104,7 @@ fn a20_catalogue_every_tx_command_is_implemented_and_still_dispatchable() {
             "tx_get",
             "tx_list",
             "tx_update",
+            "tx_edit_details",
             "tx_delete",
             "tx_restore",
             // M9 E1 (DEC-902 Q5): its behaviour is proven by `apps/devserver` acceptance_e1.

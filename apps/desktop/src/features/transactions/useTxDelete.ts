@@ -1,18 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { api, ApiError } from "@mr-krabs/api-client";
+import { api, ApiError, type TxDetailDto } from "@mr-krabs/api-client";
 
 import { errorCopyKey } from "@/lib/api-errors";
-import { undoToast } from "@/lib/undoToast";
+import { UNDO_MS, undoToast } from "@/lib/undoToast";
 
+import { hasHiddenAccount } from "./hiddenEntry";
 import { refreshAfterTxWrite } from "./refresh";
 
 /**
  * M1's undoable transaction delete, wherever a transaction is deleted (Transacciones, the
  * card page's "Ver compra"): no confirmation, an "Eliminado" toast with "Deshacer", and a
- * refresh after the delete and after the undo. Failures of these actions outside a form are
- * error toasts with the code's copy (MASTER §7.2).
+ * refresh after the delete and after the undo. A refused delete is the dialog's to show; a failed
+ * undo is an error toast with the code's copy (MASTER §7.2).
  */
 export function useTxDelete() {
   const { t } = useTranslation();
@@ -31,21 +32,18 @@ export function useTxDelete() {
   };
 
   /**
-   * Deletes `id`; on success `onDeleted` runs (arm focus, close the dialog) before the refresh.
-   * `inDialog`: a refusal is thrown back for the dialog to show (an entry with shares,
-   * transactions.md "Reimbursed external share") instead of a toast.
+   * Deletes `detail`; on success `onDeleted` runs (arm focus, close the dialog) before the refresh.
+   * Rejects with the core's refusal, which `TxDialog` shows.
    */
-  const remove = async (id: string, onDeleted: () => void, inDialog = false) => {
-    try {
-      await api.tx.delete(id);
-    } catch (raw) {
-      if (inDialog) throw raw;
-      toastError(raw); // the dialog stays open, nothing changed
-      return;
-    }
+  const remove = async ({ id, isSettlement }: TxDetailDto, onDeleted: () => void) => {
+    await api.tx.delete(id);
     onDeleted();
     void refresh();
-    undoToast(t("tx.deleted"), t("tx.undo"), () => void restore(id));
+    // A payment with a hidden account is recorded again, never restored (MASTER §5.5). It is the only
+    // such entry deleted here, and its account may have been hidden since the dialog opened.
+    const noUndo = isSettlement && (await api.tx.get(id).then(hasHiddenAccount, () => true));
+    if (noUndo) toast(t("tx.deleted"), { duration: UNDO_MS });
+    else undoToast(t("tx.deleted"), t("tx.undo"), () => void restore(id));
   };
 
   return { remove, toastError };

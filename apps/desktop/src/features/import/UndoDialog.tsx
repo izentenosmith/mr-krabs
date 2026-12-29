@@ -11,6 +11,7 @@ import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { usePeople } from "@/features/shell/bootstrap";
 import { LockedButton } from "@/components/LockedButton";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
@@ -166,6 +167,8 @@ function Warning({ children }: { children: ReactNode }) {
 function Blockers({ preview, onLeave }: { preview: ImportUndoPreviewDto; onLeave: () => void }) {
   const { t } = useTranslation();
   const names = usePeriodNames();
+  // A hidden account is always the other member's (M7/DEC-713); `usePeople` lists me first.
+  const partner = usePeople()?.members[1]?.displayName ?? "";
   return (
     <>
       <p>{t("import.undoing.blocked")}</p>
@@ -177,7 +180,9 @@ function Blockers({ preview, onLeave }: { preview: ImportUndoPreviewDto; onLeave
               <Link to="/transactions" search={{ entryId: b.entryId }} onClick={onLeave} className="underline underline-offset-4">
                 {b.reason === "reconciled"
                   ? t("import.undoing.reconciled", what)
-                  : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}
+                  : b.reason === "account_hidden"
+                    ? t("import.undoing.accountHidden", { ...what, name: inLine(partner) })
+                    : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}
               </Link>
             </li>
           );
