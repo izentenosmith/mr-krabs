@@ -13,6 +13,8 @@ export async function keepBatch(qc: QueryClient, batch: ImportBatchDto) {
   await qc.cancelQueries({ queryKey });
   qc.setQueryData(queryKey, batch);
 }
+
+/** The last reading asked for of each review. */
 const lastRead = new WeakMap<QueryClient, Map<string, Promise<ImportBatchDto>>>();
 
 /**
@@ -39,3 +41,6 @@ export async function readAgain(qc: QueryClient, id: string) {
 /** After a review was prepared or discarded, or a format changed: the imports, the formats and what they remember. */
 export const refreshImports = (qc: QueryClient) =>
   Promise.all([importsQuery, profilesQuery, mappingsQuery].map((q) => qc.invalidateQueries({ queryKey: q.queryKey })));
+
+/** After one that another window ran: those, and every review, which it may have prepared again. */
+export const refreshReviews = (qc: QueryClient) => Promise.all([refreshImports(qc), qc.invalidateQueries({ queryKey: importsKey })]);

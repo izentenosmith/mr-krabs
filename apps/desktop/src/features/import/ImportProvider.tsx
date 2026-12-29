@@ -23,9 +23,10 @@ import { undoToast } from "@/lib/undoToast";
 import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { inLine } from "./inLine";
-import { importsKey, importQuery, keepBatch, readAgain, refreshImports } from "./queries";
+import { importQuery, keepBatch, readAgain, refreshImports, refreshReviews } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
+import { useAfterRunning } from "./useAfterRunning";
 
 const IMPORT = "/import";
 const COLUMNS = "/import/columns";
@@ -175,7 +176,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       if (!running.current && progress) others = progress;
       if (progress) return;
       // One started before a reload, or in another window: nobody else knows it ended.
-      if (others) void (others.step === "undoing" || others.step === "saving" ? qc.invalidateQueries() : Promise.all([refreshImports(qc), qc.invalidateQueries({ queryKey: importsKey })]));
+      if (others) void (others.step === "undoing" || others.step === "saving" ? qc.invalidateQueries() : refreshReviews(qc));
       others = null;
     });
   }, [isFollowing, cancel, qc]);
@@ -415,13 +416,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   };
 
   const isRunning = run !== null || said !== null;
-  const [left, setLeft] = useState<(() => Promise<unknown>)[]>([]);
-  const afterRunning = useCallback((work: () => Promise<unknown>) => setLeft((all) => [...all, work]), []);
-  useEffect(() => {
-    if (isRunning || left.length === 0) return;
-    setLeft([]);
-    for (const work of left) void work().catch((raw: unknown) => toast.error(t(answerCopyKey(raw))));
-  }, [isRunning, left, t]);
+  const afterRunning = useAfterRunning(isRunning);
 
   const progress = said ?? firstStep(run);
   // An undo shows only once Rust accepted its token; until then its dialog is what the user sees.
