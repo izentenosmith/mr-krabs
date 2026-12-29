@@ -107,6 +107,8 @@ interface RunningImport {
   refuse: (error: ApiError) => void;
   cancel: () => void;
   openUndo: (batch: ImportBatchDto, handlers?: UndoHandlers) => void;
+  /** Does something of a page the user left, once nothing runs, and says if it fails. */
+  afterRunning: (work: () => Promise<unknown>) => void;
 }
 
 const Context = createContext<RunningImport | null>(null);
@@ -412,6 +414,15 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     return done && done.result;
   };
 
+  const isRunning = run !== null || said !== null;
+  const [left, setLeft] = useState<(() => Promise<unknown>)[]>([]);
+  const afterRunning = useCallback((work: () => Promise<unknown>) => setLeft((all) => [...all, work]), []);
+  useEffect(() => {
+    if (isRunning || left.length === 0) return;
+    setLeft([]);
+    for (const work of left) void work().catch((raw: unknown) => toast.error(t(answerCopyKey(raw))));
+  }, [isRunning, left, t]);
+
   const progress = said ?? firstStep(run);
   // An undo shows only once Rust accepted its token; until then its dialog is what the user sees.
   const isShown = run?.kind === "undo" ? said?.step === "undoing" : run ? isLate : said !== null;
@@ -425,7 +436,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
 
   const openUndo: RunningImport["openUndo"] = (batch, handlers = {}) => setUndoing({ batch, opener: document.activeElement, handlers });
   const value: RunningImport = {
-    isRunning: run !== null || said !== null,
+    isRunning,
     shown: isShown && stable ? { ...stable, fileName } : null,
     progress: stable,
     batchId: run?.batchId ?? null,
@@ -453,6 +464,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     refuse: setRefusal,
     cancel,
     openUndo,
+    afterRunning,
   };
 
   const closeUndo = () => {

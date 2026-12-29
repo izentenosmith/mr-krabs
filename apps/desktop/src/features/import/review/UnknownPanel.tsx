@@ -15,10 +15,11 @@ import { categoryChoices } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 import { placedRows, withFocusedRow } from "@/lib/windowRows";
 
-import type { Lock } from "../ImportProvider";
+import { useRunningImport, type Lock } from "../ImportProvider";
+import { importQuery } from "../queries";
 import { QueryNote } from "../QueryNote";
 import { Radios } from "../Radios";
-import { unknownQuery } from "./queries";
+import { refreshReview, unknownQuery } from "./queries";
 import { useLeaveWhenGone } from "./useIsGone";
 
 /** Past these, only the names in view are drawn (MASTER §7): each one has a searchable select. */
@@ -69,6 +70,7 @@ export function UnknownPanel({
   focusFilters: () => void;
 }) {
   const { t } = useTranslation();
+  const qc = useQueryClient();
   const query = useQuery(unknownQuery(batchId));
   const names = query.data ?? NO_NAMES;
   useLeaveWhenGone(batchId, query.error);
@@ -117,6 +119,23 @@ export function UnknownPanel({
     setMade(null);
     void choose(made.unknown, made.categoryId);
   });
+
+  // Left before it could be used: it still goes to its name.
+  const { afterRunning } = useRunningImport();
+  const waiting = useRef(made);
+  waiting.current = made;
+  useEffect(
+    () => () => {
+      const last = waiting.current;
+      if (!last) return;
+      const { name } = last.unknown;
+      afterRunning(async () => {
+        await api.import.resolveCategory({ batchId, name, appliesTo: sidesOf(last.unknown), target: { type: "category", categoryId: last.categoryId } });
+        await Promise.all([refreshReview(qc, batchId), qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey })]);
+      });
+    },
+    [afterRunning, batchId, qc],
+  );
 
   const rowsOf = (u: UnknownCategoryDto) => {
     const side = (key: "charges" | "credits" | "rows", n: number) => t(`import.review.unknown.${key}`, { count: n });

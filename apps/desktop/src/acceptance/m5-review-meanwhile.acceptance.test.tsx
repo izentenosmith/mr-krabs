@@ -493,3 +493,36 @@ it("C24: when neither the change of account nor the read after it answers, Commi
   await press("Reintentar");
   expect(await button("Importar 2 en Ahorro casa")).not.toHaveAttribute("aria-disabled", "true");
 });
+
+it("C11: a category made while another import runs is used though the user left before it ended", async () => {
+  api.category.create.mockResolvedValue({ id: "c-new" });
+  load([bare(9, "CINE")], {}, [unknown("Taxi", 1)]);
+  await openTable();
+  await press("Crear categoría para Taxi");
+  const d = await dialog("Nueva categoría");
+  await act(async () => report(step({ step: "matching" })));
+  fireEvent.click(d.getByRole("button", { name: "Crear" }));
+  await dialogGone();
+  go("Categorías");
+  await title("Categorías");
+  expect(api.import.resolveCategory).not.toHaveBeenCalled();
+  await act(async () => report(null));
+  await waitFor(() => expect(api.import.resolveCategory).toHaveBeenCalledWith({ batchId: ID, name: "Taxi", appliesTo: "charges", target: { type: "category", categoryId: "c-new" } }));
+  expect(api.import.resolveCategory).toHaveBeenCalledTimes(1);
+});
+
+it("C11: and one that couldn't be used then is told", async () => {
+  api.category.create.mockResolvedValue({ id: "c-new" });
+  api.import.resolveCategory.mockRejectedValueOnce(refuse("INTERNAL"));
+  load([bare(9, "CINE")], {}, [unknown("Taxi", 1)]);
+  await openTable();
+  await press("Crear categoría para Taxi");
+  const d = await dialog("Nueva categoría");
+  await act(async () => report(step({ step: "matching" })));
+  fireEvent.click(d.getByRole("button", { name: "Crear" }));
+  await dialogGone();
+  go("Categorías");
+  await title("Categorías");
+  await act(async () => report(null));
+  expect(await screen.findByText("Algo salió mal. Intenta de nuevo.")).toBeInTheDocument();
+});
