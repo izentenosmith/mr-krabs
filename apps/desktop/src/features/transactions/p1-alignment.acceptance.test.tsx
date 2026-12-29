@@ -147,24 +147,32 @@ describe("1 · the header row fits the window (SB-1)", () => {
   });
 });
 
-describe("2 · a shared row in a narrow list (Design/DEC-1040)", () => {
-  const cut = stubCut();
-  const description = "Cena de cumpleaños Prueba";
+/** jsdom has no layout: gives the description column a width, under 256 for a narrow list. */
+function stubDescriptionWidth() {
   const rect = Element.prototype.getBoundingClientRect;
   let width = 0;
   beforeEach(() => {
     Element.prototype.getBoundingClientRect = function (this: Element) {
       return this.matches("th[data-col=description]") ? ({ ...rect.call(this), width } as DOMRect) : rect.call(this);
     };
+  });
+  afterEach(() => void (Element.prototype.getBoundingClientRect = rect));
+  return (w: number) => void (width = w);
+}
+
+describe("2 · a shared row in a narrow list (Design/DEC-1040)", () => {
+  const cut = stubCut();
+  const description = "Cena de cumpleaños Prueba";
+  const setWidth = stubDescriptionWidth();
+  beforeEach(() => {
     api.tx.list.mockResolvedValue(
       txPage(txRow("s1", description, { isShared: true, payerMemberId: partner.id, categoryName: "Restaurantes y cafés" })),
     );
   });
-  afterEach(() => void (Element.prototype.getBoundingClientRect = rect));
   const mark = (r: HTMLElement) => r.querySelector<HTMLElement>("[data-shared-mark]")!;
 
   it("shows the payer's mark and the icon; the word is still read, and is the mark's tooltip", async () => {
-    width = 144;
+    setWidth(144);
     renderPage();
     const r = await row(/Cena de cumpleaños/);
     await waitFor(() => expect(within(r).getByText("Compartido")).toHaveClass("sr-only"));
@@ -176,7 +184,7 @@ describe("2 · a shared row in a narrow list (Design/DEC-1040)", () => {
   });
 
   it("keyboard focus lists it after the row's cut names", async () => {
-    width = 144;
+    setWidth(144);
     cut.add(description).add("Restaurantes y cafés");
     renderPage();
     const r = await row(/Cena de cumpleaños/);
@@ -192,7 +200,7 @@ describe("2 · a shared row in a narrow list (Design/DEC-1040)", () => {
   });
 
   it("in a wide list the word stays and the mark has no tooltip", async () => {
-    width = 320;
+    setWidth(320);
     renderPage();
     const r = await row(/Cena de cumpleaños/);
     expect(within(r).getByText("Compartido")).not.toHaveClass("sr-only");
@@ -420,6 +428,32 @@ describe("10 · hidden accounts (M7/X-729)", () => {
     fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => r.focus());
     expect((await screen.findByRole("tooltip")).textContent).toBe("Solo Pareja Prueba ve cuál es.");
+  });
+
+  const cut = stubCut();
+  const setWidth = stubDescriptionWidth();
+  const oneSide = {
+    "the account": { ...both, isCounterAccountHidden: false, hiddenCounterAccountMemberId: null, counterAccountName: "Cuenta Hogar Prueba" },
+    "the counterpart": { ...both, isAccountHidden: false, hiddenAccountMemberId: null, accountName: "Corriente Prueba" },
+  };
+  it.each([
+    ["the account", "narrow", 144],
+    ["the counterpart", "narrow", 144],
+    ["the account", "wide", 320],
+    ["the counterpart", "wide", 320],
+  ] as const)("a transfer with only %s hidden says whose it is, in a %s list (X-1026)", async (side, size, w) => {
+    setWidth(w);
+    if (size === "narrow") cut.add("Cuenta de Pareja Prueba");
+    api.tx.list.mockResolvedValue(txPage(txRow("h1", "Traspaso Prueba", oneSide[side])));
+    renderPage();
+    const r = await row(/Traspaso Prueba/);
+    const name = await within(r).findByText("Cuenta de Pareja Prueba"); // once: the other side has its own name
+    expect(name).not.toHaveClass("sr-only");
+    expect(within(r).getByText(side === "the account" ? "Cuenta Hogar Prueba" : "Corriente Prueba")).toBeInTheDocument();
+    fireEvent.mouseOver(name);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Solo Pareja Prueba ve cuál es.");
+    if (size === "narrow") expect(tip).toHaveTextContent("Cuenta de Pareja Prueba");
   });
 });
 
