@@ -101,7 +101,7 @@ The same write updates `field_clock(entity, entity_id, field) = (hlc, device)` f
 
 **Amended for M3 by [ADR-0016](adr/0016-shared-and-settlement-entries-are-household-data.md)** *(approved, DEC-219)*: shared and settlement entries are household data and are sent whatever the accounts' visibility — the entry, its category legs, its shares and the participant rows they reference; the account leg's account reaches the partner only when it is `shared_full`, and the entry never arrives without a leg. "Por cobrar" accounts are `shared_summary` (DEC-211). Reimbursements and an entry's other references are M7's design, bound by ADR-0016's invariant: the receiving device never gets an unbalanced or dangling entry (DEC-212).
 
-**An entry with a hidden account** *(M7, DEC-704 Q4, DEC-706 Q8, DEC-712)*: the leg of an account the receiver may not have arrives as `hidden` ([data model](03-data-model.md)). On the Mac without the account:
+**An entry with a hidden account** *(M7, DEC-704 Q4, DEC-706 Q8, DEC-712)*: the leg of an account the receiver may not have arrives as `hidden` ([data model](03-data-model.md)). *Today:* the app can show and change such an entry, but the exchange neither makes, sends nor takes one until slice 5 ("What is sent today"). On the Mac without the account:
 
 - **Changing it:** only the date, description, note and category of a shared expense, with `tx_edit_details`. Everything else (`tx_update`, a recurring link, restoring it) is `CONFLICT` and writes nothing. It is the same when only the friends' part is hidden. No rule changes such an expense. A bank import may still confirm the side whose account is here, as in a payment between members (DEC-727).
 - **Purchases in *cuotas* and reimbursements** are read-only, and are deleted on the Mac that has the account. A friend's share of the partner's expense is reimbursed there too.
@@ -140,10 +140,12 @@ sequenceDiagram
 |---|---|
 | `household`, `member`, `category`, `fx_rate` | always |
 | `account` | `shared_full`, and not one the app keeps ("Por cobrar") |
-| `journal_entry` with its `posting` and `entry_share` | every live account leg is on a `shared_full` account, no friend has a live share, nothing is reconciled and it isn't a purchase in *cuotas* |
+| `journal_entry` with its `posting` and `entry_share` | every live account leg is on a `shared_full` account that this Mac has (none is `hidden`), no friend has a live share, nothing is reconciled and it isn't a purchase in *cuotas* |
 | `budget_line` | `scope = household` |
 
 A deleted entry is sent unless a posting on an account that isn't shared died with it. The sender tells by the order: the app deletes an entry before its postings. The other tables, and references to them, wait for their slices of M7.
+
+**A `hidden` leg never travels before slice 5.** A Mac that holds an entry with one doesn't send it, nor what `tx_edit_details` changes in it, and doesn't take a change of it from the other Mac. A `hidden` leg that arrives, even a deleted one, is `Malformed`: whoever has the account would lose it. No Mac holds one yet, because nothing makes them. Slice 5 makes them when it sends, and has to say how each kind of change goes back to the Mac with the account.
 
 ### What is refused for now
 Each stops that direction until the data changes, and both copies stay as they were. The answer is `Storage`, or `Malformed` for a change of something the other Mac no longer shares; neither is solved by trying again. The slices are those of M7: 5 is what each person may see, 6 conflicts, 8 names, categories and budgets, 10 imports, 11 restoring a backup, and 12 speed. M8 must not use the exchange for real before slices 5, 6, 8 and 11 are merged (DEC-731).
