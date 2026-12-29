@@ -305,6 +305,9 @@ fn a_new_search_asks_at_once_and_begins_from_nothing() {
     let air = Air::new();
     let slow = Limits {
         first_ask: PATIENCE,
+        // Nothing that goes out proves that the network works: only the search itself can wake
+        // whoever waits.
+        send_retry: PATIENCE,
         ..quick()
     };
     let mac = Arc::new(air.mac(slow));
@@ -323,7 +326,7 @@ fn a_new_search_asks_at_once_and_begins_from_nothing() {
     let second = mac.search().unwrap();
     let told = in_time(move || waits.join().unwrap());
     assert!(start.elapsed() < ms(1_000), "{:?}", start.elapsed());
-    assert!(told.macs.is_empty());
+    assert!(told.macs.is_empty() && told.network == Network::Unknown);
     soon("a question", || air.count(&question()) > asked);
     drop(first); // Replaced already, so this one ends nothing.
     let start = Instant::now();

@@ -186,13 +186,26 @@ fn ac18_nothing_found_or_said_is_logged_or_printed() {
     printed += &format!("{showing:?} {searching:?} {found:?} {:?}", found.macs[0]);
     let first = air.first_announced();
     let (own, own_mark) = (id_in(&first), mark_in(&first));
+    for _ in 0..100 {
+        air.say(&question());
+    }
+    soon("those left unread are counted", || {
+        air.say(&question());
+        logged().contains("packets dropped")
+    });
     drop((showing, searching));
     let (_list, absent) = changing(vec![interface("en-roto", [192, 0, 2, 1])]);
     let blocked = Discovery::on(air.port, absent, quick()).unwrap();
     let _searching = blocked.search().unwrap();
     until("blocked", &blocked, |n| n.network == Network::Blocked);
 
-    for event in ["announcing", "searching", "found", "blocked"] {
+    for event in [
+        "announcing",
+        "searching",
+        "found",
+        "blocked",
+        "an interface fails",
+    ] {
         soon(event, || {
             let all = logged();
             let mut lines = all.lines();

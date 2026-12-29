@@ -322,29 +322,38 @@ struct Budget {
     since: Instant,
     all: u32,
     of: HashMap<Ipv4Addr, u32>,
+    dropped: u32,
 }
 
 impl Budget {
     fn new(since: Instant) -> Self {
-        let of = HashMap::new();
-        Self { since, all: 0, of }
+        Self {
+            since,
+            all: 0,
+            of: HashMap::new(),
+            dropped: 0,
+        }
     }
 
     fn allows(&mut self, from: Ipv4Addr, now: Instant) -> bool {
         if now - self.since >= Duration::from_secs(1) {
-            (self.since, self.all) = (now, 0);
+            if self.dropped > 0 {
+                debug!(self.dropped, "packets dropped");
+            }
+            (self.since, self.all, self.dropped) = (now, 0, 0);
             self.of.clear();
         }
-        if self.all >= FROM_ALL {
-            return false;
+        // Nobody new is counted once the second is full, so the map stays small.
+        if self.all < FROM_ALL {
+            let one = self.of.entry(from).or_default();
+            if *one < FROM_ONE {
+                *one += 1;
+                self.all += 1;
+                return true;
+            }
         }
-        let one = self.of.entry(from).or_default();
-        let is_allowed = *one < FROM_ONE;
-        if is_allowed {
-            *one += 1;
-            self.all += 1;
-        }
-        is_allowed
+        self.dropped = self.dropped.saturating_add(1);
+        false
     }
 }
 
@@ -592,5 +601,6 @@ mod tests {
         assert_eq!(allowed(0, 100, later - Duration::from_millis(1)), 0);
         assert_eq!(allowed(0, 100, later), 20);
         assert!(budget.of.len() <= 200);
+        assert_eq!(budget.dropped, 80, "of this second");
     }
 }
