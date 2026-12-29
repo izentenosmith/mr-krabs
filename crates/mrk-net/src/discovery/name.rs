@@ -3,10 +3,11 @@
 /// The longest one, in characters.
 const MOST: usize = 40;
 /// Marks on one letter, such as accents. More would be drawn over the lines around.
-const MOST_MARKS: usize = 3;
+const MOST_MARKS: usize = 4;
 
 /// A computer's name with no control, direction or invisible characters, in one line of 40
-/// characters at most, with no more than three marks on a letter. What is said and what is heard are cleaned the same way.
+/// characters at most, with no more than four marks on a letter. What is said and what is heard
+/// are cleaned the same way.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReadableName(String);
 
@@ -97,7 +98,7 @@ mod tests {
             let marks = |n| mark.to_string().repeat(n);
             assert_eq!(
                 named(&format!("a{}b", marks(39))),
-                Some(format!("a{}b", marks(3)))
+                Some(format!("a{}b", marks(4)))
             );
             assert_eq!(named(&marks(5)), None);
             assert_eq!(
@@ -105,11 +106,12 @@ mod tests {
                 "Mac de Ana"
             );
         }
-        // Three are enough for writing: a letter with its accents apart, Hebrew, Thai.
+        // Four are enough for writing: a letter with its accents apart, Hebrew, Thai, Burmese.
         for name in [
             "Mac de N\u{303}andu\u{301}",
             "\u{5e9}\u{5c1}\u{5b8}\u{5bd}",
             "\u{e17}\u{e35}\u{e48}",
+            "\u{100a}\u{103e}\u{102d}\u{102f}\u{1037}",
         ] {
             assert_eq!(named(name).unwrap(), name);
         }
