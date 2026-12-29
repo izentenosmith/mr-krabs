@@ -36,7 +36,9 @@ pub(super) struct Worker {
     found: Found,
     budget: Budget,
     announcing: Option<Order>,
-    /// Since it was ordered, added up turn by turn: a clock set back takes nothing off.
+    /// The age of its code, if it shows one, added up turn by turn. A clock set back takes
+    /// something off only in the same turn as a sleep, or before the order comes. Then a name may
+    /// outlive its code, at most by as much as the clock was set back.
     announced_for: Duration,
     searching: Option<Ticket>,
     /// The goodbye to say once more, and when.
@@ -225,6 +227,12 @@ impl Worker {
         let longest = limits.longest_ask;
         let is_to_ask =
             self.searching.is_some() && self.ask.rings(now, |wait| (wait * 2).min(longest));
+        // The Mac may have slept since the turn began. The next one finds out what to do.
+        let (awake, age) = (self.awake, self.announced_for);
+        let may_be_named = || {
+            let passed = Moment::now().since(awake);
+            passed < ASLEEP && age + passed < limits.code_life
+        };
         for link in &mut self.links {
             let retries = link.is_to_retry(now);
             if let Some(Order { said, .. }) = &self.announcing {
@@ -234,7 +242,8 @@ impl Worker {
                     link.is_asked = false;
                     link.answered_at = Some(now);
                 }
-                if is_time || retries || answers {
+                let is_due = is_time || retries || answers;
+                if is_due && (said.code.is_none() || may_be_named()) {
                     link.has_announced |= link.say(&said.announcement(link.interface.address), now);
                 }
             }
@@ -573,6 +582,46 @@ mod tests {
         mac.act(Instant::now(), made.later(300));
         assert_eq!(heard(&mut ear), 0);
         assert!(!mac.links[0].has_announced && !mac.links[0].is_open());
+    }
+
+    #[test]
+    fn a_code_made_long_before_is_as_old_when_its_order_comes() {
+        let made = Moment::now();
+        let (mut mac, mut ear) = showing_aloud(made, 8_223);
+        mac.awake = made.later(115);
+        mac.act(Instant::now(), made.later(115));
+        assert_eq!(heard(&mut ear), 1);
+        mac.act(Instant::now(), made.later(120));
+        assert!(mac.announcing.is_none(), "it had five seconds left");
+        assert_eq!(heard(&mut ear), 1, "goodbye");
+
+        let (mut mac, mut ear) = showing_aloud(made, 8_223);
+        mac.awake = made.later(130);
+        mac.act(Instant::now(), made.later(130));
+        assert_eq!(heard(&mut ear), 0);
+    }
+
+    /// The Mac may sleep, or the code end, after the turn's clocks were read.
+    #[test]
+    fn a_name_is_not_said_if_its_time_went_during_the_turn() {
+        for (age, ago, said) in [(0, 0, 1), (0, 9, 1), (0, 11, 0), (118, 0, 1), (118, 3, 0)] {
+            let made = Moment::now();
+            let (mut mac, mut ear) = showing_aloud(made, 8_222);
+            mac.obey(Instant::now(), made);
+            mac.look_at_interfaces(Instant::now());
+            mac.announced_for = Duration::from_secs(age);
+            mac.awake = made.wall_moved(-ago);
+            mac.speak(Instant::now());
+            assert_eq!(heard(&mut ear), said, "{age} {ago}");
+        }
+        // Whoever is paired says no name.
+        let (mut mac, mut ear) = showing_aloud(Moment::now(), 8_222);
+        mac.obey(Instant::now(), Moment::now());
+        mac.look_at_interfaces(Instant::now());
+        mac.announcing.as_mut().unwrap().said.code = None;
+        mac.awake = mac.awake.wall_moved(-11);
+        mac.speak(Instant::now());
+        assert_eq!(heard(&mut ear), 1);
     }
 
     #[test]
