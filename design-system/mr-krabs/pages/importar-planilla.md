@@ -95,7 +95,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
   every movement of that label; a single movement's account is changed in the review (below).
 - "No importar" leaves the label out *(DEC-513)*.
-- **An unsure row** *(DEC-571, DEC-573)*: a row is sure only when the sheet says what it is. When it doesn't (docs/06 says when), its label starts with Tipo empty,
+- **An unsure row** *(DEC-571, DEC-573, DEC-574)*: a row is sure only when the sheet says what it is. When it doesn't (docs/06 says when), its label starts with Tipo empty,
   showing "Elige un tipo" *(DEC-572)*, and counts as a row without a target. The user picks Gasto, Ingreso or No importar before going on.
   An empty Tipo goes before any other start: also in Ahorro, which otherwise starts as "No importar", and also when last year's Tipo is
   remembered, because the doubt is about this file.

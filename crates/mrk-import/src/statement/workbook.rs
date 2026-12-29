@@ -44,8 +44,8 @@ pub struct WorkbookLabel {
     pub name: String,
     /// The likeliest one when it is unsure.
     pub part: SheetPart,
-    /// Whether some row of it could be something else, a sum or money the other way, so that the
-    /// user must say what it is (DEC-571).
+    /// Whether the sheet doesn't say what some row of it is, so that the user must (DEC-571,
+    /// DEC-573).
     pub is_unsure: bool,
 }
 
@@ -78,14 +78,14 @@ pub struct WorkbookCounts {
     pub not_in_every_month: u32,
     /// Notes on cells that are no row.
     pub notes_elsewhere: u32,
-    /// In any column but the days' and the total's, or above the row of days.
+    /// In any column but the days' and the total's, or in a title above the row of days.
     pub numbers_outside: u32,
     /// Rows whose line has no name.
     pub without_name: u32,
     /// Named lines without a total, in every month.
     pub without_total: u32,
-    /// Lines that add others up, by their formulas or because they are called "Total" or "Totales".
-    /// Their sums are not read.
+    /// Lines that add others up, by their formulas, their amounts or their names, headings'
+    /// subtotals included. They are not read.
     pub sums: u32,
     /// Labels that the user must say what they are.
     pub unsure: u32,
