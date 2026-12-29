@@ -48,7 +48,11 @@ function useNamesInView(names: UnknownCategoryDto[], isOpen: boolean) {
     initialRect: { width: 0, height: PANEL_HEIGHT },
     observeElementRect: (instance, tell) => observeElementRect(instance, (rect) => tell({ ...rect, height: rect.height || PANEL_HEIGHT })),
     // The name that holds focus stays drawn (MASTER §7.3 R3).
-    rangeExtractor: (range) => withFocusedRow(range, list.current),
+    rangeExtractor: (range) =>
+      withFocusedRow(range, list.current, (row) => {
+        const name = row.querySelector<HTMLElement>("[data-choose]")?.dataset.choose;
+        return names.findIndex((u) => u.name === name);
+      }),
   });
   const control = (name: string, role: "choose" | "create") =>
     [...(list.current?.querySelectorAll<HTMLElement>(`[data-${role}]`) ?? [])].find((el) => el.dataset[role] === name);

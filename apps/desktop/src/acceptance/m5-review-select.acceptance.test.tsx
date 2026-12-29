@@ -5,7 +5,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { answer, api, bare, deferred, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
+import { answer, api, bare, deferred, doubtful, ID, load, resetReview, review, row, unknown } from "./m5-review-fixtures";
 import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, layOut, openRow, openTable, pickCategory, pickIn, press, primary, rowOf, save } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -13,6 +13,8 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   api: (await import("./m5-review-fixtures")).api,
   transport: "http",
 }));
+
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 60)));
 
 beforeEach(() => {
   resetReview((code, fields) => new ApiError(code as "NOT_FOUND", "x", fields));
@@ -438,6 +440,24 @@ describe("C10: many names, and the panel scrolled", () => {
     await scrollTo(0);
     await act(async () => late.resolve(null));
     await focused(() => screen.getByRole("combobox", { name: "Categoría para Rubro 78" }));
+  });
+
+  it("an open list stays when an earlier name goes while it is scrolled away", async () => {
+    await open();
+    const late = deferred<unknown>();
+    const real = api.import.unknownCategories.getMockImplementation()!;
+    api.import.unknownCategories.mockImplementationOnce(() => late.promise.then(() => real() as unknown));
+    await pickIn(await picker("Rubro 3"), "Ropa");
+    await waitFor(() => expect(review.unknown).toHaveLength(79));
+    await scrollTo(1_200);
+    fireEvent.click(await picker("Rubro 30"));
+    await screen.findByRole("listbox");
+    await scrollTo(2_800);
+    await screen.findByRole("combobox", { name: "Categoría para Rubro 70", hidden: true });
+    await act(async () => late.resolve(null));
+    await settle();
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Categoría para Rubro 30", hidden: true })).toBeInTheDocument();
   });
 
   it("the name with focus stays drawn, with its place, however far the panel scrolls", async () => {
