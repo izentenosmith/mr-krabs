@@ -326,10 +326,13 @@ describe("ReportGrid sticky bottom rows (X-28 browser check)", () => {
 });
 
 describe("ReportGrid summary line (budget.md: summary rows after a 2px border-t)", () => {
-  it("only the first summary row has it, on every cell, pinned or not", () => {
+  it.each([
+    ["the second pinned", (k: string) => k === "B"],
+    ["both pinned, as in Calendario", () => true],
+  ])("only the first summary row has it, on every cell: %s", (_, isPinned) => {
     render(
       <Grid
-        summaryRows={["A", "B"].map((k) => ({ key: k, label: `Fila ${k}`, data: { amount: "$1" }, stickyBottom: k === "B" }))}
+        summaryRows={["A", "B"].map((k) => ({ key: k, label: `Fila ${k}`, data: { amount: "$1" }, stickyBottom: isPinned(k) }))}
       />,
     );
     const cells = (name: RegExp) => {

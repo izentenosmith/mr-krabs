@@ -45,6 +45,7 @@ it("a plain aria-disabled Button is dimmed but still takes a press: the import r
   expect(button).toHaveClass("aria-disabled:opacity-50");
   expect(button.className).not.toContain("aria-disabled:pointer-events-none");
   expect(button.className).not.toMatch(/(^|\s)hover:bg-/);
+  expect(button).toHaveClass("not-aria-disabled:hover:bg-primary/90");
   fireEvent.click(button);
   expect(onClick).toHaveBeenCalledOnce();
 });

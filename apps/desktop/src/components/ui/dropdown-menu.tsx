@@ -13,6 +13,16 @@ function DropdownMenuTrigger({
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
+/**
+ * A chosen menu stays on screen while it leaves (MASTER §6): a second press must not choose again
+ * (Enter clicks too), nor the pointer take focus back from where it went.
+ */
+function ignoreWhileLeaving(e: React.SyntheticEvent<HTMLElement>) {
+  if (e.currentTarget.dataset.state !== "closed") return
+  e.preventDefault()
+  e.stopPropagation()
+}
+
 function DropdownMenuContent({
   className,
   sideOffset = 4,
@@ -23,6 +33,9 @@ function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
+        onClickCapture={ignoreWhileLeaving}
+        onMouseDownCapture={ignoreWhileLeaving}
+        onPointerMoveCapture={ignoreWhileLeaving}
         className={cn(
           "bg-popover text-popover-foreground data-[state=open]:animate-pop-in data-[state=closed]:animate-pop-out z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-md",
           className
