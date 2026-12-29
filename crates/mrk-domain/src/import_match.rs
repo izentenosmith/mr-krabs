@@ -116,10 +116,10 @@ pub fn line_identities(lines: &[Line]) -> Vec<String> {
     out
 }
 
-/// Whether a line that is no cuota may be the payment of its own card: some files write it as one
-/// more charge (DEC-549).
-pub fn may_be_card_payment(is_card: bool, amount: Money, text: &str) -> bool {
-    if !is_card || amount.minor >= 0 {
+/// Whether a line may be the payment of its own card: some files write it as one more charge
+/// (DEC-549). A cuota never is.
+pub fn may_be_card_payment(is_card: bool, amount: Money, is_cuota: bool, text: &str) -> bool {
+    if !is_card || is_cuota || amount.minor >= 0 {
         return false;
     }
     let text = normalize_name(text);
@@ -766,7 +766,12 @@ impl Review<'_> {
     }
 
     fn may_be_the_payment(&self, l: &Line) -> bool {
-        l.installment.is_none() && may_be_card_payment(self.is_on_a_card(l), l.amount, &l.text)
+        may_be_card_payment(
+            self.is_on_a_card(l),
+            l.amount,
+            l.installment.is_some(),
+            &l.text,
+        )
     }
 
     fn is_on_a_card(&self, l: &Line) -> bool {

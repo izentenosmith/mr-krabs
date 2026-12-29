@@ -991,11 +991,17 @@ fn shown_amount(
 }
 
 fn may_be_payment(row: &ImportRowRow, is_card: bool) -> Result<bool, ApiError> {
-    let Some(minor) = row.amount_minor.filter(|_| row.installment_no.is_none()) else {
+    let Some(minor) = row.amount_minor else {
         return Ok(false);
     };
     let amount = Money::new(minor, currency_code(&row.currency_code)?);
-    Ok(may_be_card_payment(is_card, amount, &row.description))
+    let is_cuota = row.installment_no.is_some();
+    Ok(may_be_card_payment(
+        is_card,
+        amount,
+        is_cuota,
+        &row.description,
+    ))
 }
 
 fn row_amount(row: &ImportRowRow) -> Result<Option<MoneyDto>, ApiError> {
