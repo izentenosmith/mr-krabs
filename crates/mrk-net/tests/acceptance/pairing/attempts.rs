@@ -236,12 +236,11 @@ fn ac07_one_peer_is_served_at_a_time_and_a_silent_one_holds_it_only_shortly() {
     finish(&proved(&host), second.join().unwrap().unwrap());
 
     let host = self::host(Limits::default());
-    let _silent = Raw::connect(host.local_address());
-    thread::sleep(ms(200));
     let start = Instant::now();
+    let _silent = Raw::connect(host.local_address());
     let joined = join(host.local_address(), &typed(&host), Limits::default());
     let took = start.elapsed();
-    assert!(took >= ms(1_500) && took < ms(5_000), "{took:?}");
+    assert!(took >= ms(2_000) && took < ms(5_000), "{took:?}");
     finish(&proved(&host), joined.unwrap());
 }
 
@@ -249,64 +248,172 @@ fn ac07_one_peer_is_served_at_a_time_and_a_silent_one_holds_it_only_shortly() {
 #[test]
 fn silent_connections_in_a_row_are_waited_for_one_by_one() {
     let host = host(quick());
-    let _silent: Vec<_> = (0..3).map(|_| Raw::connect(host.local_address())).collect();
-    thread::sleep(ms(100));
     let start = Instant::now();
+    let _silent: Vec<_> = (0..3).map(|_| Raw::connect(host.local_address())).collect();
     let joined = join(host.local_address(), &typed(&host), Limits::default());
     let took = start.elapsed();
-    assert!(took >= ms(1_800) && took < ms(5_000), "{took:?}");
+    assert!(took >= ms(2_100) && took < ms(5_000), "{took:?}");
     assert_eq!(host.tries_left(), 0, "proved");
     finish(&proved(&host), joined.unwrap());
 }
 
-/// Each attempt gives a false first Mac one guess at the code (N-804).
+/// Each proof gives a false first Mac one guess at the code (N-804), whatever it answers then, and
+/// whoever cancels meanwhile.
 #[test]
-fn a_joiner_starts_three_attempts_with_a_code_and_no_more() {
+fn a_joiner_proves_a_code_to_three_macs_and_no_more() {
+    let limits = Limits {
+        join: ms(1_000),
+        ..Limits::default()
+    };
     let (entry, address) = raw_listener();
     let guessing = thread::spawn(move || {
-        let mut guesses = 0;
-        for _ in 0..4 {
+        // It was heard only by the system, as when others are being served first.
+        let _silent: Vec<_> = (0..4).map(|_| entry.accept().unwrap()).collect();
+        let mut held = Vec::new();
+        for n in 0..4 {
             let mut false_host = RawMac::host(entry.accept().unwrap().0, key(3));
             false_host.answer("111111");
-            guesses += 1;
-            if false_host.hear_proof() {
-                break; // The last one, with the code it guessed.
+            assert_eq!(
+                false_host.hear_proof(),
+                n == 3,
+                "the last is what it guessed"
+            );
+            match n {
+                0 => false_host.raw.write(&record(PAIRING, &[WRONG_CODE])),
+                1 => false_host.raw.write(&record(PAIRING, &[77])),
+                2 => held.push(false_host),
+                _ => {}
             }
-            false_host.raw.write(&record(PAIRING, &[WRONG_CODE]));
         }
-        guesses
+        // Nobody else dials.
+        entry.set_nonblocking(true).unwrap();
+        thread::sleep(ms(300));
+        assert!(entry.accept().is_err());
     });
     let code = Code::parse("222222").unwrap();
-    let mut joiner = Joiner::new(&mac(2), quick()).unwrap();
-    // Nobody there: no attempt starts, so none is counted.
+    let mut joiner = Joiner::new(&mac(2), limits).unwrap();
     let nobody = std::net::TcpListener::bind(local())
         .unwrap()
         .local_addr()
         .unwrap();
     let told = joiner.next(nobody, &code);
     assert_eq!(told.err(), Some(NetError::Unreachable.into()));
-    for _ in 0..3 {
-        assert_eq!(
-            joiner.next(address, &code).err(),
-            Some(PairingError::WrongCode)
-        );
+    let timed_out = Some(NetError::TimedOut.into());
+    for _ in 0..4 {
+        assert_eq!(joiner.next(address, &code).err(), timed_out);
     }
+
+    let wrong = joiner.next(address, &code).err();
+    assert_eq!(wrong, Some(PairingError::WrongCode));
+    let junk = joiner.next(address, &code).err();
+    assert_eq!(junk, Some(NetError::Malformed.into()));
+    let closer = joiner.closer();
+    let cancelling = thread::spawn(move || {
+        thread::sleep(ms(500));
+        closer.close();
+    });
+    let cancelled = joiner.next(address, &code).err();
+    assert_eq!(cancelled, Some(NetError::Closed.into()));
+    cancelling.join().unwrap();
+    joiner.reopen();
+
     // Typed again with a space it is the same code, and typing another between changes nothing.
-    assert_eq!(
-        joiner.next(address, &code).err(),
-        Some(PairingError::CodeGone)
-    );
-    let _ = joiner.next(address, &Code::parse("111111").unwrap());
-    assert_eq!(
-        guessing.join().unwrap(),
-        4,
-        "three with the code, one with the other"
-    );
+    let gone = Some(PairingError::CodeGone);
+    assert_eq!(joiner.next(address, &code).err(), gone);
+    let other = joiner.next(address, &Code::parse("111111").unwrap());
+    assert_eq!(other.err(), Some(NetError::Disconnected.into()));
     let again = Code::parse("222 222").unwrap();
-    assert_eq!(
-        joiner.next(address, &again).err(),
-        Some(PairingError::CodeGone)
-    );
+    assert_eq!(joiner.next(address, &again).err(), gone);
+    guessing.join().unwrap();
+}
+
+/// Whoever speaks now and then can't make it longer either.
+#[test]
+fn an_attempt_has_one_limit_for_all_of_it_on_each_side() {
+    let limits = Limits {
+        attempt: ms(3_000),
+        join: ms(3_000),
+        ..Limits::default()
+    };
+    let in_all = |start: Instant| {
+        let took = start.elapsed();
+        assert!(took >= ms(3_000) && took < ms(4_800), "{took:?}");
+    };
+    let timed_out = PairingError::from(NetError::TimedOut);
+
+    let host = host(limits.clone());
+    let mut slow = RawMac::joiner(host.local_address(), key(2));
+    let start = Instant::now();
+    let joining = thread::spawn(move || {
+        let (entry, address) = raw_listener();
+        let answering = thread::spawn(move || {
+            let mut slow = RawMac::host(entry.accept().unwrap().0, key(1));
+            thread::sleep(ms(2_000));
+            slow.answer("123456");
+            slow
+        });
+        let start = Instant::now();
+        let told = join(address, &Code::parse("123456").unwrap(), limits);
+        in_all(start);
+        assert_eq!(told.err(), Some(timed_out));
+        drop(answering.join().unwrap());
+    });
+    slow.begin(host.code().digits());
+    assert_eq!(slow.hear_key(), GOES_ON);
+    thread::sleep(ms(2_000));
+    slow.prove();
+    assert!(slow.hear_host().is_ok());
+    assert_ended(&host, timed_out);
+    in_all(start);
+    joining.join().unwrap();
+}
+
+/// Its length is enough: nothing of it is waited for, nor held.
+#[test]
+fn a_record_over_the_limit_of_its_step_is_refused_by_its_length() {
+    let too_large = PairingError::from(NetError::TooLarge);
+    let announce = |mac: &mut RawMac, len: u16| {
+        let [high, low] = len.to_be_bytes();
+        mac.raw.write(&[PAIRING, high, low]);
+    };
+    let patient = Limits {
+        first_message: PATIENCE,
+        ..Limits::default()
+    };
+    let host = host(patient);
+    let mut first = RawMac::joiner(host.local_address(), key(2));
+    let start = Instant::now();
+    announce(&mut first, 129);
+    assert!(first.raw.is_cut_after(0));
+    assert!(start.elapsed() < PATIENCE / 2);
+    let mut second = RawMac::joiner(host.local_address(), key(2));
+    second.begin(host.code().digits());
+    second.hear_key();
+    announce(&mut second, 129);
+    assert_failed(&host, too_large, 2);
+    let mut third = RawMac::joiner(host.local_address(), key(2));
+    third.begin(host.code().digits());
+    third.hear_key();
+    third.prove();
+    assert!(third.hear_host().is_ok());
+    announce(&mut third, 4_212);
+    assert_ended(&host, too_large);
+
+    for (has_answered, len) in [(false, 129), (true, 4_212)] {
+        let (entry, address) = raw_listener();
+        let answering = thread::spawn(move || {
+            let mut mac = RawMac::host(entry.accept().unwrap().0, key(1));
+            if has_answered {
+                mac.answer("123456");
+                assert!(mac.hear_proof());
+            }
+            announce(&mut mac, len);
+            mac
+        });
+        let told = join(address, &Code::parse("123456").unwrap(), Limits::default());
+        assert_eq!(told.err(), Some(too_large));
+        drop(answering.join().unwrap());
+    }
 }
 
 #[test]
@@ -384,6 +491,13 @@ fn ac20_a_card_at_its_cap_arrives_whole_and_one_over_it_is_refused_first() {
     assert_eq!(joined.other_mac().card, pattern(4_096));
     assert_eq!(proved(&host).other_mac().card, pattern(4_096));
 
+    // From a Mac that doesn't check its own.
+    let host = PairingHost::start(local(), &mac(1), Limits::default()).unwrap();
+    let mut other = RawMac::joiner(host.local_address(), key(2));
+    let card = pattern(4_097);
+    other.join(host.code().digits(), (TRANSPORT_VERSION, [2; 16], &card));
+    assert_ended(&host, NetError::TooLarge.into());
+
     let refused = Some(PairingError::CardTooLarge);
     let host = PairingHost::start(local(), &with(1, 4_097), Limits::default());
     assert_eq!(host.err(), refused);
@@ -403,6 +517,7 @@ fn ac21_closing_either_side_ends_it_at_once_and_the_code_with_it() {
     assert!(start.elapsed() < ms(1_000), "{:?}", start.elapsed());
     assert!(begun.raw.is_cut_after(0));
     assert_eq!(host.next(ms(0)).err(), Some(NetError::Closed.into()));
+    assert_eq!((host.tries_left(), host.time_left()), (0, Duration::ZERO));
     let told = join(address, &code, Limits::default());
     assert_eq!(told.err(), Some(NetError::Unreachable.into()));
     let again = PairingHost::start(address, &mac(1), Limits::default());

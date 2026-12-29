@@ -10,18 +10,18 @@ use crate::{Gone, NetError, PairingError};
 const DIGITS: usize = 6;
 /// The largest multiple of 1,000,000 in a `u32`. From here up, some codes would come out more often.
 const FAIR: u32 = 4_294_000_000;
-/// Started attempts that a code allows, at each Mac.
+/// Started attempts that a code allows at the host, and proofs of it that a joiner gives.
 pub(crate) const TRIES: u8 = 3;
 
 /// The six digits one Mac shows and a person types on the other. Wiped when dropped, but not the
-/// copies that `spake2` makes.
+/// copies that `spake2` makes. In a `Vec`, so that moving the code leaves no copy behind.
 #[derive(Clone)]
-pub struct Code(Zeroizing<[u8; DIGITS]>);
+pub struct Code(Zeroizing<Vec<u8>>);
 
 impl Code {
     /// Exactly six ASCII digits, with spaces anywhere; otherwise [`PairingError::NotACode`].
     pub fn parse(text: &str) -> Result<Self, PairingError> {
-        let mut digits = Zeroizing::new([0; DIGITS]);
+        let mut digits = Zeroizing::new(vec![0; DIGITS]);
         let mut typed = text.bytes().filter(|byte| *byte != b' ');
         for digit in digits.iter_mut() {
             let next = typed.next().filter(u8::is_ascii_digit);
@@ -44,7 +44,7 @@ impl Code {
                 break drawn;
             }
         };
-        let mut digits = Zeroizing::new([0; DIGITS]);
+        let mut digits = Zeroizing::new(vec![0; DIGITS]);
         for digit in digits.iter_mut().rev() {
             *digit = b'0' + (*left % 10) as u8;
             *left /= 10;
@@ -85,7 +85,7 @@ impl Moment {
     }
 
     /// The longer of what the two clocks say.
-    fn since(self, earlier: Self) -> Duration {
+    pub(crate) fn since(self, earlier: Self) -> Duration {
         let steady = self.steady.saturating_duration_since(earlier.steady);
         let wall = self.wall.duration_since(earlier.wall).unwrap_or_default();
         steady.max(wall)
@@ -97,7 +97,7 @@ pub(crate) struct Validity {
     made: Moment,
     life: Duration,
     tries_left: u8,
-    /// Proved, or its end already told.
+    /// Proved or closed, or its end already told.
     is_over: bool,
 }
 
@@ -113,14 +113,16 @@ impl Validity {
 
     /// Counts an attempt, if the code still allows one.
     pub(crate) fn start(&mut self, now: Moment) -> bool {
-        let is_valid = !self.time_left(now).is_zero() && self.tries_left > 0;
+        let is_valid = !self.time_left(now).is_zero();
         if is_valid {
             self.tries_left -= 1;
+        } else {
+            self.life = Duration::ZERO;
         }
         is_valid
     }
 
-    /// The code was proved.
+    /// The code was proved, or its host closed.
     pub(crate) fn spend(&mut self) {
         self.is_over = true;
     }
@@ -143,7 +145,7 @@ impl Validity {
     }
 
     pub(crate) fn time_left(&self, now: Moment) -> Duration {
-        if self.is_over {
+        if self.is_over || self.tries_left == 0 {
             return Duration::ZERO;
         }
         self.life.saturating_sub(now.since(self.made))
@@ -174,6 +176,12 @@ mod tests {
         }
         assert_eq!(drawn(&[4_293_999_999]), "999999");
         assert_eq!(drawn(&[4_294_000_000, u32::MAX, 7]), "000007");
+    }
+
+    #[test]
+    fn a_new_code_is_drawn_each_time() {
+        let codes = [(); 4].map(|()| Code::random().unwrap().digits().to_owned());
+        assert!(codes.iter().any(|code| *code != codes[0]), "{codes:?}");
     }
 
     #[test]
@@ -226,6 +234,12 @@ mod tests {
         assert_eq!(validity.gone(later(made, 1, 1)), None, "told once");
         assert!(!validity.start(later(made, 1, 1)));
         assert_eq!(validity.tries_left(), 0);
+
+        // Seen by whoever tried it, and the clock put right before anyone else looked.
+        let mut validity = Validity::new(made, LIFE);
+        assert!(!validity.start(later(made, 0, 500_000)));
+        assert!(!validity.start(later(made, 1, 1)));
+        assert_eq!(validity.gone(later(made, 1, 1)), Some(Gone::Expired));
     }
 
     #[test]
@@ -237,6 +251,7 @@ mod tests {
             assert!(validity.start(now));
             assert_eq!(validity.tries_left(), left);
         }
+        assert!(validity.time_left(now).is_zero(), "it can start no other");
         assert!(!validity.start(now));
         assert_eq!(validity.gone(now), Some(Gone::UsedUp));
 

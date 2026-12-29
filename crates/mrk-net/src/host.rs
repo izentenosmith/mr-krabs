@@ -73,7 +73,15 @@ impl PairingHost {
         limits: Limits,
     ) -> Result<Self, PairingError> {
         this_mac.check()?;
-        let code = Code::random()?;
+        Self::with_code(address, this_mac, limits, Code::random()?)
+    }
+
+    fn with_code(
+        address: SocketAddr,
+        this_mac: &ThisMac,
+        limits: Limits,
+        code: Code,
+    ) -> Result<Self, PairingError> {
         let socket = TcpListener::bind(address).map_err(NetError::from)?;
         // Waiting for a connection can't be interrupted, and closing must be prompt.
         socket.set_nonblocking(true).map_err(NetError::from)?;
@@ -110,7 +118,8 @@ impl PairingHost {
         self.address
     }
 
-    /// For how long the code can still start an attempt: none once it is used up or proved.
+    /// For how long the code can still start an attempt: none once it has no tries left, is proved,
+    /// or this is closed.
     pub fn time_left(&self) -> Duration {
         lock(&self.shared.state).validity.time_left(Moment::now())
     }
@@ -136,6 +145,7 @@ impl PairingHost {
     pub fn close(&self) {
         let mut state = lock(&self.shared.state);
         state.is_closed = true;
+        state.validity.spend();
         state.events.clear();
         if let Some(guest) = &state.guest {
             // It fails only when the guest has left already.
@@ -264,7 +274,8 @@ impl HostPairing {
     }
 
     /// Whether the joiner has confirmed, or `None` after `wait`. It is given once; the error is
-    /// the end, at any moment.
+    /// the end, at any moment. Once accepted, the connection ends too, and that is no failure: only
+    /// what [`accept`](Confirmed::accept) gave counts.
     pub fn next(&self, wait: Duration) -> Result<Option<Confirmed>, PairingError> {
         let has_confirmed = self.decision.confirmation(wait)?;
         Ok(has_confirmed.then(|| Confirmed(self.decision.clone())))
@@ -285,7 +296,8 @@ impl HostPairing {
 pub struct Confirmed(Arc<Decision>);
 
 impl Confirmed {
-    /// Pairs the two Macs. Save the other one first, and undo it if this fails. When it works, the
+    /// Pairs the two Macs. Save the other one first, and undo it if this fails, as it does with
+    /// [`NetError::TimedOut`] once the joiner no longer waits. When it works, the
     /// joiner may still have missed the answer: then only this Mac counts them as paired, which
     /// nothing can rule out.
     pub fn accept(self) -> Result<(), PairingError> {
@@ -317,20 +329,82 @@ impl fmt::Debug for Confirmed {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{self, Read, Write};
+
     use super::*;
-    use crate::StaticKey;
+    use crate::{Joiner, StaticKey};
+
+    const SOON: Duration = Duration::from_secs(60);
+
+    fn mac(id: u8) -> ThisMac {
+        ThisMac {
+            key: StaticKey::generate().unwrap(),
+            device_id: [id; 16],
+            card: vec![],
+        }
+    }
+
+    fn with_code(code: &Code) -> PairingHost {
+        let anywhere = "127.0.0.1:0".parse().unwrap();
+        PairingHost::with_code(anywhere, &mac(1), Limits::default(), code.clone()).unwrap()
+    }
+
+    /// Only here can two hosts have the same code.
+    #[test]
+    fn a_whole_pairing_replayed_to_another_host_with_its_code_pairs_nobody() {
+        let code = Code::parse("123456").unwrap();
+        let host = with_code(&code);
+        let entry = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (address, inside) = (entry.local_addr().unwrap(), host.local_address());
+        let recording = thread::spawn(move || {
+            let mut joiner = entry.accept().unwrap().0;
+            let mut to_host = TcpStream::connect(inside).unwrap();
+            let mut back = (to_host.try_clone().unwrap(), joiner.try_clone().unwrap());
+            thread::spawn(move || {
+                let _ = io::copy(&mut back.0, &mut back.1);
+                let _ = back.1.shutdown(Shutdown::Write);
+            });
+            let (mut said, mut some) = (Vec::new(), [0; 256]);
+            while let Ok(len @ 1..) = joiner.read(&mut some) {
+                said.extend(&some[..len]);
+                if to_host.write_all(&some[..len]).is_err() {
+                    break;
+                }
+            }
+            let _ = to_host.shutdown(Shutdown::Write);
+            said
+        });
+        let joining = thread::spawn(move || {
+            let mut joiner = Joiner::new(&mac(2), Limits::default()).unwrap();
+            joiner.next(address, &code).unwrap().confirm().unwrap();
+            code
+        });
+        let Ok(Some(HostEvent::Proved(pairing))) = host.next(SOON) else {
+            panic!("not proved");
+        };
+        pairing.next(SOON).unwrap().unwrap().accept().unwrap();
+        let code = joining.join().unwrap();
+        let said = recording.join().unwrap();
+        assert!(said.len() > 36 + 51 + 60, "{} bytes", said.len());
+
+        let twin = with_code(&code);
+        let mut again = TcpStream::connect(twin.local_address()).unwrap();
+        again.write_all(&said).unwrap();
+        match twin.next(SOON).unwrap() {
+            Some(HostEvent::AttemptFailed { why, tries_left }) => {
+                assert_eq!((why, tries_left), (PairingError::WrongCode, 2));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 
     /// Otherwise closing the host just then would cut the pairing its caller has just taken.
     #[test]
     fn whoever_is_told_of_has_already_left_the_host() {
-        let this_mac = ThisMac {
-            key: StaticKey::generate().unwrap(),
-            device_id: [1; 16],
-            card: vec![],
-        };
-        let anywhere = "127.0.0.1:0".parse().unwrap();
-        let host = PairingHost::start(anywhere, &this_mac, Limits::default()).unwrap();
-        let guest = TcpStream::connect(host.local_address()).unwrap();
+        let host = with_code(&Code::random().unwrap());
+        // Connected elsewhere, or the host would really serve it meanwhile.
+        let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
+        let guest = TcpStream::connect(elsewhere.local_addr().unwrap()).unwrap();
         lock(&host.shared.state).guest = Some(Arc::new(guest));
         host.shared.tell(HostEvent::Ended(PairingError::SameDevice));
         assert!(lock(&host.shared.state).guest.is_none());

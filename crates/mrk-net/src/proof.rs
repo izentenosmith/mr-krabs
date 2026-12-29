@@ -125,12 +125,14 @@ impl Proven<'_> {
     }
 }
 
-/// All of the joiner's part.
+/// All of the joiner's part. `guessed` is told just before the message that gives a false host its
+/// guess at the code.
 pub(crate) fn join(
     stream: &TcpStream,
     this_mac: &ThisMac,
     code: &Code,
     within: Duration,
+    guessed: impl FnOnce(),
 ) -> Result<Met, PairingError> {
     let mut stream = Timed::new(stream, within);
     let (joiner, host) = (Identity::new(JOINER), Identity::new(HOST));
@@ -144,6 +146,7 @@ pub(crate) fn join(
 
     let mut noise = handshake(spake, &share, this_mac, |b| b.build_initiator())?;
     let proof = seal(&mut noise, &[])?;
+    guessed();
     say(&mut stream, &proof)?;
     let theirs = hear_answer(&mut stream, Stage::PairingCard)?;
     let theirs = open(&mut noise, &theirs)?;

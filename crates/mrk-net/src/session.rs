@@ -49,7 +49,7 @@ impl Link {
         self.end(NetError::Closed);
     }
 
-    fn check_open(&self) -> Result<(), NetError> {
+    pub(crate) fn check_open(&self) -> Result<(), NetError> {
         lock(&self.ended).map_or(Ok(()), Err)
     }
 

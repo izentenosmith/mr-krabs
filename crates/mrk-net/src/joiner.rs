@@ -12,13 +12,13 @@ use crate::code::TRIES;
 use crate::decision::Decision;
 use crate::{Closer, Code, Limits, OtherMac, PairingError, ThisMac, proof};
 
-/// Keep one for as long as its person is trying to pair: it counts the attempts, and a new one starts
-/// counting again.
+/// Keep one for as long as its person is trying to pair: it counts how often it proved each code,
+/// and a new one starts counting again.
 pub struct Joiner {
     this_mac: ThisMac,
     limits: Limits,
     calls: Arc<Calls>,
-    /// The codes typed, and the attempts started with each.
+    /// The codes typed, and how often each was proved.
     tried: Vec<(Code, u8)>,
 }
 
@@ -33,9 +33,9 @@ impl Joiner {
         })
     }
 
-    /// Tries this code once, without waiting: a person types it each time. An attempt gives whoever
-    /// is at that address one guess at the code, so after three with the same one, whatever came of
-    /// them, it is refused with [`PairingError::CodeGone`] and nobody is dialled.
+    /// Tries this code once, without waiting: a person types it each time. Proving it gives whoever
+    /// is at that address one guess at the code, so after three proofs of the same one, whatever came
+    /// of them, it is refused with [`PairingError::CodeGone`] and nobody is dialled.
     pub fn next(
         &mut self,
         address: SocketAddr,
@@ -60,17 +60,23 @@ impl Joiner {
             return Err(PairingError::CodeGone);
         }
         let stream = self.calls.connect(address, self.limits.connect)?;
-        // Someone is there. Counted before anything is said, as the host does.
-        self.tried[at].1 += 1;
-        let (other_mac, noise) = proof::join(&stream, &self.this_mac, code, self.limits.join)?;
+        let proofs = &mut self.tried[at].1;
+        let guessed = || *proofs += 1;
+        let limit = self.limits.join;
+        let (other_mac, noise) = proof::join(&stream, &self.this_mac, code, limit, guessed)?;
         Ok(JoinerPairing {
             other_mac,
             decision: Decision::of_joiner(stream, noise, &self.limits)?,
-            answer: self.limits.answer,
         })
     }
 
-    /// Ends the attempt in progress and refuses the next ones. A pairing already given goes on.
+    /// Lets it dial again after its [`Closer`] was used, as when a person cancels and tries once
+    /// more. The attempts stay counted; closers taken before no longer do anything.
+    pub fn reopen(&mut self) {
+        self.calls = Arc::default();
+    }
+
+    /// Ends the attempt in progress and refuses the next ones, until [`reopen`](Self::reopen). A pairing already given goes on.
     pub fn closer(&self) -> Closer {
         Closer::of_calls(&self.calls)
     }
@@ -81,7 +87,6 @@ impl Joiner {
 pub struct JoinerPairing {
     other_mac: OtherMac,
     decision: Decision,
-    answer: Duration,
 }
 
 impl JoinerPairing {
@@ -95,15 +100,17 @@ impl JoinerPairing {
     }
 
     /// Confirms, and waits for the first Mac to accept. Save it first, and undo it if this fails.
-    /// After [`PairingError::NoAnswer`] the first Mac may count the two as paired.
-    pub fn confirm(self) -> Result<OtherMac, PairingError> {
-        self.decision.confirm(self.answer)?;
-        Ok(self.other_mac)
+    /// After [`PairingError::NoAnswer`] the first Mac may count the two as paired. To be called once;
+    /// another thread may [`refuse`](Self::refuse) meanwhile, which comes too late if the first Mac
+    /// has accepted.
+    pub fn confirm(&self) -> Result<OtherMac, PairingError> {
+        self.decision.confirm()?;
+        Ok(self.other_mac.clone())
     }
 
     /// The reason is the caller's, or [`CANCELLED`](crate::CANCELLED). Returns once the other Mac
     /// has it, or shortly after.
-    pub fn refuse(self, reason: u8) {
+    pub fn refuse(&self, reason: u8) {
         self.decision.refuse(reason);
     }
 

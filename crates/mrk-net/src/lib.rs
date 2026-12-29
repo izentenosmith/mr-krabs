@@ -15,10 +15,11 @@
 //! alone counts them as paired and the joiner gets [`PairingError::NoAnswer`]: nothing can rule
 //! that out, since whoever speaks last never knows whether it was heard. A crash between saving and
 //! the last call also leaves a Mac saved on one side only, and unpairing it there is the way out.
+//! Undoing a save doesn't cut a session that the other Mac opened meanwhile: see Unpairing.
 //!
 //! The attempts are counted by the [`PairingHost`] and by the [`Joiner`], so making new ones gives
 //! more of them: a new host has a new code, but a new joiner may be given the old one. Keep a single
-//! joiner while its person is trying.
+//! joiner while its person is trying, and [`reopen`](Joiner::reopen) it if they cancel.
 //!
 //! The card's content is encrypted and its length is not. If that says something, fill the card up
 //! to a fixed size.
@@ -27,8 +28,9 @@
 //! Two versions can only tell each other apart while both speak the same handshake. So these
 //! never change, whatever [`TRANSPORT_VERSION`] says: the prologue, the 3-byte record header, the
 //! three Noise XX messages with the version as payload of the second and third, and the verdict.
-//! In pairing: the names given to SPAKE2 and Noise, the first four messages, and the version at the
-//! start of what each Mac then says. The rest may change with the version.
+//! In pairing: the names given to SPAKE2 and Noise, the first four messages, the fifth's encryption
+//! and size limit, and the version at the start of what each Mac says in those two. The rest may
+//! change with the version.
 //!
 //! # Unpairing
 //! Trust is asked once, in the handshake. To cut a session already open, keep its [`Closer`]. A

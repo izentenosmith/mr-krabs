@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use snow::TransportState;
 use tracing::info;
 
+use crate::code::Moment;
 use crate::session::{Link, Open};
 use crate::wire::{Message, Stage};
 use crate::{Closer, Limits, NetError, PairingError, lock, wait_while};
@@ -16,6 +17,8 @@ use crate::{Closer, Limits, NetError, PairingError, lock, wait_while};
 pub(crate) struct Decision {
     open: Open,
     heard: Arc<Heard>,
+    /// How long the joiner waits for its answer.
+    answer: Duration,
 }
 
 /// What the other Mac has said, as its reader finds it.
@@ -26,6 +29,8 @@ struct Heard {
 
 struct State {
     word: Word,
+    /// When the word came.
+    came: Option<Moment>,
     ended: Option<PairingError>,
 }
 
@@ -64,17 +69,29 @@ impl Decision {
         expected: Message,
         word: Word,
     ) -> Result<Self, NetError> {
-        let open = Open::start(stream, noise, Stage::Pairing, limits)?;
-        let ended = None;
+        // A ping that takes longer has nobody at the other end, and would keep the last word waiting.
+        let limits = Limits {
+            send_frame: limits.farewell,
+            ..limits.clone()
+        };
+        let open = Open::start(stream, noise, Stage::Pairing, &limits)?;
         let heard = Arc::new(Heard {
-            state: Mutex::new(State { word, ended }),
+            state: Mutex::new(State {
+                word,
+                came: None,
+                ended: None,
+            }),
             changed: Condvar::new(),
         });
         let (link, hearing) = (open.0.clone(), heard.clone());
         thread::Builder::new()
             .spawn(move || hearing.listen(&link, &expected))
             .map_err(NetError::no_thread)?;
-        Ok(Self { open, heard })
+        Ok(Self {
+            open,
+            heard,
+            answer: limits.answer,
+        })
     }
 
     /// Waits up to `most` for the end, which is the error.
@@ -109,8 +126,9 @@ impl Decision {
     }
 
     /// The joiner confirms, and waits for the host to accept.
-    pub(crate) fn confirm(&self, within: Duration) -> Result<(), PairingError> {
+    pub(crate) fn confirm(&self) -> Result<(), PairingError> {
         let since = Instant::now();
+        let within = self.answer;
         let mut state = lock(&self.heard.state);
         if let Some(ended) = state.ended {
             return Err(ended);
@@ -119,6 +137,8 @@ impl Decision {
         drop(state);
 
         let link = &self.open.0;
+        // The reader may not have noticed yet. The host has heard nothing, so it can't accept.
+        link.check_open().map_err(|e| self.fail(e))?;
         let answer = match link.write_most(within, &Message::Confirmed) {
             Ok(()) => {
                 let left = within.saturating_sub(since.elapsed());
@@ -144,6 +164,11 @@ impl Decision {
     /// The host's answer to the confirmation.
     pub(crate) fn accept(&self) -> Result<(), PairingError> {
         self.check(Duration::ZERO)?;
+        let came = lock(&self.heard.state).came;
+        // The joiner's wait began before its word came here, so it has given up by now.
+        if came.is_none_or(|came| Moment::now().since(came) >= self.answer) {
+            return Err(self.fail(NetError::TimedOut));
+        }
         self.say_last(&Message::Accepted)?;
         info!("paired");
         Ok(())
@@ -205,6 +230,7 @@ impl Heard {
         let is_due = state.word == Word::Due;
         if is_due {
             state.word = Word::Come;
+            state.came = Some(Moment::now());
             self.changed.notify_all();
         }
         is_due

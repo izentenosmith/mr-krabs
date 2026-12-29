@@ -31,6 +31,7 @@ fn ac09_a_refusal_reaches_the_other_with_its_reason_whoever_refuses() {
     // Pings cross everything that is said.
     let busy = Limits {
         ping_every: ms(1),
+        farewell: ms(20_000),
         ..Limits::default()
     };
     for reason in [CANCELLED, 1, 77, 255].into_iter().cycle().take(24) {
@@ -53,6 +54,51 @@ fn ac09_a_refusal_reaches_the_other_with_its_reason_whoever_refuses() {
         let joining = thread::spawn(move || joined.confirm());
         confirmed(&pairing).unwrap().refuse(reason);
         assert_eq!(joining.join().unwrap(), Err(refused));
+    }
+}
+
+#[test]
+fn a_joiner_may_still_cancel_while_it_waits_for_the_answer() {
+    let (_host, pairing, joined) = undecided(Limits::default());
+    thread::scope(|scope| {
+        let joining = scope.spawn(|| joined.confirm());
+        let confirmed = confirmed(&pairing).unwrap();
+        joined.refuse(CANCELLED);
+        let refused = PairingError::Refused { reason: CANCELLED };
+        assert_eq!(pairing.next(PATIENCE).err(), Some(refused));
+        assert_eq!(confirmed.accept(), Err(refused));
+        assert_eq!(joining.join().unwrap(), Err(PairingError::NoAnswer));
+    });
+}
+
+/// The joiner stopped waiting, though nobody could tell the host.
+#[test]
+fn a_host_does_not_accept_once_the_joiner_has_stopped_waiting() {
+    let host = host(quick());
+    let mut joiner = RawMac::joiner(host.local_address(), key(2));
+    joiner.join(host.code().digits(), (TRANSPORT_VERSION, [2; 16], b""));
+    let pairing = proved(&host);
+    joiner.say_sealed(&Message::Confirmed);
+    let confirmed = confirmed(&pairing).unwrap();
+    thread::sleep(quick().answer);
+    assert_eq!(confirmed.accept(), Err(NetError::TimedOut.into()));
+}
+
+/// Just after the end, before anything has noticed it.
+#[test]
+fn what_could_not_be_said_is_an_error_on_either_side() {
+    let closed = PairingError::from(NetError::Closed);
+    for _ in 0..50 {
+        let (_host, pairing, joined) = undecided(Limits::default());
+        let joining = thread::spawn(move || joined.confirm());
+        let confirmed = confirmed(&pairing).unwrap();
+        pairing.closer().close();
+        assert_eq!(confirmed.accept(), Err(closed));
+        assert_eq!(joining.join().unwrap(), Err(PairingError::NoAnswer));
+
+        let (_host, _pairing, joined) = undecided(Limits::default());
+        joined.closer().close();
+        assert_eq!(joined.confirm(), Err(closed), "it had confirmed nothing");
     }
 }
 
@@ -204,6 +250,26 @@ fn ac12_both_learn_which_mac_to_update_only_with_the_right_code() {
         let told = join(address, &Code::parse("123456").unwrap(), Limits::default());
         assert_eq!(told.err(), Some(update));
         assert_eq!(answering.join().unwrap(), ours);
+    }
+
+    // Nothing else is looked at: neither what is missing nor what is wrong.
+    let next = (ours + 1).to_be_bytes();
+    let update = PairingError::from(NetError::UpdateNeeded { this_mac: true });
+    for (said, public) in [
+        (next.to_vec(), None),
+        ([&next[..], &[2; 16]].concat(), Some([0; 32])),
+    ] {
+        let host = host(Limits::default());
+        let mut other = RawMac::joiner(host.local_address(), key(2));
+        if let Some(public) = public {
+            other = other.with_low_order(public);
+        }
+        other.begin(host.code().digits());
+        other.hear_key();
+        other.prove();
+        assert!(other.hear_host().is_ok());
+        other.introduce_as(&said);
+        assert_ended(&host, update);
     }
 
     // With a wrong code there is nothing to say about versions.

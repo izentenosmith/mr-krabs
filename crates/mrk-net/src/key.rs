@@ -24,13 +24,14 @@ impl TryFrom<&[u8]> for PublicKey {
     type Error = NetError;
 
     /// Exactly 32 bytes that are not a point of low order, with which anyone could agree without
-    /// a private key (X-805); otherwise [`NetError::Malformed`].
+    /// a private key (X-805), and whose last bit, which the algorithm ignores, isn't set, or one Mac
+    /// could look like two; otherwise [`NetError::Malformed`].
     fn try_from(bytes: &[u8]) -> Result<Self, NetError> {
         let bytes: [u8; 32] = bytes.try_into().map_err(|_| NetError::Malformed)?;
         // RFC 7748, section 6.1: with one of those, and only then, any private key gives zeros.
         let mut agreed = [0; 32];
         x25519(&[1; 32])?.dh(&bytes, &mut agreed)?;
-        if agreed == [0; 32] {
+        if agreed == [0; 32] || bytes[31] & 128 != 0 {
             return Err(NetError::Malformed);
         }
         Ok(Self(bytes))
@@ -122,6 +123,15 @@ mod tests {
         assert_ne!(one.public(), other.public());
         let again = StaticKey::from_bytes(*one.to_bytes()).unwrap();
         assert_eq!(again.public(), one.public());
+    }
+
+    /// The algorithm ignores the last bit, so with it set the same Mac would look like another.
+    #[test]
+    fn a_key_has_one_form_only() {
+        let key = StaticKey::generate().unwrap().public();
+        let mut other = *key.as_bytes();
+        other[31] ^= 128;
+        assert_eq!(PublicKey::try_from(&other[..]), Err(NetError::Malformed));
     }
 
     #[test]

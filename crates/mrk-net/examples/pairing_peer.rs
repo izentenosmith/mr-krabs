@@ -30,8 +30,9 @@ fn main() -> Result<(), PairingError> {
         }
     };
     let confirmed = pairing.next(PATIENCE)?.expect("nobody confirmed");
-    confirmed.accept()?;
+    // Kept first, as the crate asks.
     let paired = pairing.other_mac().clone();
+    confirmed.accept()?;
     println!(
         "{} {} {}",
         hex(paired.key.as_bytes()),

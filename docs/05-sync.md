@@ -18,10 +18,12 @@ flowchart TB
     subgraph mrk-sync
       HLC[HLC clock]
       Disc[mDNS advertiser/browser<br/>_mrkrabs._tcp]
-      Pair[Pairing<br/>SPAKE2 + key exchange]
-      Tr[Transport<br/>Noise XX over TCP]
       Proto[Protocol<br/>version vectors + batches]
       Merge[Merger<br/>per-field LWW + invariants]
+    end
+    subgraph mrk-net
+      Pair[Pairing<br/>SPAKE2 + key exchange]
+      Tr[Transport<br/>Noise XX over TCP]
     end
     subgraph mrk-store
       CL[Change-log writer<br/>same SQL tx as mutation]
@@ -64,7 +66,7 @@ sequenceDiagram
     Note over A,B: Pairing done. All later sessions use Noise XX with pinned keys.
 ```
 
-- SPAKE2 prevents an active attacker on the Wi-Fi from MITM-ing the key exchange without knowing the code. A code allows 3 started attempts on each Mac, right or wrong, and is used once ([ADR-0022](adr/0022-pairing-with-a-typed-code.md)).
+- SPAKE2 prevents an active attacker on the Wi-Fi from MITM-ing the key exchange without knowing the code. A code allows 3 started attempts on the first Mac, right or wrong, and is used once; the new Mac proves it 3 times at most ([ADR-0022](adr/0022-pairing-with-a-typed-code.md)).
 - The code lasts 2 minutes, the time the Mac sleeps included.
 - The card is what each Mac says about its household and its member. `mrk-net` carries it without reading it.
 - Each Mac undoes what it stored if its last call fails. If "accepted" is lost, A alone counts them as paired: B says so, and A is unpaired there.

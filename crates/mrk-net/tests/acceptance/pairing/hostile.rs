@@ -286,17 +286,14 @@ fn ac17_who_does_not_know_the_code_sees_nothing_of_either_mac() {
     }
 }
 
-/// Arbitrary bytes, or the message that was due with some of its bits flipped.
-fn spoil_message(due: Vec<u8>, noise: &[u8], flips: &[(usize, u8)]) -> Vec<u8> {
-    if flips.is_empty() {
-        return noise.to_vec();
-    }
-    let mut spoilt = due;
-    for (at, bit) in flips {
-        let at = at % spoilt.len();
-        spoilt[at] ^= 1 << (bit % 8);
-    }
-    spoilt
+fn arbitrary(peer: &mut RawMac, noise: Vec<u8>, has_header: bool) {
+    let sent = if has_header {
+        record(PAIRING, &noise)
+    } else {
+        noise
+    };
+    // It fails when the other side has seen enough.
+    let _ = peer.raw.stream.write_all(&sent);
 }
 
 fn noise() -> impl Strategy<Value = Vec<u8>> {
@@ -312,7 +309,7 @@ proptest! {
     fn ac18_fuzz_a_host_at_each_step(
         step in 0..4_usize,
         noise in noise(),
-        flips in prop::collection::vec((any::<usize>(), any::<u8>()), 0..3),
+        flip in prop::option::of((any::<usize>(), any::<u8>())),
         has_header in any::<bool>(),
     ) {
         let host = host(Limits::default());
@@ -328,10 +325,15 @@ proptest! {
         if step > 2 {
             peer.introduce((TRANSPORT_VERSION, [2; 16], b"tarjeta"));
         }
-        let due = record(PAIRING, &pattern([33, 48, 64, 18][step]));
-        let sent = spoil_message(due, &noise, &flips);
-        let sent = if has_header { record(PAIRING, &sent) } else { sent };
-        let _ = peer.raw.stream.write_all(&sent);
+        // The message that was due with one bit changed, or arbitrary bytes.
+        peer.flip = flip;
+        match (flip, step) {
+            (None, _) => arbitrary(&mut peer, noise, has_header),
+            (_, 0) => peer.begin(host.code().digits()),
+            (_, 1) => peer.prove(),
+            (_, 2) => peer.introduce((TRANSPORT_VERSION, [2; 16], b"tarjeta")),
+            _ => peer.say_sealed(&Message::Confirmed),
+        }
         drop(peer);
         if step > 2 {
             prop_assert!(proved(&host).next(PATIENCE).is_err());
@@ -348,7 +350,7 @@ proptest! {
     fn ac18_fuzz_a_joiner_at_each_step(
         step in 0..3_usize,
         noise in noise(),
-        flips in prop::collection::vec((any::<usize>(), any::<u8>()), 0..3),
+        flip in prop::option::of((any::<usize>(), any::<u8>())),
         has_header in any::<bool>(),
     ) {
         let (entry, address) = raw_listener();
@@ -362,10 +364,13 @@ proptest! {
                 peer.introduce((TRANSPORT_VERSION, [1; 16], b"tarjeta"));
                 peer.hear_joiner();
             }
-            let due = record(PAIRING, &pattern([34, 66, 18][step]));
-            let sent = spoil_message(due, &noise, &flips);
-            let sent = if has_header { record(PAIRING, &sent) } else { sent };
-            let _ = peer.raw.stream.write_all(&sent);
+            peer.flip = flip;
+            match (flip, step) {
+                (None, _) => arbitrary(&mut peer, noise, has_header),
+                (_, 0) => peer.answer("123456"),
+                (_, 1) => peer.introduce((TRANSPORT_VERSION, [1; 16], b"tarjeta")),
+                _ => peer.say_sealed(&Message::Accepted),
+            }
         });
         let joined = join(address, &Code::parse("123456").unwrap(), Limits::default());
         answering.join().unwrap();
@@ -452,8 +457,9 @@ fn ac22_no_code_key_id_card_or_address_is_logged_or_printed() {
     assert!(pairing.next(PATIENCE).is_err());
     let other_code = gone.code().digits().to_owned();
 
-    for word in ["WRONG_CODE", "REFUSED", "paired"] {
-        eventually(word, || logged().contains(word));
+    for event in ["WRONG_CODE", "REFUSED", " paired"] {
+        let is_there = |line: &str| line.contains(event) && !line.contains("not paired");
+        eventually(event, || logged().lines().any(is_there));
     }
     // Without the times, whose fractions are six digits.
     let log = logged();

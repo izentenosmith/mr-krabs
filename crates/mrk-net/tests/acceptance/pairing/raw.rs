@@ -30,6 +30,8 @@ pub struct RawMac {
     spake: Option<Spake2<Ed25519Group>>,
     noise: Option<HandshakeState>,
     pub sealed: Option<TransportState>,
+    /// Flips one bit of the next record: which byte, and which of its bits.
+    pub flip: Option<(usize, u8)>,
 }
 
 impl RawMac {
@@ -42,6 +44,7 @@ impl RawMac {
             spake: None,
             noise: None,
             sealed: None,
+            flip: None,
         }
     }
 
@@ -56,6 +59,15 @@ impl RawMac {
     pub fn with_low_order(mut self, public: [u8; 32]) -> Self {
         self.low_order = Some(public);
         self
+    }
+
+    fn send(&mut self, body: &[u8]) {
+        let mut record = record(PAIRING, body);
+        if let Some((at, bit)) = self.flip.take() {
+            let at = at % record.len();
+            record[at] ^= 1 << (bit % 8);
+        }
+        self.raw.write(&record);
     }
 
     fn start(&mut self, code: &str) -> Vec<u8> {
@@ -88,7 +100,7 @@ impl RawMac {
     pub fn begin(&mut self, code: &str) {
         let message = self.start(code);
         assert_eq!(message.len(), 33);
-        self.raw.write(&record(PAIRING, &message));
+        self.send(&message);
     }
 
     /// Message 2, at the joiner: its first byte, and nothing after it unless the host goes on.
@@ -108,7 +120,7 @@ impl RawMac {
     pub fn prove(&mut self) {
         let message = self.noise_message(b"");
         assert_eq!(message.len(), 48);
-        self.raw.write(&record(PAIRING, &message));
+        self.send(&message);
     }
 
     /// Message 4, at the joiner.
@@ -125,12 +137,16 @@ impl RawMac {
 
     /// Message 5, or 4 with its first byte.
     pub fn introduce(&mut self, (version, id, card): (u16, [u8; 16], &[u8])) {
-        let said = [&version.to_be_bytes()[..], &id, card].concat();
-        let mut message = self.noise_message(&said);
+        self.introduce_as(&[&version.to_be_bytes()[..], &id, card].concat());
+    }
+
+    /// The same, saying just this.
+    pub fn introduce_as(&mut self, said: &[u8]) {
+        let mut message = self.noise_message(said);
         if !self.is_joiner {
             message.insert(0, GOES_ON);
         }
-        self.raw.write(&record(PAIRING, &message));
+        self.send(&message);
         self.end_if_done();
     }
 
@@ -140,8 +156,7 @@ impl RawMac {
         assert_eq!((kind, theirs.len()), (PAIRING, 33));
         let mine = self.start(code);
         self.agree(&theirs);
-        self.raw
-            .write(&record(PAIRING, &[&[GOES_ON], &mine[..]].concat()));
+        self.send(&[&[GOES_ON], &mine[..]].concat());
     }
 
     /// Message 3, at the host: whether the joiner's code is this one.
@@ -186,7 +201,7 @@ impl RawMac {
             let mut sealed = vec![0; plaintext.len() + 16];
             let noise = self.sealed.as_mut().unwrap();
             noise.write_message(&plaintext, &mut sealed).unwrap();
-            self.raw.write(&record(PAIRING, &sealed));
+            self.send(&sealed);
         }
     }
 
