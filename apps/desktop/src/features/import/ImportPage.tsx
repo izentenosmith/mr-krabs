@@ -18,7 +18,7 @@ import { StateBlock } from "@/features/transactions/StateBlock";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
 import { EditFormatDialog } from "./EditFormatDialog";
-import { useLockedWhileRunning, useRunningImport } from "./ImportProvider";
+import { useLockedWhileRunning, useRunningImport, type UndoHandlers } from "./ImportProvider";
 import { FormatList, HistoryList, UnfinishedList } from "./lists";
 import { PdfDialogs } from "./PdfDialogs";
 import { ProgressBlock, StepAnnouncer } from "./ProgressBlock";
@@ -120,9 +120,9 @@ export function ImportPage() {
     finish(id);
   };
 
-  const undo = (batch: ImportBatchDto, opener: HTMLElement) => {
+  const undoSteps = (batch: ImportBatchDto, opener: Element | null): UndoHandlers => {
     undoFocus.opened(opener);
-    running.openUndo(batch, {
+    return {
       onAccepted: () =>
         // After the dialog unmounts; the row that opened it gave its place to the progress.
         setTimeout(() => {
@@ -130,8 +130,19 @@ export function ImportPage() {
           undoFocus.opened();
         }, 0),
       onDone: () => undoFocus.arm(batch.id, focusChoose),
-    });
+    };
   };
+  const { pageUndo } = running;
+  useEffect(() => {
+    pageUndo.current = (batch) => {
+      // With focus nowhere, the page title has it once the dialog closes (R11 d).
+      if (document.activeElement === document.body) focusPageTitle();
+      return undoSteps(batch, document.activeElement);
+    };
+    return () => {
+      pageUndo.current = null;
+    };
+  });
 
   const isEmpty = imports.data !== undefined && unfinished.length === 0 && history.length === 0;
   const isFormatShown = formats.data === undefined || formats.data.length > 0;
@@ -167,7 +178,7 @@ export function ImportPage() {
           )}
           {(imports.data === undefined || history.length > 0) && (
             <ListSection title={t("import.history")} query={imports}>
-              <HistoryList batches={history} lists={lists} accountOf={accountOf} onUndo={undo} />
+              <HistoryList batches={history} lists={lists} accountOf={accountOf} onUndo={(batch, opener) => running.openUndo(batch, undoSteps(batch, opener))} />
             </ListSection>
           )}
           {isFormatShown && (

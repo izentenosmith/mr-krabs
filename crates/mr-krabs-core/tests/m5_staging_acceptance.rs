@@ -1942,6 +1942,31 @@ fn c13_an_account_keeps_its_currency_while_it_has_a_review() {
     env.ok("account_update", dollars);
 }
 
+/// Criterion 37 of the review page: the account has no transactions, so the reason is the review.
+#[test]
+fn an_account_under_review_says_so() {
+    let mut env = Env::new("under-review");
+    let batch = env.stage_csv("nov.csv", "savings", SMALL);
+    let update = |field: &str, value: &str| {
+        let mut input = json!({ "name": "savings", "kind": "savings", "currency": "CLP" });
+        input[field] = json!(value);
+        json!({ "id": env.accounts["savings"], "input": input })
+    };
+    let changes = [
+        ("currency", update("currency", "USD")),
+        ("kind", update("kind", "checking")),
+    ];
+    for (field, change) in &changes {
+        let error = env.refused("account_update", change.clone());
+        assert_eq!(field_of(&error), [*field]);
+        assert_eq!(error.fields.unwrap()[*field], "errors.field.underReview");
+    }
+    env.ok("import_discard", json!({ "id": batch["id"] }));
+    for (_, change) in changes {
+        env.ok("account_update", change);
+    }
+}
+
 /// F13: names apply again, and nothing the user entered stays.
 #[test]
 fn c13_another_account_keeps_what_the_format_knows_and_nothing_of_the_users() {

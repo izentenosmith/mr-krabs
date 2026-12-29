@@ -2,7 +2,7 @@
 
 Two Mr Krabs instances in the same household converge over the home LAN — no server, no cloud relay.
 
-**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; and `mrk-net`, which can connect and pair two Macs, but the app doesn't use it yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; discovery, and pairing and transport in the app, are M8.
+**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; and `mrk-net`, which can find, pair and connect two Macs, but the app doesn't use it yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; discovery, pairing and transport in the app are M8.
 
 ## Goals & non-goals
 - ✅ Offline-first: each device is fully functional alone; sync is opportunistic.
@@ -17,11 +17,11 @@ Two Mr Krabs instances in the same household converge over the home LAN — no s
 flowchart TB
     subgraph mrk-sync
       HLC[HLC clock]
-      Disc[mDNS advertiser/browser<br/>_mrkrabs._tcp]
       Proto[Protocol<br/>version vectors + batches]
       Merge[Merger<br/>per-field LWW + invariants]
     end
     subgraph mrk-net
+      Disc[Discovery<br/>mDNS, _mrkrabs._tcp]
       Pair[Pairing<br/>SPAKE2 + key exchange]
       Tr[Transport<br/>Noise XX over TCP]
     end
@@ -41,8 +41,12 @@ flowchart TB
 
 ## Discovery (mDNS / Bonjour)
 - Service type `_mrkrabs._tcp.local`, random high TCP port.
-- The announcement is anonymous (M8/DEC-811): it says only that a Mr Krabs is here, under a random name for each launch. The key check decides who the peer is. A readable name shows only while the pairing window is open.
-- Crate: `mdns-sd` (pure Rust). There is no connecting by typed address (M8/DEC-812): when the Macs don't find each other, the app says what to check.
+- The announcement is anonymous (M8/DEC-811): it says only that a Mr Krabs is here, under a random name for each launch. The key check decides who the peer is. A readable name is said only with a code: it ends by itself 120 s after the code was made, the time asleep included (a clock set back may add as much as it was set back); if the code is used before, the caller ends it, and the goodbye doesn't repeat it.
+- `mrk-net` speaks the little of multicast DNS that this needs itself, on `socket2` and `if-addrs` (M8/DEC-832): `mdns-sd` can't say that nothing goes out, nor bound what strangers make it hold.
+- A Mac announces itself only while paired with the app open, or while it shows a code; one that searches asks and says nothing of itself. `mrk-net` doesn't know whether a Mac is paired: announcing one that isn't is for the caller to avoid. An announcement lasts 120 s, and a goodbye ends it.
+- Only Wi-Fi and cable with a private or link-local IPv4 address, never the default route, which with a VPN is the tunnel. The caller learns whether the network works, is blocked (macOS or a VPN) or isn't there.
+- What is heard is a hint: the address used is the one the packet came from, and the lists and rates are bounded. A device of the same network can forge its address: it can put any neighbour in the list, or change a listed Mac's name, code mark and port until that Mac speaks again, which a flood in its name can prevent. It gets no further than the code or the key.
+- There is no connecting by typed address (M8/DEC-812): when the Macs don't find each other, the app says what to check.
 
 ## Pairing (explicit, one time)
 

@@ -32,5 +32,12 @@ export function lessSent(now: Selection, done: Selection): Selection {
   return { ...now, except: new Set([...now.except, ...done.ids]) };
 }
 
+/** Whether every row picked is among these. All of a filter needs all its pages. */
+export function hasAll(s: Selection, loaded: readonly { id: string }[]) {
+  if (s.type === "filter") return false;
+  const here = new Set(loaded.map((r) => r.id));
+  return [...s.ids].every((id) => here.has(id));
+}
+
 export const sent = (s: Selection): ImportRowSelection =>
   s.type === "ids" ? { type: "ids", ids: [...s.ids] } : { type: "filter", filter: s.filter, exceptIds: [...s.except] };
