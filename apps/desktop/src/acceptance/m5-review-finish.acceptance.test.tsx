@@ -285,6 +285,24 @@ describe("C25: ⌘Z", () => {
     await focused(() => screen.getByRole("button", { name: `Deshacer la importación de ${FILE}` }));
   });
 
+  it.each([
+    ["the toast", async () => fireEvent.click(await button("Deshacer"))],
+    ["⌘Z", async () => undoKey()],
+  ])("undone from %s on Importar, focus ends where the row's own button would leave it", async (_, undo) => {
+    load(two);
+    api.import.undoPreview.mockResolvedValue(undoPreview({ batchId: ID, deletedCount: 2 }));
+    await openTable();
+    await press("Importar 2 en Visa Hogar");
+    await focused(() => screen.getByRole("button", { name: `Deshacer la importación de ${FILE}` }));
+    await undo();
+    const d = await dialog("Deshacer importación");
+    await d.findByText("Se eliminan 2 movimientos creados por la importación.");
+    fireEvent.click(d.getByRole("button", { name: "Deshacer importación" }));
+    await dialogGone();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Deshacer la importación/ })).not.toBeInTheDocument());
+    await focused(() => screen.getByRole("button", { name: "Elegir archivo" }));
+  });
+
   it("brings back an archived category once, then does nothing", async () => {
     open("/categories");
     await title("Categorías");

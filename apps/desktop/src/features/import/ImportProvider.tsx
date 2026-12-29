@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -111,6 +111,8 @@ interface RunningImport {
   refuse: (error: ApiError) => void;
   cancel: () => void;
   openUndo: (batch: ImportBatchDto, handlers?: UndoHandlers) => void;
+  /** What the page on screen does about an undo it didn't open: from the toast or with ⌘Z. */
+  pageUndo: RefObject<((batch: ImportBatchDto) => UndoHandlers) | null>;
   /** Does something of a page the user left, once nothing runs, and says if it fails. */
   afterRunning: (work: () => Promise<unknown>) => void;
 }
@@ -441,7 +443,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     [step, done, total, cancellable],
   );
 
-  const openUndo: RunningImport["openUndo"] = (batch, handlers = {}) => setUndoing({ batch, opener: document.activeElement, handlers });
+  const pageUndo: RunningImport["pageUndo"] = useRef(null);
+  const openUndo: RunningImport["openUndo"] = (batch, handlers = pageUndo.current?.(batch) ?? {}) => setUndoing({ batch, opener: document.activeElement, handlers });
   const value: RunningImport = {
     isRunning,
     shown: isShown && stable ? { ...stable, fileName } : null,
@@ -472,6 +475,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     refuse: setRefusal,
     cancel,
     openUndo,
+    pageUndo,
     afterRunning,
   };
 
