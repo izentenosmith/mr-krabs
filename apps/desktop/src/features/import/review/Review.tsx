@@ -5,7 +5,7 @@ import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-q
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type ImportAskedAgainDto, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto, type RuleSaveDto, type SplitInput } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportAskedAgainDto, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowSelection, type RuleSaveDto, type SplitInput } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LoadError } from "@/components/LoadError";
@@ -13,14 +13,13 @@ import { NotAvailable } from "@/components/NotAvailable";
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { isNegative } from "@/components/report/ReportAmount";
-import { ignoredQuery, rulesQuery, useRuleData } from "@/features/rules/queries";
+import { rulesQuery, useRuleData } from "@/features/rules/queries";
 import { ruleStartOf, type RuleStart } from "@/features/rules/ruleForm";
 import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
-import { importQuery } from "../queries";
 import { QueryNote } from "../QueryNote";
 import { RetryArea } from "../RetryArea";
 import { AccountDialog } from "./AccountDialog";
@@ -29,7 +28,7 @@ import { Filters, SelectionBar } from "./FilterBar";
 import { focusGuard, isFocusFree } from "./focusGuard";
 import { archivedNotice, Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
-import { nextUnresolved, refreshReview, resolveName, unknownQuery } from "./queries";
+import { nextUnresolved, refreshReview, unknownQuery } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type RowAction, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
 import { countSelected, everything, isSelected, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
@@ -41,6 +40,8 @@ import { useIsGone, useLeaveWhenGone } from "./useIsGone";
 import { useReviewRows } from "./useReviewRows";
 import { useRowChanges } from "./useRowChanges";
 import { useRowWords } from "./words";
+
+const only = (row: ImportRowDto): ImportRowSelection => ({ type: "ids", ids: [row.id] });
 
 type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "share"; row?: ImportRowDto } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
@@ -89,7 +90,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   };
 
   const hasChanged = useRef(false);
-  const { write, isSaving, lock, whileRunning } = useRowChanges(batchId, () => {
+  const { isSaving, lock, whileRunning, ...changes } = useRowChanges(batchId, () => {
     setRefusal(null);
     hasChanged.current = true;
   });
@@ -135,12 +136,13 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     if (rows.length === 0 && document.activeElement === document.body && !dialog) focusPrimary();
   });
 
+  /** What was done and, when some couldn't be, how many stayed. */
+  const tell = (done: string, more?: string | false | 0 | null) => toast(more ? `${done} ${more}` : done);
+  const stayed = (count: number) => count > 0 && t("import.review.stayed", { count });
   const failedToast = (raw: unknown) => (isNotImplemented(raw) ? notAvailableToast(t) : toast.error(t(answerCopyKey(raw))));
   const failedToRead = async (raw: unknown) => {
     if (!(await isGone(raw))) failedToast(raw);
   };
-  const update = (rowsSent: Parameters<typeof api.import.updateRows>[0]["rows"], patch: ImportRowPatch) =>
-    write(() => api.import.updateRows({ batchId, rows: rowsSent, patch }));
 
   const returnTo = useRef<Target | null>(null);
   /** The row, else the one that takes its place when the filter lets it go. One that isn't here was opened from another: that one. */
@@ -156,7 +158,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   };
   const saveRow = async (row: ImportRowDto, patch: ImportRowPatch, goesOn: boolean) => {
     const back = near(row.id);
-    const answer = Object.keys(patch).length > 0 ? await update({ type: "ids", ids: [row.id] }, patch) : undefined;
+    const answer = Object.keys(patch).length > 0 ? await changes.update(only(row), patch) : undefined;
     if (answer === null) return;
     returnTo.current = back;
     const asked = answer?.askedAgain.find((a) => a.row.id === row.id);
@@ -175,19 +177,10 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     setDialog((open) => open ?? { type: "rule", start: ruleStartOf(proposal) });
   };
   const ruleSaved = ({ reviewRowsChanged: count }: RuleSaveDto) => {
-    hasChanged.current = true;
-    setRefusal(null);
-    toast([t("rules.created"), count && t("import.review.ruleUsed", { count })].filter(Boolean).join(" "));
-    void refreshReview(qc, batchId);
-    void qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
+    tell(t("rules.created"), count && t("import.review.ruleUsed", { count }));
+    changes.changed();
     void qc.invalidateQueries({ queryKey: rulesQuery.queryKey });
     setDialog(null);
-  };
-  /** The file's own text, which is what Rust learned from. */
-  const ignoreSuggestion = async ({ fileDescription, categoryId }: ImportRowDto): Promise<Pick<ImportRowsChangeDto, "askedAgain"> & Partial<ImportRowsChangeDto>> => {
-    await api.suggestion.ignore({ description: fileDescription, categoryId: categoryId! });
-    void qc.invalidateQueries({ queryKey: ignoredQuery.queryKey });
-    return { askedAgain: [] };
   };
   const act = async (row: ImportRowDto, action: RowAction) => {
     if (action === "rule") return createRule(row);
@@ -200,7 +193,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     const patch: ImportRowPatch =
       action === "turn" ? { direction: isNegative(row.amount!) ? "credit" : "charge" } : { choice: { type: action === "omit" ? "skip" : "restore" } };
     try {
-      const answer = action === "ignore" ? await write(() => ignoreSuggestion(row)) : await update({ type: "ids", ids: [row.id] }, patch);
+      const answer = action === "ignore" ? await changes.ignoreSuggestion(row) : await changes.update(only(row), patch);
       if (!answer) return;
       // Turned, it started again: its dialog says what that lost.
       const asked = answer.askedAgain.find((a) => a.row.id === row.id);
@@ -220,40 +213,33 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     if (table.current) table.current.focusLast();
     else focusPrimary();
   };
-  /** How many a bar action changed and, when some couldn't be, how many stayed. */
-  const tell = (key: "omitted" | "categorySet", { changed, skipped }: ImportRowsChangeDto) => {
-    const stayed = skipped > 0 && t("import.review.stayed", { count: skipped });
-    toast([t(`import.review.${key}`, { count: changed }), stayed].filter(Boolean).join(" "));
-  };
   const omitSelected = async () => {
     const mayMove = focusGuard("[data-selection-bar]");
     try {
-      const answer = await update(sent(selection), { choice: { type: "skip" } });
+      const answer = await changes.update(sent(selection), { choice: { type: "skip" } });
       if (!answer) return;
-      tell("omitted", answer);
+      tell(t("import.review.omitted", { count: answer.changed }), stayed(answer.skipped));
       endSelection(selection, mayMove);
     } catch (raw) {
       failedToast(raw);
     }
   };
   const categorise = async (categoryId: string) => {
-    const answer = await update(sent(selection), { categoryId });
+    const answer = await changes.update(sent(selection), { categoryId });
     if (!answer) return;
-    if (answer.changed === 0) toast(t("import.review.categorySetNone"));
-    else tell("categorySet", answer);
+    if (answer.changed === 0) tell(t("import.review.categorySetNone"));
+    else tell(t("import.review.categorySet", { count: answer.changed }), stayed(answer.skipped));
     setSelection(picked(filter));
     setDialog(null);
   };
 
   /** From a row's menu, or for the rows picked. */
   const share = async (row: ImportRowDto | undefined, split: SplitInput | null, isUsual?: boolean) => {
-    const answer = await write(() => api.import.shareRows({ batchId, rows: row ? { type: "ids", ids: [row.id] } : sent(selection), split, ...(isUsual !== undefined && { isUsual }) }));
+    const answer = await changes.share(row ? only(row) : sent(selection), split, isUsual);
     if (!answer) return;
     const { changed, skipped } = answer;
-    if (split) {
-      const stayed = skipped > 0 && t("import.review.sharedStayed", { count: skipped });
-      toast(changed === 0 ? t("import.review.sharedNone") : [t("import.review.sharedCount", { count: changed }), stayed].filter(Boolean).join(" "));
-    }
+    if (split && changed === 0) tell(t("import.review.sharedNone"));
+    else if (split) tell(t("import.review.sharedCount", { count: changed }), skipped > 0 && t("import.review.sharedStayed", { count: skipped }));
     if (!row) setSelection(picked(filter));
     setDialog(null);
   };
@@ -435,9 +421,9 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
         batchId={batchId}
         profileId={batch.profileId}
         lock={lock}
-        resolve={async (name, appliesTo, categoryId) => {
+        resolve={async (...name) => {
           try {
-            return (await write(() => resolveName(batchId, name, appliesTo, categoryId))) !== null;
+            return (await changes.resolve(...name)) !== null;
           } catch (raw) {
             failedToast(raw);
             return false;
