@@ -21,6 +21,8 @@ mod mac;
 mod measure;
 #[path = "sync_exchange/simulation.rs"]
 mod simulation;
+#[path = "sync_exchange/visibility.rs"]
+mod visibility;
 
 use mac::{Mac, T0, couple, delivery, food, link_partner, offer, pair, push, sync};
 

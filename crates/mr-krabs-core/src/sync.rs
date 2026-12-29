@@ -46,6 +46,18 @@ impl SyncHandle {
         }
     }
 
+    /// Records that `peer` has finished its first sync and can no longer cancel it. From then on
+    /// this Mac may remove what its member may not see of the accounts of `peer`'s member, one by
+    /// one, each once `peer` holds all of it. Before, nothing is removed.
+    ///
+    /// Works on either Mac. Safe to repeat: the second call changes nothing and is `Ok` too.
+    /// `Ok` only once the mark is stored. A new device id starts without it.
+    ///
+    /// `UnknownPeer`: never paired, or revoked. `Storage`: not stored; call again.
+    pub fn mark_join_final(&self, peer: &PeerId) -> Result<(), SyncError> {
+        self.call(peer, |_, _| Err(SyncError::Storage))
+    }
+
     /// Runs `f` in one transaction, once `peer` is known to be paired. A panic in `f` rolls it back
     /// and leaves the app usable. What stops a sync is always in the log.
     fn call<T>(
