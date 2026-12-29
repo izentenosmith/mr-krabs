@@ -39,6 +39,35 @@ it("while locked keeps focus, ignores a press and does not submit (MASTER §7.3 
   expect(onSubmit).toHaveBeenCalledOnce();
 });
 
+it("a mouse press focuses it, so a save it starts has focus to keep; Enter in a field leaves focus there (X-1023)", () => {
+  // WebKit gives a pressed button no focus. A mouse's click counts its presses in `detail`; the
+  // click that Enter in a field makes on the submit button has 0.
+  const focusWhenCalled: (Element | null)[] = [];
+  const onClick = () => focusWhenCalled.push(document.activeElement);
+  const form = (locked: boolean) => (
+    <form onSubmit={(e) => e.preventDefault()}>
+      <input aria-label="Nombre" />
+      <LockedButton type="submit" locked={locked} onClick={onClick}>
+        Guardar
+      </LockedButton>
+    </form>
+  );
+  const { rerender } = render(form(false));
+  const button = screen.getByRole("button", { name: "Guardar" });
+  const field = screen.getByRole("textbox", { name: "Nombre" });
+  field.focus();
+  fireEvent.click(button, { detail: 0 });
+  expect(field).toHaveFocus();
+  fireEvent.click(button, { detail: 1 });
+  expect(button).toHaveFocus();
+  expect(focusWhenCalled).toEqual([field, button]); // before the handler runs
+
+  rerender(form(true));
+  field.focus();
+  fireEvent.click(button, { detail: 1 });
+  expect(field).toHaveFocus(); // locked: a press does nothing
+});
+
 it("a plain aria-disabled Button is dimmed but still takes a press: the import review relies on it", () => {
   const onClick = vi.fn();
   render(
