@@ -663,6 +663,10 @@ describe("Resumen 'Próximos' (AC10)", () => {
     const row = (await within(card).findByRole("link", { name: "Refrigerador 3 de 6" })).closest("li")!;
     expect(within(row).getByText("Incluida en el pago de Visa Banco.")).toHaveClass("text-xs", "text-muted-foreground");
     expect(row.closest("li")).toHaveClass("min-h-13"); // two lines: at least 52px (Design/DEC-1010)
+    const other = within(card).getAllByRole("listitem").find((li) => li !== row && within(li).queryByRole("link"))!;
+    expect(other).toHaveClass("h-9");
+    // Every row shares the list's columns, so the amounts end at one edge (measured in a browser).
+    for (const li of [row, other]) expect(li).toHaveClass("grid-cols-subgrid", "col-span-full");
     expect(within(row).getByText("$104.500")).toHaveClass("text-muted-foreground");
     expect(within(card).getAllByText(/Incluida en el pago/)).toHaveLength(1);
     expect(within(card).getByText("$412.300")).not.toHaveClass("text-muted-foreground");

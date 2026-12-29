@@ -146,6 +146,36 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     expect(api.household.create).toHaveBeenCalledTimes(1);
   });
 
+  it("takes focus itself on a mouse press, which WebKit does not give it, and a second press leaves it there", async () => {
+    api.app.bootstrap.mockResolvedValue(noHousehold);
+    api.household.create.mockReturnValueOnce(new Promise(() => {}));
+    renderApp();
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    fireEvent.click(submit, { detail: 1 });
+    expect(submit).toHaveFocus();
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    // The locked button takes no pointer events: the press lands on what is behind it.
+    expect(fireEvent.mouseDown(submit.parentElement!)).toBe(false);
+  });
+
+  it("Enter in a field, a click without a pointer, sends once and leaves focus in the field", async () => {
+    api.app.bootstrap.mockResolvedValue(noHousehold);
+    api.household.create.mockReturnValue(new Promise(() => {}));
+    renderApp();
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    const field = screen.getByLabelText("Tu nombre");
+    act(() => field.focus());
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    fireEvent.click(submit, { detail: 0 });
+    expect(api.household.create).toHaveBeenCalledTimes(1);
+    expect(field).toHaveFocus();
+  });
+
   it("once the household exists, focus goes to the page's title, never the body", async () => {
     api.app.bootstrap.mockResolvedValueOnce(noHousehold).mockResolvedValue(withHousehold);
     api.household.create.mockResolvedValue(household);

@@ -100,7 +100,7 @@ function Legend() {
       <li className="text-foreground flex items-center gap-1.5">
         <span className="relative inline-flex h-2.5 w-4 items-center">
           <span className="bg-foreground h-0.5 w-full" />
-          <span className="bg-foreground border-card absolute left-1/2 size-2 -translate-x-1/2 rounded-full border-2" />
+          <span className="bg-foreground border-card absolute left-1/2 size-3 -translate-x-1/2 rounded-full border-2" />
         </span>
         {t("dashboard.free")}
       </li>

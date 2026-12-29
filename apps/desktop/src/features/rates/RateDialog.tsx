@@ -86,40 +86,40 @@ export function RateDialog({
         </DialogHeader>
         <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
           <DialogBody>
-          {edit ? (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium">{t("rates.fieldDate")}</span>
-              <span className="text-sm tabular-nums">{names.dayShortYear(edit.date)}</span>
-            </div>
-          ) : (
-            <Field label={t("rates.fieldDate")} error={err("date")}>
-              <input type="date" className={controlClass} {...register("date")} />
-            </Field>
-          )}
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={rateId} className="text-sm font-medium">
-              {t("rates.fieldValue")}
-            </label>
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground shrink-0 text-sm">{`1 ${currencyLabel} =`}</span>
-              <input
-                id={rateId}
-                inputMode="decimal"
-                autoComplete="off"
-                aria-invalid={rateError ? true : undefined}
-                aria-describedby={[!edit && hintId, rateError && errorId].filter(Boolean).join(" ") || undefined}
-                className={cn(controlClass, "text-right tabular-nums")}
-                {...register("rate")}
-              />
-              <span className="text-muted-foreground shrink-0 text-sm">{baseLabel}</span>
-            </div>
-            {!edit && (
-              <p id={hintId} className="text-muted-foreground text-xs">
-                {t("rates.replaceHint")}
-              </p>
+            {edit ? (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm font-medium">{t("rates.fieldDate")}</span>
+                <span className="text-sm tabular-nums">{names.dayShortYear(edit.date)}</span>
+              </div>
+            ) : (
+              <Field label={t("rates.fieldDate")} error={err("date")}>
+                <input type="date" className={controlClass} {...register("date")} />
+              </Field>
             )}
-            {rateError && <FieldError id={errorId}>{rateError}</FieldError>}
-          </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={rateId} className="text-sm font-medium">
+                {t("rates.fieldValue")}
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground shrink-0 text-sm">{`1 ${currencyLabel} =`}</span>
+                <input
+                  id={rateId}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={rateError ? true : undefined}
+                  aria-describedby={[!edit && hintId, rateError && errorId].filter(Boolean).join(" ") || undefined}
+                  className={cn(controlClass, "text-right tabular-nums")}
+                  {...register("rate")}
+                />
+                <span className="text-muted-foreground shrink-0 text-sm">{baseLabel}</span>
+              </div>
+              {!edit && (
+                <p id={hintId} className="text-muted-foreground text-xs">
+                  {t("rates.replaceHint")}
+                </p>
+              )}
+              {rateError && <FieldError id={errorId}>{rateError}</FieldError>}
+            </div>
           </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <DialogFooter>

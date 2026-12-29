@@ -239,14 +239,14 @@ function CreateDialog({ folder, onDone, onCancel, returnFocus }: FlowProps & { f
       onSubmit={submit}
     >
       <DialogBody>
-      <p className="text-sm">{t("backup.folder", { name: lastSegment(folder) })}</p>
-      <Field label={t("backup.passphrase")} error={message(formState.errors.passphrase?.message)}>
-        <PassphraseInput busy={write.busy} autoComplete="new-password" {...register("passphrase")} />
-      </Field>
-      <Field label={t("backup.passphraseRepeat")} error={message(formState.errors.repeat?.message)}>
-        <PassphraseInput busy={write.busy} autoComplete="new-password" {...register("repeat")} />
-      </Field>
-      <Unrecoverable />
+        <p className="text-sm">{t("backup.folder", { name: lastSegment(folder) })}</p>
+        <Field label={t("backup.passphrase")} error={message(formState.errors.passphrase?.message)}>
+          <PassphraseInput busy={write.busy} autoComplete="new-password" {...register("passphrase")} />
+        </Field>
+        <Field label={t("backup.passphraseRepeat")} error={message(formState.errors.repeat?.message)}>
+          <PassphraseInput busy={write.busy} autoComplete="new-password" {...register("repeat")} />
+        </Field>
+        <Unrecoverable />
       </DialogBody>
       {write.error && <FocusedError key={write.error.n} code={write.error.code} />}
       <BusyFooter
@@ -301,10 +301,10 @@ function RestoreDialog({ file, onDone, onCancel, returnFocus }: FlowProps & { fi
       onSubmit={submit}
     >
       <DialogBody>
-      <Field label={t("backup.passphrase")} error={fieldMessage(t, formState.errors.passphrase?.message)}>
-        <PassphraseInput busy={write.busy} autoComplete="current-password" {...register("passphrase")} />
-      </Field>
-      <Unrecoverable small />
+        <Field label={t("backup.passphrase")} error={fieldMessage(t, formState.errors.passphrase?.message)}>
+          <PassphraseInput busy={write.busy} autoComplete="current-password" {...register("passphrase")} />
+        </Field>
+        <Unrecoverable small />
       </DialogBody>
       {write.error && <FocusedError key={write.error.n} code={write.error.code} />}
       <BusyFooter

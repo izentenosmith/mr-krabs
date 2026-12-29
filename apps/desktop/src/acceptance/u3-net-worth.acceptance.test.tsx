@@ -90,9 +90,9 @@ describe("U3 C — Patrimonio", () => {
       expect(within(tile).getByText(text)).toBeInTheDocument();
     }
     // The period is muted, as in Resumen's card titles (Design/DEC-1016).
-    const period = screen.getByText("dic 2025 – nov 2026");
+    const period = screen.getByText("· dic 2025 – nov 2026");
     expect(period).toHaveClass("text-muted-foreground", "text-sm");
-    expect(period.closest("h3")).toHaveTextContent(/^Patrimonio neto/);
+    expect(period.closest("h3")).toHaveTextContent("Patrimonio neto · dic 2025 – nov 2026");
   });
 
   it("C3: the plot names the shown month in its label and walks months with the keyboard", async () => {

@@ -94,17 +94,17 @@ export function ImportRatesDialog({ currencyLabel, baseLabel, onOpenChange, pick
             {t("rates.overwrite")}
           </label>
         </DialogBody>
-          {error?.kind === "line" && (
-            <ErrorAlert>
-              <p>{t("rates.lineError", { line: error.line, reason: t(`rates.reason.${error.reason}`) })}</p>
-            </ErrorAlert>
-          )}
-          {error?.kind === "file" && (
-            <ErrorAlert>
-              <p>{t(`rates.fileError.${error.reason}`)}</p>
-            </ErrorAlert>
-          )}
-          {error?.kind === "code" && <FormError code={error.code} />}
+        {error?.kind === "line" && (
+          <ErrorAlert>
+            <p>{t("rates.lineError", { line: error.line, reason: t(`rates.reason.${error.reason}`) })}</p>
+          </ErrorAlert>
+        )}
+        {error?.kind === "file" && (
+          <ErrorAlert>
+            <p>{t(`rates.fileError.${error.reason}`)}</p>
+          </ErrorAlert>
+        )}
+        {error?.kind === "code" && <FormError code={error.code} />}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => running || onOpenChange(false)} aria-disabled={running || undefined}>
             {t("rates.cancel")}

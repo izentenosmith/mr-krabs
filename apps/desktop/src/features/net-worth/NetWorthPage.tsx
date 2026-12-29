@@ -111,9 +111,9 @@ export function NetWorthPage() {
   const shown = netWorth.data?.points.find((p) => p.month === month) ?? netWorth.data?.points.at(-1);
   const heading = (
     <h3 id={titleId} className="text-base font-semibold">
-      {t("netWorth.net")}
-      <span className="text-muted-foreground ml-2 text-sm font-normal">
-        {t("period.range", { from: names.shortWithYear(window12.from), to: names.shortWithYear(window12.to) })}
+      {t("netWorth.net")}{" "}
+      <span className="text-muted-foreground text-sm font-normal">
+        · {t("period.range", { from: names.shortWithYear(window12.from), to: names.shortWithYear(window12.to) })}
       </span>
     </h3>
   );

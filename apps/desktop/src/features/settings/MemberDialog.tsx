@@ -108,60 +108,60 @@ export function MemberDialog({
           className="flex min-h-0 flex-col gap-4"
         >
           <DialogBody>
-          <Field label={t("members.name")} error={err("displayName")}>
-            <input className={controlClass} autoComplete="off" readOnly={saving} {...register("displayName")} />
-          </Field>
-          <fieldset className="flex flex-col gap-2">
-            <legend id={legendId} className="mb-1.5 text-sm font-medium">
-              {t("members.color")}
-            </legend>
-            <div
-              ref={group}
-              role="radiogroup"
-              aria-labelledby={legendId}
-              aria-invalid={colorError ? true : undefined}
-              aria-describedby={colorError ? colorErrorId : undefined}
-              aria-disabled={saving || undefined}
-              // While saving the group ignores presses and arrow keys, and focus stays on the chosen
-              // radio (R4). The click is stopped too: React would report the cancelled change.
-              onMouseDown={(e) => saving && e.preventDefault()}
-              onClickCapture={(e) => {
-                if (!saving) return;
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onKeyDown={(e) => saving && e.key.startsWith("Arrow") && e.preventDefault()}
-              className="flex gap-4"
-            >
-              {COLORS.map((value) => (
-                <label key={value} className={cn("flex items-center gap-2 text-sm", value === taken && "opacity-50")}>
-                  <input
-                    type="radio"
-                    value={value}
-                    {...colorField}
-                    // Taken: aria-disabled with its reason (MASTER "Disabled with a reason"); a click
-                    // or an arrow key onto it changes nothing.
-                    aria-disabled={value === taken || undefined}
-                    aria-describedby={value === taken ? takenId : undefined}
-                    onClick={(e) => value === taken && e.preventDefault()}
-                  />
-                  <MemberDot color={value} className="size-3" />
-                  {t(`members.colors.${value}`)}
-                </label>
-              ))}
-            </div>
-            {taken && other && (
-              <p id={takenId} className="text-muted-foreground text-xs">
-                {t("members.colorTaken", { name: other.displayName })}
-              </p>
-            )}
-            {colorError && <FieldError id={colorErrorId}>{colorError}</FieldError>}
-            {swapsWith && (
-              <p className="text-muted-foreground text-xs">
-                {t("members.swapNote", { other: swapsWith.displayName, color: t(`members.colors.${otherColor(color)}`) })}
-              </p>
-            )}
-          </fieldset>
+            <Field label={t("members.name")} error={err("displayName")}>
+              <input className={controlClass} autoComplete="off" readOnly={saving} {...register("displayName")} />
+            </Field>
+            <fieldset className="flex flex-col gap-2">
+              <legend id={legendId} className="mb-1.5 text-sm font-medium">
+                {t("members.color")}
+              </legend>
+              <div
+                ref={group}
+                role="radiogroup"
+                aria-labelledby={legendId}
+                aria-invalid={colorError ? true : undefined}
+                aria-describedby={colorError ? colorErrorId : undefined}
+                aria-disabled={saving || undefined}
+                // While saving the group ignores presses and arrow keys, and focus stays on the chosen
+                // radio (R4). The click is stopped too: React would report the cancelled change.
+                onMouseDown={(e) => saving && e.preventDefault()}
+                onClickCapture={(e) => {
+                  if (!saving) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onKeyDown={(e) => saving && e.key.startsWith("Arrow") && e.preventDefault()}
+                className="flex gap-4"
+              >
+                {COLORS.map((value) => (
+                  <label key={value} className={cn("flex items-center gap-2 text-sm", value === taken && "opacity-50")}>
+                    <input
+                      type="radio"
+                      value={value}
+                      {...colorField}
+                      // Taken: aria-disabled with its reason (MASTER "Disabled with a reason"); a click
+                      // or an arrow key onto it changes nothing.
+                      aria-disabled={value === taken || undefined}
+                      aria-describedby={value === taken ? takenId : undefined}
+                      onClick={(e) => value === taken && e.preventDefault()}
+                    />
+                    <MemberDot color={value} className="size-3" />
+                    {t(`members.colors.${value}`)}
+                  </label>
+                ))}
+              </div>
+              {taken && other && (
+                <p id={takenId} className="text-muted-foreground text-xs">
+                  {t("members.colorTaken", { name: other.displayName })}
+                </p>
+              )}
+              {colorError && <FieldError id={colorErrorId}>{colorError}</FieldError>}
+              {swapsWith && (
+                <p className="text-muted-foreground text-xs">
+                  {t("members.swapNote", { other: swapsWith.displayName, color: t(`members.colors.${otherColor(color)}`) })}
+                </p>
+              )}
+            </fieldset>
           </DialogBody>
           {full ? (
             <ErrorAlert>

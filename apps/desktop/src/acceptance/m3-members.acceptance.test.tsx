@@ -326,6 +326,10 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     await act(async () => answer.reject(new ApiError("INTERNAL", "x")));
     expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
     expect(chosen).toHaveFocus();
+    // The value never moved: a retry sends the same colour.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.member.update).toHaveBeenCalledTimes(2));
+    expect(api.member.update.mock.calls[1]).toEqual(api.member.update.mock.calls[0]);
   });
 
   it("H4 edge: while saving Guardar is aria-disabled + aria-busy, Esc does not close, a second Guardar sends nothing", async () => {
