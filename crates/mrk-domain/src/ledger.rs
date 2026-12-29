@@ -7,15 +7,20 @@ use mrk_money::{CurrencyCode, Money, MoneyError};
 use crate::entry::TxType;
 
 /// What a posting points at: a real account (asset/liability), a category (nominal
-/// income/expense account), or the FX-trading position of the posting's own currency.
+/// income/expense account), the FX-trading position of the posting's own currency, or an
+/// account this Mac doesn't have.
 ///
 /// An FX leg has no target row: its currency *is* the target. An `fx_exchange` entry
 /// balances per currency through a pair of FX legs (docs/03, schema v2 `posting.leg = 'fx'`).
+///
+/// A hidden leg is an account of the other member that isn't shared (REQ-704): it plays an
+/// account leg's part in the entry, and nothing says which account it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Leg {
     Account(String),
     Category(String),
     FxTrading,
+    Hidden,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,7 +152,7 @@ pub enum EntryKind {
 
 /// Classifies a (balanced) entry by its category legs.
 /// Positive category amount = expense (debit), negative = income (credit).
-/// Account and FX-trading legs never make an entry income or expense, so a currency
+/// Account, hidden and FX-trading legs never make an entry income or expense, so a currency
 /// exchange between own accounts is a transfer.
 pub fn classify(postings: &[Posting]) -> EntryKind {
     let (mut debit, mut credit) = (false, false);
@@ -270,6 +275,26 @@ mod tests {
         assert_eq!(classify(&entry), EntryKind::Expense);
     }
 
+    #[test]
+    fn a_hidden_account_still_has_to_balance() {
+        let entry = |spent| {
+            let paid = Posting {
+                leg: Leg::Hidden,
+                amount: clp(-10_000),
+            };
+            [paid, Posting::category("delivery", clp(spent))]
+        };
+        assert_eq!(validate_balanced(&entry(10_000)), Ok(()));
+        assert_eq!(classify(&entry(10_000)), EntryKind::Expense);
+        assert_eq!(
+            validate_balanced(&entry(9_999)),
+            Err(DomainError::Unbalanced {
+                currency: Currency::CLP.code,
+                difference: -1
+            })
+        );
+    }
+
     mod props {
         use super::*;
         use proptest::prelude::*;
@@ -293,6 +318,28 @@ mod tests {
                 let mut with_fx = legs.clone();
                 with_fx.extend(fx.into_iter().filter(|a| *a != 0).map(|a| Posting::fx(usd(a))));
                 prop_assert_eq!(classify(&legs), classify(&with_fx));
+            }
+
+            /// Hiding which account a balanced entry used changes neither its balance nor what
+            /// it is (REQ-704).
+            #[test]
+            fn hiding_accounts_keeps_an_entry_balanced_and_classified(
+                mut legs in proptest::collection::vec(leg(), 1..6),
+            ) {
+                let sum: i64 = legs.iter().map(|p| p.amount.minor).sum();
+                if sum != 0 {
+                    legs.push(Posting::account("b", clp(-sum)));
+                }
+                prop_assert_eq!(validate_balanced(&legs), Ok(()));
+                let hidden: Vec<Posting> = legs
+                    .iter()
+                    .map(|p| match p.leg {
+                        Leg::Account(_) => Posting { leg: Leg::Hidden, amount: p.amount },
+                        _ => p.clone(),
+                    })
+                    .collect();
+                prop_assert_eq!(validate_balanced(&hidden), Ok(()));
+                prop_assert_eq!(classify(&hidden), classify(&legs));
             }
         }
     }

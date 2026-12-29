@@ -13,6 +13,8 @@ pub struct DatedPosting {
     pub entry_date: String,
     /// `entry_kind` code (`regular`, `opening_balance`, …).
     pub entry_kind: String,
+    /// Who paid a shared expense.
+    pub payer_member_id: Option<String>,
 }
 
 /// A live share (`entry_share`) of a live entry: exactly one of `member_id` and
@@ -79,7 +81,8 @@ impl Store {
     pub fn postings_between(&self, from: &str, to: &str) -> Result<Vec<DatedPosting>> {
         let mut stmt = self.conn.prepare(
             "SELECT p.id, p.entry_id, p.leg, p.account_id, p.category_id, p.amount_minor, \
-                    p.currency_code, p.status, p.deleted, e.entry_date, e.kind \
+                    p.currency_code, p.status, p.deleted, e.entry_date, e.kind, \
+                    e.payer_member_id \
              FROM journal_entry e JOIN posting p ON p.entry_id = e.id \
              WHERE e.deleted = 0 AND p.deleted = 0 \
                AND e.entry_date >= ?1 AND e.entry_date <= ?2 \
@@ -91,6 +94,7 @@ impl Store {
                     posting: posting_row(r)?,
                     entry_date: r.get(9)?,
                     entry_kind: r.get(10)?,
+                    payer_member_id: r.get(11)?,
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;
@@ -108,7 +112,8 @@ impl Store {
             .join(", ");
         let mut stmt = self.conn.prepare(&format!(
             "SELECT p.id, p.entry_id, p.leg, p.account_id, p.category_id, p.amount_minor, \
-                    p.currency_code, p.status, p.deleted, e.entry_date, e.kind \
+                    p.currency_code, p.status, p.deleted, e.entry_date, e.kind, \
+                    e.payer_member_id \
              FROM journal_entry e JOIN posting p ON p.entry_id = e.id \
              WHERE e.deleted = 0 AND p.deleted = 0 AND e.id IN ({marks}) \
              ORDER BY e.entry_date, e.id, p.id"
@@ -119,6 +124,7 @@ impl Store {
                     posting: posting_row(r)?,
                     entry_date: r.get(9)?,
                     entry_kind: r.get(10)?,
+                    payer_member_id: r.get(11)?,
                 })
             })?
             .collect::<std::result::Result<_, _>>()?;

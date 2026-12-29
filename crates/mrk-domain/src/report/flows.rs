@@ -284,18 +284,22 @@ pub(crate) fn flows<'a>(
     Ok(out)
 }
 
-/// An entry's account legs on known accounts, in posting order.
+/// An entry's account legs on known accounts, in posting order; a hidden one says its scope.
 pub(crate) fn account_legs<'a>(
-    legs: &[&ReportPosting],
+    legs: &[&'a ReportPosting],
     accounts: &BTreeMap<&str, &'a ReportAccount>,
 ) -> Vec<AccountLeg<'a>> {
     legs.iter()
-        .filter_map(|p| match &p.leg {
-            Leg::Account(id) => accounts.get(id.as_str()).map(|a| AccountLeg {
-                scope: &a.scope,
+        .filter_map(|p| {
+            let scope = match &p.leg {
+                Leg::Account(id) => &accounts.get(id.as_str())?.scope,
+                Leg::Hidden => p.hidden_scope.as_ref()?,
+                Leg::Category(_) | Leg::FxTrading => return None,
+            };
+            Some(AccountLeg {
+                scope,
                 outflow: p.amount.minor < 0,
-            }),
-            _ => None,
+            })
         })
         .collect()
 }
