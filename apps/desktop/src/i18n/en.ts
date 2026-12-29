@@ -1389,6 +1389,7 @@ export const en: Messages<typeof esCL> = {
         category_missing: "Category missing",
         account_missing: "Account missing",
         first_due_missing: "First installment missing",
+        later_due_missing: "Month of installment {{n, number}} missing",
         maybe_payment: "Purchase or payment?",
       },
       similar_one: "{{count, number}} similar",
@@ -1440,6 +1441,7 @@ export const en: Messages<typeof esCL> = {
         payingAccount: "Paying account",
         cashPrice: "Cash price",
         firstDue: "First installment",
+        laterDue: "Month of installment {{n, number}}",
         interest: "Interest category",
         choose: "Choose…",
         refundGroup: "Refund of an expense",
@@ -1451,6 +1453,7 @@ export const en: Messages<typeof esCL> = {
         pickAccount: "Choose an account.",
         pickCategory: "Choose a category.",
         pickFirstDue: "Choose the month of the first installment.",
+        pickLaterDue: "Choose the month of installment {{n, number}}.",
       },
     },
     undoing: {

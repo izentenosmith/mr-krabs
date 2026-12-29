@@ -1396,6 +1396,7 @@ export const esCL = {
         category_missing: "Falta la categoría",
         account_missing: "Falta la cuenta",
         first_due_missing: "Falta la primera cuota",
+        later_due_missing: "Falta el mes de la cuota {{n, number}}",
         maybe_payment: "¿Compra o pago?",
       },
       similar_one: "{{count, number}} parecido",
@@ -1447,6 +1448,7 @@ export const esCL = {
         payingAccount: "Cuenta que pagó",
         cashPrice: "Precio al contado",
         firstDue: "Primera cuota",
+        laterDue: "Mes de la cuota {{n, number}}",
         interest: "Categoría de intereses",
         choose: "Elige…",
         refundGroup: "Devolución de un gasto",
@@ -1458,6 +1460,7 @@ export const esCL = {
         pickAccount: "Elige una cuenta.",
         pickCategory: "Elige una categoría.",
         pickFirstDue: "Elige el mes de la primera cuota.",
+        pickLaterDue: "Elige el mes de la cuota {{n, number}}.",
       },
     },
     undoing: {

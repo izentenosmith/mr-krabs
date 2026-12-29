@@ -453,7 +453,7 @@ truncating with the tooltip of DEC-247.
 | `installment_rest` | Cuotas que faltan | "{n} cuotas" |
 | `in_opening_balance` | Ya está en el saldo inicial | — |
 | `skip` | Omitir | "Ya importada" when that is why; "No parece un movimiento." on a closing line (DEC-519) or one of $0, which has no "No omitir" (DEC-553) |
-| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", "¿Compra o pago?", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
+| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota" ("Falta el mes de la cuota {n}" from cuota 2 on, DEC-575), "¿Compra o pago?", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
 | a cell failed | Con error (`CircleAlert`, `destructive`) | the reason (Bad rows) |
 
 Rows to omit or already recorded are `text-muted-foreground`, words included, so they read as "nothing will
@@ -495,7 +495,7 @@ movimiento nuevo"; they are drawn here to place them.
   it is not shown when no other row is unresolved. "Guardar" is the dialog's primary.
 - **Guardar with something missing** sends nothing, shows the text under the control and focuses it: no option, "Elige qué
   hacer."; "Unir" with no candidate, "Elige con cuál unir."; an empty account, "Elige una cuenta."; no category, "Elige una
-  categoría."; no first month, "Elige el mes de la primera cuota."; no date, "Escribe una fecha."; no amount, "Escribe un monto."; no
+  categoría."; no first month, "Elige el mes de la primera cuota." ("Elige el mes de la cuota {n}." from cuota 2 on); no date, "Escribe una fecha."; no amount, "Escribe un monto."; no
   direction, "Elige si es cargo o abono."
 
 ### Duplicates (DEC-501 Q3)
@@ -557,7 +557,7 @@ movimiento nuevo"; they are drawn here to place them.
 
 - Creating a purchase shows Categoría, "Precio al contado" (optional, preset to cuotas × valor) and, when Rust
   finds interest, "Categoría de intereses", because a purchase in cuotas cannot be edited later (M4/DEC-109).
-- On a card with no statement or due day, both add "Primera cuota" (required): Rust can't work it out (M4/DEC-102 Q4). It is a native select (DEC-573) with
+- On a card with no statement or due day, both add "Primera cuota" (required), called "Mes de la cuota {n}" from cuota 2 on, since the month is that cuota's (DEC-575): Rust can't work it out (M4/DEC-102 Q4). It is a native select (DEC-573) with
   "Elige…" and, by name ("Enero 2027"), twelve months plus the cuota's number, from the purchase's on: 13 for cuota 1,
   32 for cuota 20, which the bank also dates on the day of the purchase (DEC-574). The one already chosen is there too; never
   `<input type="month">`, which the Mac's web view draws as plain text.
@@ -624,7 +624,7 @@ movimiento nuevo"; they are drawn here to place them.
     - "Con este cambio hay que decidir de nuevo. Revisa qué hacer." for the first two;
     - "Con este cambio se perdió: {lista}." when something was lost, after the other text if both apply. {lista} is Rust's `dropped`, in its
       order and without `choice`, which the first text covers, joined by commas and a last "y": "cómo se compartía", "la categoría", "el precio al contado", "la categoría de intereses",
-      "la primera cuota", "la cuenta".
+      "la primera cuota" ("el mes de la cuota" from cuota 2 on, DEC-575), "la cuenta".
 
     - **Check the cash price:** When a correction changes the amount or the number of cuotas, the user is asked to check a cash price they had typed (DEC-513). It stays if it still fits, `checkCashPrice` is true
       and the dialog stays open even with nothing lost. A price typed in that same save is not asked about. The text "Cambió el monto o
@@ -825,7 +825,7 @@ Strings already given in both languages above are not repeated.
 | asked again after a correction | Con este cambio hay que decidir de nuevo. Revisa qué hacer. | With this change you need to decide again. Check what to do. |
 | check cash price | Cambió el monto o el número de cuotas. Revisa el precio al contado. | The amount or number of installments changed. Check the cash price. |
 | lost in a correction | Con este cambio se perdió: {lista}. | With this change you lost: {list}. |
-| what was lost | cómo se compartía / la categoría / el precio al contado / la categoría de intereses / la primera cuota / la cuenta | how it was shared / the category / the cash price / the interest category / the first installment / the account |
+| what was lost | cómo se compartía / la categoría / el precio al contado / la categoría de intereses / la primera cuota, o el mes de la cuota desde la 2 / la cuenta | how it was shared / the category / the cash price / the interest category / the first installment, or the installment's month from the 2nd on / the account |
 | signed amount | Escribe el monto sin signo. | Enter the amount without a sign. |
 | private account, format | Este formato se usa con una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas. | This format is used with a private account ({account}). With “Household”, your partner will be able to see its name and columns. |
 | format remembers names | Este formato recuerda {n} nombres de tus archivos. Con «Hogar», tu pareja podrá verlos, junto con su nombre y sus columnas. | This format remembers {n} names from your files. With “Household”, your partner will be able to see them, along with its name and columns. |
@@ -981,11 +981,14 @@ Strings already given in both languages above are not repeated.
 | category set none | Ninguna fila puede llevar esa categoría. | No row can take that category. |
 | category missing | Falta la categoría | Category missing |
 | first cuota missing | Falta la primera cuota | First installment missing |
+| later cuota's month missing | Falta el mes de la cuota {n} | Month of installment {n} missing |
 | first cuota | Primera cuota | First installment |
+| later cuota's month | Mes de la cuota {n} | Month of installment {n} |
 | pick option | Elige qué hacer. | Choose what to do. |
 | pick candidate | Elige con cuál unir. | Choose which one to merge with. |
 | pick category | Elige una categoría. | Choose a category. |
 | pick first month | Elige el mes de la primera cuota. | Choose the month of the first installment. |
+| pick a later cuota's month | Elige el mes de la cuota {n}. | Choose the month of installment {n}. |
 | payer by row | Según la cuenta de cada fila | By each row's account |
 | shared all | Compartidos {n}. | {n} shared. |
 | shared none | No se compartió ninguna: solo se comparten gastos nuevos de una cuenta personal. | None was shared: only new expenses from a personal account can be. |

@@ -141,6 +141,9 @@ export function fieldsOf(row: ImportRowDto, form: RowForm): FormField[] {
   }
 }
 
+/** The number of a line's cuota, from the second on: the month it asks for is that one's (DEC-575). */
+export const laterCuota = (row: ImportRowDto) => (row.installment && row.installment.number > 1 ? row.installment.number : null);
+
 const MISSING = {
   answer: "import.review.row.pickOption",
   entryId: "import.review.row.pickCandidate",

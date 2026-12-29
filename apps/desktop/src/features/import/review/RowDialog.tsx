@@ -20,7 +20,7 @@ import type { Lock } from "../ImportProvider";
 import { inLine } from "../inLine";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
-import { answerIn, answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
+import { answerIn, answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, laterCuota, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
 import { failed, useAnswerWords } from "./words";
 
@@ -121,6 +121,7 @@ function RowFields({
   }, [t, categories, isIncoming, paysItem]);
   const spending = useMemo(() => categoryChoices(t, categories, ["expense"]), [t, categories]);
   const isRefund = isIncoming && spending.some((o) => o.value === form.categoryId);
+  const later = laterCuota(row);
   const isUnusable = (field: FormField) => {
     if (field === "accountId") return names.account(form.accountId).archived;
     if (field === "categoryId") return names.category(form.categoryId).archived || (paysItem && isRefund);
@@ -131,7 +132,7 @@ function RowFields({
     if (isSaving || lock.locked) return;
     setFormError(undefined);
     const missing = missingIn(row, form, isUnusable);
-    if (missing.length > 0) return refuse(Object.fromEntries(missing.map(([field, key]) => [field, t(key)])));
+    if (missing.length > 0) return refuse(Object.fromEntries(missing.map(([field, key]) => [field, field === "firstDueMonth" && later ? t("import.review.row.pickLaterDue", { n: later }) : t(key)])));
     setProblems({});
     setSaving(goesOn ? "rowAndNext" : "row");
     try {
@@ -348,7 +349,7 @@ function RowFields({
             </Field>
           )}
           {has.firstDueMonth && (
-            <Field label={t("import.review.row.firstDue")} error={problems.firstDueMonth}>
+            <Field label={later ? t("import.review.row.laterDue", { n: later }) : t("import.review.row.firstDue")} error={problems.firstDueMonth}>
               <select value={form.firstDueMonth} onChange={(e) => set({ firstDueMonth: e.target.value })} className={controlClass}>
                 <option value="">{t("import.review.row.choose")}</option>
                 {firstDueMonths(row).map((month) => (

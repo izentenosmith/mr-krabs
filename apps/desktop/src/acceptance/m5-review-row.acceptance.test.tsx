@@ -326,13 +326,27 @@ describe("C19: a card's lines", () => {
     expect(patch().patch).toMatchObject({ firstDueMonth: "2027-01", interestCategoryId: "c-health" });
   });
 
+  it("asks for the month of the line's own cuota when it is a later one, in both languages", async () => {
+    const d = await opened({ ...later, decision: "pending", pendingReason: "first_due_missing", needsFirstDueMonth: true, options: ["installment_rest", "skip"] });
+    expect(option(d, "Crear las 10 cuotas que faltan")).toBeChecked();
+    save(d);
+    expect(await d.findByText("Elige el mes de la cuota 3.")).toBeInTheDocument();
+    expect(d.getByRole("combobox", { name: "Mes de la cuota 3" })).toBeInvalid();
+    expect(d.queryByText(/primera cuota/i)).not.toBeInTheDocument();
+    await act(async () => void (await i18n.changeLanguage("en")));
+    fireEvent.click(d.getByRole("button", { name: "Save" }));
+    expect(await d.findByText("Choose the month of installment 3.")).toBeInTheDocument();
+    expect(d.getByRole("combobox", { name: "Month of installment 3" })).toBeInTheDocument();
+    expect(document.body).toHaveTextContent("Month of installment 3 missing");
+  });
+
   it.each([
     [1, "installment_purchase", "Diciembre 2027", 13],
     [3, "installment_rest", "Febrero 2028", 15],
     [20, "installment_rest", "Julio 2029", 32],
   ] as const)("offers twelve months and one more for each cuota up to number %i", async (number, decision, last, count) => {
     const d = await opened({ installment: { number, total: 24 }, restCount: 25 - number, decision, needsFirstDueMonth: true, options: [decision, "skip"] });
-    const months = within(d.getByRole("combobox", { name: "Primera cuota" })).getAllByRole("option").slice(1);
+    const months = within(d.getByRole("combobox", { name: number === 1 ? "Primera cuota" : `Mes de la cuota ${number}` })).getAllByRole("option").slice(1);
     expect([months[0]?.textContent, months.at(-1)?.textContent, months.length]).toEqual(["Diciembre 2026", last, count]);
   });
 

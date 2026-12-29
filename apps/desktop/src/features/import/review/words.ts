@@ -5,7 +5,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
 
 import { inLine } from "../inLine";
-import { alikeIn, WITH_CATEGORY, type Answer } from "./rowForm";
+import { alikeIn, laterCuota, WITH_CATEGORY, type Answer } from "./rowForm";
 
 /** Nothing will happen with them. */
 const QUIET: readonly ImportDecision[] = ["skip", "installment_known", "in_opening_balance"];
@@ -42,6 +42,10 @@ export function useRowWords(names: RuleNames) {
       }
       case "choose_installment":
         return cuota(row) ?? undefined;
+      case "first_due_missing": {
+        const n = laterCuota(row);
+        return n ? t("import.review.reason.later_due_missing", { n }) : t("import.review.reason.first_due_missing");
+      }
       default:
         return t(`import.review.reason.${row.pendingReason}`);
     }

@@ -150,6 +150,7 @@ describe("C4: what each row says", () => {
     ["several alike", { decision: "pending", pendingReason: "choose_match", candidates: [known, candidate({ entryId: "e-2" })] }, ["Elige qué hacer", "2 parecidos"]],
     ["no other account", { decision: "pending", pendingReason: "account_missing" }, ["Falta la cuenta"]],
     ["no first month", { decision: "pending", pendingReason: "first_due_missing", installment: { number: 1, total: 12 } }, ["Falta la primera cuota"]],
+    ["no month for a later cuota", { decision: "pending", pendingReason: "first_due_missing", installment: cuota }, ["Falta el mes de la cuota 3"]],
     ["purchase or payment", { decision: "pending", pendingReason: "maybe_payment" }, ["¿Compra o pago?"]],
     ["a cuota to decide", { decision: "pending", pendingReason: "choose_installment", installment: cuota }, ["Elige qué hacer", "Cuota 3 de 12"]],
     ["a cell that failed", { decision: "pending", date: null, options: ["skip"], issues: unread(1, "x").issues }, ["Con error", "la fecha no se entiende"]],
