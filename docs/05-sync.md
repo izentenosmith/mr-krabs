@@ -126,7 +126,7 @@ sequenceDiagram
   - **Groups:** an entry with its postings and shares, a budget line, or a rate, oldest change first. A group is never split. One that passes a cap by itself is `TooLarge` and named; so is the household when it is the catalogue.
 - Changes are relayed by origin, with their author's stamps, so a third Mac can get a change from either of two. Not all of it works yet: see "Only with a third Mac" below.
 - **Repeats and gaps:** a batch applied twice changes nothing. One that starts past what the receiver holds changes nothing either, and the receipt repeats the receiver's position. Nothing says that a private change was left out.
-- **Refused whole, nothing written:** another version, another household, a stamp over 24 hours ahead, a stamp of this Mac newer than its own record (it was restored), and `Malformed`: what this Mac would not have sent, a change of something it keeps private, or a value no command writes. Every refusal leaves a line in the log, with no names or amounts.
+- **Refused whole, nothing written:** another version, another household, a stamp over 24 hours ahead, a stamp of this Mac newer than its own record (it was restored; neither stamp is looked at in what this Mac keeps private), and `Malformed`: what this Mac would not have sent, a change of something it keeps private, or a value no command writes. Every refusal leaves a line in the log, with no names or amounts.
 
 ### What is sent today
 | Rows | Sent when |
@@ -139,7 +139,7 @@ sequenceDiagram
 A deleted entry is sent unless a posting on an account that isn't shared died with it. The sender tells by the order: the app deletes an entry before its postings. The other tables, and references to them, wait for their slices of M7.
 
 ### What is refused for now
-Each stops that direction until the data changes, and both copies stay as they were. M8 must not use the exchange for real before slices 5, 6, 8 and 11 are merged (DEC-731).
+Each stops that direction until the data changes, and both copies stay as they were. The answer is `Storage`, or `Malformed` for a change of something the other Mac no longer shares; neither is solved by trying again. The slices are those of M7: 5 is what each person may see, 6 conflicts, 8 names, categories and budgets, 10 imports, 11 restoring a backup, and 12 speed. M8 must not use the exchange for real before slices 5, 6, 8 and 11 are merged (DEC-731).
 
 **At most two Macs may be paired.** With a third one, an entry can go missing without a word, or a right change be refused. The cases are under "Only with a third Mac" below, and all of them must be closed first.
 
@@ -148,10 +148,10 @@ Each stops that direction until the data changes, and both copies stay as they w
 - A change of an entry's status, such as a statement that confirms a charge, against a change of its money on the other Mac; and an entry of which an earlier change arrived and lost to a later one, which counts as unknown (slice 6).
 - Two live rows with one name or one natural key, and category loops (slice 8: rules 8, 9 and 12).
 - An opening balance entered for the same account on both Macs (slice 8). It stops both directions. **The way out:** one of the two people removes theirs from the account, and both Macs go on with the other one. The app only allows that where the account has no other transaction. When it has some on both Macs, nothing releases them until slice 8. Afterwards the account's opening balance can't be changed on either Mac, because the removed one still counts as a transaction.
-- Two categories each merged into the other, one on each Mac: none would be left. Nothing releases them until slice 8.
-- An account handed to the other person or to the household on one Mac, while the other records on it a shared expense or a payment between the two: who paid would no longer own it (slice 6). It stops both directions. **The way out:** delete that expense or payment, or undo its split, on the Mac that recorded it.
+- Two categories each merged into the other, one on each Mac: none would be left (slice 8). It stops both directions. **The way out:** on either Mac, merge the one that is left into a third category.
+- An account handed to the other person or to the household on one Mac, while the other records on it a shared expense or a payment between the two: who paid would no longer own it (slice 6). It stops both directions. **The way out:** delete that expense or payment, or undo its split, on the Mac that recorded it, or hand the account back. In one rare case the first batch is refused over an expense both knew: the Mac that hands the account over got that expense in a batch cut short and never got the rest, and has over 1,000 rows waiting. It passes once the other direction has finished.
 - A partner added on both Macs before they synced: the household would have three members. Pairing (M8) is to prevent it, and this refusal is the safety net. When the two Macs have different households, the one that joins gets its data replaced, members included (M8/DEC-805, DEC-823). When they have the same one, because a backup from before the partner was added was restored and the partner was added again, pairing is refused and nothing changes on either Mac. **The way out:** restore the backup again, and pair without adding anyone; what was entered since the restore is lost (M8/DEC-825).
-- An edit of an entry or an account that has stopped being shared, by the Mac that still has the copy, even when this Mac changed the same field later (slice 5).
+- A change by the Mac that still has the copy of an account or an entry that has stopped being shared (slice 5): an edit, even one that had already arrived and lost to a later one; a new entry on that account; or merging two categories when a hidden entry uses one. A first join also stops when the person who joins makes an account private before its entries have arrived. Deleting the new entry doesn't help. **The way out:** its owner shares it again.
 - A change that rows or columns the other Mac was never sent don't allow, such as an account's currency when it has unsent entries (slices 5 and 6).
 - Two right changes that together break a rule of one account, such as its currency against its first entry, or a card's currency against its limit (slice 6).
 - A budget line deleted, and its category and month given to an older line, when the deletion goes in a later batch than that line. One person alone can cause it, by merging categories with over 1,000 rows waiting (slice 8).
@@ -163,7 +163,7 @@ Each stops that direction until the data changes, and both copies stay as they w
 - An account's scope, owner or kind changed although entries that were never sent forbid it on the other Mac (slice 5).
 - An entry that pays a recurring item here and is turned into something else on the other Mac: it still counts as the payment (slice 5).
 - A card with a section in another currency: the other Mac gets two cards that know nothing of each other (slice 5).
-- An entry deleted after it moved to an account that isn't shared: the other Mac keeps the copy it had (slice 5).
+- An entry deleted after it moved to an account that isn't shared: the other Mac keeps the copy it had (slice 5). It also keeps it, on the old account, when the entry only moved; and if that account is then handed over, the copy says that somebody paid who no longer owns it.
 - An account changed on one Mac while the other has an import for it under review (slice 5).
 - By crafted bytes only: texts longer than the app allows, an empty name, a full card number, and new rows with no stamp, whose later changes are ignored (slice 5).
 - A modified partner that guesses the exact instant of a change can have it confirmed by this Mac, private or not (slice 5).

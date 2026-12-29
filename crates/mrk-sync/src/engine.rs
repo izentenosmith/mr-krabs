@@ -136,11 +136,14 @@ pub enum SyncError {
     /// never skipped, so the sync stops. Don't retry.
     #[error("{id} is too large to send: {bytes} bytes")]
     TooLarge { id: String, bytes: u64 },
-    /// The bytes received can't be read, or are over the caps. Don't retry.
+    /// The bytes received can't be read, are over the caps, or hold what this Mac takes from
+    /// nobody. That includes an honest change of something this Mac no longer shares (docs/05).
+    /// Don't retry before the data changes.
     #[error("the bytes received can't be read or are too many")]
     Malformed,
-    /// The database failed, a call panicked, or a panic left the app's lock poisoned. May be
-    /// retried.
+    /// The database failed, a call panicked, or a panic left the app's lock poisoned. Also the
+    /// answer to right changes of the two Macs that can't be merged yet (docs/05), which no retry
+    /// solves until one of them changes something. May be retried, not without end.
     #[error("this Mac's data could not be used")]
     Storage,
 }

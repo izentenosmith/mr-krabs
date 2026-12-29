@@ -680,7 +680,7 @@ impl Write<'_> {
     /// after another would say when it changed.
     fn is_old_news(&self, rows: &[Row], me: &str) -> Result<bool> {
         let held = self.store().held()?;
-        // One that came with a batch that could not claim it yet.
+        // One that came with a batch that could not claim it yet, and won.
         let mut logged = self.tx().prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM change_log WHERE device_id = ?1 AND hlc = ?2)",
         )?;
@@ -896,7 +896,9 @@ fn is_handed_over(c: &Change<'_>) -> bool {
 
 /// This account has a shared expense or a settlement that `peer`, which holds `held`, didn't know:
 /// its payer is the owner the account had. One that `peer` knew was undone there before the account
-/// was handed over, and that comes in this batch or a later one.
+/// was handed over, and that comes in this batch or a later one, unless it had moved to an account
+/// that isn't shared (docs/05, slice 5). What `peer` holds includes what it was never told of, so
+/// it doesn't prove that the entry reached it.
 fn has_unknown_payment(
     conn: &Connection,
     account: &str,
