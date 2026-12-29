@@ -118,6 +118,10 @@ impl PairingHost {
         self.address
     }
 
+    pub(crate) fn made(&self) -> Moment {
+        lock(&self.shared.state).validity.made()
+    }
+
     /// For how long the code can still start an attempt: none once it has no tries left, is proved,
     /// or this is closed.
     pub fn time_left(&self) -> Duration {
@@ -287,6 +291,8 @@ impl HostPairing {
         self.decision.refuse(reason);
     }
 
+    /// Used while [`accept`](Confirmed::accept) sends its word, it may leave this Mac paired
+    /// alone: `accept` gives no error, and the joiner gets [`PairingError::NoAnswer`].
     pub fn closer(&self) -> Closer {
         self.decision.closer()
     }

@@ -90,6 +90,27 @@ impl Moment {
         let wall = self.wall.duration_since(earlier.wall).unwrap_or_default();
         steady.max(wall)
     }
+
+    /// The clock on the wall alone goes on, as while the Mac sleeps, or is set back.
+    #[cfg(test)]
+    pub(crate) fn wall_moved(self, seconds: i64) -> Self {
+        let by = Duration::from_secs(seconds.unsigned_abs());
+        let wall = if seconds < 0 {
+            self.wall - by
+        } else {
+            self.wall + by
+        };
+        Self { wall, ..self }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn later(self, seconds: u64) -> Self {
+        let by = Duration::from_secs(seconds);
+        Self {
+            steady: self.steady + by,
+            wall: self.wall + by,
+        }
+    }
 }
 
 /// Whether a code can start an attempt. It never can again once it couldn't.
@@ -109,6 +130,10 @@ impl Validity {
             tries_left: TRIES,
             is_over: false,
         }
+    }
+
+    pub(crate) fn made(&self) -> Moment {
+        self.made
     }
 
     /// Counts an attempt, if the code still allows one.
