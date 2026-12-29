@@ -198,6 +198,8 @@ An earlier copy can also hold whole accounts of the partner's: then the texts an
 - This same household, this Mac's data isn't {nombre}'s, so it would keep it, and the two Macs together would have more than two members (M8/DEC-825, DEC-836). It happens when a backup from before the partner was added is restored and the partner is added
   again, on either Mac. Pairing would leave the partner twice, so it is refused, with the same text on both Macs: the app can't tell which one was restored. A copy that only lacks the partner is fine: that is c. When this Mac's data is
   {nombre}'s, it is b and the members aren't compared: what is replaced takes the partner added twice with it.
+- This same household, and b would apply, but {yo} has the same name as {nombre}, whose data this Mac has (M8/DEC-841; capitals and spaces at the ends don't matter). Someone added that person a second time to a restored copy, and their real Mac would be replaced by it.
+  The text is the one above. It misses "Ana" and "Anita", and two members who really share a first name have to edit one.
 
 **Other endings of this step,** back on "Buscar y escribir el código" with a form-level message: cancelled on the first Mac, or the connection was lost (both need another code). If it is lost just as this Mac confirms, it can't know whether the first one heard: the
 message says to unpair there if it shows as paired.
@@ -375,5 +377,5 @@ Not for the reader of the screens: what each slice has to make true for the text
 | M7, C2 | **the first Mac removes nothing until the new Mac's first sync has finished and it can no longer cancel** (X-807, M7/N-710), even for an account already confirmed. Then C2 calls M7's function for that peer; it is safe to call twice |
 | C2, N4 | the new Mac first saves for good that it stays, and only then sends "first sync finished"; it repeats it at every connection until the first Mac confirms it. A Mac that keeps its data (4c) sends it too, once it has what it lacked |
 | C2, N4 | **in 4c the new Mac may remove too** (an earlier copy with the partner's accounts whole), so the first Mac sends it the same signal once it has received what it lacked. Without it nothing is ever removed there |
-| C2 | for this same household, first whose data the new Mac has: the first Mac's person's is b, with no comparison of members (DEC-836). Otherwise the members of both Macs are compared by id before c is offered: more than two in all is refused, and nothing changes |
+| C2 | for this same household, first whose data the new Mac has: the first Mac's person's is b, with no comparison of members (DEC-836), but refused if the member it would join as has that person's name (DEC-841). Otherwise the members of both Macs are compared by id before c is offered: more than two in all is refused, and nothing changes |
 | N4 | how much is left on the receiving Mac |
