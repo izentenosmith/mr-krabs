@@ -4,11 +4,13 @@ import { defaultRangeExtractor, useWindowVirtualizer, type Range, type VirtualIt
 /** Lists over 50 rows virtualize with the window (MASTER R3; recurring.md, cards.md "Scrolling"). */
 const VIRTUALIZE_AFTER = 50;
 
-/** The range to render, with the row of `list` that holds focus (marked `data-window-index`) kept in it. */
+/** The range to render, with the row of `list` that holds focus, or whose options are open, kept in it (marked `data-window-index`). */
 export function withFocusedRow(range: Range, list: Element | null) {
   const base = defaultRangeExtractor(range);
   const active = document.activeElement;
-  const row = active && list?.contains(active) ? active.closest("[data-window-index]") : null;
+  // An open list of options has focus outside the row, and goes when the row does.
+  const holder = active && list?.contains(active) ? active : list?.querySelector('[role="combobox"][aria-expanded="true"]');
+  const row = holder?.closest("[data-window-index]");
   const p = row ? Number(row.getAttribute("data-window-index")) : -1;
   return p < 0 || p >= range.count || base.includes(p) ? base : [...base, p].sort((x, y) => x - y);
 }

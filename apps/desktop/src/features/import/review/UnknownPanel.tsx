@@ -50,9 +50,10 @@ function useNamesInView(names: UnknownCategoryDto[], isOpen: boolean) {
     // The name that holds focus stays drawn (MASTER §7.3 R3).
     rangeExtractor: (range) => withFocusedRow(range, list.current),
   });
-  if (!isLong) return { list, box, drawn: names.map((unknown, index) => ({ unknown, index, padBefore: 0 })), padBottom: 0 };
+  const show = (index: number) => isLong && virtualizer.scrollToIndex(index);
+  if (!isLong) return { list, box, show, drawn: names.map((unknown, index) => ({ unknown, index, padBefore: 0 })), padBottom: 0 };
   const { items, padBottom } = placedRows(virtualizer.getVirtualItems(), virtualizer.getTotalSize(), 0);
-  return { list, box, drawn: items.map((item) => ({ ...item, unknown: names[item.index]! })), padBottom };
+  return { list, box, show, drawn: items.map((item) => ({ ...item, unknown: names[item.index]! })), padBottom };
 }
 
 /** The file's category names the app doesn't know (pages/importar.md "Unknown categories"). */
@@ -80,9 +81,16 @@ export function UnknownPanel({
   const [isOpen, setOpen] = useState(true);
   const [creating, setCreating] = useState<UnknownCategoryDto | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
-  const { list, box, drawn, padBottom } = useNamesInView(names, isOpen);
+  const { list, box, show, drawn, padBottom } = useNamesInView(names, isOpen);
   const control = (name: string, role: "choose" | "create") =>
     [...(list.current?.querySelectorAll<HTMLElement>(`[data-${role}]`) ?? [])].find((el) => el.dataset[role] === name);
+
+  /** Once it is drawn, which after a scroll takes some frames, and unless the user went elsewhere. */
+  const focusDrawn = (name: string, frames = 10) => {
+    const el = control(name, "choose");
+    if (el) el.focus();
+    else if (frames > 0) requestAnimationFrame(() => document.activeElement === document.body && focusDrawn(name, frames - 1));
+  };
 
   // The name just resolved goes with its row: the next one takes focus, else the one before.
   const resolved = useRef<{ name: string; order: string[] } | null>(null);
@@ -98,8 +106,9 @@ export function UnknownPanel({
     // After a closing list or dialog has given its own focus back.
     setTimeout(() => {
       if (document.activeElement !== document.body) return;
-      if (near !== undefined) control(near, "choose")?.focus();
-      else focusFilters();
+      if (near === undefined) return focusFilters();
+      if (!control(near, "choose")) show(names.findIndex((u) => u.name === near));
+      focusDrawn(near);
     }, 0);
   });
 

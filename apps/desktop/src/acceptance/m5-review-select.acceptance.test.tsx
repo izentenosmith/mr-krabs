@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { answer, api, bare, deferred, doubtful, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
-import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, openRow, openTable, pickCategory, pickIn, press, primary, rowOf, save } from "./m5-review-screen";
+import { button, check, checkAll, dialog, dialogGone, filter, focused, grid, layOut, openRow, openTable, pickCategory, pickIn, press, primary, rowOf, save } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -403,4 +403,52 @@ it("C12: ⌘A again keeps everything selected", async () => {
   }
   await checkAll();
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Seleccionar CINE" })).not.toBeChecked());
+});
+
+describe("C10: many names, and the panel scrolled", () => {
+  let undo: () => void;
+  beforeEach(() => void (undo = layOut(1)));
+  afterEach(() => undo());
+  const panel = () => document.querySelector("[data-choose]")!.closest("ul")!.parentElement!;
+  const scrollTo = (top: number) => act(async () => panel().scrollTo({ top }));
+  const open = async () => {
+    load([bare(9, "KIOSCO")], {}, Array.from({ length: 80 }, (_, i) => unknown(`Rubro ${i}`, 1)));
+    await openTable();
+    await picker("Rubro 0");
+    Object.defineProperties(panel(), { clientHeight: { value: 176 }, scrollHeight: { value: 80 * 40 } });
+  };
+
+  it("an open list stays while its panel scrolls away", async () => {
+    await open();
+    fireEvent.click(await picker("Rubro 0"));
+    await screen.findByRole("listbox");
+    await scrollTo(2_400);
+    await screen.findByRole("combobox", { name: "Categoría para Rubro 62", hidden: true });
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+  });
+
+  it("the last name answered while scrolled away gives focus to the one before", async () => {
+    await open();
+    await scrollTo(3_100);
+    const late = deferred<unknown>();
+    const real = api.import.resolveCategory.getMockImplementation()!;
+    api.import.resolveCategory.mockImplementationOnce((q: unknown) => late.promise.then(() => real(q) as unknown));
+    await pickIn(await picker("Rubro 79"), "Ropa");
+    act(() => (document.activeElement as HTMLElement).blur());
+    await scrollTo(0);
+    await act(async () => late.resolve(null));
+    await focused(() => screen.getByRole("combobox", { name: "Categoría para Rubro 78" }));
+  });
+
+  it("the name with focus stays drawn, with its place, however far the panel scrolls", async () => {
+    await open();
+    const first = await picker("Rubro 0");
+    act(() => first.focus());
+    await scrollTo(2_400);
+    const near = await picker("Rubro 62");
+    expect(first).toHaveFocus();
+    const items = [...panel().querySelectorAll("li")];
+    const before = items.slice(0, items.indexOf(near.closest("li")!)).reduce((sum, li) => sum + 40 + parseFloat(li.style.marginTop || "0"), 0);
+    expect(before + parseFloat(near.closest("li")!.style.marginTop || "0")).toBe(62 * 40);
+  });
 });
