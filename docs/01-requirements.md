@@ -164,7 +164,7 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | ID | P | Requirement |
 |---|---|---|
 | FR-SY-01 | M | Discover partner device on LAN via mDNS/Bonjour. |
-| FR-SY-02 | M | Explicit pairing with a short code / QR; mutual authentication. |
+| FR-SY-02 | M | Explicit pairing with a typed 6-digit code; mutual authentication. |
 | FR-SY-03 | M | End-to-end encrypted transport. |
 | FR-SY-04 | M | Automatic sync when both are reachable; manual "Sync now". |
 | FR-SY-05 | M | Deterministic convergence; no lost edits; conflicts surfaced when semantically meaningful. |

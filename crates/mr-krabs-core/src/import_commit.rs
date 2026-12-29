@@ -14,6 +14,7 @@ use crate::api::{
     ImportPendingReason, ImportStatus, ImportStep, InstallmentPurchaseInput, LegStatus, MoneyInput,
     NewTxInput, RefundInput, SplitInput, TransferInput,
 };
+use crate::cards::plan_error;
 use crate::import_edit::{OpenReview, by_the_user};
 use crate::import_review::{back_to_the_user, is_free};
 use crate::import_review_read::{Shown, show_all};
@@ -299,6 +300,13 @@ impl App {
         let cuota = row.amount_minor.and_then(i64::checked_neg);
         let price = row.cash_price_minor.unwrap_or(purchase.total_minor);
         let (date, description, memo) = header(row);
+        // The bank dates every cuota on the day of the purchase (DEC-574).
+        let days = self.card_days(&review.account)?;
+        let due = days.map(|days| days.due_month(&date, purchase.number));
+        let first_due_month = match shown.first_due_month {
+            Some(month) => Some(month.to_owned()),
+            None => due.transpose().map_err(plan_error)?,
+        };
         let tx = self
             .prepare_installment(&InstallmentPurchaseInput {
                 account_id: review.account.id.clone(),
@@ -309,7 +317,7 @@ impl App {
                 interest_category_id: row.interest_category_id.clone(),
                 interest_rate: None,
                 budget_mode: None,
-                first_due_month: row.first_due_month.clone(),
+                first_due_month,
                 date,
                 description,
                 memo,

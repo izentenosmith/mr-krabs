@@ -702,25 +702,27 @@ fn ac16_a_purchase_picked_up_midway_is_recognised_by_the_cuotas_left() {
         m["card-1"].proposal.clone()
     };
     let asks = Some(Proposal::Pending(Pending::ChooseInstallment));
-    // A shared word or the same due month, not neither.
+    // A shared word or the same due month, not neither. The bank dates every cuota on the day of
+    // the purchase (DEC-574): bought on 5 November, the fifth is due in March.
     let same_word = cuota_line(1, 5, 12, "REFRIGERADOR 123");
     let other_word = cuota_line(1, 5, 12, "COMERCIO 123");
     assert_eq!(
-        proposal(same_word.clone(), fridge("2026-12")),
+        proposal(same_word.clone(), fridge("2027-04")),
         known("fridge 2/9")
     );
     assert_eq!(
-        proposal(other_word.clone(), fridge("2026-11")),
+        proposal(other_word.clone(), fridge("2027-03")),
         known("fridge 2/9")
     );
-    assert_eq!(proposal(other_word.clone(), fridge("2026-12")), asks);
-    // After the card closes, the line is due in December.
+    assert_eq!(proposal(other_word.clone(), fridge("2026-11")), asks);
+    assert_eq!(proposal(other_word.clone(), fridge("2027-04")), asks);
+    // After the card closes, the first is due in December and the fifth in April.
     let late = Line {
         date: day(11),
         ..other_word
     };
-    assert_eq!(proposal(late.clone(), fridge("2026-11")), asks);
-    assert_eq!(proposal(late, fridge("2026-12")), known("fridge 2/9"));
+    assert_eq!(proposal(late.clone(), fridge("2027-03")), asks);
+    assert_eq!(proposal(late, fridge("2027-04")), known("fridge 2/9"));
     // Another number of cuotas left, or a purchase recorded with more than the bank says.
     let l = cuota_line(1, 6, 12, "REFRIGERADOR");
     assert_eq!(proposal(l, fridge("2026-11")), asks);

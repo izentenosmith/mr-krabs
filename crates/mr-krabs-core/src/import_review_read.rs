@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use mrk_domain::import_match::may_be_card_payment;
+use mrk_import::statement::PdfLayout;
 use mrk_money::Money;
 use mrk_store::{
     EntryRow, ImportBatchRow, ImportCandidateRow, ImportRowRow, InstallmentPlanRow, InstallmentRow,
@@ -14,19 +16,21 @@ use mrk_store::{
 
 use crate::FieldReason;
 use crate::api::{
-    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCheckDto, ImportClosingDto,
-    ImportCountsDto, ImportDecision, ImportFilter, ImportIssueDto, ImportKind, ImportPendingReason,
-    ImportRowDto, ImportRowSelection, ImportRowsQuery, ImportStatus, ImportWarningCode,
-    ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
+    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCandidateKind, ImportCheckDto,
+    ImportCheckKind, ImportClosingDto, ImportCountsDto, ImportDecision, ImportField, ImportFilter,
+    ImportIssueDto, ImportKind, ImportPendingReason, ImportRowDto, ImportRowSelection,
+    ImportRowsQuery, ImportStatus, ImportWarningCode, ImportWarningDto, InstallmentRefDto,
+    LegStatus, MoneyDto, Page, SharePartInput, SplitInput, TxKind,
 };
 use crate::import_checks::stored_checks;
 use crate::import_edit::OpenReview;
+use crate::import_read::stored_layout;
 use crate::import_row::{RowPurchase, has_interest, is_unread, is_zero, options, row_issues};
 use crate::import_split::{is_card, stored_split};
 use crate::recurring::{ItemFacts, ItemTaken};
 use crate::rules::Categories;
 use crate::support::{Fields, check_id, currency_code, from_wire, wire};
-use crate::{ApiError, App, ErrorCode};
+use crate::{ApiError, App, ErrorCode, transactions};
 
 const LIMIT_DEFAULT: u32 = 100;
 const LIMIT_MAX: u32 = 500;
@@ -41,6 +45,8 @@ pub(crate) struct Shown<'a> {
     pub decision: ImportDecision,
     pub pending_reason: Option<ImportPendingReason>,
     needs_first_due_month: bool,
+    /// The one typed, while the card has no days to work it out from.
+    pub first_due_month: Option<&'a str>,
     issues: Vec<ImportIssueDto>,
     pub is_unread: bool,
     /// What it would create on a card.
@@ -124,12 +130,15 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
     let is_refund = is_income == Some(false) && row.amount_minor.is_some_and(|minor| minor > 0);
     let item = item.filter(|_| !is_refund);
     let stored = from_wire(&row.outcome.decision)?;
-    let issues = row_issues(row)?;
+    let mut issues = row_issues(row)?;
     let is_unread = is_unread(row, &issues);
     let purchase = RowPurchase::of(row, context.is_card)?;
     let is_purchase = matches!(stored, D::InstallmentPurchase | D::InstallmentRest);
     let is_new = is_purchase || stored == D::Create;
     let needs_first_due_month = open.is_some() && purchase.is_some() && !context.has_card_days;
+    let is_worked_out = open.is_some() && context.has_card_days;
+    let first_due_month = row.first_due_month.as_deref();
+    let first_due_month = first_due_month.filter(|_| !is_worked_out);
     let has_interest = has_interest(row, purchase);
     let interest = row.interest_category_id.as_deref().filter(is_usable);
     let missing = |reason| (D::Pending, Some(reason));
@@ -145,6 +154,13 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         let reason = row.outcome.pending_reason.as_deref();
         (stored, reason.map(from_wire).transpose()?)
     };
+    // What the row became says what the cell didn't: a category, or something that takes none.
+    let is_answered = category_id.is_some() || decision != D::Pending;
+    for issue in issues.iter_mut() {
+        if issue.field == ImportField::Category {
+            issue.is_corrected = is_answered;
+        }
+    }
     let is_expense = row.amount_minor.is_some_and(|minor| minor < 0);
     let can_share = context.has_payer && is_new && is_expense && !is_unread;
     // What the user did wins, a split removed included (N-516).
@@ -166,6 +182,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         decision,
         pending_reason,
         needs_first_due_month,
+        first_due_month,
         issues,
         is_unread,
         purchase,
@@ -203,6 +220,8 @@ impl App {
         if dto.status == ImportStatus::Staged {
             dto.closing = self.closing(&batch, &shown)?;
             dto.checks = self.checks(&batch)?;
+            dto.totals_exclude_payments =
+                self.totals_exclude_payments(&batch, &context, dto.checks.as_deref())?;
             dto.warnings = self.warnings(&batch, &shown)?;
             let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
             dto.can_commit &= !dto.warnings.iter().any(is_archived);
@@ -218,7 +237,7 @@ impl App {
             let shown = show_all(&rows, &context)?;
             let mut dto = batch_dto(batch, &context, &shown)?;
             if let Some(account_id) = batch.account_id.as_ref().filter(|_| dto.can_commit) {
-                dto.can_commit = self.archived_accounts(account_id, &shown)?.is_none();
+                dto.can_commit = self.archived_accounts(account_id, &shown)?.is_empty();
             }
             Ok(dto)
         });
@@ -248,6 +267,35 @@ impl App {
             None if batch.extractor == "builtin" => None,
             None => Some(Vec::new()),
         })
+    }
+
+    /// Whether they are a card's, by its layout or its sums; without either, by its account.
+    fn totals_exclude_payments(
+        &self,
+        batch: &ImportBatchRow,
+        context: &Context,
+        checks: Option<&[ImportCheckDto]>,
+    ) -> Result<bool, ApiError> {
+        if batch.extractor != "builtin" {
+            return Ok(false);
+        }
+        let is_cards = match checks {
+            Some(checks) => checks.iter().any(|c| c.kind == ImportCheckKind::Billed),
+            None => context.is_card,
+        };
+        if is_cards {
+            return Ok(true);
+        }
+        // The one that read it may be deleted by now.
+        let profile = batch.profile_id.as_deref();
+        let profile = profile
+            .map(|id| self.store.import_profile(id))
+            .transpose()?;
+        let layout = profile.flatten().as_ref().and_then(stored_layout);
+        Ok(matches!(
+            layout,
+            Some(PdfLayout::CardOne | PdfLayout::CardTwo)
+        ))
     }
 
     /// The file's closing balance beside the app's on the period's last day, with what Commit
@@ -345,28 +393,31 @@ impl App {
         }))
     }
 
-    /// The review's account and those of its transfers, when archived.
+    /// The review's account and those of its transfers, when archived: one for each, with the rows
+    /// that go there (DEC-571).
     fn archived_accounts(
         &self,
         account_id: &str,
         rows: &[Shown<'_>],
-    ) -> Result<Option<ImportWarningDto>, ApiError> {
-        let mut used: BTreeSet<&str> = rows
-            .iter()
-            .filter(|s| s.is_written())
-            .filter_map(|s| s.row.outcome.transfer_account_id.as_deref())
-            .collect();
-        used.insert(account_id);
-        let accounts = self.store.accounts()?;
-        let account_ids: Vec<String> = accounts
-            .into_iter()
-            .filter(|a| a.is_archived && used.contains(a.id.as_str()))
-            .map(|a| a.id)
-            .collect();
-        Ok((!account_ids.is_empty()).then(|| ImportWarningDto {
-            account_ids,
-            ..warning(ImportWarningCode::AccountArchived)
-        }))
+    ) -> Result<Vec<ImportWarningDto>, ApiError> {
+        let mut going: HashMap<&str, Vec<String>> = HashMap::from([(account_id, Vec::new())]);
+        for s in rows.iter().filter(|s| s.is_written()) {
+            if let Some(id) = s.row.outcome.transfer_account_id.as_deref() {
+                going.entry(id).or_default().push(s.row.id.clone());
+            }
+        }
+        let mut warnings = Vec::new();
+        for account in self.store.accounts()?.into_iter().filter(|a| a.is_archived) {
+            if let Some(row_ids) = going.remove(account.id.as_str()) {
+                warnings.push(ImportWarningDto {
+                    row_count: u32::try_from(row_ids.len()).map_err(ApiError::internal)?,
+                    row_ids,
+                    account_ids: vec![account.id],
+                    ..warning(ImportWarningCode::AccountArchived)
+                });
+            }
+        }
+        Ok(warnings)
     }
 
     /// Every row of a review, with what it takes to show them.
@@ -461,7 +512,7 @@ impl App {
         let next_cursor = (page.len() > limit).then(|| page[limit - 1].row.row_no.to_string());
         page.truncate(limit);
         Ok(Page {
-            items: self.row_dtos(&batch, &page)?,
+            items: self.row_dtos(&batch, context.is_card, &page)?,
             next_cursor,
         })
     }
@@ -469,11 +520,14 @@ impl App {
     fn row_dtos(
         &self,
         batch: &ImportBatchRow,
+        is_card: bool,
         rows: &[Shown<'_>],
     ) -> Result<Vec<ImportRowDto>, ApiError> {
         let ids: Vec<String> = rows.iter().map(|s| s.row.id.clone()).collect();
         let facts = self.candidate_facts(batch, self.store.import_candidates(&ids)?)?;
-        rows.iter().map(|s| row_dto(s, batch, &facts)).collect()
+        rows.iter()
+            .map(|s| row_dto(s, batch, is_card, &facts))
+            .collect()
     }
 
     /// The chosen rows, in the file's order; `NOT_FOUND` when one of the ids is not of a row of
@@ -497,7 +551,7 @@ impl App {
             let message = "a row is not in this review";
             return Err(ApiError::new(ErrorCode::NotFound, message));
         }
-        self.row_dtos(&review.batch, &rows)
+        self.row_dtos(&review.batch, review.context.is_card, &rows)
     }
 
     /// The candidates of some rows of a review, with what each one is.
@@ -641,7 +695,12 @@ impl CandidateFacts {
         let own = on_accounts().find(|l| l.account_id == batch.account_id);
         if let Some(leg) = own.or_else(|| on_accounts().next()) {
             dto.account_id = leg.account_id.clone();
-            dto.amount = Some(money(leg.amount_minor, &leg.currency_code)?);
+            dto.amount = Some(match dto.kind {
+                ImportCandidateKind::RecordedTransfer => {
+                    unsigned(leg.amount_minor, &leg.currency_code)?
+                }
+                _ => signed(leg.amount_minor, &leg.currency_code)?,
+            });
         }
         let mut categories = legs.iter().filter_map(|l| l.category_id.as_ref());
         // Split over several, it has no one category to show.
@@ -686,7 +745,7 @@ impl CandidateFacts {
             return Ok(false);
         };
         let is_live = self.describe_entry(dto, entry, batch)?;
-        dto.amount = Some(money(-cuota.amount_minor, &plan.currency_code)?);
+        dto.amount = Some(signed(-cuota.amount_minor, &plan.currency_code)?);
         dto.installment = Some(installment_ref(cuota.number, plan.installments)?);
         Ok(is_live)
     }
@@ -828,6 +887,7 @@ fn batch_dto(
         skipped_count: count(batch.skipped_count)?,
         closing: None,
         checks: Some(Vec::new()),
+        totals_exclude_payments: false,
         warnings: Vec::new(),
     })
 }
@@ -835,6 +895,7 @@ fn batch_dto(
 fn row_dto(
     shown: &Shown<'_>,
     batch: &ImportBatchRow,
+    is_card: bool,
     facts: &CandidateFacts,
 ) -> Result<ImportRowDto, ApiError> {
     let row = shown.row;
@@ -850,6 +911,8 @@ fn row_dto(
         total.map(|total| money(row.cash_price_minor.unwrap_or(total), &row.currency_code));
     let status = row.status.as_deref().map(from_wire).transpose()?;
     let seen = row.outcome.seen_before.as_deref();
+    let is_omitted = shown.decision == ImportDecision::Skip;
+    let later = shown.purchase.filter(|p| p.number > 1);
     Ok(ImportRowDto {
         id: row.id.clone(),
         line: u32::try_from(row.row_no).map_err(ApiError::internal)?,
@@ -859,7 +922,7 @@ fn row_dto(
             .edited_description
             .clone()
             .unwrap_or_else(|| row.description.clone()),
-        amount: row_amount(row)?,
+        amount: shown_amount(shown, &candidates)?,
         account_id: batch.account_id.clone(),
         category_id: shown.category_id.map(str::to_owned),
         category_source: shown.category_source,
@@ -870,7 +933,7 @@ fn row_dto(
         memo: row.memo.clone().unwrap_or_default(),
         status: status.unwrap_or(LegStatus::Cleared),
         installment,
-        first_due_month: row.first_due_month.clone(),
+        first_due_month: shown.first_due_month.map(str::to_owned),
         needs_first_due_month: shown.needs_first_due_month,
         cash_price: cash_price.transpose()?,
         has_interest: has_interest(row, shown.purchase),
@@ -882,6 +945,10 @@ fn row_dto(
             shown.purchase,
             &candidates,
         ),
+        may_be_payment: may_be_payment(row, is_card)?,
+        can_restore: is_omitted && !is_zero(row) && batch.status == wire(ImportStatus::Staged),
+        is_not_movement: is_omitted && (row.is_set_aside || is_zero(row)),
+        rest_count: later.map(|p| p.cuotas),
         is_refund: shown.is_refund,
         seen_before: seen.map(from_wire).transpose()?,
         can_share: shown.can_share,
@@ -900,11 +967,58 @@ fn row_dto(
     })
 }
 
+/// The row's money as Transacciones writes it (MASTER §2): no sign for a transfer.
+fn shown_amount(
+    shown: &Shown<'_>,
+    candidates: &[ImportCandidateDto],
+) -> Result<Option<MoneyDto>, ApiError> {
+    let row = shown.row;
+    let joined = row.outcome.matched_entry_id.as_ref();
+    let is_transfer = match shown.decision {
+        ImportDecision::Transfer | ImportDecision::Convert => true,
+        ImportDecision::Merge => candidates.iter().any(|c| {
+            c.kind == ImportCandidateKind::RecordedTransfer && c.entry_id.as_ref() == joined
+        }),
+        _ => false,
+    };
+    if !is_transfer {
+        return row_amount(row);
+    }
+    let amount = row
+        .amount_minor
+        .map(|minor| unsigned(minor, &row.currency_code));
+    amount.transpose()
+}
+
+fn may_be_payment(row: &ImportRowRow, is_card: bool) -> Result<bool, ApiError> {
+    let Some(minor) = row.amount_minor else {
+        return Ok(false);
+    };
+    let amount = Money::new(minor, currency_code(&row.currency_code)?);
+    let is_cuota = row.installment_no.is_some();
+    Ok(may_be_card_payment(
+        is_card,
+        amount,
+        is_cuota,
+        &row.description,
+    ))
+}
+
 fn row_amount(row: &ImportRowRow) -> Result<Option<MoneyDto>, ApiError> {
     let amount = row
         .amount_minor
-        .map(|minor| money(minor, &row.currency_code));
+        .map(|minor| signed(minor, &row.currency_code));
     amount.transpose()
+}
+
+fn signed(minor: i64, currency: &str) -> Result<MoneyDto, ApiError> {
+    transactions::signed(Money::new(minor, currency_code(currency)?))
+}
+
+/// A transfer's.
+fn unsigned(minor: i64, currency: &str) -> Result<MoneyDto, ApiError> {
+    let amount = Money::new(minor, currency_code(currency)?);
+    transactions::row_amount(TxKind::Transfer, amount)
 }
 
 fn money(minor: i64, currency: &str) -> Result<MoneyDto, ApiError> {

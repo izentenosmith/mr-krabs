@@ -167,6 +167,8 @@ pub struct ReportPosting {
     /// `journal_entry.kind = 'opening_balance'`: never counted (M1/DEC-4, ADR-0011).
     pub opening_balance: bool,
     pub leg: Leg,
+    /// Of a hidden leg: the scope of the account it is on, a personal one of the entry's payer.
+    pub hidden_scope: Option<Scope>,
     pub amount: Money,
 }
 

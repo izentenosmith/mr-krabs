@@ -20,6 +20,8 @@ import {
 import { launchBanner } from "@/features/recurring/bannerState";
 import { leafWith, stubCut } from "@/test/cutText";
 import { expectNoAxeViolations } from "@/test/axe";
+import { inEnglish } from "@/test/inEnglish";
+import { percent } from "@/test/percent";
 
 import { account, afterTurns, renderApp } from "./harness";
 
@@ -78,20 +80,19 @@ const tree = (kind: "expense" | "income") =>
     ? [{ id: "cat-house", name: "Vivienda", kind, parentId: null, sortOrder: 0, isArchived: false, isSystem: false, children: [] }]
     : [{ id: "cat-salary", name: "Sueldo", kind, parentId: null, sortOrder: 0, isArchived: false, isSystem: false, children: [] }];
 
-const weight = (bp: number, display: string) => ({ bp, display });
 const percentSplit: RuleSplitDto = {
   mode: "percent",
   parts: [
-    { memberId: "m-1", participantId: null, participantName: null, weight: weight(3333, "33,3 %"), weightText: "33,33" },
-    { memberId: "m-2", participantId: null, participantName: null, weight: weight(6667, "66,7 %"), weightText: "66,67" },
+    { memberId: "m-1", participantId: null, participantName: null, weight: percent(3333, "33,3 %"), weightText: "33,33" },
+    { memberId: "m-2", participantId: null, participantName: null, weight: percent(6667, "66,7 %"), weightText: "66,67" },
   ],
 };
 const equalSplit: RuleSplitDto = {
   mode: "equal",
   parts: [
-    { memberId: "m-1", participantId: null, participantName: null, weight: weight(3334, "33,3 %"), weightText: "33,34" },
-    { memberId: "m-2", participantId: null, participantName: null, weight: weight(3333, "33,3 %"), weightText: "33,33" },
-    { memberId: null, participantId: "p-1", participantName: "Javiera Prueba", weight: weight(3333, "33,3 %"), weightText: "33,33" },
+    { memberId: "m-1", participantId: null, participantName: null, weight: percent(3334, "33,3 %"), weightText: "33,34" },
+    { memberId: "m-2", participantId: null, participantName: null, weight: percent(3333, "33,3 %"), weightText: "33,33" },
+    { memberId: null, participantId: "p-1", participantName: "Javiera Prueba", weight: percent(3333, "33,3 %"), weightText: "33,33" },
   ],
 };
 
@@ -375,6 +376,10 @@ describe("AC20 (DEC-263): Registrar a shared rule shows its weights", () => {
     expect(line).toHaveTextContent("Se reparte:");
     expect(line).toHaveTextContent("Ana Prueba 33,3 %");
     expect(line).toHaveTextContent("Pedro Prueba 66,7 %");
+    await inEnglish(() => {
+      expect(line).toHaveTextContent("Ana Prueba 33.3%");
+      expect(line).toHaveTextContent("Pedro Prueba 66.7%");
+    });
     expect(line).not.toHaveTextContent("$");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

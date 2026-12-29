@@ -1,7 +1,9 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
-import type { Page, TxRowDto } from "@mr-krabs/api-client";
+import { api, type Page, type TxRowDto } from "@mr-krabs/api-client";
 
 import { accountsKey } from "@/features/accounts/queries";
+
+import { hasHiddenAccount } from "./hiddenEntry";
 
 /** Every transaction list (one per filter). */
 export const txListKey = ["tx", "list"] as const;
@@ -30,4 +32,11 @@ export function refreshAfterTxWrite(queryClient: QueryClient) {
     // A split can create a friend (`newParticipantName`): the split editor offers them next.
     queryClient.invalidateQueries({ queryKey: ["participants"] }),
   ]);
+}
+
+/** The entry as it is now, after a refused write; what is on screen follows once its account is hidden. */
+export async function rereadTx(queryClient: QueryClient, id: string) {
+  const now = await api.tx.get(id);
+  if (hasHiddenAccount(now)) void refreshAfterTxWrite(queryClient);
+  return now;
 }

@@ -8,6 +8,7 @@ import { ImportProvider } from "@/features/import/ImportProvider";
 import { LaunchBanner } from "@/features/recurring/LaunchBanner";
 import { LensSwitcher } from "@/features/lens/LensSwitcher";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
+import { useUndoKey } from "@/lib/undoToast";
 import { cn } from "@/lib/utils";
 import { useIsGridPage } from "@/routes/grid-page";
 import { navItems } from "@/routes/nav";
@@ -15,6 +16,7 @@ import { navItems } from "@/routes/nav";
 /** App shell: 240px sidebar (brand, nav, accounts) and the content outlet (MASTER §5). */
 export function AppLayout() {
   const { t } = useTranslation();
+  useUndoKey();
   // A grid page is bounded to the window: its grid region scrolls inside itself, the window
   // doesn't (MASTER §5, DEC-48). Other pages keep window scroll.
   const gridPage = useIsGridPage();

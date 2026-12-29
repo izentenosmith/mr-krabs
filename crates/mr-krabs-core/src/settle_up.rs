@@ -19,7 +19,7 @@ use crate::api::{
 };
 use crate::shares::{RECEIVABLE, participant_key, participant_of, paying_scope, share_money};
 use crate::support::{
-    Fields, command, currency_code, field_error, new_id, posting_row, stored_leg,
+    Fields, account_hidden, command, currency_code, field_error, new_id, posting_row, stored_leg,
 };
 use crate::transactions::{DESCRIPTION_MAX, REGULAR, SETTLEMENT, check_input, tx_error};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
@@ -288,7 +288,8 @@ impl App {
         let mut held_in: Option<&AccountRow> = None;
         for s in chosen {
             let of_entry = postings.iter().filter(|p| p.entry_id == s.entry_id);
-            let account = receivable_of(of_entry, &receivables, &s.id)?;
+            let account =
+                receivable_of(of_entry, &receivables, &s.id)?.ok_or_else(account_hidden)?;
             if let Some(a) = held_in
                 && a.id != account.id
             {
@@ -507,8 +508,8 @@ fn receivables(
     accounts: &BTreeMap<String, AccountRow>,
     participants: &[ParticipantRow],
 ) -> Result<Vec<ReceivableDto>, ApiError> {
-    // (name key, owner, currency, friend id) → (friend name, its open shares).
-    type Key = (String, String, String, String);
+    // (name key, owner, currency, friend id, hidden) → (friend name, its open shares).
+    type Key = (String, String, String, String, bool);
     type Group<'r> = (String, Vec<(&'r EntryRow, &'r EntryShareRow)>);
     let mut groups: BTreeMap<Key, Group<'_>> = BTreeMap::new();
     for (id, rows) in shares {
@@ -517,12 +518,15 @@ fn receivables(
                 continue;
             };
             let entry = entry_of(entries, id)?;
-            let owner = receivable_of(legs.get(id).into_iter().flatten(), accounts, &r.id)?
-                .owner_member_id
-                .clone()
-                .ok_or_else(|| {
-                    ApiError::internal(format!("receivable of share {} has no owner", r.id))
-                })?;
+            let receivable = receivable_of(legs.get(id).into_iter().flatten(), accounts, &r.id)?;
+            // A hidden "Por cobrar" is the payer's, as a visible one is.
+            let owner = match receivable {
+                Some(a) => &a.owner_member_id,
+                None => &entry.payer_member_id,
+            };
+            let owner = owner.clone().ok_or_else(|| {
+                ApiError::internal(format!("receivable of share {} has no owner", r.id))
+            })?;
             let name = participants
                 .iter()
                 .find(|p| &p.id == friend)
@@ -533,6 +537,7 @@ fn receivables(
                 owner,
                 r.currency_code.clone(),
                 friend.clone(),
+                receivable.is_none(),
             );
             groups
                 .entry(key)
@@ -544,7 +549,7 @@ fn receivables(
     groups
         .into_iter()
         .map(
-            |((_, owner, currency, friend), (name, mut items))| -> Result<ReceivableDto, ApiError> {
+            |((_, owner, currency, friend, is_hidden), (name, mut items))| -> Result<ReceivableDto, ApiError> {
                 items.sort_by(|(a, x), (b, y)| {
                     (&b.entry_date, &b.id, &y.id).cmp(&(&a.entry_date, &a.id, &x.id))
                 });
@@ -568,6 +573,7 @@ fn receivables(
                     currency,
                     amount: MoneyDto::from_money(total),
                     shares: open,
+                    is_account_hidden: is_hidden,
                 })
             },
         )
@@ -575,18 +581,27 @@ fn receivables(
 }
 
 /// The "Por cobrar" a shared entry's friend shares sit in: the account of its live receivable
-/// leg, among `accounts`. Every friend share has one (K1); its absence is an internal error.
+/// leg, among `accounts`, or `None` when that leg is hidden. Every friend share has one (K1);
+/// its absence is an internal error.
 fn receivable_of<'p, 'a>(
     postings: impl IntoIterator<Item = &'p PostingRow>,
     accounts: &'a BTreeMap<String, AccountRow>,
     share_id: &str,
-) -> Result<&'a AccountRow, ApiError> {
-    postings
-        .into_iter()
-        .filter(|p| !p.deleted)
-        .filter_map(|p| p.account_id.as_ref().and_then(|a| accounts.get(a)))
-        .find(|a| a.system_role.as_deref() == Some(RECEIVABLE))
-        .ok_or_else(|| ApiError::internal(format!("friend share {share_id} has no receivable leg")))
+) -> Result<Option<&'a AccountRow>, ApiError> {
+    let mut is_hidden = false;
+    for p in postings.into_iter().filter(|p| !p.deleted) {
+        let account = p.account_id.as_ref().and_then(|a| accounts.get(a));
+        if let Some(a) = account.filter(|a| a.system_role.as_deref() == Some(RECEIVABLE)) {
+            return Ok(Some(a));
+        }
+        is_hidden |= p.leg == "hidden" && p.amount_minor > 0;
+    }
+    if is_hidden {
+        return Ok(None);
+    }
+    Err(ApiError::internal(format!(
+        "friend share {share_id} has no receivable leg"
+    )))
 }
 
 fn entry_of<'e>(

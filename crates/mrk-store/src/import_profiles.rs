@@ -54,12 +54,25 @@ pub struct ProfileUseRow {
 impl Store {
     /// Every live format.
     pub fn import_profiles(&self) -> Result<Vec<ImportProfileRow>> {
-        let mut stmt = self.conn.prepare(
+        self.profiles_where("deleted = 0", [])
+    }
+
+    /// One format, deleted or not: what a file read with it was stays true.
+    pub fn import_profile(&self, id: &str) -> Result<Option<ImportProfileRow>> {
+        Ok(self.profiles_where("id = ?1", [id])?.pop())
+    }
+
+    fn profiles_where(
+        &self,
+        condition: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<ImportProfileRow>> {
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT id, name, format, parser_kind, bank, doc_type, mapping_json, scope
-             FROM import_profile WHERE deleted = 0 ORDER BY name, id",
-        )?;
+             FROM import_profile WHERE {condition} ORDER BY name, id",
+        ))?;
         let rows = stmt
-            .query_map([], |r| {
+            .query_map(params, |r| {
                 Ok(ImportProfileRow {
                     id: r.get(0)?,
                     name: r.get(1)?,

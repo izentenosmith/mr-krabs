@@ -382,17 +382,34 @@ fn digits(minor: i64, minor_units: u8) -> (&'static str, String, Option<String>)
 /// Formats minor units in Chilean style: `$1.234.567`, `-US$12,50`, `UF 1.234,5678`.
 pub fn format_es_cl(minor: i64, minor_units: u8, symbol: &str) -> String {
     let (sign, raw, frac) = digits(minor, minor_units);
-    let mut grouped = String::with_capacity(raw.len() + raw.len() / 3);
-    for (i, ch) in raw.chars().enumerate() {
-        if i > 0 && (raw.len() - i) % 3 == 0 {
-            grouped.push('.');
-        }
-        grouped.push(ch);
-    }
+    let grouped = grouped(&raw, '.');
     match frac {
         Some(frac) => format!("{sign}{symbol}{grouped},{frac}"),
         None => format!("{sign}{symbol}{grouped}"),
     }
+}
+
+/// Formats a number held in minor units in English style: `1,234.5`, `-12.8`. For numbers that
+/// follow the UI's language, like percentages; money is always [`format_es_cl`] (MASTER §5.3).
+pub fn format_en(minor: i64, minor_units: u8) -> String {
+    let (sign, raw, frac) = digits(minor, minor_units);
+    let grouped = grouped(&raw, ',');
+    match frac {
+        Some(frac) => format!("{sign}{grouped}.{frac}"),
+        None => format!("{sign}{grouped}"),
+    }
+}
+
+/// `raw` (digits only) with `separator` between each group of three.
+fn grouped(raw: &str, separator: char) -> String {
+    let mut out = String::with_capacity(raw.len() + raw.len() / 3);
+    for (i, ch) in raw.chars().enumerate() {
+        if i > 0 && (raw.len() - i) % 3 == 0 {
+            out.push(separator);
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// Minor units as a spreadsheet reads them in es-CL (M9/DEC-902 Q5): the sign, the integer
@@ -631,6 +648,17 @@ mod tests {
             let s = format_es_cl(v, 0, "$");
             assert_eq!(parse_es_cl(&s, Currency::CLP), Ok(v), "{s}");
         }
+    }
+
+    #[test]
+    fn english_groups_with_commas_and_a_decimal_point() {
+        assert_eq!(format_en(125, 1), "12.5");
+        assert_eq!(format_en(100, 1), "10.0");
+        assert_eq!(format_en(-128, 1), "-12.8");
+        assert_eq!(format_en(0, 1), "0.0");
+        assert_eq!(format_en(123_457, 1), "12,345.7");
+        assert_eq!(format_en(1_234_567, 0), "1,234,567");
+        assert_eq!(format_en(i64::MIN, 0), "-9,223,372,036,854,775,808");
     }
 
     #[test]

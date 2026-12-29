@@ -87,4 +87,45 @@ describe("CutText", () => {
     expect(box.className).toMatch(/\bz-60\b/);
     expect(box.className).not.toMatch(/\bz-40\b/);
   });
+
+  // MASTER §5.1 "Explanatory hints" (Design/DEC-1010, DEC-1018).
+  const why = "Solo Pareja Prueba ve cuál es.";
+  function Explained() {
+    return (
+      <div {...CUT_ROW}>
+        <button type="button">
+          <CutText label="Descripción">{name}</CutText>
+        </button>
+        <CutText label="Cuenta" explanation={why}>
+          {sub}
+        </CutText>
+      </div>
+    );
+  }
+
+  it("an explanation shows on hover though its name is not cut, and alone", async () => {
+    render(<Explained />);
+    fireEvent.mouseOver(leafWith(name));
+    await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.mouseOver(leafWith(sub));
+    expect((await screen.findByRole("tooltip")).textContent).toBe(why);
+  });
+
+  it("on keyboard focus the row shows one tooltip: its cut names, then the explanation", async () => {
+    cut.add(name);
+    render(<Explained />);
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button").focus());
+    const tip = await screen.findByRole("tooltip");
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(tip.textContent).toBe(`Descripción: ${name}${why}`);
+  });
+
+  it("on keyboard focus a row with no cut name still shows the explanation", async () => {
+    render(<Explained />);
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button").focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(why);
+  });
 });

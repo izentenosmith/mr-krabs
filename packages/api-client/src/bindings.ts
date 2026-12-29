@@ -129,7 +129,7 @@ export type ApiError = {
 export type ApproximateAmountDto = {
 	amount: MoneyDto,
 	tolerancePct: number,
-	/**  `tolerancePct` as display text (`"10,0 %"`), for the amount text (R1, U2). */
+	/**  `tolerancePct` as display text (`"10,0 %"`, `"10.0%"`), for the amount text (R1, U2). */
 	tolerance: PercentDto,
 };
 
@@ -893,6 +893,11 @@ export type ImportBatchDto = {
 	 *  once it is no longer under review.
 	 */
 	checks: ImportCheckDto[] | null,
+	/**
+	 *  A card's totals leave its payments out (DEC-559): the rows of a payment were compared with
+	 *  nothing. Always `false` in `import_list` and once it is no longer under review.
+	 */
+	totalsExcludePayments: boolean,
 	/**  Always empty in `import_list`. */
 	warnings: ImportWarningDto[],
 };
@@ -1301,7 +1306,7 @@ export type ImportRowDto = {
 	fileDescription: string,
 	/**  What is recorded: the file's text unless the user edited it. */
 	description: string,
-	/**  Signed: a charge is negative. */
+	/**  Signed: a charge is negative. A transfer's `display` has no sign (MASTER §2). */
 	amount: MoneyDto | null,
 	accountId: string | null,
 	categoryId: string | null,
@@ -1324,6 +1329,17 @@ export type ImportRowDto = {
 	pendingReason: ImportPendingReason | null,
 	/**  What the user may choose for this row, in order. */
 	options: ImportDecision[],
+	/**  A charge on a card that reads like its payment, whatever was chosen for it (DEC-549). */
+	mayBePayment: boolean,
+	/**  It is omitted and `restore` brings it back: never one of 0 (DEC-553). */
+	canRestore: boolean,
+	/**  It is omitted because it moves no money: a total, a heading or a line of 0. */
+	isNotMovement: boolean,
+	/**
+	 *  How many installments `installment_rest` creates, this one included; `null` when the line
+	 *  isn't a later one.
+	 */
+	restCount: number | null,
 	/**  Money coming in with an expense category (DEC-501 Q1). */
 	isRefund: boolean,
 	seenBefore: ImportSeenBefore | null,
@@ -1493,7 +1509,10 @@ export type ImportWarningCode =
 "workbook_months" | 
 /**  `rowIds` are from before the opening balance of `accountIds`, dated `date`. */
 "before_opening_balance" | 
-/**  `accountIds` were archived meanwhile; Commit waits for them. */
+/**
+ *  The account of `accountIds` was archived meanwhile; Commit waits for it. One for each:
+ *  `rowIds` are the transfers that go there, none for the review's own.
+ */
 "account_archived" | 
 /**  A workbook moves the opening balances of `accountIds`. */
 "opening_balance_changes";
@@ -1868,13 +1887,21 @@ export type ParticipantRenameInput = {
 };
 
 /**
- *  A percentage: integer basis points (10000 = 100 %, never a float) and its es-CL text
- *  with one decimal, e.g. `"12,7 %"` (half away from zero; the space before `%` is a
- *  no-break space, U+00A0).
+ *  A percentage: integer basis points (10000 = 100 %, never a float) and its text in every
+ *  UI language, always with one decimal (half away from zero). The language is the device's
+ *  choice, unknown here, so the UI picks one (DEC-953).
  */
 export type PercentDto = {
 	bp: number,
-	display: string,
+	display: PercentTextDto,
+};
+
+/**  One percentage's text per UI language, keyed by [`Locale`]'s wire names. */
+export type PercentTextDto = {
+	/**  `"12,7 %"`; the space before `%` is a no-break space, U+00A0. */
+	"es-CL": string,
+	/**  `"12.7%"`, with no space. */
+	en: string,
 };
 
 /**  Planned vs actual for one period; `diff` = planned − actual. */
@@ -1906,6 +1933,12 @@ export type ReceivableDto = {
 	currency: string,
 	amount: MoneyDto,
 	shares: OpenShareDto[],
+	/**
+	 *  Whether that account is one this Mac doesn't have (REQ-704): the reimbursement is
+	 *  recorded on its owner's Mac. Always sent; optional in TS only so rows built by hand need
+	 *  not spell it.
+	 */
+	isAccountHidden?: boolean,
 };
 
 /**
@@ -2502,6 +2535,31 @@ export type TxDetailDto = {
 	 *  `false` when it pays an older date or nothing. Always sent; optional in TS as above.
 	 */
 	refundReopensDate?: boolean,
+	/**
+	 *  Whether `accountId` is an account this Mac doesn't have (REQ-704): it is then empty.
+	 *  Always sent; optional in TS as above, like the next three.
+	 */
+	isAccountHidden?: boolean,
+	/**  Whose account that is; `null` when it isn't hidden. */
+	hiddenAccountMemberId?: string | null,
+	/**  The same for `toAccountId`, whose fields are then `null`. */
+	isCounterAccountHidden?: boolean,
+	hiddenCounterAccountMemberId?: string | null,
+	/**
+	 *  Whether the friends' part of a shared expense is on a "Por cobrar" this Mac doesn't have,
+	 *  `payerMemberId`'s: the entry is then changed with `tx_edit_details` also when `accountId`
+	 *  is here. Always sent; optional in TS as above.
+	 */
+	isReceivableHidden?: boolean,
+};
+
+/**  `tx_edit_details` (REQ-705): all that can be changed of an entry whose account is hidden. */
+export type TxEditDetailsInput = {
+	id: string,
+	date: string,
+	description: string,
+	memo: string,
+	categoryId: string,
 };
 
 /**  What `tx_export_csv` wrote: the number of data lines (rows), header excluded. */
@@ -2602,11 +2660,24 @@ export type TxRowDto = {
 	 *  DEC-244). Always sent; optional in TS only so rows built by hand need not spell it.
 	 */
 	reimbursedParticipantId?: string | null,
+	/**
+	 *  Whether `accountId` is an account this Mac doesn't have (REQ-704): its id and name are
+	 *  then empty.
+	 *  Always sent; optional in TS as above, like the next three.
+	 */
+	isAccountHidden?: boolean,
+	/**  Whose account that is; `null` when it isn't hidden. */
+	hiddenAccountMemberId?: string | null,
+	/**  The same for a transfer's other account, whose fields are then `null`. */
+	isCounterAccountHidden?: boolean,
+	hiddenCounterAccountMemberId?: string | null,
 };
 
 export type UndoBlockReason = "reconciled" | 
 /**  `participantName` already paid back their share. */
-"reimbursed";
+"reimbursed" | 
+/**  It uses an account this Mac doesn't have now (REQ-705). */
+"account_hidden";
 
 /**  A transaction that keeps the import from being undone (DEC-502 Q4). */
 export type UndoBlockerDto = {

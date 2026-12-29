@@ -1,7 +1,7 @@
 import { useRef, type CSSProperties, type ReactNode } from "react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 
-/** Table rows are a fixed 36px (MASTER §4), so rendered rows are never measured. */
+/** Table rows have a fixed height, 36px unless the page says otherwise (MASTER §4), so rendered rows are never measured. */
 export const TREEGRID_ROW_HEIGHT = 36;
 /** MASTER §7: lists over 50 rows are virtualized. */
 export const VIRTUALIZE_ABOVE = 50;
@@ -14,6 +14,10 @@ export interface UseTreegridVirtualRowsOptions<T> {
   headerRows?: number;
   /** Sticky rows below the body: scroll padding and `aria-rowcount`. Default 0. */
   footerRows?: number;
+  /** Height of a body row; header and footer rows are always 36px. Default 36. */
+  rowHeight?: number;
+  /** The region's own CSS min-height, for a first window before it is laid out. Default 0. */
+  minHeight?: number;
 }
 
 /**
@@ -29,6 +33,8 @@ export function useTreegridVirtualRows<T>({
   rowKey,
   headerRows = 1,
   footerRows = 0,
+  rowHeight = TREEGRID_ROW_HEIGHT,
+  minHeight = 0,
 }: UseTreegridVirtualRowsOptions<T>) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(-1);
@@ -36,11 +42,12 @@ export function useTreegridVirtualRows<T>({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => TREEGRID_ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 10,
     enabled: virtual,
     // The region's current size, so the first virtual render already has a window.
-    initialRect: { width: 0, height: scrollRef.current?.clientHeight ?? 0 },
+    initialRect: { width: 0, height: Math.max(scrollRef.current?.clientHeight ?? 0, minHeight) },
+    observeElementRect: (instance, tell) => observeElementRect(instance, (rect) => tell({ ...rect, height: Math.max(rect.height, minHeight) })),
     // …at the region's current scroll position, so rows in view stay mounted (F52).
     initialOffset: () => scrollRef.current?.scrollTop ?? 0,
     scrollPaddingStart: TREEGRID_ROW_HEIGHT * headerRows,
@@ -70,6 +77,8 @@ export function useTreegridVirtualRows<T>({
     scrollToRow: (index: number) => {
       if (virtual && index >= 0 && index < rows.length) virtualizer.scrollToIndex(index);
     },
+    /** Index of the last body row rendered, `-1` with none: what a paged table has to load. Call it after `pin`. */
+    lastShown: () => (virtual ? (virtualizer.getVirtualItems().at(-1)?.index ?? -1) : rows.length - 1),
     ariaRowCount: headerRows + rows.length + footerRows,
     /** `aria-rowindex` of footer row `j` (0-based). */
     footerRowIndex: (j: number) => headerRows + rows.length + j + 1,
@@ -91,10 +100,10 @@ export function useTreegridVirtualRows<T>({
       const pin = pinned.current;
       const pinRow = pin >= 0 ? rows[pin] : undefined;
       if (items.length === 0 && pinRow !== undefined) {
-        const top = pin * TREEGRID_ROW_HEIGHT;
+        const top = pin * rowHeight;
         if (top > 0) out.push(spacer(top, "gap-pin"));
         out.push(render(pinRow, headerRows + pin + 1));
-        const rest = virtualizer.getTotalSize() - top - TREEGRID_ROW_HEIGHT;
+        const rest = virtualizer.getTotalSize() - top - rowHeight;
         if (rest > 0) out.push(spacer(rest, "gap-end"));
         return out;
       }

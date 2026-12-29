@@ -119,6 +119,7 @@ impl Book {
                 entry_date: date.into(),
                 opening_balance,
                 leg,
+                hidden_scope: None,
                 amount,
             });
         }

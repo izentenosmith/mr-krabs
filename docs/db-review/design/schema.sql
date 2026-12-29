@@ -182,10 +182,10 @@ CREATE UNIQUE INDEX ux_tag_name ON tag(name COLLATE NOCASE) WHERE deleted = 0;  
 -- Parents referenced by journal_entry are declared first (dependency order).
 CREATE TABLE installment_plan (
     id                 TEXT PRIMARY KEY,
-    account_id         TEXT NOT NULL,
+    account_id         TEXT,  -- NULL = the other member's card, which this Mac doesn't have (DEC-712)
     purchase_date      TEXT NOT NULL CHECK (purchase_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'),
     total_minor        INTEGER NOT NULL CHECK (total_minor > 0),
-    currency_code      TEXT NOT NULL,
+    currency_code      TEXT NOT NULL REFERENCES currency(code),
     installments       INTEGER NOT NULL CHECK (installments BETWEEN 1 AND 72),
     interest_rate      TEXT NOT NULL DEFAULT '0',
     first_due_month    TEXT NOT NULL CHECK (first_due_month GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
@@ -354,10 +354,12 @@ CREATE INDEX ix_reconciliation_account ON reconciliation(account_id);
 -- [D-04] account legs: currency must equal the account's (composite FK).
 -- [D-11] status + reconciliation per account leg; reconciliation must be of the same account.
 -- [D-14] leg discriminator adds the FX-trading leg (Leg::FxTrading, docs/03-data-model.md).
+-- M7 (REQ-704): a 'hidden' leg is an account of the other member this Mac doesn't have; it keeps
+-- its amount and currency and nothing that says which account it is.
 CREATE TABLE posting (
     id                TEXT PRIMARY KEY,
     entry_id          TEXT NOT NULL REFERENCES journal_entry(id),
-    leg               TEXT NOT NULL CHECK (leg IN ('account','category','fx')),
+    leg               TEXT NOT NULL CHECK (leg IN ('account','category','fx','hidden')),
     account_id        TEXT,
     category_id       TEXT REFERENCES category(id),
     amount_minor      INTEGER NOT NULL CHECK (amount_minor <> 0),
@@ -368,7 +370,8 @@ CREATE TABLE posting (
     hlc INTEGER NOT NULL, hlc_device TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1)),
     CHECK ((leg = 'account'  AND account_id IS NOT NULL AND category_id IS NULL)
         OR (leg = 'category' AND account_id IS NULL     AND category_id IS NOT NULL)
-        OR (leg = 'fx'       AND account_id IS NULL     AND category_id IS NULL)),
+        OR (leg = 'fx'       AND account_id IS NULL     AND category_id IS NULL)
+        OR (leg = 'hidden'   AND account_id IS NULL     AND category_id IS NULL)),
     CHECK ((leg = 'account') = (status IS NOT NULL)),
     CHECK (leg = 'account' OR reconciliation_id IS NULL),
     CHECK ((status = 'reconciled') = (reconciliation_id IS NOT NULL)),

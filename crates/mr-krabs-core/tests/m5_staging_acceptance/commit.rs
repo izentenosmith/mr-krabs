@@ -526,7 +526,7 @@ fn c09_a_purchase_in_cuotas_is_written_with_its_plan() {
             [1, 2, 3]
         ])
     );
-    // The five that are left count from 1.
+    // The five that are left count from 1, and start when the second of six is due (DEC-574).
     assert_eq!(
         plan(&fridge),
         json!([
@@ -535,7 +535,7 @@ fn c09_a_purchase_in_cuotas_is_written_with_its_plan() {
             "20000",
             "0",
             null,
-            "2026-11",
+            "2026-12",
             [1, 2, 3, 4, 5]
         ])
     );
@@ -544,6 +544,24 @@ fn c09_a_purchase_in_cuotas_is_written_with_its_plan() {
     assert_eq!(parts, ["15000", "15000"]);
     assert_eq!(fridge["split"], Value::Null);
     assert_eq!(env.balance("own card"), "-130000");
+}
+
+/// DEC-574: the bank dates every cuota on the day of the purchase.
+#[test]
+fn c09_the_cuotas_that_are_left_start_when_that_cuota_is_due() {
+    let mut env = Env::new("commit-09-rest");
+    let csv = "Fecha;Detalle;Monto;Cuota\n15/01/2025;SOFA;-10.000;20/24\n";
+    let batch = env.stage_csv("t.csv", "card", csv);
+    let rest = json!({ "choice": { "type": "installment_rest" }, "categoryId": food() });
+    env.change(&batch, &[2], rest);
+    env.record(&batch);
+    // Statement day 10, due day 25: cuota 1 was due in February 2025.
+    let plan = &env.tx_at(&batch, 2)["installment"];
+    let months = array(&plan["schedule"]).into_iter();
+    let months: Vec<Value> = months.map(|c| c["dueMonth"].clone()).collect();
+    let left = ["2026-09", "2026-10", "2026-11", "2026-12", "2027-01"];
+    assert_eq!(months, left);
+    assert_eq!(plan["firstDueMonth"], "2026-09");
 }
 
 #[test]
