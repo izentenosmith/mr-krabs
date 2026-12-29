@@ -12,7 +12,7 @@ use super::row_names::{short_key, without_remarks};
 use super::sections::Section;
 use super::workbook::count;
 use super::{
-    HeadingAnswer, HeadingAnswers, ROWS_SHOWN, Refusal, UnusedName, WorkbookHeading,
+    HeadingAnswer, HeadingAnswers, ROWS_SHOWN, Refusal, SheetPart, UnusedName, WorkbookHeading,
     WorkbookHeadings,
 };
 
@@ -70,19 +70,9 @@ fn list(
             if section.key.is_empty() && !is_used {
                 continue;
             }
-            let under = found.entry(&section.key).or_insert_with(|| Under {
-                at: (number, section.line),
-                name: section
-                    .heading
-                    .as_deref()
-                    .filter(|_| !section.key.is_empty()),
-                rows: Vec::new(),
-                known: HashSet::new(),
-                amounts: 0,
-                months: 0,
-                total: Some(0),
-                is_twice: false,
-            });
+            let under = found
+                .entry(&section.key)
+                .or_insert_with(|| Under::new((number, section.line), section));
             if is_used {
                 under.is_twice |= !in_month.insert(&section.key);
                 under.months |= 1 << number;
@@ -93,24 +83,10 @@ fn list(
     let found = found.into_iter().filter(|(_, under)| under.amounts > 0);
     let mut list: Vec<(Place, WorkbookHeading)> = found
         .map(|(key, under)| {
-            let proposed = headings.proposed(key).filter(|_| !under.is_twice);
-            let heading = WorkbookHeading {
-                key: key.to_owned(),
-                name: under.name.map(|name| without_remarks(name).to_owned()),
-                rows: under
-                    .rows
-                    .iter()
-                    .take(ROWS_SHOWN)
-                    .map(|n| (*n).to_owned())
-                    .collect(),
-                more_rows: count(under.rows.len().saturating_sub(ROWS_SHOWN)),
-                amounts: count(under.amounts),
-                months: under.months.count_ones(),
-                total: under.total.map(|minor| Money::new(minor, currency.code)),
-                proposed: proposed.map(HeadingAnswer::Part),
-                may_depend: under.is_twice || key.is_empty(),
-            };
-            (under.at, heading)
+            (
+                under.at,
+                under.listed(key, headings.proposed(key), currency),
+            )
         })
         .collect();
     list.sort_by_key(|(at, _)| *at);
@@ -118,6 +94,41 @@ fn list(
 }
 
 impl<'m> Under<'m> {
+    fn new(at: Place, section: &'m Section) -> Self {
+        let name = section.heading.as_deref();
+        Self {
+            at,
+            name: name.filter(|_| !section.key.is_empty()),
+            rows: Vec::new(),
+            known: HashSet::new(),
+            amounts: 0,
+            months: 0,
+            total: Some(0),
+            is_twice: false,
+        }
+    }
+
+    fn listed(
+        &self,
+        key: &str,
+        proposed: Option<SheetPart>,
+        currency: Currency,
+    ) -> WorkbookHeading {
+        let rows = self.rows.iter().take(ROWS_SHOWN);
+        WorkbookHeading {
+            key: key.to_owned(),
+            name: self.name.map(|name| without_remarks(name).to_owned()),
+            rows: rows.map(|name| (*name).to_owned()).collect(),
+            more_rows: count(self.rows.len().saturating_sub(ROWS_SHOWN)),
+            amounts: count(self.amounts),
+            months: self.months.count_ones(),
+            total: self.total.map(|minor| Money::new(minor, currency.code)),
+            // Twice in a month, it may be of both directions.
+            proposed: proposed.filter(|_| !self.is_twice).map(HeadingAnswer::Part),
+            may_depend: self.is_twice || key.is_empty(),
+        }
+    }
+
     fn add(&mut self, section: &'m Section, currency: Currency) -> Result<(), Refusal> {
         for row in section.rows.iter().filter(|row| !row.cells.is_empty()) {
             match row.name.as_deref().map(without_remarks) {
