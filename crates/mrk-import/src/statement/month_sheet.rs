@@ -95,8 +95,8 @@ struct Entry<'a> {
     total: Option<i64>,
     refers: Option<Refers>,
     beside: Beside,
-    /// Whether its days are the sum of those of the rows below it.
-    adds_up_below: bool,
+    /// Whether its days are the sum of those of all the rows below it, or of some beside it.
+    adds_up_others: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -127,7 +127,7 @@ impl<'a> Entry<'a> {
             total: columns.total(line).and_then(|(_, c)| minor(c, currency)),
             refers,
             beside: Beside::Nothing,
-            adds_up_below: false,
+            adds_up_others: false,
         }
     }
 
@@ -313,13 +313,17 @@ impl<'a> Table<'a> {
         let mut below = SumOfRows::default();
         for entry in entries.iter_mut().rev() {
             entry.beside = beside(columns, entry, &below, currency);
-            entry.adds_up_below = below.is(&entry.days);
+            entry.adds_up_others = below.is(&entry.days);
             if entry.is_of_days() || entry.looks_like_heading() {
                 below = SumOfRows::default();
             } else if !entry.is_sum() {
                 below.add(entry);
             }
         }
+        // One sum may hide another until it is known, so they are looked for in both directions.
+        mark_sums_of_run(entries.iter_mut());
+        mark_sums_of_run(entries.iter_mut().rev());
+        mark_sums_of_run(entries.iter_mut());
         let of_titles = titles.iter().flat_map(|line| line.cells());
         let of_titles = of_titles.filter(|(_, cell)| is_number(cell)).count();
         let rows = entries.iter().filter(|entry| !entry.is_of_days());
@@ -379,23 +383,24 @@ impl<'a> Table<'a> {
                 }
                 kind => {
                     let lacks_total = states_totals && columns.total(entry.line).is_none();
+                    let is_empty = entry.key.is_empty() && entry.beside == Beside::Nothing;
                     let is_ordinary = kind == Kind::Row
                         && entry.names.len() < 2
                         && entry.beside != Beside::Unclear
                         && !lacks_total
-                        && !entry.adds_up_below;
-                    if !is_ordinary && !entry.key.is_empty() {
+                        && !entry.adds_up_others;
+                    if !is_ordinary && !is_empty {
                         reading.may_begin_at(entry);
                     }
                     let is_sum = entry.refers.is_some()
                         || is_called_a_sum(&entry.key)
                         || reading.adds_up(&entry.days);
                     let is_unsure = is_sum
-                        || entry.adds_up_below
+                        || entry.adds_up_others
                         || entry.place == Place::Above
                         || entry.names.len() > 1
                         || lacks_total;
-                    reading.row(entry, is_unsure, is_sum || entry.adds_up_below);
+                    reading.row(entry, is_unsure, is_sum || entry.adds_up_others);
                     if is_sum {
                         reading.may_be_any();
                     }
@@ -610,6 +615,33 @@ impl SumOfRows {
 
     fn is(&self, days: &Days) -> bool {
         *days == self.days && is_sum_of(days, self.rows > 1)
+    }
+}
+
+/// Marks each row whose days are the sum of two or more rows right before it, in the order given,
+/// but for other sums.
+fn mark_sums_of_run<'e, 'a: 'e>(entries: impl Iterator<Item = &'e mut Entry<'a>>) {
+    let (mut days, mut rows): (Days, u32) = ([0; 32], 0);
+    // What was added up at each row, and how many of them had amounts. Only a difference is used,
+    // so one too large to add does no harm.
+    let mut before = HashMap::from([(days, rows)]);
+    let is_row = |entry: &&mut Entry| {
+        let has_amounts = entry.days.iter().any(|amount| *amount != 0);
+        has_amounts && !entry.is_sum() && entry.beside != Beside::SumOfBelow
+    };
+    for entry in entries.filter(is_row) {
+        let mut start = days;
+        for (sum, amount) in start.iter_mut().zip(entry.days) {
+            *sum = sum.wrapping_sub(amount);
+        }
+        entry.adds_up_others |= before.get(&start).is_some_and(|first| rows - first > 1);
+        if !entry.adds_up_others {
+            for (sum, amount) in days.iter_mut().zip(entry.days) {
+                *sum = sum.wrapping_add(amount);
+            }
+            rows += 1;
+            before.insert(days, rows);
+        }
     }
 }
 

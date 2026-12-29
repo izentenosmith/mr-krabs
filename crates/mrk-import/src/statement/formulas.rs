@@ -298,5 +298,18 @@ mod tests {
         formulas.add(10, 2, &copy);
         let found = [1, 2].map(|column| formulas.get(10, column));
         assert_eq!(found, [Some(Refers::SumOfAbove), Some(Refers::Otherwise)]);
+        // Down its own column it adds up that one, and with cells of its own line it is the same.
+        let copy = XlsxFormulaMetadata::SharedDerived { shared_index: 6 };
+        formulas.add(11, 1, &copy);
+        assert_eq!(formulas.get(11, 1), Some(Refers::SumOfAbove));
+        let own = XlsxFormulaMetadata::Shared {
+            shared_index: 7,
+            range: None,
+            formula: "$D12*2".into(),
+        };
+        formulas.add(12, 1, &own);
+        let copy = XlsxFormulaMetadata::SharedDerived { shared_index: 7 };
+        formulas.add(12, 2, &copy);
+        assert_eq!(formulas.get(12, 2), None);
     }
 }

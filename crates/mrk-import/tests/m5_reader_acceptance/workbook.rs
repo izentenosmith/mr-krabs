@@ -3617,6 +3617,14 @@ fn workbook_ac13_after_a_closing_sum_the_rows_ask_until_the_next_heading() {
         let name = sum.name;
         assert_eq!(seen(&lines(sum)).2, [name, "Agua imaginaria"]);
     }
+    // Without days, by its name or by its amount.
+    for sum in [
+        total("Subtotal", "SUM(AG4:AG4)", "20"),
+        typed("Todo junto", "1020"),
+    ] {
+        let wanted = vec!["Agua imaginaria".to_owned()];
+        assert_eq!(seen(&lines(sum)), (Some(-1053), 12, wanted));
+    }
     // A sum of some of the rows above closes nothing.
     let some = total("Servicios", "SUM(AG4:AG4)", "20");
     assert_eq!(seen(&lines(some)), (Some(-1053), 12, vec![]));
@@ -3832,6 +3840,16 @@ fn workbook_ac07_what_is_no_ordinary_row_leaves_those_below_unsure() {
     let lines = [heading("INGRESOS"), pay(), sum, light(), water()];
     let all = ["Comida", "Luz inventada", "Agua imaginaria"];
     assert_eq!(asked(&all_year(&lines)), all);
+    // It isn't counted with them, so another sum of the same rows asks too.
+    let lines = [
+        heading("GASTOS"),
+        line("Comida", &[(2, "20"), (3, "30")]),
+        light(),
+        water(),
+        heading("OCIO"),
+        line("Todo", &[(2, "20"), (3, "30")]),
+    ];
+    assert_eq!(asked(&all_year(&lines)), ["Comida", "Todo"]);
     // An ordinary one, an unused one and an empty line.
     for line in [
         line("Bono ficticio", &[(4, "5")]),
@@ -3846,7 +3864,7 @@ fn workbook_ac07_what_is_no_ordinary_row_leaves_those_below_unsure() {
         assert!(asked(&sheets).is_empty(), "{}", line.name);
     }
     // On the row of days, or above it, a name that says something else.
-    for days in ["COMIDA", "Ingresos y gastos"] {
+    for days in ["COMIDA", "Ingresos y gastos", "Gastos enero"] {
         let lines = [
             heading("INGRESOS"),
             days_line(days, 31, false),
@@ -3947,6 +3965,15 @@ fn workbook_ac04_only_the_year_of_a_title_is_no_amount() {
         assert_eq!(with(currency, "", "2025"), None);
         assert_eq!(with(currency, "Planilla", "20.26"), Some(2));
     }
+    // So is the year itself beside another amount, or with a total.
+    let year = || heading("Planilla").with(3, Cell::Number("2026"));
+    for above in [
+        year().with(5, Cell::Number("0")),
+        year().with(TOTAL, Cell::Number("2026")),
+    ] {
+        let lines = vec![above, days_line("GASTOS", 31, false), light()];
+        assert_eq!(rows(&june(lines)), 2);
+    }
 }
 
 /// F109 and F108: what looks like a year, and one row that fits by chance.
@@ -3974,6 +4001,10 @@ fn workbook_ac04_a_month_that_fits_by_chance_is_refused() {
     // A number after the total is not another place by itself.
     let noted = light().with(TOTAL + 1, Cell::Number("7"));
     assert_eq!(july(1, &[heading("GASTOS"), noted]), None);
+    // Zeros say nothing.
+    let zeros = |name| line(name, &[(3, "0")]).with(TOTAL + 1, Cell::Number("0"));
+    let lines = [heading("GASTOS"), light(), zeros("Pan"), zeros("Té")];
+    assert_eq!(july(1, &lines), None);
     // More rows that say no than rows that say yes.
     let wrong = |name| line(name, &[(3, "5")]).with(TOTAL, Cell::Number("6"));
     let lines = [heading("GASTOS"), light(), wrong("Pan"), wrong("Té")];
@@ -4072,6 +4103,14 @@ fn workbook_ac13_each_kind_of_typed_sum_asks() {
     let lines = [
         typed("COMIDA", "10"),
         fair(),
+        days_line("", 31, false),
+        light(),
+    ];
+    let luz = vec!["Luz inventada".to_owned()];
+    assert_eq!(seen(&lines), (Some(-30), 12, luz));
+    let lines = [
+        typed("COMIDA", "10"),
+        fair(),
         days_line("GASTOS", 31, false),
         light(),
     ];
@@ -4095,4 +4134,157 @@ fn workbook_ac13_a_copy_beside_the_first_one_does_the_same() {
     let read = read_bytes(&zipped(&parts), YEAR).unwrap();
     let counts = (read.counts.sums, read.counts.unsure, read.rows.len());
     assert_eq!(counts, (12, 0, 24));
+}
+
+/// A line without a name is ordinary only with amounts and a total as the others, or with nothing.
+#[test]
+fn workbook_ac07_a_line_without_a_name_may_be_a_sum_that_does_not_match() {
+    let below = |line: Line<'static>| {
+        let lines = [heading("INGRESOS"), pay(), line, light()];
+        asked(&all_year(&lines))
+    };
+    assert_eq!(below(typed("", "1010")), ["Luz inventada"]);
+    let remark = heading("").with(TOTAL + 2, Cell::Text("ojo"));
+    for ordinary in [line("", &[(4, "5")]), line("", &[]), remark] {
+        assert!(below(ordinary).is_empty());
+    }
+}
+
+/// What each month says of a name counts for the others too.
+#[test]
+fn workbook_ac07_a_name_that_is_unclear_in_one_month_leaves_the_rest_unsure() {
+    let with = |other: Line<'static>, seventh: Line<'static>| {
+        let sheets = year(|month| {
+            let food = if month == 7 { &seventh } else { &other };
+            vec![heading("INGRESOS"), pay(), food.clone(), light()]
+        });
+        asked(&sheets)
+    };
+    let row = line("Comida", &[(4, "5")]);
+    assert_eq!(with(typed("Comida", "7"), row), ["Luz inventada"]);
+    let sheets = year(|month| {
+        let mut lines = vec![heading("INGRESOS"), pay(), heading("COMIDA")];
+        match month {
+            7 => lines[2] = typed("COMIDA", "99"),
+            _ => lines.push(light()),
+        }
+        lines
+    });
+    assert_eq!(asked(&sheets), ["Luz inventada"]);
+}
+
+/// A title with a total, and what is in capitals and is no heading.
+#[test]
+fn workbook_ac07_a_title_or_a_calculated_row_says_nothing_of_the_headings() {
+    let lines = [total("ENERO", "SUM(AG3:AG4)", "50"), light(), water()];
+    let both = vec!["Luz inventada".to_owned(), "Agua imaginaria".to_owned()];
+    assert_eq!(seen(&lines), (Some(-50), 12, both));
+    let small = [heading("Ingresos"), pay(), heading("Gastos"), light()];
+    let mut titled = vec![heading("PLANILLA ENERO")];
+    titled.extend(small.clone());
+    assert!(asked(&all_year(&titled)).is_empty());
+    let mut calculated = small.to_vec();
+    calculated.push(line("NETO", &[]).with(1, Cell::Of("B3-B5", "980")));
+    assert_eq!(asked(&all_year(&calculated)), ["NETO"]);
+}
+
+#[test]
+fn workbook_ac07_a_text_beside_a_name_may_be_a_heading() {
+    let mut sheets = all_year(&[heading("INGRESOS"), pay(), light()]);
+    sheets.iter_mut().skip(1).for_each(|sheet| sheet.before = 2);
+    let mut parts = parts(&sheets);
+    for month in 2..=13 {
+        let part = format!("xl/worksheets/month{month}.xml");
+        let beside = text_cell("B3", "Fijo") + "<c r=\"C3\"";
+        replace(&mut parts, &part, "<c r=\"C3\"", &beside);
+    }
+    let labels = told_of(&zipped(&parts)).into_iter();
+    let asks: Vec<_> = labels.filter(|l| l.2).map(|l| l.0).collect();
+    assert_eq!(asks, ["Sueldo inventado Fijo", "Luz inventada"]);
+}
+
+/// Typed sums that hide each other, or that add up only some rows next to them.
+#[test]
+fn workbook_ac13_typed_sums_of_neighbouring_rows_ask() {
+    let both = |name| line(name, &[(2, "20"), (3, "30")]);
+    let pan = || line("Pan ficticio", &[(5, "7")]);
+    let bus = || line("Bus ficticio", &[(6, "3")]);
+    let of = |lines: &[Line<'static>]| {
+        let mut all = vec![heading("GASTOS")];
+        all.extend_from_slice(lines);
+        asked(&all_year(&all))
+    };
+    // One above its rows and one below them.
+    let around = [both("Comida"), light(), water(), both("Todo")];
+    assert_eq!(of(&around), ["Comida", "Todo"]);
+    let all = line("Todo", &[(1, "1000"), (2, "20"), (3, "30")]);
+    let lines = [pay(), both("Comida"), light(), water(), all];
+    assert_eq!(of(&lines), ["Comida", "Todo"]);
+    // Of some rows, with others around them.
+    let above = [bus(), both("Comida"), light(), water(), pan()];
+    assert_eq!(of(&above), ["Comida"]);
+    let below = [bus(), light(), water(), both("Comida"), pan()];
+    assert_eq!(of(&below), ["Comida"]);
+    // Two of each, and one of them all, at the top and at the end.
+    let snacks = |name| line(name, &[(5, "7"), (6, "3")]);
+    let every = |name| line(name, &[(2, "20"), (3, "30"), (5, "7"), (6, "3")]);
+    let after = [light(), water(), both("Uno"), pan(), bus(), snacks("Dos")];
+    let before = [both("Uno"), light(), water(), snacks("Dos"), pan(), bus()];
+    let first = [vec![every("Mes")], after.to_vec()].concat();
+    let last = [before.to_vec(), vec![every("Mes")]].concat();
+    // The first of them closes the section, so what follows asks too.
+    let wanted = ["Mes", "Uno", "Pan ficticio", "Bus ficticio", "Dos"];
+    assert_eq!(of(&first), wanted);
+    assert_eq!(of(&last), ["Uno", "Dos", "Mes"]);
+    // Above other headings.
+    let lines = [
+        every("Mes"),
+        light(),
+        heading("COMIDA"),
+        water(),
+        pan(),
+        bus(),
+    ];
+    assert_eq!(of(&lines), ["Mes"]);
+    // A formula's subtotal is no row of them.
+    let sum = both("COMIDA").with(2, Cell::Of("SUM(C5:C6)", "20"));
+    let sum = sum.with(3, Cell::Of("SUM(D5:D6)", "30"));
+    let lines = [every("Mes"), sum, light(), water(), pan(), bus()];
+    assert_eq!(of(&lines), ["Mes"]);
+    // Nor is one of a single row, above it or below it.
+    let two = |name| line(name, &[(2, "20"), (5, "7")]);
+    let subtotal = |formula| heading("COMIDA").with(2, Cell::Of(formula, "20"));
+    let lines = [bus(), two("Mes"), subtotal("SUM(C6:C6)"), light(), pan()];
+    assert_eq!(of(&lines), ["Mes"]);
+    let all = line("Mes", &[(2, "20"), (3, "30"), (5, "7")]);
+    let sum = subtotal("SUM(C5:C5)");
+    let lines = [bus(), water(), light(), sum, pan(), all];
+    assert_eq!(of(&lines), ["Mes"]);
+    // One of them all that only shows once those above their rows are known.
+    let trip = line("Viaje ficticio", &[(9, "4")]);
+    let last = [vec![trip], last].concat();
+    assert_eq!(of(&last), ["Uno", "Dos", "Mes"]);
+    // A purchase and its refund don't make a sum of the same price.
+    let refund = line("Devolución", &[(5, "-7")]);
+    let same = line("Otra compra", &[(2, "20")]);
+    assert!(of(&[bus(), pan(), refund, light(), same]).is_empty());
+    // Ordinary rows: twice the same journeys, a price like another, and rows that don't touch.
+    let there = |name| line(name, &[(1, "8"), (2, "8"), (3, "8")]);
+    let lines = [pan(), there("Ida"), there("Vuelta"), bus()];
+    assert!(of(&lines).is_empty());
+    let one = line("Otra compra", &[(2, "20")]);
+    assert!(of(&[pan(), light(), one, bus()]).is_empty());
+    let apart = [light(), pan(), water(), bus(), both("Comida")];
+    assert!(of(&apart).is_empty());
+    // In income, what follows may be of the sum's part.
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        both("Comida"),
+        light(),
+        water(),
+        pan(),
+    ];
+    let asks = asked(&all_year(&lines));
+    assert_eq!(asks.len(), 4, "{asks:?}");
 }
