@@ -218,6 +218,7 @@ function refusedBy(r: Row, { choice, categoryId }: ImportRowsUpdateInput["patch"
   const isAllowed = !choice || (choice.type === "restore" ? r.canRestore : r.options.includes(choice.type));
   if (!isAllowed) return { choice: "errors.field.notAllowed" };
   const takes = ["pending", "create", "installment_purchase", "installment_rest"];
+  if (choice && ("entryId" in choice ? !choice.entryId : "accountId" in choice && !choice.accountId)) return {}; // not even read
   return categoryId && !takes.includes(choice && choice.type !== "restore" ? choice.type : r.decision) ? { categoryId: "errors.field.notAllowed" } : null;
 }
 function patched(r: Row, { choice, ...patch }: ImportRowsUpdateInput["patch"]): Row {
@@ -296,8 +297,15 @@ export function resetReview(reject: (code: string, fields?: Record<string, strin
   });
   api.import.shareRows.mockImplementation((input: ImportRowsShareInput) => {
     const asked = chosen(input);
-    const can = new Set(asked.filter((r) => r.canShare).map((r) => r.id));
-    if (can.size === 0 && asked.length === 1) return Promise.reject(reject("VALIDATION", { split: "errors.field.notAnExpense" }));
+    const isOne = input.rows.type === "ids" && input.rows.ids.length === 1;
+    const refuse = (reason: string) => Promise.reject(reject("VALIDATION", { split: `errors.field.${reason}` }));
+    // One by filter is still "several": each row has its own amount.
+    if (input.split?.mode === "fixed" && !isOne) return refuse("notAllowed");
+    if (input.isUsual && (!input.split || input.split.mode === "fixed" || input.split.parts.some((p) => p.newParticipantName))) return Promise.reject(reject("VALIDATION", { isUsual: "errors.field.notAllowed" }));
+    const hasFriend = input.split?.parts.some((p) => !p.memberId) ?? false;
+    const why = (r: Row) => (!r.canShare ? "notAnExpense" : hasFriend && !r.options.includes("create") ? "notWithInstallments" : null);
+    const can = new Set(asked.filter((r) => !why(r)).map((r) => r.id));
+    if (can.size === 0 && isOne) return refuse(why(asked[0]!)!);
     review.rows = review.rows.map((r) => (can.has(r.id) ? { ...r, split: input.split } : r));
     if (input.isUsual !== undefined) review.batch = { ...review.batch, hasUsualSplit: input.isUsual };
     return Promise.resolve(answer(can.size, asked.length - can.size));

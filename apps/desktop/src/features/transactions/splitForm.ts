@@ -101,7 +101,9 @@ export function initialSplit(members: MemberDto[], detail?: TxDetailDto): SplitS
 export function sentSplit(members: MemberDto[], participants: ParticipantDto[], split: SplitInput | null): SplitState {
   if (!split) return { ...offSplit(members), on: true };
   const nameOf = (id: string | null | undefined) => participants.find((p) => p.id === id)?.name;
-  return storedSplit(members, split.mode, split.parts.map((p) => ({ ...p, participantName: nameOf(p.participantId), value: p.value ?? "" })));
+  const parts = split.parts.map((p) => ({ ...p, participantName: nameOf(p.participantId), value: p.value ?? "" }));
+  // Every member is sent, and Rust wants a value for each.
+  return storedSplit(members, split.mode, parts, split.mode === "equal" ? "" : "0");
 }
 
 /** Members first, the payer (the paying account's owner) before the other; then friends. */

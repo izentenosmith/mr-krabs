@@ -3,8 +3,10 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError, type ImportRowsShareInput, type SplitInput } from "@mr-krabs/api-client";
 
+import i18n from "@/i18n";
+
 import { answer, api, change, clp, couple, load, resetReview, row, type Row } from "./m5-review-fixtures";
-import { check, dialog, dialogGone, focused, openTable, press, rowOf, save, shows, type Dialog } from "./m5-review-screen";
+import { check, checkAll, dialog, dialogGone, focused, openTable, press, rowOf, save, shows, type Dialog } from "./m5-review-screen";
 import { menuItem } from "./m5-import-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -100,6 +102,82 @@ describe("C30: sharing one row", () => {
     expect(d.queryByRole("button", { name: "Agregar a alguien" })).not.toBeInTheDocument();
   });
 
+  const cuotas = (over: Partial<Row> = {}) =>
+    mine(9, "TELE", { decision: "installment_purchase", options: ["installment_purchase", "skip"], installment: { number: 1, total: 6 }, cashPrice: clp("$45.000"), ...over });
+  it.each<[string, Partial<Row>, number, string | null]>([
+    ["the whole purchase", {}, 6, null],
+    ["the ones left", { decision: "installment_rest", options: ["installment_rest", "skip"], installment: { number: 3, total: 6 }, restCount: 4 }, 4, null],
+    ["one that still lacks its category", { decision: "pending", pendingReason: "category_missing", categoryId: null, categorySource: null }, 6, null],
+    ["one whose first month the user chose", { needsFirstDueMonth: true, firstDueMonth: "2027-01" }, 6, "2027-01"],
+  ])("asks Rust what a purchase in cuotas adds up to: %s", async (_, over, installments, firstDueMonth) => {
+    api.installment.preview.mockResolvedValue({ schedule: [], total: clp("$51.000"), interest: clp("$0"), defaultInterestCategoryId: null });
+    review([cuotas(over)]);
+    const d = await shareOne("TELE");
+    await waitFor(() => expect(api.split.preview).toHaveBeenCalledWith(expect.objectContaining({ amount: { amount: "$51.000", currency: "CLP" } })));
+    expect(api.split.preview).toHaveBeenCalledTimes(1);
+    expect(api.installment.preview).toHaveBeenCalledWith({
+      accountId: "a-mine",
+      price: { amount: "$45.000", currency: "CLP" },
+      installments,
+      installmentAmount: { amount: "$8.500", currency: "CLP" },
+      ...(firstDueMonth ? { firstDueMonth } : { date: "2026-12-02" }),
+    });
+    expect(d.queryByRole("button", { name: "Agregar a alguien" })).not.toBeInTheDocument();
+  });
+
+  it("the only row of a filter, picked with all of it, is one: fixed amounts too", async () => {
+    review([mine(9, "CINE")]);
+    await openTable("?filter=all");
+    await rowOf("CINE");
+    await checkAll();
+    await press("Compartir…");
+    const d = await dialog("Compartir fila");
+    fireEvent.click(mode(d, "Montos fijos"));
+    fireEvent.change(d.getByLabelText("Monto de Persona Prueba"), { target: { value: "8.000" } });
+    fireEvent.change(d.getByLabelText("Monto de Pareja Prueba"), { target: { value: "500" } });
+    save(d);
+    await dialogGone();
+    expect(sent().rows).toEqual({ type: "ids", ids: ["r-9"] });
+    await shows("CINE", "Compartido");
+  });
+
+  it("a member without a part has 0, so the split can be saved again as it was", async () => {
+    api.participant.list.mockResolvedValue([{ id: "f-1", name: "Amiga Prueba", inUse: true }]);
+    review([mine(9, "CINE", { split: { mode: "percent", parts: [{ memberId: "m-1", value: "60" }, { participantId: "f-1", value: "40" }] } })]);
+    const d = await shareOne();
+    expect(d.getByLabelText("Porcentaje de Pareja Prueba")).toHaveValue("0");
+  });
+
+  it("opens without waiting for the friends' names when the split has none", async () => {
+    api.participant.list.mockReturnValue(new Promise(() => {}));
+    review([mine(9, "CINE", { split: both })]);
+    expect((await shareOne()).getByRole("button", { name: "Guardar" })).toBeInTheDocument();
+  });
+
+  it("says so when a friend's name can't be read, instead of leaving it blank", async () => {
+    api.participant.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    review([mine(9, "CINE", { split: { mode: "equal", parts: [{ memberId: "m-1" }, { participantId: "f-1" }] } })]);
+    await openTable("?filter=all");
+    await rowOf("CINE");
+    fireEvent.click(await menuItem("CINE", "Compartir…"));
+    expect(await screen.findByText("Algo salió mal. Intenta de nuevo.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["notAnExpense", ONLY],
+    ["householdAccount", ONLY],
+    ["notWithInstallments", i18n.t("errors.field.notWithInstallments")],
+    ["percentNotHundred", "Los porcentajes deben sumar 100 %."],
+    ["noHouseholdPart", "El hogar debe quedarse con una parte; agrega a alguien del hogar o cambia los montos."],
+  ])("each reason has its text: %s", async (reason, text) => {
+    review([mine(9, "CINE")]);
+    const d = await shareOne();
+    api.import.shareRows.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { split: `errors.field.${reason}` }));
+    save(d);
+    expect(await d.findByText(text)).toBeInTheDocument();
+  });
+
   it("what Rust refuses shows in the dialog, which stays open", async () => {
     review([mine(9, "CINE")]);
     const d = await shareOne();
@@ -145,6 +223,40 @@ describe("C31: sharing several rows", () => {
     review([mine(9, "CINE"), mine(10, "TELE", { decision: "installment_rest", options: ["installment_rest", "skip"], installment: { number: 3, total: 6 }, restCount: 4 })]);
     const d = await shareAll("CINE", "TELE");
     expect(d.queryByRole("button", { name: "Agregar a alguien" })).not.toBeInTheDocument();
+  });
+
+  it("waits for all the rows picked: the last ones say who can take part and what can be stopped", async () => {
+    const rows = Array.from({ length: 1201 }, (_, n) => mine(n + 1, `COMPRA ${n + 1}`));
+    rows[1200] = mine(1201, "TELE", { options: ["installment_purchase", "skip"], decision: "installment_purchase", installment: { number: 1, total: 6 }, cashPrice: clp("$51.000"), split: both });
+    review(rows);
+    await openTable("?filter=all");
+    await rowOf("COMPRA 1");
+    await checkAll();
+    await press("Compartir…");
+    const d = await dialog("Compartir 1.201 filas");
+    expect(d.getByRole("button", { name: "Dejar de compartir" })).toBeInTheDocument();
+    expect(d.queryByRole("button", { name: "Agregar a alguien" })).not.toBeInTheDocument();
+  });
+
+  it("when some of the rows can't be read it says so and opens nothing", async () => {
+    review(Array.from({ length: 501 }, (_, n) => mine(n + 1, `COMPRA ${n + 1}`)));
+    await openTable("?filter=all");
+    await rowOf("COMPRA 1");
+    await checkAll();
+    api.import.rows.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    await press("Compartir…");
+    expect((await screen.findAllByText("Algo salió mal. Intenta de nuevo.")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("Dejar de compartir stops it for all of them, without a toast", async () => {
+    review([mine(9, "CINE", { split: both }), mine(10, "LUZ")]);
+    const d = await shareAll("CINE", "LUZ");
+    fireEvent.click(d.getByRole("button", { name: "Dejar de compartir" }));
+    await dialogGone();
+    expect(sent()).toEqual({ batchId: "b-1", rows: { type: "ids", ids: ["r-9", "r-10"] }, split: null });
+    await waitFor(async () => expect(await rowOf("CINE")).not.toHaveTextContent("Compartido"));
+    expect(screen.queryByText(/^Compartidos? \d/)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -213,6 +325,38 @@ describe("C32: the usual split of an account", () => {
     expect(usual(d)).not.toBeChecked();
     fireEvent.click(d.getByRole("button", { name: "Dejar de compartir" }));
     await shared(2);
+    expect("isUsual" in sent()).toBe(false);
+  });
+});
+
+describe("C32: the tick, changed, with what it can't repeat", () => {
+  it.each<[string, (d: Dialog) => void]>([
+    ["fixed amounts", (d) => {
+      fireEvent.click(mode(d, "Montos fijos"));
+      save(d);
+    }],
+    ["a name just typed", (d) => {
+      fireEvent.click(d.getByRole("button", { name: "Agregar a alguien" }));
+      fireEvent.change(d.getByRole("combobox", { name: "Nombre" }), { target: { value: "Vecino Prueba" } });
+      save(d);
+    }],
+    ["stopping to share", (d) => fireEvent.click(d.getByRole("button", { name: "Dejar de compartir" }))],
+  ])("turned off is sent with %s", async (_, act) => {
+    review([mine(9, "CINE", { split: both })], { hasUsualSplit: true });
+    const d = await shareOne();
+    fireEvent.click(usual(d));
+    act(d);
+    await shared();
+    expect(sent().isUsual).toBe(false);
+  });
+
+  it.each([true, false])("turned on isn't sent on stopping to share (it was %s)", async (hasUsualSplit) => {
+    review([mine(9, "CINE", { split: both })], { hasUsualSplit });
+    const d = await shareOne();
+    if (!hasUsualSplit) fireEvent.click(usual(d));
+    expect(usual(d)).toBeChecked();
+    fireEvent.click(d.getByRole("button", { name: "Dejar de compartir" }));
+    await shared();
     expect("isUsual" in sent()).toBe(false);
   });
 });

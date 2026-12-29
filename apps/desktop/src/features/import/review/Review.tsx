@@ -43,7 +43,7 @@ import { useRowWords } from "./words";
 
 const only = (row: ImportRowDto): ImportRowSelection => ({ type: "ids", ids: [row.id] });
 
-type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "share"; row?: ImportRowDto } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
+type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "share"; rows: ImportRowDto[]; isFromMenu?: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
 /**
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
@@ -65,7 +65,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   const [opensOn] = useState<ImportFilter>(() => (batch.counts.unresolved > 0 ? "unresolved" : "all"));
   const filter = asked ?? opensOn;
   const total = batch.counts[filter];
-  const { query, rows, missing, need } = useReviewRows(batchId, filter, total);
+  const { query, rows, missing, need, readAll } = useReviewRows(batchId, filter, total);
   const isGone = useIsGone(batchId);
   useLeaveWhenGone(batchId, query.error);
 
@@ -152,6 +152,14 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     if (at < 0) return returnTo.current ?? { ids: [row] };
     return { ids: [...order.slice(at), ...order.slice(0, at).reverse()] };
   };
+  const isDialogOpen = useRef(false);
+  isDialogOpen.current = dialog !== null;
+  /** What an answer opens, unless the user opened something else meanwhile: that one keeps its focus. */
+  const openLate = (back: Target, next: OpenDialog) => {
+    if (isDialogOpen.current) return;
+    returnTo.current = back;
+    setDialog(next);
+  };
   const openRow = (row: ImportRowDto) => {
     returnTo.current = near(row.id);
     setDialog({ type: "row", row, isNext: false });
@@ -173,21 +181,17 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     const back = near(row.id);
     const proposal = await api.rule.propose({ type: "row", rowId: row.id }).catch(failedToRead);
     if (!proposal) return;
-    returnTo.current = back;
-    setDialog((open) => open ?? { type: "rule", start: ruleStartOf(proposal) });
+    openLate(back, { type: "rule", start: ruleStartOf(proposal) });
   };
   const ruleSaved = ({ reviewRowsChanged: count }: RuleSaveDto) => {
     tell(t("rules.created"), count && t("import.review.ruleUsed", { count }));
-    changes.changed();
+    void changes.changed();
     void qc.invalidateQueries({ queryKey: rulesQuery.queryKey });
     setDialog(null);
   };
   const act = async (row: ImportRowDto, action: RowAction) => {
     if (action === "rule") return createRule(row);
-    if (action === "share") {
-      returnTo.current = near(row.id);
-      return setDialog({ type: "share", row });
-    }
+    if (action === "share") return openLate(near(row.id), { type: "share", rows: [row], isFromMenu: true });
     const back = near(row.id);
     const mayMove = focusGuard(`[data-treegrid-row="${row.id}"]`, '[role="menu"]');
     const patch: ImportRowPatch =
@@ -197,10 +201,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
       if (!answer) return;
       // Turned, it started again: its dialog says what that lost.
       const asked = answer.askedAgain.find((a) => a.row.id === row.id);
-      if (asked) {
-        returnTo.current = back;
-        return setDialog((open) => open ?? { type: "row", row: asked.row, isNext: false, asked });
-      }
+      if (asked) return openLate(back, { type: "row", row: asked.row, isNext: false, asked });
       if (seen.current.filter === filter) setAwaited({ target: back, filter, mayMove });
     } catch (raw) {
       failedToast(raw);
@@ -233,14 +234,22 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     setDialog(null);
   };
 
-  /** From a row's menu, or for the rows picked. */
-  const share = async (row: ImportRowDto | undefined, split: SplitInput | null, isUsual?: boolean) => {
-    const answer = await changes.share(row ? only(row) : sent(selection), split, isUsual);
+  /** Who paid, who can take part and what can be stopped depend on every row picked, loaded or not. */
+  const openShare = async () => {
+    try {
+      const all = selection.type === "filter" ? await readAll() : rows;
+      if (!isDialogOpen.current) setDialog({ type: "share", rows: all.filter((r) => isSelected(selection, r.id)) });
+    } catch (raw) {
+      await failedToRead(raw);
+    }
+  };
+  const share = async ({ rows: chosen, isFromMenu }: Extract<OpenDialog, { type: "share" }>, split: SplitInput | null, isUsual?: boolean) => {
+    const answer = await changes.share(chosen.length === 1 ? only(chosen[0]!) : sent(selection), split, isUsual);
     if (!answer) return;
     const { changed, skipped } = answer;
     if (split && changed === 0) tell(t("import.review.sharedNone"));
     else if (split) tell(t("import.review.sharedCount", { count: changed }), skipped > 0 && t("import.review.sharedStayed", { count: skipped }));
-    if (!row) setSelection(picked(filter));
+    if (!isFromMenu) setSelection(picked(filter));
     setDialog(null);
   };
 
@@ -441,10 +450,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
             setCategory={setCategory}
             onSetCategory={() => setDialog({ type: "category" })}
             share={shareButton}
-            onShare={() => {
-              need(total); // who paid and what can be split depends on all of them
-              setDialog({ type: "share" });
-            }}
+            onShare={() => void openShare()}
             onOmit={omitSelected}
             onClear={() => {
               setSelection(picked(filter));
@@ -476,14 +482,13 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
       )}
       {dialog?.type === "share" && (
         <ShareDialog
-          rows={dialog.row ? [dialog.row] : rows.filter((r) => isSelected(selection, r.id))}
-          count={dialog.row ? 1 : selected}
+          rows={dialog.rows}
           batch={batch}
           accounts={accounts}
           lock={lock}
           onCancel={() => setDialog(null)}
-          onSave={(split, isUsual) => share(dialog.row, split, isUsual)}
-          onCloseAutoFocus={closing(() => (dialog.row ? focusBack() : focusBar(shareButton.current)))}
+          onSave={(split, isUsual) => share(dialog, split, isUsual)}
+          onCloseAutoFocus={closing(() => (dialog.isFromMenu ? focusBack() : focusBar(shareButton.current)))}
         />
       )}
       {dialog?.type === "category" && (

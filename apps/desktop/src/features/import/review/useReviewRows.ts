@@ -21,8 +21,18 @@ export function useReviewRows(batchId: string, filter: ImportFilter, total: numb
   useEffect(() => {
     if (upTo >= rows.length && hasNextPage && !isFetching && !isError) void fetchNextPage();
   }, [upTo, rows.length, hasNextPage, isFetching, isError, fetchNextPage]);
+  /** All of them, for what has to look at each one. Refuses with the error of the page that failed. */
+  const readAll = async () => {
+    let read: Pick<typeof query, "data" | "error" | "hasNextPage" | "isError" | "fetchNextPage"> = query;
+    while (read.hasNextPage) {
+      read = await read.fetchNextPage({ cancelRefetch: false });
+      if (read.isError) throw read.error;
+    }
+    return read.data?.pages.flatMap((p) => p.items) ?? NO_ROWS;
+  };
   return {
     query,
+    readAll,
     rows,
     /** Rows still on their way: they keep their place in the table. */
     missing: hasNextPage ? Math.max(1, total - rows.length) : 0,

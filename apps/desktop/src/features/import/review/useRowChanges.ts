@@ -18,10 +18,10 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
   const lock: Lock = whileRunning.locked ? whileRunning : { locked: isSaving };
 
   /** The rows are others now, here or because of a rule: everything that shows them is read again. */
-  const changed = (batch?: ImportBatchDto) => {
-    if (!batch) void qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
+  const changed = async (batch?: ImportBatchDto) => {
     onChanged();
     void refreshReview(qc, batchId);
+    if (!batch) await qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
   };
   /** Sends one change; `null` when it can't start, or the review is gone and the page says so. */
   const write = async <T extends { batch?: ImportBatchDto }>(call: () => Promise<T>) => {
@@ -30,7 +30,7 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
     try {
       const answer = await call();
       if (answer.batch) await keepBatch(qc, answer.batch);
-      changed(answer.batch);
+      await changed(answer.batch); // with no batch, the counts are the old ones until then
       return answer;
     } catch (raw) {
       if (await isGone(raw)) return null;

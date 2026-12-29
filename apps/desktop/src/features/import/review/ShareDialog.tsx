@@ -26,10 +26,8 @@ import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { withoutSign } from "./rowForm";
 
 interface ShareDialogProps {
-  /** Those chosen that are loaded; more may be on their way. */
-  rows: ImportRowDto[];
   /** All those chosen. */
-  count: number;
+  rows: ImportRowDto[];
   batch: ImportBatchDto;
   accounts: AccountDto[];
   lock: Lock;
@@ -43,20 +41,23 @@ interface ShareDialogProps {
 export function ShareDialog(props: ShareDialogProps) {
   const { t } = useTranslation();
   const boot = useBootstrap({ refetchOnMount: false });
-  // Without an answer the editor offers no names, and still takes a new one.
+  // Without an answer the editor offers no names and still takes a new one, but a split that has one needs it.
   const participants = useQuery({ queryKey: participantsKey, queryFn: () => api.participant.list() });
-  const error = boot.data ? null : boot.error;
+  const hasFriend = props.rows.length === 1 && !!props.rows[0]!.split?.parts.some((p) => p.participantId);
+  const needed = hasFriend ? [boot, participants] : [boot];
+  const error = needed.find((q) => q.isError && !q.data)?.error;
   const { onCancel } = props;
   useEffect(() => {
     if (!error) return;
     toast.error(t(answerCopyKey(error)));
     onCancel();
   }, [error]); // eslint-disable-line react-hooks/exhaustive-deps -- once per failure
-  if (!boot.data || participants.isPending) return null;
+  if (!boot.data || needed.some((q) => !q.data)) return null;
   return <ShareForm {...props} members={boot.data.members} participants={participants.data ?? []} />;
 }
 
-const isPurchase = (row: ImportRowDto) => row.decision === "installment_purchase" || row.decision === "installment_rest";
+/** Also while it lacks its category or its first month: Rust offers "Crear" for any other line it can share. */
+const isPurchase = (row: ImportRowDto) => row.canShare && row.options.some((o) => o === "installment_purchase" || o === "installment_rest");
 
 /** What a purchase in cuotas adds up to is for Rust to say. */
 function purchaseInput(row: ImportRowDto | undefined, accountId: string): InstallmentPreviewInput | null {
@@ -68,13 +69,27 @@ function purchaseInput(row: ImportRowDto | undefined, accountId: string): Instal
     price: { amount: row.cashPrice.display, currency },
     installments,
     installmentAmount: { amount: withoutSign(row.amount.display), currency },
-    date: row.date,
+    ...(row.firstDueMonth ? { firstDueMonth: row.firstDueMonth } : { date: row.date }),
   };
+}
+
+function refusalText(reason: string) {
+  switch (reason) {
+    case "notAnExpense":
+    case "householdAccount":
+      return "import.review.cantShare";
+    // With several rows there is no remainder to explain them.
+    case "notWithInstallments":
+    case "percentNotHundred":
+    case "noHouseholdPart":
+      return `errors.field.${reason}`;
+    default:
+      return wholeSplitMessage(reason);
+  }
 }
 
 function ShareForm({
   rows,
-  count,
   batch,
   accounts,
   lock,
@@ -86,11 +101,11 @@ function ShareForm({
 }: ShareDialogProps & { members: MemberDto[]; participants: ParticipantDto[] }) {
   const { t } = useTranslation();
   const usualId = useId();
-  const isForSeveral = count > 1;
+  const isForSeveral = rows.length > 1;
   const row = isForSeveral ? undefined : rows[0];
   const accountOf = (r: ImportRowDto | undefined) => accounts.find((a) => a.id === (r?.accountId ?? batch.accountId));
   const account = accountOf(row);
-  const owners = [...new Set((rows.length > 0 ? rows : [undefined]).map((r) => accountOf(r)?.ownerMemberId ?? null))];
+  const owners = [...new Set(rows.map((r) => accountOf(r)?.ownerMemberId ?? null))];
   const payerId = owners.length === 1 ? owners[0]! : null;
   const payer = members.find((m) => m.id === payerId);
 
@@ -110,11 +125,12 @@ function ShareForm({
 
   const [isUsual, setUsual] = useState(batch.hasUsualSplit);
   const canBeUsual = split.mode !== "fixed" && sentRows(split, payerId).every((r) => r.memberId || r.participantId);
-  /** Said only when the user changed the tick, or what it repeats. */
-  const usualToSend = () => {
-    if (!canBeUsual) return undefined;
-    const isChanged = isUsual !== batch.hasUsualSplit || (isUsual && JSON.stringify(input) !== JSON.stringify(toSplitInput(opened, payerId)));
-    return isChanged ? isUsual : undefined;
+  /** Said only when the user changed the tick, or what it repeats. Turned off, whatever is sent with it. */
+  const usualToSend = (next: SplitInput | null) => {
+    if (!isUsual) return batch.hasUsualSplit ? false : undefined;
+    if (!next || !canBeUsual) return undefined;
+    const isChanged = !batch.hasUsualSplit || JSON.stringify(input) !== JSON.stringify(toSplitInput(opened, payerId));
+    return isChanged || undefined;
   };
 
   const [saving, setSaving] = useState<"split" | "none" | null>(null);
@@ -126,15 +142,9 @@ function ShareForm({
     setFormError(undefined);
     setSaving(next ? "split" : "none");
     try {
-      await onSave(next, next ? usualToSend() : undefined);
+      await onSave(next, usualToSend(next));
     } catch (raw) {
-      const message = (reason: string) =>
-        reason === "notAnExpense" || reason === "householdAccount"
-          ? "import.review.cantShare"
-          : reason === "notWithInstallments"
-            ? "errors.field.notWithInstallments"
-            : wholeSplitMessage(reason);
-      if (!field.refused(raw, split, payerId, { message })) setFormError(failureOf(raw));
+      if (!field.refused(raw, split, payerId, { message: refusalText })) setFormError(failureOf(raw));
     } finally {
       setSaving(null);
     }
@@ -145,7 +155,7 @@ function ShareForm({
     <Dialog open onOpenChange={(open) => open || isSaving || onCancel()}>
       <DialogContent showCloseButton={false} aria-describedby={undefined} className={cn(DIALOG, "sm:max-w-xl")} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle className={DIALOG_TITLE}>{t(isForSeveral ? "import.review.shareRows" : "import.review.shareRow", { n: count })}</DialogTitle>
+          <DialogTitle className={DIALOG_TITLE}>{t(isForSeveral ? "import.review.shareRows" : "import.review.shareRow", { n: rows.length })}</DialogTitle>
         </DialogHeader>
         <form
           onSubmit={(e: SubmitEvent) => {
