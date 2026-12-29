@@ -10,7 +10,7 @@ import { FormError } from "@/components/form/FormError";
 import { focusPageTitle, PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { profilesQuery, useRuleData } from "@/features/rules/queries";
 import { useRowFocus } from "@/features/rules/RowList";
 import { SectionCard } from "@/features/rules/SectionCard";

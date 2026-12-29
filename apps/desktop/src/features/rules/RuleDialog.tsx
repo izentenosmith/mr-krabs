@@ -9,7 +9,7 @@ import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 import { ConditionRow, type ConditionPart } from "./ConditionRow";
 import { categoryChoices, withCurrent, type RuleNames } from "./names";

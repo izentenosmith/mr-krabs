@@ -4,7 +4,7 @@ import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { ApiError, api, type TxQuery } from "@mr-krabs/api-client";
 
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { errorCopyKey } from "@/lib/api-errors";
 
 export interface ExportCsvButtonProps {
