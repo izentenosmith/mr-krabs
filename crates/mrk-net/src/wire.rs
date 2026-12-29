@@ -91,10 +91,13 @@ impl Message {
     }
 }
 
-/// Which records may come now. Kind 2 is reserved for pairing.
+/// Which records may come now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Handshake,
+    Pairing,
+    /// The pairing's two records that carry a card.
+    PairingCard,
     Session,
 }
 
@@ -102,6 +105,7 @@ impl Stage {
     fn kind(self) -> u8 {
         match self {
             Self::Handshake => 1,
+            Self::Pairing | Self::PairingCard => 0,
             Self::Session => 3,
         }
     }
@@ -110,7 +114,7 @@ impl Stage {
     /// a stranger can make this Mac hold.
     fn cap(self) -> usize {
         match self {
-            Self::Handshake => 128,
+            Self::Handshake | Self::Pairing | Self::PairingCard => 128,
             Self::Session => FULL + TAG,
         }
     }

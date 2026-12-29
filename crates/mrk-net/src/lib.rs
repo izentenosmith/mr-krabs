@@ -19,12 +19,16 @@
 
 mod calls;
 mod closer;
+mod code;
 mod dialer;
 mod error;
 mod handshake;
+mod host;
+mod joiner;
 mod key;
 mod limits;
 mod listener;
+mod pairing;
 mod session;
 mod timed;
 #[doc(hidden)] // For the tests that fuzz it, not for callers.
@@ -34,11 +38,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 pub use closer::Closer;
+pub use code::Code;
 pub use dialer::Dialer;
 pub use error::NetError;
+pub use host::{Confirmed, Gone, HostEvent, HostPairing, PairingHost};
+pub use joiner::{Joiner, JoinerPairing};
 pub use key::{PublicKey, StaticKey};
 pub use limits::Limits;
 pub use listener::Listener;
+pub use pairing::{CANCELLED, MAX_CARD, OtherMac, PairingError, ThisMac};
 pub use session::{Receiver, Sender, Session};
 pub use wire::Frame;
 
