@@ -265,8 +265,9 @@ fn a_batch_cut_anywhere_applies() {
     let merged = a.category("Por fusionar");
     let moved = a.spend(&account, &merged, "2000", "se mueve");
     sync(&a, &b);
-    // An entry that fills a batch is always waiting, and only one batch goes after each step. So
-    // every step arrives by itself, with the older entries, as things were between two steps.
+    // Two entries that no batch holds together are always waiting, and only one batch goes after
+    // each step. So the catalogue of every step arrives by itself, before the entries it touches,
+    // as things were between two steps.
     let steps: [&dyn Fn(); 5] = [
         &|| a.rename_category(&one, "Uno provisorio"),
         &|| a.rename_category(&two, "Uno"),
@@ -287,6 +288,7 @@ fn a_batch_cut_anywhere_applies() {
     let names = format!("SELECT name FROM category WHERE id IN ('{one}', '{two}') ORDER BY name");
     let mut arrived = Vec::new();
     fill_a_batch(&a, &account);
+    fill_a_batch(&a, &account);
     for step in steps {
         step();
         fill_a_batch(&a, &account);
@@ -306,6 +308,10 @@ fn a_batch_cut_anywhere_applies() {
             "Dos, Uno"
         ]
     );
+    // And a whole swap at once: neither name is free when the other row takes it.
+    for (id, name) in [(&one, "Uno provisorio"), (&two, "Dos"), (&one, "Uno")] {
+        a.rename_category(id, name);
+    }
     a.spend(&account, &two, "3000", "en la fusionada");
     assert!(push(&a, &b) >= 1);
     assert_eq!(a.shared(), b.shared());
