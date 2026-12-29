@@ -11,6 +11,7 @@ import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 
 import { expectNoAxeViolations } from "@/test/axe";
+import { percent } from "@/test/percent";
 
 import { household, renderApp, testQueryClient } from "./harness";
 
@@ -52,7 +53,7 @@ const spendingWith = (amount: string): BreakdownDto => ({
       category: { id: "g1", parentId: null, depth: 0, kind: "expense", name: "Comida", isArchived: false, isGroup: true },
       amount: money(1, amount),
       plot: money(-1, `-${amount}`),
-      share: { bp: 10000, display: "100,0 %" },
+      share: percent(10000, "100,0 %"),
     },
   ],
 });

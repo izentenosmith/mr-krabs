@@ -6,6 +6,7 @@ import { CUT_ROW, CutText } from "@/components/CutText";
 import { DrillDownLink } from "@/components/report/DrillDownLink";
 import { ReportAmount, isNegative } from "@/components/report/ReportAmount";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { percentText } from "@/lib/percent";
 
 /**
  * dashboard.md "Gastos por grupo": the top-level expense groups (rolled up) in the DTO's order,
@@ -22,7 +23,7 @@ export function SpendingByGroup({
   /** The member the card is filtered by (dashboard.md "Member filter"); none for everyone. */
   member?: MemberDto;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const names = usePeriodNames();
   const groups = spending.rows.filter((r) => r.category.depth === 0);
   return (
@@ -80,7 +81,7 @@ export function SpendingByGroup({
                 </div>
               </td>
               <td className={share ? "text-right tabular-nums" : "text-muted-foreground text-right"}>
-                {share ? share.display : "—"}
+                {share ? percentText(share, i18n.language) : "—"}
               </td>
             </tr>
           );

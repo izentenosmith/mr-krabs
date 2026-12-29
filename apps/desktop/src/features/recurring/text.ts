@@ -8,16 +8,18 @@ import type {
   RecurringTemplateDto,
 } from "@mr-krabs/api-client";
 
+import { percentText } from "@/lib/percent";
+
 type MonthKey = `${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
 
 /** pages/recurring.md "Amount text": every amount is Rust's `display` placed in a template. */
-export function amountText(t: TFunction, e: AmountExpectationDto | null): string {
+export function amountText(t: TFunction, language: string, e: AmountExpectationDto | null): string {
   if (!e) return t("recurring.rules.none");
   switch (e.mode) {
     case "exact":
       return e.amount.display;
     case "approximate":
-      return t("recurring.amount.approx", { amount: e.amount.display, tolerance: e.tolerance.display });
+      return t("recurring.amount.approx", { amount: e.amount.display, tolerance: percentText(e.tolerance, language) });
     case "range":
       return t("recurring.amount.range", { min: e.min.display, max: e.max.display });
   }
@@ -55,14 +57,15 @@ export function kindText(t: TFunction, kind: RecurringKind) {
 
 /** The page's text helpers, stable while the language is. */
 export function useRecurringText() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = i18n.language;
   return useMemo(
     () => ({
-      amount: (e: AmountExpectationDto | null) => amountText(t, e),
+      amount: (e: AmountExpectationDto | null) => amountText(t, language, e),
       accounts: (template: RecurringTemplateDto) => accountText(t, template),
       frequency: (r: RecurrenceDto, anchor: string) => frequencyText(t, r, anchor),
       kind: (k: RecurringKind) => kindText(t, k),
     }),
-    [t],
+    [t, language],
   );
 }

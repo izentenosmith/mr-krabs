@@ -11,6 +11,7 @@ import { MemberDot } from "@/components/MemberDot";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+import { percentText } from "@/lib/percent";
 
 import { LockedButton } from "@/components/LockedButton";
 
@@ -210,7 +211,7 @@ const namesEveryone = (split: RuleSplitDto, members: MemberDto[]) =>
  * them, one part per person in `split.parts` order; weights only, never amounts. Plain text.
  */
 function WeightsLine({ split, members }: { split: RuleSplitDto; members: MemberDto[] }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   return (
     <p {...CUT_ROW} className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1 text-sm">
       <span>{t("recurring.postDialog.weightsLabel")}</span>
@@ -222,7 +223,7 @@ function WeightsLine({ split, members }: { split: RuleSplitDto; members: MemberD
             {i > 0 && <span aria-hidden>{t("recurring.postDialog.weightsSeparator").trim()} </span>}
             {member && <MemberDot color={member.color} />}
             <CutText className="max-w-40">{name}</CutText>{" "}
-            <span className="whitespace-nowrap tabular-nums">{p.weight.display}</span>
+            <span className="whitespace-nowrap tabular-nums">{percentText(p.weight, i18n.language)}</span>
           </span>
         );
       })}

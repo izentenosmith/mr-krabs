@@ -9,6 +9,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberDot } from "@/components/MemberDot";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { percentText } from "@/lib/percent";
 import { cn } from "@/lib/utils";
 
 import { newRowKey, orderedRows, partMessage, partOf, splitText, type SplitRow, type SplitState } from "./splitForm";
@@ -69,7 +70,7 @@ export function SplitEditor(props: SplitEditorProps) {
     focusError,
     weightsOnly = false,
   } = props;
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const rows = orderedRows(state.rows, payerId);
   const rowEls = useRef(new Map<string, HTMLDivElement>());
   const addButton = useRef<HTMLButtonElement>(null);
@@ -141,7 +142,7 @@ export function SplitEditor(props: SplitEditorProps) {
     if (noPreview || !data || (state.mode === "equal" && r.memberId && !r.included)) return "—";
     const part = partOf(data.parts, r);
     if (!part) return "—";
-    return state.mode === "fixed" ? part.percent.display : part.amount.display;
+    return state.mode === "fixed" ? percentText(part.percent, i18n.language) : part.amount.display;
   };
 
   return (

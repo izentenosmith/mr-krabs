@@ -33,7 +33,7 @@ const kindOf = (i: UpcomingItemDto) => (i.type === "occurrence" ? i.kind : i.typ
 
 /** pages/dashboard.md "Próximos" (DEC-103 Q7): Rust's order, overdue first. */
 export function UpcomingCard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const names = usePeriodNames();
   // The lens's items (DEC-202 Q7, DEC-229): a switch asks again and swaps the card to
   // "Cargando…"; an answer for a previous lens is never shown (its key is not this one).
@@ -121,7 +121,7 @@ export function UpcomingCard() {
                     ? t("upcoming.cardDue", { card: item.accountName })
                     : t("upcoming.installment", { purchase: item.description, k: item.number, n: item.installments });
               const amount =
-                item.type === "occurrence" ? amountText(t, item.expected) : item.type === "card_due" ? item.leftToPay.display : item.amount.display;
+                item.type === "occurrence" ? amountText(t, i18n.language, item.expected) : item.type === "card_due" ? item.leftToPay.display : item.amount.display;
               const overdue = item.type !== "installment" && item.overdue;
               // Part of a card payment that is also listed: said and muted, so it is not read as
               // a second debt.
