@@ -707,6 +707,49 @@ const SECOND: [&str; 3] = [
     "operación;del comercio;en pesos;en pesos;en pesos\n",
 ];
 
+/// The lines of a statement read without a doubt, with small tables above and below its five
+/// movements, whose titles come again every two; and the lines they are in.
+fn sure_among_small_tables(titles: &str, above: &str, below: &str) -> (Vec<u32>, Vec<u32>) {
+    let mut csv = above.to_string();
+    let mut own = Vec::new();
+    for n in 0..5 {
+        if n % 2 == 0 {
+            csv += titles;
+        }
+        own.push(u32::try_from(csv.lines().count()).unwrap() + 1);
+        csv += &format!(
+            "{:02}/12/2026;Tienda Ficticia;{};;{}\n",
+            n + 2,
+            1_000 + n,
+            80_000 - n
+        );
+    }
+    csv += below;
+    let mapping = answered(draft(&csv), TWO, DateFormat::DayMonthYear).unwrap();
+    let rows = read_with(&csv, &mapping).rows.into_iter();
+    let sure = rows.filter(|r| r.issues.is_empty() && !r.is_skipped);
+    (sure.map(|r| r.line).collect(), own)
+}
+
+/// X-579, found by the random test below.
+#[test]
+fn ac14_small_tables_around_a_paged_statement_do_not_win() {
+    const BALANCE: &str = OTHERS[0];
+    const TOTAL: &str = OTHERS[9];
+    let two_lines = format!("Fecha;Descripción;Cargo;Abono;Saldo\n{}", SECOND[2]);
+    // Its titles say less than theirs.
+    let less_known = "Fecha operación;Descripción;Cargo;Abono;Saldo\n";
+    for titles in [&two_lines, less_known] {
+        // A total without a date is no movement.
+        let below = format!("{BALANCE}{TOTAL}{TOTAL}");
+        let (sure, own) = sure_among_small_tables(titles, &BALANCE.repeat(2), &below);
+        assert_eq!(sure, own, "{titles}");
+        // As many movements, but titles for each.
+        let (sure, own) = sure_among_small_tables(titles, &BALANCE.repeat(3), &BALANCE.repeat(2));
+        assert_eq!(sure, own, "{titles}");
+    }
+}
+
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2_000))]
 
@@ -749,8 +792,8 @@ proptest::proptest! {
         let in_another_column = csv.lines().filter(|l| l.starts_with("Sueldo;")).count();
         proptest::prop_assume!(in_another_column <= own.len());
         // Another: the titles are those with the most rows, even if they are of a summary that comes
-        // again and again. These are the ones with one row each, and the total that adds one more.
-        let of_summaries = above.iter().chain(&below).filter(|i| [0, 1, 2, 9].contains(*i)).count();
+        // again and again. These are the ones with one row each.
+        let of_summaries = above.iter().chain(&below).filter(|i| [0, 1, 2].contains(*i)).count();
         proptest::prop_assume!(of_summaries <= own.len() + undated.len());
 
         let mapping = answered(draft(&csv), TWO, DateFormat::DayMonthYear).unwrap();

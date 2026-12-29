@@ -1,6 +1,7 @@
 //! How a statement seems to be written: what its titles mean, and what its columns hold. No bank is
 //! known here (DEC-501 Q2).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 
 use mrk_domain::category::normalize_name;
@@ -161,6 +162,15 @@ fn date_column(lines: &[Line]) -> Option<u32> {
     most.map(|(column, _)| column)
 }
 
+fn is_total(text: &str) -> bool {
+    normalize_name(text).starts_with("total")
+}
+
+fn has_total(line: &Line) -> bool {
+    let is_total = |cell: &Cell| matches!(cell, Cell::Text(text) if text.len() <= LONGEST_TITLE && is_total(text));
+    line.cells().any(|(_, cell)| is_total(cell))
+}
+
 fn is_movement(line: &Line, date: Option<u32>) -> bool {
     date.is_some_and(|c| is_date(line.cell(c))) && has_amount(line)
 }
@@ -172,7 +182,8 @@ fn known_titles(line: &Line) -> usize {
 
 /// The place of the titles with the most movements below them, up to other ones: a summary has its
 /// own, and a date too. The same titles again add to the first, as in another page. On a tie, those
-/// with the most known titles, in all their lines, and the last of them. Titles that nobody knows
+/// that come the fewest times, as a summary's come with each of its rows; then those with the most
+/// known titles, in all their lines, and the last of them. Titles that nobody knows
 /// count only right above the first movement or as the second line of others: among the movements,
 /// a line of texts is one that can't be read.
 fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
@@ -181,8 +192,9 @@ fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
     let dated = |line: &Line| date.is_some_and(|c| is_date(line.cell(c)));
     let first = first.or_else(|| lines.iter().position(dated));
     let above_first = first.unwrap_or(lines.len()).checked_sub(1);
-    // By what they say: the movements below them, their known titles and their first place.
-    let mut titles = HashMap::<u64, (usize, usize, usize)>::new();
+    // By what they say: the movements below them, how many times they come, their known titles and
+    // their first place.
+    let mut titles = HashMap::<u64, (usize, Reverse<usize>, usize, usize)>::new();
     let mut current = None;
     // The last line of titles, and how many are known up to it.
     let mut last_titles = None;
@@ -195,9 +207,10 @@ fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
             }
             continue;
         }
-        // The date may be written once a day (DEC-546).
+        // The date may be written once a day (DEC-546), but a total has none.
         if is_undated && has_amount(line) {
-            if let Some(found) = found.filter(|found| found.0 > 0) {
+            let found = found.filter(|found| found.0 > 0 && !has_total(line));
+            if let Some(found) = found {
                 found.0 += 1;
             }
             continue;
@@ -208,7 +221,8 @@ fn title_line(lines: &[Line], date: Option<u32>) -> Option<usize> {
         let may_be = known > 0 || is_second || Some(place) == above_first;
         if may_be && is_like_titles(line, date) {
             let key = Titles::key_of(line);
-            titles.entry(key).or_insert((0, known, place));
+            let found = titles.entry(key).or_insert((0, Reverse(0), known, place));
+            found.1.0 += 1;
             current = Some(key);
             last_titles = Some((place, known));
         } else if is_undated && are_texts(line) && !is_second {
@@ -250,7 +264,7 @@ impl Column<'_> {
     fn are_categories(&self) -> bool {
         let is_section = |cell: &Cell| {
             let text = cell.text();
-            text.chars().count() > LONGEST_CATEGORY || normalize_name(&text).starts_with("total")
+            text.chars().count() > LONGEST_CATEGORY || is_total(&text)
         };
         self.count(is_section) == 0 && self.mostly(|c| matches!(c, Cell::Text(_)) && !is_amount(c))
     }
@@ -338,7 +352,7 @@ impl<'a> Table<'a> {
             let texts = texts.filter(|(_, t)| t.mostly(is_words));
             let length = |c: &Column| c.0.iter().map(|c| c.text().len()).sum::<usize>();
             // The first of them on a tie.
-            let sized = texts.map(|(column, c)| (length(&c), std::cmp::Reverse(column)));
+            let sized = texts.map(|(column, c)| (length(&c), Reverse(column)));
             sized.max().map(|(_, column)| column.0)
         })
     }
