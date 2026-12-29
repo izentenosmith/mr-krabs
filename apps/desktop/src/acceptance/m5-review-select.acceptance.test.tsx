@@ -391,3 +391,16 @@ it("C13: a row ticked while the bar saves stays ticked, with focus where it is",
   expect(screen.getByRole("checkbox", { name: "Seleccionar FERIA" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Seleccionar FERIA" })).toHaveFocus();
 });
+
+it("C12: ⌘A again keeps everything selected", async () => {
+  load([row(9, "CINE"), row(10, "FERIA")]);
+  await openTable();
+  const el = await rowOf("CINE");
+  act(() => el.focus());
+  for (let i = 0; i < 2; i++) {
+    fireEvent.keyDown(el, { key: "a", metaKey: true });
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Seleccionar CINE" })).toBeChecked());
+  }
+  await checkAll();
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Seleccionar CINE" })).not.toBeChecked());
+});

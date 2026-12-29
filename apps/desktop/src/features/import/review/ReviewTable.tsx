@@ -66,7 +66,7 @@ interface Props {
   words: RowWords;
   selection: Selection;
   onSelect: (id: string) => void;
-  onSelectAll: () => void;
+  onSelectAll: (isAll: boolean) => void;
   onOpen: (row: ImportRowDto) => void;
   onOmit: (row: ImportRowDto, isOmitted: boolean) => void;
   ref: Ref<ReviewTableHandle>;
@@ -101,7 +101,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
   const onKey = (e: KeyboardEvent, at: TreegridFocus) => {
     if (e.key !== "Meta" && e.key !== "Shift") setTarget(null); // the last key wins
     if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a") {
-      onSelectAll();
+      onSelectAll(true);
       return true;
     }
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
@@ -194,7 +194,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
                 aria-label={t("import.review.selectAll")}
                 checked={total > 0 && picked === total}
                 isMixed={picked > 0 && picked < total}
-                onChange={onSelectAll}
+                onChange={() => onSelectAll(picked !== total)}
               />
             </th>
             {COLUMNS.map((col) => (

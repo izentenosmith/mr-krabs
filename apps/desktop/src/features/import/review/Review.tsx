@@ -302,7 +302,7 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
           const next = toggle(selection, row);
           setSelection(countSelected(next, total, rows) === 0 ? picked(filter) : next);
         }}
-        onSelectAll={() => setSelection(selected === total ? picked(filter) : everything(filter))}
+        onSelectAll={(isAll) => setSelection(isAll ? everything(filter) : picked(filter))}
         onOpen={openRow}
         onOmit={(row, isOmitted) => void omit(row, isOmitted)}
       />
