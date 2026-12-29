@@ -319,8 +319,11 @@ fn a_new_search_asks_at_once_and_begins_from_nothing() {
     let waits = std::thread::spawn(move || waiting.next(PATIENCE).unwrap().unwrap());
     std::thread::sleep(ms(200));
     let asked = air.count(&question());
+    let start = Instant::now();
     let second = mac.search().unwrap();
-    assert!(in_time(move || waits.join().unwrap()).macs.is_empty());
+    let told = in_time(move || waits.join().unwrap());
+    assert!(start.elapsed() < ms(1_000), "{:?}", start.elapsed());
+    assert!(told.macs.is_empty());
     soon("a question", || air.count(&question()) > asked);
     drop(first); // Replaced already, so this one ends nothing.
     let start = Instant::now();
@@ -337,6 +340,32 @@ fn a_new_search_asks_at_once_and_begins_from_nothing() {
     drop(second);
     let after = mac.next(ms(0)).unwrap().expect("a change");
     assert!(after.macs.is_empty());
+}
+
+/// The network's state doesn't change, so only the search itself can wake whoever waits.
+#[test]
+fn a_new_search_tells_what_is_known_at_once() {
+    let air = Air::new();
+    let mac = Arc::new(air.mac(quick()));
+    let _announcing = mac.announce(Announcement::paired(40_032)).unwrap();
+    let first = air.search(&mac);
+    air.say(&Said::showing(&id(1), 40_033, "0000000a", b"Mac mini").packet());
+    until("it is there and the network works", &mac, |n| {
+        names(n) == ["Mac mini"] && n.network == Network::Working
+    });
+    // Nobody announces it again, so it goes.
+    until("it has gone", &mac, |n| n.macs.is_empty());
+    until_still(&mac);
+
+    let waiting = mac.clone();
+    let waits = std::thread::spawn(move || waiting.next(PATIENCE).unwrap().unwrap());
+    std::thread::sleep(ms(200));
+    let start = Instant::now();
+    let _second = mac.search().unwrap();
+    let told = in_time(move || waits.join().unwrap());
+    assert!(start.elapsed() < ms(1_000), "{:?}", start.elapsed());
+    assert!(told.macs.is_empty() && told.network == Network::Working);
+    drop(first);
 }
 
 /// Until nothing has changed for a while.

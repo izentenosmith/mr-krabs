@@ -134,7 +134,7 @@ struct State {
     has_thread: bool,
     nearby: Nearby,
     /// What the caller knows.
-    given: Nearby,
+    given: Option<Nearby>,
 }
 
 /// Which call of `announce` or `search` it is: a guard ends its own and no later one.
@@ -167,7 +167,7 @@ impl Discovery {
             is_closed: false,
             has_thread: false,
             nearby: Nearby::NOTHING,
-            given: Nearby::NOTHING,
+            given: Some(Nearby::NOTHING),
         };
         let shared = Shared {
             port,
@@ -196,13 +196,12 @@ impl Discovery {
     }
 
     /// Searches until what this gives is dropped, and then forgets what it found. Another call
-    /// replaces it and begins again.
+    /// replaces it and begins again. [`next`](Self::next) then gives at once what is known.
     pub fn search(&self) -> Result<Searching, NetError> {
         let ticket = self.order(|state, ticket| {
             state.searching = Some(ticket);
-            // So that `next` tells it all again.
             state.nearby.macs.clear();
-            state.given = Nearby::NOTHING;
+            state.given = None;
         })?;
         self.shared.told.notify_all();
         let shared = self.shared.clone();
@@ -232,16 +231,18 @@ impl Discovery {
     /// closing, [`NetError::Closed`]. For one caller: two would share the changes out.
     pub fn next(&self, wait: Duration) -> Result<Option<Nearby>, NetError> {
         let shared = &self.shared;
-        let is_same = |state: &mut State| !state.is_closed && state.nearby == state.given;
+        let is_same =
+            |state: &mut State| !state.is_closed && state.given.as_ref() == Some(&state.nearby);
         let mut state = wait_while(&shared.told, &shared.state, wait, is_same);
         if state.is_closed {
             return Err(NetError::Closed);
         }
-        if state.nearby == state.given {
+        if state.given.as_ref() == Some(&state.nearby) {
             return Ok(None);
         }
-        state.given = state.nearby.clone();
-        Ok(Some(state.given.clone()))
+        let nearby = state.nearby.clone();
+        state.given = Some(nearby.clone());
+        Ok(Some(nearby))
     }
 
     /// Says goodbye and ends everything, for good. Waits for that, a second at most.

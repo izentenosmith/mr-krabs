@@ -456,14 +456,15 @@ mod tests {
         let mut mac = searching();
         mac.links = vec![alone()];
         let now = Instant::now();
-        for _ in 0..100 {
-            mac.links[0].say(b"hola", now);
-        }
-        std::thread::sleep(REST);
         let mut buffer = [0; LARGEST + 1];
-        // Of the hundred, 64 and then 36.
-        let turns = [(); 3].map(|()| mac.listen(&mut buffer, now));
-        assert_eq!(turns, [true, true, false]);
+        for (packets, expected) in [(64, [true, false, false]), (65, [true, true, false])] {
+            for _ in 0..packets {
+                mac.links[0].say(b"hola", now);
+            }
+            std::thread::sleep(REST);
+            let turns = [(); 3].map(|()| mac.listen(&mut buffer, now));
+            assert_eq!(turns, expected, "{packets}");
+        }
     }
 
     /// The seconds at which it rings, until `end`.
