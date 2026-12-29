@@ -59,16 +59,31 @@ fn ac09_a_refusal_reaches_the_other_with_its_reason_whoever_refuses() {
 
 #[test]
 fn a_joiner_may_still_cancel_while_it_waits_for_the_answer() {
+    let refused = PairingError::Refused { reason: CANCELLED };
     let (_host, pairing, joined) = undecided(Limits::default());
-    thread::scope(|scope| {
-        let joining = scope.spawn(|| joined.confirm());
-        let confirmed = confirmed(&pairing).unwrap();
-        joined.refuse(CANCELLED);
-        let refused = PairingError::Refused { reason: CANCELLED };
-        assert_eq!(pairing.next(PATIENCE).err(), Some(refused));
-        assert_eq!(confirmed.accept(), Err(refused));
-        assert_eq!(joining.join().unwrap(), Err(PairingError::NoAnswer));
-    });
+    let refuser = joined.refuser();
+    let joining = thread::spawn(move || joined.confirm());
+    let word = confirmed(&pairing).unwrap();
+    refuser.refuse(CANCELLED);
+    assert_eq!(pairing.next(PATIENCE).err(), Some(refused));
+    assert_eq!(word.accept(), Err(refused));
+    assert_eq!(joining.join().unwrap(), Err(PairingError::NoAnswer));
+
+    // Crossing the acceptance, one of the two wins, and both Macs know which.
+    for _ in 0..50 {
+        let (_host, pairing, joined) = undecided(Limits::default());
+        let refuser = joined.refuser();
+        let joining = thread::spawn(move || joined.confirm());
+        let word = confirmed(&pairing).unwrap();
+        let refusing = thread::spawn(move || refuser.refuse(CANCELLED));
+        let accepted = word.accept();
+        let joined = joining.join().unwrap();
+        refusing.join().unwrap();
+        match accepted {
+            Ok(()) => assert_eq!(joined, Ok(seen(&mac(1)))),
+            Err(e) => assert_eq!((e, joined), (refused, Err(PairingError::NoAnswer))),
+        }
+    }
 }
 
 /// The joiner stopped waiting, though nobody could tell the host.

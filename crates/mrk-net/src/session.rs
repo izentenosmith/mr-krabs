@@ -66,6 +66,8 @@ impl Link {
     }
 
     /// Writes the last message of this side, waits a little for the other Mac to close, and closes.
+    /// Closing at once could destroy it on the way: TCP does so when something unread, such as a
+    /// ping, has crossed it.
     /// Someone must be reading meanwhile. Fails only if the message could not be written.
     pub(crate) fn write_last(&self, message: &Message) -> Result<(), NetError> {
         // Held until the end, so that no ping comes after it.

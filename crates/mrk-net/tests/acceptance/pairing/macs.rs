@@ -142,6 +142,8 @@ pub enum Spoil {
     /// Flips a bit of this byte, counted from the end of the record.
     Alter(usize),
     Repeat,
+    /// Sends it again once this side has hung up, which is after all was said.
+    RepeatAtTheEnd,
     Drop,
     /// Cuts the connection instead of passing it.
     Cut,
@@ -192,9 +194,11 @@ fn carry(
     seen: &Mutex<Vec<u8>>,
     (nth, spoil): (usize, Spoil),
 ) {
+    let mut again = vec![];
     for n in 0.. {
         let mut one = vec![0; 3];
         if from.read_exact(&mut one).is_err() {
+            let _ = to.write_all(&again);
             // It has said its last word; the other side may still be speaking.
             let _ = to.shutdown(Shutdown::Write);
             return;
@@ -214,6 +218,10 @@ fn carry(
                 one
             }
             Spoil::Repeat => [one.clone(), one].concat(),
+            Spoil::RepeatAtTheEnd => {
+                again.clone_from(&one);
+                one
+            }
             Spoil::Drop => vec![],
             Spoil::Cut => break,
         };

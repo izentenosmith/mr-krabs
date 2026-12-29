@@ -169,23 +169,19 @@ impl Decision {
         if came.is_none_or(|came| Moment::now().since(came) >= self.answer) {
             return Err(self.fail(NetError::TimedOut));
         }
-        self.say_last(&Message::Accepted)?;
+        let said = self.open.0.write_last(&Message::Accepted);
+        said.map_err(|e| self.fail(e))?;
         info!("paired");
         Ok(())
     }
 
     pub(crate) fn refuse(&self, reason: u8) {
-        // Otherwise it had ended already: by the other Mac, or by this one's accepting it.
-        if self.say_last(&Message::Refused(reason)).is_ok() {
-            info!(reason, "pairing refused here");
-        }
-    }
-
-    /// Says it, gives the other Mac a moment to take it, and closes. Closing at once could destroy
-    /// it on the way: TCP does so when something unread, such as a ping, has crossed it.
-    fn say_last(&self, message: &Message) -> Result<(), PairingError> {
         let link = &self.open.0;
-        link.write_last(message).map_err(|e| self.fail(e))
+        // It fails when all has ended already: by the other Mac, or by this one's accepting it.
+        match link.write_last(&Message::Refused(reason)) {
+            Ok(()) => info!(reason, "refusal sent"),
+            Err(e) => drop(link.end(e)),
+        }
     }
 
     /// Why it ended, once writing has failed: the other Mac may have said it.

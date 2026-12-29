@@ -12,7 +12,7 @@ Six digits are a million values, so everything depends on nobody being able to t
 - **SPAKE2 (`spake2` 0.4) makes a key, and Noise takes it.** The 32 bytes that SPAKE2 yields are, unchanged, the pre-shared key of `Noise_XXpsk0_25519_ChaChaPoly_BLAKE2s` (`snow`). Both libraries are used as documented. No hash, key derivation or comparison is ours.
 - **The key goes in position 0.** The joiner's first Noise message proves the code to the host, and the host's answer proves it to the joiner. Only then does each say its public key, device id and card. With `XXpsk3`, the usual one for XX, both would have said it before the code was checked.
 - **What is bound:** the two roles into SPAKE2; the purpose, both long-term keys, the version, the device ids and the cards into Noise.
-- **A public key of low order is refused** wherever a key enters, sessions included: anyone can agree with one without a private key.
+- **A public key of low order is refused** wherever a key enters, sessions included: anyone can agree with one without a private key. So is one with the bit that X25519 ignores set, or one Mac could look like two.
 - **Nothing counts until both have said yes.** The joiner confirms, the host accepts. Each saves first and undoes it if its call fails.
 
 ## Alternatives
@@ -26,6 +26,6 @@ Six digits are a million values, so everything depends on nobody being able to t
 - ✅ A stranger gets at most 6 guesses in 1,000,000 for each code: 3 against the first Mac, and one each time the person types it at a false Mac, up to 3 while the new Mac's `Joiner` lasts.
 - ❌ Anyone on the network can prevent a pairing: by using up a code's attempts, or with silent connections, which are served one at a time and cost up to 2 seconds each. Five in a row outlast the joiner's 10 seconds. They gain nothing else.
 - ❌ If the Mac sleeps and its clock is then set back by about as long, both clocks count too little and the code outlives its 2 minutes. The three attempts still hold.
-- ❌ If the host's last word is lost, the host alone counts the two as paired. It says no such word once the joiner's 10 seconds are over. No protocol avoids it: whoever speaks last never knows if it was heard. It is safe, since the host trusts only the key that proved the code, and the joiner tells the person.
+- ❌ If the host's last word is lost, the host alone counts the two as paired. It says no such word when 10 seconds have passed since it heard the confirmation. No protocol avoids it: whoever speaks last never knows if it was heard. It is safe, since the host trusts only the key that proved the code, and the joiner tells the person.
 - ❌ `spake2` 0.4 has had no audit, says that it is probably not constant-time, and doesn't refuse points of low order as RFC 9382 asks. Each secret number it uses serves one attempt, and a code allows three.
-- ❌ The first four messages and the version's place can't change without two versions failing to tell each other apart. `mrk-net`'s documentation lists what is frozen.
+- ❌ The first four messages, the fifth's encryption and size limit, and the version's place can't change without two versions failing to tell each other apart. `mrk-net`'s documentation lists what is frozen.

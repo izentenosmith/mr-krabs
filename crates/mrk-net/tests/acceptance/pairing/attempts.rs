@@ -262,10 +262,11 @@ fn silent_connections_in_a_row_are_waited_for_one_by_one() {
 #[test]
 fn a_joiner_proves_a_code_to_three_macs_and_no_more() {
     let limits = Limits {
-        join: ms(1_000),
+        join: ms(2_000),
         ..Limits::default()
     };
     let (entry, address) = raw_listener();
+    let (tell, third_proof) = std::sync::mpsc::channel();
     let guessing = thread::spawn(move || {
         // It was heard only by the system, as when others are being served first.
         let _silent: Vec<_> = (0..4).map(|_| entry.accept().unwrap()).collect();
@@ -281,7 +282,10 @@ fn a_joiner_proves_a_code_to_three_macs_and_no_more() {
             match n {
                 0 => false_host.raw.write(&record(PAIRING, &[WRONG_CODE])),
                 1 => false_host.raw.write(&record(PAIRING, &[77])),
-                2 => held.push(false_host),
+                2 => {
+                    held.push(false_host);
+                    tell.send(()).unwrap();
+                }
                 _ => {}
             }
         }
@@ -309,7 +313,7 @@ fn a_joiner_proves_a_code_to_three_macs_and_no_more() {
     assert_eq!(junk, Some(NetError::Malformed.into()));
     let closer = joiner.closer();
     let cancelling = thread::spawn(move || {
-        thread::sleep(ms(500));
+        third_proof.recv().unwrap();
         closer.close();
     });
     let cancelled = joiner.next(address, &code).err();
@@ -331,13 +335,13 @@ fn a_joiner_proves_a_code_to_three_macs_and_no_more() {
 #[test]
 fn an_attempt_has_one_limit_for_all_of_it_on_each_side() {
     let limits = Limits {
-        attempt: ms(3_000),
-        join: ms(3_000),
+        attempt: ms(5_000),
+        join: ms(5_000),
         ..Limits::default()
     };
     let in_all = |start: Instant| {
         let took = start.elapsed();
-        assert!(took >= ms(3_000) && took < ms(4_800), "{took:?}");
+        assert!(took >= ms(5_000) && took < ms(7_900), "{took:?}");
     };
     let timed_out = PairingError::from(NetError::TimedOut);
 
@@ -348,7 +352,7 @@ fn an_attempt_has_one_limit_for_all_of_it_on_each_side() {
         let (entry, address) = raw_listener();
         let answering = thread::spawn(move || {
             let mut slow = RawMac::host(entry.accept().unwrap().0, key(1));
-            thread::sleep(ms(2_000));
+            thread::sleep(ms(3_000));
             slow.answer("123456");
             slow
         });
@@ -360,7 +364,7 @@ fn an_attempt_has_one_limit_for_all_of_it_on_each_side() {
     });
     slow.begin(host.code().digits());
     assert_eq!(slow.hear_key(), GOES_ON);
-    thread::sleep(ms(2_000));
+    thread::sleep(ms(3_000));
     slow.prove();
     assert!(slow.hear_host().is_ok());
     assert_ended(&host, timed_out);

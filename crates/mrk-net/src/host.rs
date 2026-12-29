@@ -297,7 +297,7 @@ pub struct Confirmed(Arc<Decision>);
 
 impl Confirmed {
     /// Pairs the two Macs. Save the other one first, and undo it if this fails, as it does with
-    /// [`NetError::TimedOut`] once the joiner no longer waits. When it works, the
+    /// [`NetError::TimedOut`] once [`Limits::answer`] has passed since the confirmation came. When it works, the
     /// joiner may still have missed the answer: then only this Mac counts them as paired, which
     /// nothing can rule out.
     pub fn accept(self) -> Result<(), PairingError> {

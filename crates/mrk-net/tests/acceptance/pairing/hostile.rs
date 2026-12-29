@@ -173,6 +173,19 @@ fn ac15_nothing_spoilt_on_the_way_pairs_anyone() {
     for one in running {
         one.join().unwrap();
     }
+
+    // Once the last word is said a copy comes too late: it neither parts the two nor changes who
+    // each has found.
+    for (from, nth, spoil) in [
+        (From::Joiner, 3, Spoil::RepeatAtTheEnd),
+        (From::Host, 2, Spoil::Repeat),
+        (From::Host, 2, Spoil::RepeatAtTheEnd),
+    ] {
+        let host = self::host(quick());
+        let wire = Wire::to(host.local_address(), from, nth, spoil);
+        let (hosted, joined) = agree(&host, wire.address, quick());
+        assert_eq!((hosted, joined), (Ok(seen(&mac(2))), Ok(seen(&mac(1)))));
+    }
 }
 
 fn assert_spoilt(from: From, nth: usize, spoil: Spoil) {
@@ -191,9 +204,11 @@ fn assert_spoilt(from: From, nth: usize, spoil: Spoil) {
     };
     let joined = joining.join().unwrap();
     match (from, nth, spoil) {
-        // All had been said and heard before the copy came.
+        // The first copy is good, and the second comes before or after the last word.
         (From::Joiner, 3, Spoil::Repeat) | (From::Host, 2, Spoil::Repeat) => {
             assert!(joined.is_err() || hosted.is_ok(), "{case}: only the joiner");
+            assert!(hosted.is_err() || hosted == Ok(seen(&mac(2))), "{case}");
+            assert!(joined.is_err() || joined == Ok(seen(&mac(1))), "{case}");
         }
         // The last word spoilt is the last word lost: the one case left on one side.
         // The joiner may hear the copy only after confirming, and then the last word is lost too.

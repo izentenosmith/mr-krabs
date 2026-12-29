@@ -1,7 +1,7 @@
 //! How two Macs that don't know each other prove the typed code, and only then say who they are.
 //! SPAKE2 turns the code into a key that nobody can test guesses against, and Noise takes it as
-//! its pre-shared key. Nothing here is cryptography of ours. The first four messages are frozen,
-//! and the version at the start of what each Mac says: see the crate's documentation.
+//! its pre-shared key. Nothing here is cryptography of ours. Much of it is frozen: see the crate's
+//! documentation.
 
 use std::io::{ErrorKind, Write};
 use std::net::TcpStream;

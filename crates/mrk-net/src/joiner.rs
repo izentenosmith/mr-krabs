@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use tracing::info;
@@ -66,7 +66,7 @@ impl Joiner {
         let (other_mac, noise) = proof::join(&stream, &self.this_mac, code, limit, guessed)?;
         Ok(JoinerPairing {
             other_mac,
-            decision: Decision::of_joiner(stream, noise, &self.limits)?,
+            decision: Arc::new(Decision::of_joiner(stream, noise, &self.limits)?),
         })
     }
 
@@ -86,7 +86,7 @@ impl Joiner {
 /// Dropping it ends it.
 pub struct JoinerPairing {
     other_mac: OtherMac,
-    decision: Decision,
+    decision: Arc<Decision>,
 }
 
 impl JoinerPairing {
@@ -100,22 +100,46 @@ impl JoinerPairing {
     }
 
     /// Confirms, and waits for the first Mac to accept. Save it first, and undo it if this fails.
-    /// After [`PairingError::NoAnswer`] the first Mac may count the two as paired. To be called once;
-    /// another thread may [`refuse`](Self::refuse) meanwhile, which comes too late if the first Mac
-    /// has accepted.
-    pub fn confirm(&self) -> Result<OtherMac, PairingError> {
+    /// After [`PairingError::NoAnswer`] the first Mac may count the two as paired. To cancel
+    /// meanwhile, take a [`refuser`](Self::refuser) first.
+    pub fn confirm(self) -> Result<OtherMac, PairingError> {
         self.decision.confirm()?;
-        Ok(self.other_mac.clone())
+        Ok(self.other_mac)
     }
 
     /// The reason is the caller's, or [`CANCELLED`](crate::CANCELLED). Returns once the other Mac
     /// has it, or shortly after.
-    pub fn refuse(&self, reason: u8) {
+    pub fn refuse(self, reason: u8) {
         self.decision.refuse(reason);
+    }
+
+    pub fn refuser(&self) -> Refuser {
+        Refuser(Arc::downgrade(&self.decision))
     }
 
     pub fn closer(&self) -> Closer {
         self.decision.closer()
+    }
+}
+
+/// Refuses from another thread while [`JoinerPairing::confirm`] waits. It doesn't keep the pairing
+/// open.
+#[derive(Clone)]
+pub struct Refuser(Weak<Decision>);
+
+impl Refuser {
+    /// As [`JoinerPairing::refuse`]. It comes too late if the first Mac has accepted: what `confirm`
+    /// returns is what counts.
+    pub fn refuse(&self, reason: u8) {
+        if let Some(decision) = self.0.upgrade() {
+            decision.refuse(reason);
+        }
+    }
+}
+
+impl fmt::Debug for Refuser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Refuser { .. }")
     }
 }
 

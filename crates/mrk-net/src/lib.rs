@@ -64,7 +64,7 @@ pub use code::Code;
 pub use dialer::Dialer;
 pub use error::NetError;
 pub use host::{Confirmed, Gone, HostEvent, HostPairing, PairingHost};
-pub use joiner::{Joiner, JoinerPairing};
+pub use joiner::{Joiner, JoinerPairing, Refuser};
 pub use key::{PublicKey, StaticKey};
 pub use limits::Limits;
 pub use listener::Listener;

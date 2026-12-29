@@ -127,7 +127,7 @@ mod tests {
 
     /// The algorithm ignores the last bit, so with it set the same Mac would look like another.
     #[test]
-    fn a_key_has_one_form_only() {
+    fn a_key_with_its_ignored_bit_set_is_refused() {
         let key = StaticKey::generate().unwrap().public();
         let mut other = *key.as_bytes();
         other[31] ^= 128;
