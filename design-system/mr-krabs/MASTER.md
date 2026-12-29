@@ -768,7 +768,7 @@ writing another:
 | `PageTitle` | The page's `h2`, the last target of R11. |
 | `LoadError` / `ErrorAlert` | A failed load with "Reintentar" / a form-level error (§7.1). |
 | `NotAvailable` | §7.2's not-yet-available block. |
-| `LockedButton` | A button whose write is in flight (§7.3 R4). Today in `features/recurring/`; it belongs in `src/components/`. |
+| `LockedButton` | A button whose write is in flight (§7.3 R4). It lives in `src/components/`. |
 | `Field`, `FormError`, `MoneyInput`, `SearchSelect`, `MemberOptions` | Form fields (§7.1). |
 
 Not built: the import row suggested by AI (`Sparkles` + "Propuesto", §2), which comes with M6.
