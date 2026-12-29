@@ -684,6 +684,19 @@ fn ac14_two_lines_of_titles_win_a_tie_by_what_both_say() {
     }
 }
 
+/// F172: a shop whose name begins like a total is no total.
+#[test]
+fn ac14_a_name_that_only_begins_like_a_total_is_a_name() {
+    let titles = "Fecha;Descripción;Categoría;Cargo\n";
+    let file =
+        |name: &str| format!("{titles}02/12/2026;Tienda;{name};1.000\n03/12/2026;Otra;Casa;5\n");
+    let categories = |name| draft(&file(name)).category;
+    assert_eq!(categories("Totalpack Ficticio"), Some(2));
+    for total in ["Total", "TOTAL: mes", "Totales del mes"] {
+        assert_eq!(categories(total), None, "{total}");
+    }
+}
+
 /// Parts of a file that aren't its movements; none of their rows is one.
 const OTHERS: [&str; 12] = [
     "Fecha;Detalle;Saldo\n14/12/2026;Saldo final;93.010\n",

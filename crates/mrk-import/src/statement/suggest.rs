@@ -163,7 +163,9 @@ fn date_column(lines: &[Line]) -> Option<u32> {
 }
 
 fn is_total(text: &str) -> bool {
-    normalize_name(text).starts_with("total")
+    let name = normalize_name(text);
+    let first = name.split(|c: char| !c.is_alphanumeric()).next();
+    matches!(first, Some("total" | "totales"))
 }
 
 fn has_total(line: &Line) -> bool {
