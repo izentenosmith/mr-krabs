@@ -3264,7 +3264,9 @@ fn workbook_ac13_a_sum_without_days_is_not_added() {
     let copied = heading("Todo junto").with(TOTAL, Cell::Of("AG4", "30"));
     assert_eq!(with(copied), (Some(50), 12, 0));
     // The same total as one row's is no sum.
-    assert_eq!(with(of("Arriendo ficticio", "30")), (Some(80), 0, 0));
+    let alone = [heading("GASTOS"), light(), of("Arriendo ficticio", "20")];
+    let read = read_bytes(&bytes(&all_year(&alone)), YEAR).unwrap();
+    assert_eq!(read.sheet_totals[3].map(|t| -t.minor), Some(40));
     let earlier = [
         heading("FIJOS"),
         light(),
