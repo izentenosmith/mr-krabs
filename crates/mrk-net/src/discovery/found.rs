@@ -144,7 +144,9 @@ mod tests {
     fn the_first_address_of_a_mac_rules_its_name_and_code() {
         let (mut found, now) = (Found::default(), Moment::now());
         found.hear(said(1, 5_000, "Mac de Ana"), at(5), LIFE, now);
-        found.hear(said(1, 6_000, "Impostor"), at(66), LIFE, now);
+        for _ in 0..2 {
+            found.hear(said(1, 6_000, "Impostor"), at(66), LIFE, now);
+        }
         assert_eq!(seen(&found), [(1, vec![5, 66], "Mac de Ana".to_owned())]);
         assert_eq!(found.macs()[0].addresses[1].port(), 6_000);
 

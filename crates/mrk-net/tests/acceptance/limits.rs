@@ -353,7 +353,9 @@ fn the_defaults_are_the_approved_limits() {
     let expected = "Limits { batch_body: 4194304, small_body: 65536, connect: 5s, handshake: 10s, \
         ping_every: 15s, idle: 45s, receive_frame: 60s, send_frame: 60s, handshakes: 8, \
         handshakes_per_address: 2, first_wait: 1s, longest_wait: 60s, steady_after: 60s, code_life: 120s, \
-        first_message: 2s, attempt: 5s, join: 10s, answer: 10s, farewell: 1s }";
+        first_message: 2s, attempt: 5s, join: 10s, answer: 10s, farewell: 1s, first_ask: 1s, \
+        longest_ask: 60s, announce_again: 1s, announce_every: 40s, announced_life: 120s, \
+        answer_every: 1s, send_retry: 2s, blocked_after: 3s, look_every: 5s }";
     assert_eq!(format!("{:?}", Limits::default()), expected);
 }
 

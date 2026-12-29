@@ -31,6 +31,8 @@ pub(super) struct Link {
 struct Sockets {
     ear: UdpSocket,
     mouth: UdpSocket,
+    /// Where the mouth speaks from.
+    own: SocketAddr,
     /// The first packet of a new socket always seems to go out, allowed or not (X-803).
     has_spoken: bool,
 }
@@ -52,9 +54,11 @@ impl Sockets {
         mouth.set_multicast_if_v4(&interface)?;
         mouth.set_multicast_ttl_v4(TTL)?;
         mouth.set_nonblocking(true)?;
+        let mouth = UdpSocket::from(mouth);
         Ok(Self {
             ear: ear.into(),
-            mouth: mouth.into(),
+            own: mouth.local_addr()?,
+            mouth,
             has_spoken: false,
         })
     }
@@ -135,7 +139,56 @@ impl Link {
     }
 
     pub(super) fn is_own(&self, from: SocketAddrV4) -> bool {
-        let mouth = self.sockets.as_ref().map(|open| open.mouth.local_addr());
-        matches!(mouth, Some(Ok(own)) if own == SocketAddr::V4(from))
+        self.sockets
+            .as_ref()
+            .is_some_and(|open| open.own == from.into())
+    }
+}
+
+/// On loopback only, on the port 8228.
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    const EVERY: Duration = Duration::from_secs(2);
+
+    pub fn link(address: Ipv4Addr) -> Link {
+        let interface = Interface {
+            name: "en0".to_owned(),
+            address,
+            mask: Ipv4Addr::new(255, 0, 0, 0),
+            is_up: true,
+            is_point_to_point: false,
+        };
+        Link::new(interface, 8_228)
+    }
+
+    /// An address for documentation, which no machine has.
+    pub const ABSENT: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
+
+    #[test]
+    fn the_first_packet_of_a_new_socket_proves_nothing() {
+        let (mut link, now) = (link(Ipv4Addr::LOCALHOST), Instant::now());
+        link.say(b"hola", now);
+        assert!(!link.works && !link.has_failed_for(Duration::ZERO, now));
+        assert!(!link.is_to_retry(now + EVERY, EVERY), "nothing failed");
+        link.say(b"hola", now);
+        assert!(link.works);
+    }
+
+    #[test]
+    fn one_that_failed_tries_until_its_second_packet_goes_out() {
+        let (mut link, start) = (link(ABSENT), Instant::now());
+        link.say(b"hola", start);
+        assert!(!link.is_to_retry(start, EVERY) && link.is_to_retry(start + EVERY, EVERY));
+
+        link.interface.address = Ipv4Addr::LOCALHOST;
+        let then = start + EVERY;
+        link.say(b"hola", then);
+        assert!(!link.works && link.has_failed_for(EVERY, then));
+        assert!(!link.is_to_retry(then, EVERY) && link.is_to_retry(then + EVERY, EVERY));
+        link.say(b"hola", then + EVERY);
+        assert!(link.works && !link.has_failed_for(Duration::ZERO, then + EVERY));
+        assert!(!link.is_to_retry(then + EVERY * 9, EVERY));
     }
 }

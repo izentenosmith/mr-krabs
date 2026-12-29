@@ -14,7 +14,7 @@ use super::{MacId, Nearby, Network, Shared, Ticket, interfaces};
 use crate::code::Moment;
 use crate::lock;
 
-/// Between looks at the sockets when nothing comes. An order is seen at once.
+/// Between looks at the sockets when nothing comes. An order cuts it short.
 const REST: Duration = Duration::from_millis(100);
 const TELL_EVERY: Duration = Duration::from_millis(250);
 const GOODBYE_AGAIN: Duration = Duration::from_millis(250);
@@ -284,13 +284,8 @@ impl Worker {
 
     fn rest(&self) {
         let state = lock(&self.shared.state);
-        let ticket = state.announcing.as_ref().map(|(ticket, _)| *ticket);
-        let is_new = ticket != self.announcing.as_ref().map(|(ticket, _)| *ticket)
-            || state.searching.is_some() != self.is_searching;
-        if !is_new {
-            let rested = self.shared.ordered.wait_timeout(state, REST);
-            drop(rested.unwrap_or_else(PoisonError::into_inner));
-        }
+        let rested = self.shared.ordered.wait_timeout(state, REST);
+        drop(rested.unwrap_or_else(PoisonError::into_inner));
     }
 }
 
@@ -329,6 +324,7 @@ impl Budget {
 mod tests {
     use pretty_assertions::assert_eq;
 
+    use super::super::link::tests::{ABSENT, link};
     use super::super::{Discovery, Interface};
     use super::*;
     use crate::Limits;
@@ -397,6 +393,26 @@ mod tests {
         }
         mac.hears(at(1, 9), &said(MacId([1; 16])), now);
         assert_eq!(mac.found.macs().len(), 1);
+    }
+
+    #[test]
+    fn it_is_blocked_only_when_no_interface_works() {
+        let (mut mac, start) = (searching(), Instant::now());
+        mac.links = vec![link(ABSENT), link(ABSENT)];
+        let late = start + mac.shared.limits.blocked_after;
+        let say = |link: &mut Link| link.say(b"hola", start);
+        say(&mut mac.links[0]);
+        assert!(
+            mac.network(late) == Network::Unknown,
+            "the other hasn't failed"
+        );
+        say(&mut mac.links[1]);
+        assert!(mac.network(late - Duration::from_millis(1)) == Network::Unknown);
+        assert!(mac.network(late) == Network::Blocked);
+        mac.links[1] = link(Ipv4Addr::LOCALHOST);
+        say(&mut mac.links[1]);
+        say(&mut mac.links[1]);
+        assert!(mac.network(late) == Network::Working);
     }
 
     #[test]
