@@ -14,6 +14,7 @@ import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -107,7 +108,7 @@ export function BackupSection() {
           file={file}
           onDone={() => {
             setFile(null);
-            toast.success(t("backup.restored"));
+            toast(t("backup.restored"));
             // Every page shows the restored data (REQ-904): shown queries refetch in place, so
             // the shell doesn't remount and focus stays on "Restaurar…"; the rest load fresh.
             qc.removeQueries({ type: "inactive" });
@@ -182,7 +183,7 @@ function BusyFooter({
       <Button
         ref={cancelRef}
         type="button"
-        variant="ghost"
+        variant="outline"
         aria-disabled={busy || undefined}
         onClick={() => busy || onCancel()}
       >
@@ -237,6 +238,7 @@ function CreateDialog({ folder, onDone, onCancel, returnFocus }: FlowProps & { f
       title={t("backup.createTitle")}
       onSubmit={submit}
     >
+      <DialogBody>
       <p className="text-sm">{t("backup.folder", { name: lastSegment(folder) })}</p>
       <Field label={t("backup.passphrase")} error={message(formState.errors.passphrase?.message)}>
         <PassphraseInput busy={write.busy} autoComplete="new-password" {...register("passphrase")} />
@@ -245,6 +247,7 @@ function CreateDialog({ folder, onDone, onCancel, returnFocus }: FlowProps & { f
         <PassphraseInput busy={write.busy} autoComplete="new-password" {...register("repeat")} />
       </Field>
       <Unrecoverable />
+      </DialogBody>
       {write.error && <FocusedError key={write.error.n} code={write.error.code} />}
       <BusyFooter
         busy={write.busy}
@@ -297,10 +300,12 @@ function RestoreDialog({ file, onDone, onCancel, returnFocus }: FlowProps & { fi
       }}
       onSubmit={submit}
     >
+      <DialogBody>
       <Field label={t("backup.passphrase")} error={fieldMessage(t, formState.errors.passphrase?.message)}>
         <PassphraseInput busy={write.busy} autoComplete="current-password" {...register("passphrase")} />
       </Field>
       <Unrecoverable small />
+      </DialogBody>
       {write.error && <FocusedError key={write.error.n} code={write.error.code} />}
       <BusyFooter
         busy={write.busy}
@@ -368,7 +373,10 @@ function PassphraseDialog({
             e.preventDefault();
             if (!busy) void onSubmit();
           }}
-          noValidate aria-busy={busy || undefined} className="grid gap-4">
+          noValidate
+          aria-busy={busy || undefined}
+          className="flex min-h-0 flex-col gap-4"
+        >
           {children}
         </form>
       </DialogContent>

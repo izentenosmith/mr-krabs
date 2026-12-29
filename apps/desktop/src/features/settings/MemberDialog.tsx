@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -10,8 +10,9 @@ import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { cn } from "@/lib/utils";
 
 import { MemberDot, colorOf, otherColor } from "@/components/MemberDot";
 
@@ -69,13 +70,6 @@ export function MemberDialog({
   const colorErrorId = useId();
   const colorError = err("color");
   const group = useRef<HTMLDivElement>(null);
-  // The radios are disabled while saving, so focus moves to the chosen one once it ends.
-  const [focusColor, setFocusColor] = useState(false);
-  useEffect(() => {
-    if (!focusColor || saving) return;
-    setFocusColor(false);
-    group.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
-  }, [focusColor, saving]);
   // A taken colour is never chosen: a click or an arrow key onto it keeps the other one.
   const colorField = register("color", {
     onChange: (e: { target: { value: string } }) => {
@@ -94,14 +88,14 @@ export function MemberDialog({
       }
       applyServerErrors(raw, setError, FIELD_MAP);
       if (error.fields?.displayName) setFocus("displayName");
-      else if (error.fields?.color) setFocusColor(true);
+      else if (error.fields?.color) group.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
     }
   });
 
   return (
     // While saving the dialog cannot be closed (R4).
     <Dialog open onOpenChange={(open) => saving || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent showCloseButton={false} className="sm:max-w-md" aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t(member ? "members.editTitle" : "members.addTitle")}</DialogTitle>
         </DialogHeader>
@@ -111,8 +105,9 @@ export function MemberDialog({
             void submit(e);
           }}
           noValidate
-          className="grid gap-4"
+          className="flex min-h-0 flex-col gap-4"
         >
+          <DialogBody>
           <Field label={t("members.name")} error={err("displayName")}>
             <input className={controlClass} autoComplete="off" readOnly={saving} {...register("displayName")} />
           </Field>
@@ -126,21 +121,29 @@ export function MemberDialog({
               aria-labelledby={legendId}
               aria-invalid={colorError ? true : undefined}
               aria-describedby={colorError ? colorErrorId : undefined}
+              aria-disabled={saving || undefined}
+              // While saving the group ignores presses and arrow keys, and focus stays on the chosen
+              // radio (R4). The click is stopped too: React would report the cancelled change.
+              onMouseDown={(e) => saving && e.preventDefault()}
+              onClickCapture={(e) => {
+                if (!saving) return;
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onKeyDown={(e) => saving && e.key.startsWith("Arrow") && e.preventDefault()}
               className="flex gap-4"
             >
               {COLORS.map((value) => (
-                <label key={value} className="flex items-center gap-2 text-sm">
+                <label key={value} className={cn("flex items-center gap-2 text-sm", value === taken && "opacity-50")}>
                   <input
                     type="radio"
                     value={value}
-                    disabled={saving}
                     {...colorField}
                     // Taken: aria-disabled with its reason (MASTER "Disabled with a reason"); a click
                     // or an arrow key onto it changes nothing.
                     aria-disabled={value === taken || undefined}
                     aria-describedby={value === taken ? takenId : undefined}
                     onClick={(e) => value === taken && e.preventDefault()}
-                    className="accent-primary"
                   />
                   <MemberDot color={value} className="size-3" />
                   {t(`members.colors.${value}`)}
@@ -159,6 +162,7 @@ export function MemberDialog({
               </p>
             )}
           </fieldset>
+          </DialogBody>
           {full ? (
             <ErrorAlert>
               <p>{t("members.householdFull")}</p>

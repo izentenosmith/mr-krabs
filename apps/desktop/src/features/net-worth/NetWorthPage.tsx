@@ -19,6 +19,7 @@ import { usePeople } from "@/features/shell/bootstrap";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { isNotImplemented } from "@/lib/api-errors";
 import { monthWindow } from "@/lib/period";
+import { cn } from "@/lib/utils";
 
 import { NetWorthChart } from "./NetWorthChart";
 
@@ -28,10 +29,10 @@ export { setNetWorthView } from "./NetWorthChart";
 /** X-103: Rust's "no accounts with a balance" flag, added to `NetWorthDto` by F2 (absent = false). */
 const isEmpty = (dto: NetWorthDto) => (dto as NetWorthDto & { isEmpty?: boolean }).isEmpty === true;
 
-function Loading() {
+function Loading({ className }: { className?: string }) {
   const { t } = useTranslation();
   return (
-    <p aria-busy className="text-muted-foreground text-sm">
+    <p aria-busy className={cn("text-muted-foreground text-sm", className)}>
       {t("shell.loading")}
     </p>
   );
@@ -110,7 +111,10 @@ export function NetWorthPage() {
   const shown = netWorth.data?.points.find((p) => p.month === month) ?? netWorth.data?.points.at(-1);
   const heading = (
     <h3 id={titleId} className="text-base font-semibold">
-      {t("netWorth.chartTitle", { from: names.shortWithYear(window12.from), to: names.shortWithYear(window12.to) })}
+      {t("netWorth.net")}
+      <span className="text-muted-foreground ml-2 text-sm font-normal">
+        {t("period.range", { from: names.shortWithYear(window12.from), to: names.shortWithYear(window12.to) })}
+      </span>
     </h3>
   );
   const alert =
@@ -150,13 +154,13 @@ export function NetWorthPage() {
       </header>
 
       {notAvailable && !netWorth.data ? (
-        <NotAvailable className="rounded-lg border p-4" />
+        <NotAvailable className="bg-card rounded-lg border p-4" />
       ) : (
         <>
           {shown && chartShown ? (
             <Tiles point={shown} busy={netWorth.isPlaceholderData} />
           ) : netWorth.isPending ? (
-            <Loading />
+            <Loading className="bg-card rounded-lg border p-4" />
           ) : null}
 
           <section

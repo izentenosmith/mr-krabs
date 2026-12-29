@@ -5,7 +5,7 @@ import { ApiError, type FxImportResultDto } from "@mr-krabs/api-client";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { FormError } from "@/components/form/FormError";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const LINE_REASONS = ["date", "value", "nonPositive", "duplicateDate", "columns"] as const;
 const FILE_REASONS = ["tooLarge", "tooManyRows", "encoding", "unreadable"] as const;
@@ -76,7 +76,7 @@ export function ImportRatesDialog({ currencyLabel, baseLabel, onOpenChange, pick
           <DialogTitle>{t("rates.importTitle", { currency: currencyLabel, base: baseLabel })}</DialogTitle>
           <DialogDescription>{t("rates.importBody")}</DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-3 text-sm">
+        <DialogBody className="gap-3 text-sm">
           <p className="text-muted-foreground flex flex-wrap items-center gap-3">
             <span className="font-mono">05-11-2026;950,12</span>
             {t("rates.importOr")}
@@ -89,10 +89,11 @@ export function ImportRatesDialog({ currencyLabel, baseLabel, onOpenChange, pick
               type="checkbox"
               checked={overwrite}
               onChange={(e) => setOverwrite(e.target.checked)}
-              className="accent-primary size-4"
+              className="size-4"
             />
             {t("rates.overwrite")}
           </label>
+        </DialogBody>
           {error?.kind === "line" && (
             <ErrorAlert>
               <p>{t("rates.lineError", { line: error.line, reason: t(`rates.reason.${error.reason}`) })}</p>
@@ -104,7 +105,6 @@ export function ImportRatesDialog({ currencyLabel, baseLabel, onOpenChange, pick
             </ErrorAlert>
           )}
           {error?.kind === "code" && <FormError code={error.code} />}
-        </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => running || onOpenChange(false)} aria-disabled={running || undefined}>
             {t("rates.cancel")}
