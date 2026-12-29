@@ -87,7 +87,7 @@ fn read_exactly(stream: &mut Timed, len: usize) -> Result<Vec<u8>, NetError> {
     }
 }
 
-fn update_needed(theirs: u16) -> NetError {
+pub(crate) fn update_needed(theirs: u16) -> NetError {
     NetError::UpdateNeeded {
         this_mac: TRANSPORT_VERSION < theirs,
     }

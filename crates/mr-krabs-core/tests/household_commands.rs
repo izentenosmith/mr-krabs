@@ -2024,7 +2024,7 @@ fn f11_split_preview_answers_each_parts_percent_of_the_total() {
     assert_eq!(bp, vec![3_334, 3_333, 3_333], "{p}");
     assert_eq!(bp.iter().sum::<i64>(), 10_000, "{p}");
     let shown = |x: &Value| {
-        x["percent"]["display"]
+        x["percent"]["display"]["es-CL"]
             .as_str()
             .unwrap()
             .starts_with("33,3")

@@ -79,6 +79,7 @@ import type {
   SettingsUpdateInput,
   SpendingQuery,
   TxDetailDto,
+  TxEditDetailsInput,
   TxExportCsvDto,
   TxExportCsvInput,
   TxQuery,
@@ -288,6 +289,8 @@ export function createApi(
       get: (id: string) => invoke<TxDetailDto>("tx_get", { id }),
       list: (query: TxQuery) => invoke<Page<TxRowDto>>("tx_list", { query }),
       update: (id: string, input: NewTxInput) => invoke<TxDetailDto>("tx_update", { id, input }),
+      /** M7 (REQ-705): all that can change of an entry whose account is hidden on this Mac. */
+      editDetails: (input: TxEditDetailsInput) => invoke<TxDetailDto>("tx_edit_details", { input }),
       delete: (id: string) => invoke<null>("tx_delete", { id }),
       restore: (id: string) => invoke<null>("tx_restore", { id }),
       /** M9 E1 (DEC-902 Q5): the whole list under `input.query`, written to `input.path`. */

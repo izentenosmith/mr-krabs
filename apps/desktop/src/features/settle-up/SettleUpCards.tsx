@@ -11,7 +11,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { settleDescription, shareDescription } from "@/features/transactions/settlement";
 import { useWindowRows } from "@/lib/windowRows";
 
-import { focusKey, isEven, livePersonal, memberById } from "./model";
+import { focusKey, groupKey, isEven, livePersonal, memberById } from "./model";
 import { Member, Sentence } from "./Sentence";
 
 /** One of the page's three stacked cards (settle-up.md): a labelled region, `aria-busy` while it refetches. */
@@ -206,16 +206,20 @@ export function ReceivableGroups({
         const headId = `${baseId}-h${i}`;
         const reasonId = `${baseId}-r${i}`;
         const lacks = livePersonal(accounts, r.ownerMemberId, r.currency).length === 0;
-        const reason = !lacks
-          ? undefined
-          : r.ownerMemberId === people.meId
-            ? t("settleUp.noOwnerAccountMe", { currency: r.currency })
-            : t("settleUp.noOwnerAccount", { owner: owner?.displayName ?? "", currency: r.currency });
+        // Its accounts are on the owner's Mac alone (MASTER §5.5): recorded there.
+        const hidden = !!r.isAccountHidden;
+        const reason = hidden
+          ? t("settleUp.recordedElsewhere", { owner: owner?.displayName ?? "" })
+          : !lacks
+            ? undefined
+            : r.ownerMemberId === people.meId
+              ? t("settleUp.noOwnerAccountMe", { currency: r.currency })
+              : t("settleUp.noOwnerAccount", { owner: owner?.displayName ?? "", currency: r.currency });
         const name = two
           ? t("settleUp.reimburseNameFor", { participant: r.participantName, currency: r.currency, owner: owner?.displayName ?? "" })
           : t("settleUp.reimburseName", { participant: r.participantName, currency: r.currency });
         return (
-          <div key={`${r.participantId}|${r.ownerMemberId}|${r.currency}`} role="group" aria-labelledby={headId} className="flex flex-col gap-1">
+          <div key={groupKey(r)} role="group" aria-labelledby={headId} className="flex flex-col gap-1">
             <div className="flex min-h-8 items-center gap-3 text-sm">
               <span id={headId} className="font-medium">
                 {t("settleUp.group", { participant: r.participantName, currency: r.currency })}
@@ -229,7 +233,7 @@ export function ReceivableGroups({
               <LockedButton
                 variant="outline"
                 size="sm"
-                locked={lacks || !!locked}
+                locked={hidden || lacks || !!locked}
                 aria-label={name}
                 aria-describedby={reason ? reasonId : undefined}
                 data-settle-focus={focusKey.reimburse(r)}

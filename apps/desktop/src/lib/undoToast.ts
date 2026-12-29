@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 
-const UNDO_MS = 8000; // MASTER §7.2 undo toast
+export const UNDO_MS = 8000; // MASTER §7.2 undo toast
 
 /** What "Deshacer" does in each undo toast, oldest first. */
 const undos = new Map<string | number, () => void>();

@@ -465,7 +465,7 @@ export const en: Messages<typeof esCL> = {
       empty: "Add someone to share with, or turn Share off.",
       noSecondPerson: "Add someone to share with, or turn Share off.",
       noMember: "Add someone from the household.",
-      percentNotHundred: "The percentages must add up to 100 %.",
+      percentNotHundred: "The percentages must add up to 100%.",
       missing: "The shares don't cover the total; assign what's left.",
       over: "The shares add up to more than the total; lower one.",
       fixedNotAllowed: "A recurring rule is split by percentages, not fixed amounts.",
@@ -517,6 +517,19 @@ export const en: Messages<typeof esCL> = {
     emptyTitle: "No transactions yet",
     emptyBody: "Record the first one with “New”.",
     openingBalance: "Opening balance",
+    // MASTER §5.5 "An account the viewer can't see" (M7/DEC-713, DEC-715)
+    hidden: {
+      account: "{{name}}'s account",
+      accountUnnamed: "Your partner's account",
+      hint: "Only {{name}} sees which one it is.",
+      detailsOnly:
+        "{{name}} paid from an account you don't see. Here you can change the date, description, note and category; the rest is changed on {{name}}'s Mac.",
+      friendsPart:
+        "What friends owe for this expense is kept on {{name}}'s Mac. Here you can change the date, description, note and category; the rest is changed on {{name}}'s Mac.",
+      elsewhere: "It uses an account of {{name}}'s that you don't see. It can only be deleted on {{name}}'s Mac.",
+      payment: "To change this payment, delete it and record it again. Deleting it changes {{name}}'s balance too.",
+      notSaved: "Not saved: only {{name}} can change the amount, account or split now, on their Mac.",
+    },
     transferTo: "Transfer with",
     deleted: "Transaction deleted",
     undo: "Undo",
@@ -806,7 +819,7 @@ export const en: Messages<typeof esCL> = {
       // M3 R1: a rule's split is weights (pages/recurring.md "Split rules").
       split: {
         weightsNote: "Each occurrence is split with these weights.",
-        weightsSum: "The percentages must add up to 100 %.",
+        weightsSum: "The percentages must add up to 100%.",
       },
       newTitle: "New rule",
       editTitle: "Edit rule",
@@ -952,6 +965,7 @@ export const en: Messages<typeof esCL> = {
     noAccountMe: "You have no active personal account in {{currency}}; create one to record the payment.",
     noAccountBoth: "Neither of you has an active personal account in {{currency}}; create one to record the payment.",
     noOwnerAccount: "{{owner}} has no active personal account in {{currency}}; create one to record the reimbursement.",
+    recordedElsewhere: "This reimbursement is recorded on {{owner}}'s Mac.",
     noOwnerAccountMe: "You have no active personal account in {{currency}}; create one to record the reimbursement.",
     balanceChanged: "The balance changed. Now: {{balance}}.",
     directionFlipped: "Check From and To.",
@@ -1525,6 +1539,7 @@ export const en: Messages<typeof esCL> = {
       blocked: "It can't be undone yet:",
       reconciled: "{{description}}, {{date}}: it is reconciled.",
       reimbursed: "{{description}}, {{date}}: {{participant}} already paid back their share.",
+      accountHidden: "{{description}}, {{date}}: it now uses an account of {{name}}'s that you don't see.",
       blockedHelp: "It is undone whole or not at all.",
       changed: "Something changed; check again.",
       close: "Close",

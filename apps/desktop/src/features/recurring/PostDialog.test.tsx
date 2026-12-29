@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import type { MemberDto, OccurrenceDto, RuleSplitDto } from "@mr-krabs/api-client";
+import { percent } from "@/test/percent";
 
 import { PostDialog } from "./PostDialog";
 
@@ -19,8 +20,8 @@ const ana: MemberDto = { id: "m-1", displayName: "Ana Prueba", color: "member_a"
 const split: RuleSplitDto = {
   mode: "percent",
   parts: [
-    { memberId: "m-1", participantId: null, participantName: null, weight: { bp: 6000, display: "60 %" }, weightText: "60" },
-    { memberId: "m-2", participantId: null, participantName: null, weight: { bp: 4000, display: "40 %" }, weightText: "40" },
+    { memberId: "m-1", participantId: null, participantName: null, weight: percent(6000, "60,0 %"), weightText: "60" },
+    { memberId: "m-2", participantId: null, participantName: null, weight: percent(4000, "40,0 %"), weightText: "40" },
   ],
 };
 

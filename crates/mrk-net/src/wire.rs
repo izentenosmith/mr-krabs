@@ -4,6 +4,9 @@
 //! message. A frame is its kind (1 byte), the length of its body (4), `remaining` (8) and the
 //! body. It starts on a new record and fills every record but its last, so it has exactly one
 //! encoding, and nobody can trickle empty or tiny records.
+//!
+//! Records of kind 2 are pairing's. Its first messages are not frames, nor all encrypted: see
+//! `proof.rs`.
 
 use std::fmt;
 use std::io::Read;
@@ -48,6 +51,12 @@ pub enum Message {
     Frame(Frame),
     /// Says only that the peer is there.
     Ping,
+    /// The other person's no, with a reason for the caller. This and the next two are pairing's.
+    Refused(u8),
+    /// The joiner's yes.
+    Confirmed,
+    /// The host's, which pairs them.
+    Accepted,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,13 +65,29 @@ enum Kind {
     Batch = 2,
     Receipt = 3,
     Ping = 4,
+    Refused = 5,
+    Confirmed = 6,
+    Accepted = 7,
 }
 
 impl Kind {
-    fn of(byte: u8) -> Option<Self> {
-        [Self::Hello, Self::Batch, Self::Receipt, Self::Ping]
-            .into_iter()
-            .find(|kind| *kind as u8 == byte)
+    /// The kind this byte says, if it may come at this stage.
+    fn of(byte: u8, stage: Stage) -> Option<Self> {
+        let kinds: &[Self] = if stage == Stage::Session {
+            &[Self::Hello, Self::Batch, Self::Receipt, Self::Ping]
+        } else {
+            &[Self::Ping, Self::Refused, Self::Confirmed, Self::Accepted]
+        };
+        kinds.iter().find(|kind| **kind as u8 == byte).copied()
+    }
+
+    /// The length of its body, when it can have only one.
+    fn len(self) -> Option<usize> {
+        match self {
+            Self::Hello | Self::Batch | Self::Receipt => None,
+            Self::Refused => Some(1),
+            Self::Ping | Self::Confirmed | Self::Accepted => Some(0),
+        }
     }
 
     /// The largest body it may have.
@@ -70,7 +95,8 @@ impl Kind {
         match self {
             Self::Hello | Self::Receipt => limits.small_body,
             Self::Batch => limits.batch_body,
-            Self::Ping => 0,
+            Self::Refused => 1,
+            Self::Ping | Self::Confirmed | Self::Accepted => 0,
         }
     }
 }
@@ -82,6 +108,9 @@ impl Message {
             Self::Frame(Frame::Batch { bytes, remaining }) => (Kind::Batch, *remaining, bytes),
             Self::Frame(Frame::Receipt(bytes)) => (Kind::Receipt, 0, bytes),
             Self::Ping => (Kind::Ping, 0, &[]),
+            Self::Refused(reason) => (Kind::Refused, 0, std::slice::from_ref(reason)),
+            Self::Confirmed => (Kind::Confirmed, 0, &[]),
+            Self::Accepted => (Kind::Accepted, 0, &[]),
         }
     }
 
@@ -91,10 +120,13 @@ impl Message {
     }
 }
 
-/// Which records may come now. Kind 2 is reserved for pairing.
+/// Which records may come now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Handshake,
+    Pairing,
+    /// The pairing's two records that carry a card.
+    PairingCard,
     Session,
 }
 
@@ -102,7 +134,16 @@ impl Stage {
     fn kind(self) -> u8 {
         match self {
             Self::Handshake => 1,
+            Self::Pairing | Self::PairingCard => 2,
             Self::Session => 3,
+        }
+    }
+
+    /// The shortest message. Pairing's are not all encrypted.
+    fn least(self) -> usize {
+        match self {
+            Self::Pairing | Self::PairingCard => 1,
+            Self::Handshake | Self::Session => TAG,
         }
     }
 
@@ -110,11 +151,16 @@ impl Stage {
     /// a stranger can make this Mac hold.
     fn cap(self) -> usize {
         match self {
-            Self::Handshake => 128,
+            Self::Handshake | Self::Pairing => 128,
+            Self::PairingCard => PAIRING_CARD,
             Self::Session => FULL + TAG,
         }
     }
 }
+
+/// The host's introduction with the largest card: its answer, a fresh key, its identity, and then
+/// its version, device id and card.
+pub(crate) const PAIRING_CARD: usize = 1 + 32 + (32 + TAG) + (2 + 16 + crate::MAX_CARD + TAG);
 
 /// Reads one record's Noise message into `into`, checking its length before any of it is read.
 pub fn read_record(from: &mut impl Read, stage: Stage, into: &mut Vec<u8>) -> Result<(), NetError> {
@@ -128,10 +174,12 @@ pub fn read_record(from: &mut impl Read, stage: Stage, into: &mut Vec<u8>) -> Re
     if len > stage.cap() {
         return Err(NetError::TooLarge);
     }
-    if len < TAG {
+    if len < stage.least() {
         return Err(NetError::Malformed);
     }
     into.clear();
+    // Exactly, so that what a peer makes this Mac hold is what the caps say.
+    into.reserve_exact(len);
     into.resize(len, 0);
     from.read_exact(into)?;
     Ok(())
@@ -164,6 +212,7 @@ pub fn encode(message: &Message) -> Vec<Vec<u8>> {
 
 /// Puts frames together from the plaintexts of their records.
 pub struct FrameDecoder {
+    stage: Stage,
     limits: Limits,
     begun: Option<Begun>,
 }
@@ -177,7 +226,12 @@ struct Begun {
 
 impl FrameDecoder {
     pub fn new(limits: &Limits) -> Self {
+        Self::for_stage(Stage::Session, limits)
+    }
+
+    pub(crate) fn for_stage(stage: Stage, limits: &Limits) -> Self {
         Self {
+            stage,
             limits: limits.clone(),
             begun: None,
         }
@@ -208,19 +262,22 @@ impl FrameDecoder {
             Kind::Batch => Message::Frame(Frame::Batch { bytes, remaining }),
             Kind::Receipt => Message::Frame(Frame::Receipt(bytes)),
             Kind::Ping => Message::Ping,
+            Kind::Refused => Message::Refused(*bytes.first().ok_or(NetError::Malformed)?),
+            Kind::Confirmed => Message::Confirmed,
+            Kind::Accepted => Message::Accepted,
         }))
     }
 
     /// Reserves for a body only once its length is known to be within its cap.
     fn begin(&self, header: &[u8; FRAME_HEADER]) -> Result<Begun, NetError> {
         let [kind, l0, l1, l2, l3, remaining @ ..] = *header;
-        let kind = Kind::of(kind).ok_or(NetError::Malformed)?;
+        let kind = Kind::of(kind, self.stage).ok_or(NetError::Malformed)?;
         let remaining = u64::from_be_bytes(remaining);
         if remaining != 0 && kind != Kind::Batch {
             return Err(NetError::Malformed);
         }
         let len = u32::from_be_bytes([l0, l1, l2, l3]) as usize;
-        if len != 0 && kind == Kind::Ping {
+        if kind.len().is_some_and(|only| only != len) {
             return Err(NetError::Malformed);
         }
         if len > kind.cap(&self.limits) {

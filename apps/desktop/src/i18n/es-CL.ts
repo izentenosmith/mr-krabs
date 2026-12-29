@@ -522,6 +522,19 @@ export const esCL = {
     emptyTitle: "Aún no hay transacciones",
     emptyBody: "Registra la primera con «Nuevo».",
     openingBalance: "Saldo inicial",
+    // MASTER §5.5 "An account the viewer can't see" (M7/DEC-713, DEC-715)
+    hidden: {
+      account: "Cuenta de {{name}}",
+      accountUnnamed: "Cuenta de tu pareja",
+      hint: "Solo {{name}} ve cuál es.",
+      detailsOnly:
+        "{{name}} pagó con una cuenta que no ves. Aquí puedes cambiar la fecha, la descripción, la nota y la categoría; lo demás se cambia en el Mac de {{name}}.",
+      friendsPart:
+        "Lo que deben los amigos de este gasto se lleva en el Mac de {{name}}. Aquí puedes cambiar la fecha, la descripción, la nota y la categoría; lo demás se cambia en el Mac de {{name}}.",
+      elsewhere: "Usa una cuenta de {{name}} que no ves. Solo se puede eliminar en el Mac de {{name}}.",
+      payment: "Para cambiar este pago, elimínalo y regístralo de nuevo. Eliminarlo cambia también el saldo de {{name}}.",
+      notSaved: "No se guardó: ahora solo {{name}} puede cambiar el monto, la cuenta o el reparto, en su Mac.",
+    },
     transferTo: "Transferencia con",
     deleted: "Transacción eliminada",
     undo: "Deshacer",
@@ -774,7 +787,6 @@ export const esCL = {
     amount: {
       approx: "≈ {{amount}} ± {{tolerance}}",
       range: "{{min}} – {{max}}",
-      /** Interim for Q-ui-recurring-3 until Rust sends the tolerance's PercentDto text. */
     },
     freq: {
       weekly: "Semanal",
@@ -959,6 +971,7 @@ export const esCL = {
     noAccountMe: "No tienes una cuenta personal activa en {{currency}}; crea una para registrar el pago.",
     noAccountBoth: "Ninguno de los dos tiene una cuenta personal activa en {{currency}}; crea una para registrar el pago.",
     noOwnerAccount: "{{owner}} no tiene una cuenta personal activa en {{currency}}; crea una para registrar el reembolso.",
+    recordedElsewhere: "Este reembolso se registra en el Mac de {{owner}}.",
     noOwnerAccountMe: "No tienes una cuenta personal activa en {{currency}}; crea una para registrar el reembolso.",
     balanceChanged: "El saldo cambió. Ahora: {{balance}}.",
     directionFlipped: "Revisa Desde y Hacia.",
@@ -1532,6 +1545,7 @@ export const esCL = {
       blocked: "No se puede deshacer todavía:",
       reconciled: "{{description}}, {{date}}: está conciliado.",
       reimbursed: "{{description}}, {{date}}: {{participant}} ya te reembolsó su parte.",
+      accountHidden: "{{description}}, {{date}}: ahora usa una cuenta de {{name}} que no ves.",
       blockedHelp: "Se deshace todo o nada.",
       changed: "Algo cambió; revisa de nuevo.",
       close: "Cerrar",

@@ -352,7 +352,8 @@ fn closing_the_listener_does_not_wait_for_an_answer_about_trust() {
 fn the_defaults_are_the_approved_limits() {
     let expected = "Limits { batch_body: 4194304, small_body: 65536, connect: 5s, handshake: 10s, \
         ping_every: 15s, idle: 45s, receive_frame: 60s, send_frame: 60s, handshakes: 8, \
-        handshakes_per_address: 2, first_wait: 1s, longest_wait: 60s, steady_after: 60s }";
+        handshakes_per_address: 2, first_wait: 1s, longest_wait: 60s, steady_after: 60s, code_life: 120s, \
+        first_message: 2s, attempt: 5s, join: 10s, answer: 10s, farewell: 1s }";
     assert_eq!(format!("{:?}", Limits::default()), expected);
 }
 

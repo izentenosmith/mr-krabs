@@ -34,7 +34,7 @@ use mr_krabs_core::api::{
     MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
     ReimbursementInput, SettleUpDto, SettlementInput, SplitPreviewDto, SplitPreviewInput,
 };
-use mr_krabs_core::api::{TxExportCsvDto, TxExportCsvInput};
+use mr_krabs_core::api::{TxEditDetailsInput, TxExportCsvDto, TxExportCsvInput};
 use mr_krabs_core::{ApiError, App, HealthDto, ImportControl, MoneyDto, MoneyInput};
 use tauri::{Emitter, Manager, State};
 
@@ -155,6 +155,14 @@ fn tx_update(
     input: NewTxInput,
 ) -> Result<TxDetailDto, ApiError> {
     with_core_mut(&core, |app| app.tx_update(id, input))
+}
+
+#[tauri::command]
+fn tx_edit_details(
+    core: State<'_, Core>,
+    input: TxEditDetailsInput,
+) -> Result<TxDetailDto, ApiError> {
+    with_core_mut(&core, |app| app.tx_edit_details(input))
 }
 
 #[tauri::command]
@@ -744,6 +752,7 @@ pub fn run() {
             tx_get,
             tx_list,
             tx_update,
+            tx_edit_details,
             tx_delete,
             tx_restore,
             category_create,

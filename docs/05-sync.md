@@ -2,7 +2,7 @@
 
 Two Mr Krabs instances in the same household converge over the home LAN — no server, no cloud relay.
 
-**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)). Everything else here is design: merging and conflicts are M7; discovery, pairing and transport are M8.
+**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)). `mrk-net` can connect and pair two Macs, but the app doesn't use it yet. Everything else here is design: merging and conflicts are M7; discovery, and pairing and transport in the app, are M8.
 
 ## Goals & non-goals
 - ✅ Offline-first: each device is fully functional alone; sync is opportunistic.
@@ -18,10 +18,12 @@ flowchart TB
     subgraph mrk-sync
       HLC[HLC clock]
       Disc[mDNS advertiser/browser<br/>_mrkrabs._tcp]
-      Pair[Pairing<br/>SPAKE2 + key exchange]
-      Tr[Transport<br/>Noise XX over TCP]
       Proto[Protocol<br/>version vectors + batches]
       Merge[Merger<br/>per-field LWW + invariants]
+    end
+    subgraph mrk-net
+      Pair[Pairing<br/>SPAKE2 + key exchange]
+      Tr[Transport<br/>Noise XX over TCP]
     end
     subgraph mrk-store
       CL[Change-log writer<br/>same SQL tx as mutation]
@@ -39,9 +41,8 @@ flowchart TB
 
 ## Discovery (mDNS / Bonjour)
 - Service type `_mrkrabs._tcp.local`, random high TCP port.
-- TXT record: `v=1`, `hh=<sha256(household_id)[0..8]>` (does not reveal the ID), `dev=<device_id short>`.
-- Browsing only shows peers with matching household hash once paired; unpaired peers appear only while the pairing dialog is open.
-- Crate: `mdns-sd` (pure Rust). Fallback: manual "connect to IP:port".
+- The announcement is anonymous (M8/DEC-811): it says only that a Mr Krabs is here, under a random name for each launch. The key check decides who the peer is. A readable name shows only while the pairing window is open.
+- Crate: `mdns-sd` (pure Rust). There is no connecting by typed address (M8/DEC-812): when the Macs don't find each other, the app says what to check.
 
 ## Pairing (explicit, one time)
 
@@ -49,18 +50,26 @@ flowchart TB
 sequenceDiagram
     participant A as Device A (has household)
     participant B as Device B (new)
-    A->>A: user clicks "Pair new device" → 6-digit code + QR, valid 2 min
-    B->>B: user picks A from discovered list, types code (or scans QR)
+    A->>A: user clicks "Pair new device" → 6-digit code, valid 2 min
+    B->>B: user picks A from discovered list, types the code
     B->>A: TCP connect
-    A-->>B: SPAKE2 (password = code) — mutual proof of code, derives shared key K
-    Note over A,B: Under K: exchange static public keys, device ids, member identity
-    A-->>B: household id, member list (B selects/creates its member)
-    A->>A: store B pubkey (trusted)
-    B->>B: store A pubkey (trusted)
+    B->>A: SPAKE2 with the code
+    A-->>B: SPAKE2, or "no longer valid"
+    B->>A: Noise XXpsk0 under SPAKE2's key: proves the code
+    A-->>B: proves it too, and says version, public key, device id and card, or "wrong code"
+    B->>A: version, public key, device id and card
+    Note over A,B: The person on B decides, with no time limit
+    B->>B: store A's public key
+    B->>A: confirmed
+    A->>A: store B's public key
+    A-->>B: accepted
     Note over A,B: Pairing done. All later sessions use Noise XX with pinned keys.
 ```
 
-- SPAKE2 prevents an active attacker on the Wi-Fi from MITM-ing the key exchange without knowing the code; 3 wrong attempts invalidate the code.
+- SPAKE2 prevents an active attacker on the Wi-Fi from MITM-ing the key exchange without knowing the code. A code allows 3 started attempts on the first Mac, right or wrong, and is used once; the new Mac proves it 3 times at most ([ADR-0022](adr/0022-pairing-with-a-typed-code.md)).
+- The code lasts 2 minutes, the time the Mac sleeps included.
+- The card is what each Mac says about its household and its member. `mrk-net` carries it without reading it.
+- Each Mac undoes what it stored if its last call fails. If "accepted" is lost, A alone counts them as paired: B says so, and A is unpaired there.
 - `sync_unpair` sets `revoked_at`; the revoked key is rejected at handshake.
 
 ## Transport
@@ -100,6 +109,13 @@ The same write updates `field_clock(entity, entity_id, field) = (hlc, device)` f
 `account.usual_split_json` *(DEC-550)* is a field of the account, logged with the account's label. The partner sees only the balance of a `shared_summary` account, so the sender leaves this field out of it; M7 decides how. It can name a friend by id: the sender has to send that `external_participant` too, or the other Mac's purchases arrive unshared until it has it.
 
 **Amended for M3 by [ADR-0016](adr/0016-shared-and-settlement-entries-are-household-data.md)** *(approved, DEC-219)*: shared and settlement entries are household data and are sent whatever the accounts' visibility — the entry, its category legs, its shares and the participant rows they reference; the account leg's account reaches the partner only when it is `shared_full`, and the entry never arrives without a leg. "Por cobrar" accounts are `shared_summary` (DEC-211). Reimbursements and an entry's other references are M7's design, bound by ADR-0016's invariant: the receiving device never gets an unbalanced or dangling entry (DEC-212).
+
+**An entry with a hidden account** *(M7, DEC-704 Q4, DEC-706 Q8, DEC-712)*: the leg of an account the receiver may not have arrives as `hidden` ([data model](03-data-model.md)). On the Mac without the account:
+
+- **Changing it:** only the date, description, note and category of a shared expense, with `tx_edit_details`. Everything else (`tx_update`, a recurring link, restoring it) is `CONFLICT` and writes nothing. It is the same when only the friends' part is hidden. No rule changes such an expense. A bank import may still confirm the side whose account is here, as in a payment between members (DEC-727).
+- **Purchases in *cuotas* and reimbursements** are read-only, and are deleted on the Mac that has the account. A friend's share of the partner's expense is reimbursed there too.
+- **A payment between members** may be deleted on either Mac that has one of its two accounts. It is recorded again, never restored.
+- **An import** whose transaction now has a hidden account can't be undone. Merging categories still moves these entries.
 
 ## Sync protocol
 
