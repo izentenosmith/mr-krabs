@@ -41,7 +41,7 @@ Nothing is paired until the new Mac confirms in step 4 and the first Mac answers
 
 ### 1. Tu pareja
 
-Only when the household has one member (DEC-813). The text says why, then the fields of "Agregar miembro" (`pages/settings.md`, M3), Nombre and Color, with their rules and errors. The primary is "Agregar y seguir".
+Only when the household has one member (DEC-813). The text says why; then, always, its own paragraph in the same `text-sm` says not to add a partner who already uses this household on their Mac, because the app can't tell a restored household from a new one *(M8/DEC-833)*; then the fields of "Agregar miembro" (`pages/settings.md`, M3), Nombre and Color, with their rules and errors. The primary is "Agregar y seguir".
 The line "Queda en tu hogar aunque no termines de vincular." is under the fields.
 
 ### 2. Lo que cambia aquí
@@ -224,6 +224,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 |---|---|---|
 | partner title | Primero, agrega a tu pareja | First, add your partner |
 | partner body | El otro Mac será el de tu pareja, y todavía no está en este hogar. | The other Mac will be your partner's, and they aren't in this household yet. |
+| partner already here *(M8/DEC-833)* | Si tu pareja ya usa «{hogar}» en su Mac, no la agregues: cancela y elige «Escribir un código…», con un código de su Mac. | If your partner already uses “{household}” on their Mac, don't add them: cancel and choose “Type a code…”, with a code from their Mac. |
 | partner stays | Queda en tu hogar aunque no termines de vincular. | They stay in your household even if you don't finish pairing. |
 | partner action | Agregar y seguir | Add and continue |
 | changes title | Lo que cambia en este Mac | What changes on this Mac |
@@ -299,7 +300,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | pairing, update there | El otro Mac tiene una versión anterior de Mr Krabs. Actualízalo allá y vincula de nuevo. | The other Mac has an earlier version of Mr Krabs. Update it there and pair again. |
 | key not saved, this Mac *(M8/DEC-824)* | Este Mac no pudo guardar la clave para conectarse con el otro, y no se vinculó nada. **What to do: open** | This Mac couldn't save the key to connect with the other one, and nothing was paired. **What to do: open** |
 | key not saved, the other Mac *(M8/DEC-824)* | El otro Mac no pudo guardar su clave, y no se vinculó nada. | The other Mac couldn't save its key, and nothing was paired. |
-| other members *(M8/DEC-824)* | Los dos Mac tienen «{hogar}», pero con miembros distintos, así que no se vinculó nada. En el que restauraste un respaldo, restáuralo de nuevo y, sin agregar a nadie, elige «Escribir un código…» con un código del otro. | Both Macs have “{household}”, but with different members, so nothing was paired. On the one where you restored a backup, restore it again and, without adding anyone, choose “Type a code…” with a code from the other one. |
+| other members *(M8/DEC-833)* | Los dos Mac tienen «{hogar}», pero con miembros distintos, así que no se vinculó nada. En el que restauraste un respaldo, restaura uno de antes de agregar por segunda vez a la misma persona. Luego, sin agregar a nadie, elige «Escribir un código…» con un código del otro. | Both Macs have “{household}”, but with different members, so nothing was paired. On the one where you restored a backup, restore one from before the same person was added a second time. Then, without adding anyone, choose “Type a code…” with a code from the other one. |
 | first sync title | Copiando «{hogar}» a este Mac | Copying “{household}” to this Mac |
 | first sync left one / other | Queda {n} dato / Quedan {n} datos | {n} item left / {n} items left |
 | first sync connecting / ending | Conectando… / Terminando… | Connecting… / Finishing… |
