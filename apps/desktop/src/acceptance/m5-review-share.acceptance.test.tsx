@@ -5,7 +5,7 @@ import { ApiError, type ImportRowsShareInput, type SplitInput } from "@mr-krabs/
 
 import i18n from "@/i18n";
 
-import { answer, api, change, clp, couple, load, resetReview, row, type Row } from "./m5-review-fixtures";
+import { answer, api, change, clp, couple, deferred, load, resetReview, row, type Row } from "./m5-review-fixtures";
 import { check, checkAll, dialog, dialogGone, focused, openTable, press, rowOf, save, shows, type Dialog } from "./m5-review-screen";
 import { menuItem } from "./m5-import-screen";
 
@@ -236,6 +236,26 @@ describe("C31: sharing several rows", () => {
     const d = await dialog("Compartir 1.201 filas");
     expect(d.getByRole("button", { name: "Dejar de compartir" })).toBeInTheDocument();
     expect(d.queryByRole("button", { name: "Agregar a alguien" })).not.toBeInTheDocument();
+  });
+
+  it("shares the rows it shows, even when one was unticked while the rest were read", async () => {
+    review(Array.from({ length: 501 }, (_, n) => mine(n + 1, `COMPRA ${n + 1}`)));
+    await openTable("?filter=all");
+    await rowOf("COMPRA 1");
+    await checkAll();
+    const answer = api.import.rows.getMockImplementation()!;
+    const wait = deferred<void>();
+    api.import.rows.mockImplementation(async (...args) => {
+      await wait.promise;
+      return answer(...args);
+    });
+    await press("Compartir…");
+    await check("COMPRA 1");
+    wait.resolve();
+    const d = await dialog("Compartir 501 filas");
+    save(d);
+    await shared();
+    expect(sent().rows).toEqual({ type: "filter", filter: "all", exceptIds: [] });
   });
 
   it("when some of the rows can't be read it says so and opens nothing", async () => {

@@ -43,7 +43,7 @@ import { useRowWords } from "./words";
 
 const only = (row: ImportRowDto): ImportRowSelection => ({ type: "ids", ids: [row.id] });
 
-type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "share"; rows: ImportRowDto[]; isFromMenu?: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
+type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "share"; rows: ImportRowDto[]; selected: ImportRowSelection; isFromMenu?: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
 /**
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
@@ -191,7 +191,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   };
   const act = async (row: ImportRowDto, action: RowAction) => {
     if (action === "rule") return createRule(row);
-    if (action === "share") return openLate(near(row.id), { type: "share", rows: [row], isFromMenu: true });
+    if (action === "share") return openLate(near(row.id), { type: "share", rows: [row], selected: only(row), isFromMenu: true });
     const back = near(row.id);
     const mayMove = focusGuard(`[data-treegrid-row="${row.id}"]`, '[role="menu"]');
     const patch: ImportRowPatch =
@@ -238,13 +238,15 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   const openShare = async () => {
     try {
       const all = selection.type === "filter" ? await readAll() : rows;
-      if (!isDialogOpen.current) setDialog({ type: "share", rows: all.filter((r) => isSelected(selection, r.id)) });
+      const chosen = all.filter((r) => isSelected(selection, r.id));
+      // What it shows is what it shares, whatever is ticked by then.
+      if (!isDialogOpen.current) setDialog({ type: "share", rows: chosen, selected: chosen.length === 1 ? only(chosen[0]!) : sent(selection) });
     } catch (raw) {
       await failedToRead(raw);
     }
   };
-  const share = async ({ rows: chosen, isFromMenu }: Extract<OpenDialog, { type: "share" }>, split: SplitInput | null, isUsual?: boolean) => {
-    const answer = await changes.share(chosen.length === 1 ? only(chosen[0]!) : sent(selection), split, isUsual);
+  const share = async ({ selected, isFromMenu }: Extract<OpenDialog, { type: "share" }>, split: SplitInput | null, isUsual?: boolean) => {
+    const answer = await changes.share(selected, split, isUsual);
     if (!answer) return;
     const { changed, skipped } = answer;
     if (split && changed === 0) tell(t("import.review.sharedNone"));
