@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
@@ -25,7 +25,7 @@ import { Filters, SelectionBar } from "./FilterBar";
 import { focusGuard, isFocusFree } from "./focusGuard";
 import { archivedNotice, Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
-import { nextUnresolved, refreshReview } from "./queries";
+import { nextUnresolved, refreshReview, unknownQuery } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
 import { countSelected, everything, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
@@ -245,6 +245,10 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
     else primary.current?.focus();
   }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each refusal
 
+  // What is on screen and couldn't be read again: it may be old by now.
+  const unknowns = useQuery(unknownQuery(batchId));
+  const stale = [query, unknowns].filter((q) => q.isError && q.data !== undefined && !(q === query && query.isFetchNextPageError));
+
   const ids = { left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account` };
   const { unresolved } = batch.counts;
   const isMissing = query.isError && query.data === undefined && isNotImplemented(query.error);
@@ -343,6 +347,9 @@ export function Review({ batch, filter: asked, primarySlot }: { batch: ImportBat
           <p>{commitRefusalText(t, refusal)}</p>
         </ErrorAlert>
       )}
+      <RetryArea isBusy={stale.some((q) => q.isFetching)} primary={primary}>
+        {stale.length > 0 && <LoadError error={stale[0]!.error} onRetry={() => stale.forEach((q) => void q.refetch())} />}
+      </RetryArea>
       <Notices
         batch={batch}
         names={names}

@@ -457,3 +457,21 @@ it("C9: found gone by two at once, it says so once", async () => {
   expect(new Set(said.mock.calls.map(([text]) => text))).toEqual(new Set([GONE]));
   said.mockRestore();
 });
+
+describe("C9: what is on screen couldn't be read again", () => {
+  it.each(["rows", "unknownCategories"] as const)("a reading that fails after a change says so, and is asked again: %s", async (which) => {
+    load(two, {}, [unknown("Taxi", 1)]);
+    await openTable();
+    await button("Crear categoría para Taxi");
+    api.import[which].mockRejectedValueOnce(refuse("INTERNAL"));
+    fireEvent.click(await menuItem("CINE", "Omitir"));
+    const again = await button("Reintentar");
+    expect(screen.getByRole("treegrid")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Algo salió mal. Intenta de nuevo.");
+    act(() => again.focus());
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
+    expect(line("CINE")).toHaveTextContent("Omitir");
+    expect(document.body).not.toHaveFocus();
+  });
+});
