@@ -228,20 +228,46 @@ fn fits(grid: &Grid, columns: Columns, currency: Currency) -> bool {
     !has_amounts || lines().any(is_added_up)
 }
 
-impl<'a> Table<'a> {
-    fn new(sheet: &'a SheetLines, columns: Columns, day_rows: &[u32], currency: Currency) -> Self {
-        let is_above = |line: &&Line| Place::of(line, day_rows) == Place::Above;
-        let (above, lines): (Vec<&Line>, Vec<&Line>) = sheet.grid.lines.iter().partition(is_above);
-        // They are only titles, unless one of them has amounts.
+/// What is above the first row of days: only titles, unless one of its lines has amounts.
+struct Above<'a> {
+    /// The heading of the rows below, if there are only titles.
+    title: Option<String>,
+    rows: Vec<&'a Line>,
+    titles: Vec<&'a Line>,
+}
+
+impl<'a> Above<'a> {
+    fn of(lines: Vec<&'a Line>, columns: Columns, currency: Currency) -> Self {
         let has_amounts = |line: &&Line| {
             let mut days = columns.days(line);
             !is_title(columns, line, currency) && days.any(|(_, _, c)| is_amount(c, currency))
         };
-        let has_rows = above.iter().any(has_amounts);
-        let title = title_in(columns, &above).filter(|_| !has_rows);
-        let (rows_above, titles): (Vec<&Line>, Vec<&Line>) = above
-            .into_iter()
-            .partition(|line| has_rows && !is_title(columns, line, currency));
+        if !lines.iter().any(has_amounts) {
+            return Self {
+                title: title_in(columns, &lines),
+                rows: Vec::new(),
+                titles: lines,
+            };
+        }
+        let is_title = |line: &&Line| is_title(columns, line, currency);
+        let (titles, rows) = lines.into_iter().partition(is_title);
+        Self {
+            title: None,
+            rows,
+            titles,
+        }
+    }
+}
+
+impl<'a> Table<'a> {
+    fn new(sheet: &'a SheetLines, columns: Columns, day_rows: &[u32], currency: Currency) -> Self {
+        let is_above = |line: &&Line| Place::of(line, day_rows) == Place::Above;
+        let (above, lines): (Vec<&Line>, Vec<&Line>) = sheet.grid.lines.iter().partition(is_above);
+        let Above {
+            title,
+            rows: rows_above,
+            titles,
+        } = Above::of(above, columns, currency);
         let mut entries: Vec<Entry> = rows_above
             .into_iter()
             .chain(lines)
