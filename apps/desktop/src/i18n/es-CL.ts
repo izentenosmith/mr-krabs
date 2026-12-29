@@ -178,6 +178,9 @@ export const esCL = {
   backup: {
     card: "Respaldo",
     desc: "Guarda una copia cifrada de todos los datos en la carpeta que elijas (por ejemplo, iCloud Drive).",
+    /** What a backup made during an import's review keeps (DEC-936). */
+    reviewText:
+      "Si creas un respaldo con una importación en revisión, el archivo conserva su texto del banco, aunque después termines o descartes la revisión.",
     create: "Crear respaldo…",
     restore: "Restaurar…",
     createTitle: "Crear respaldo",

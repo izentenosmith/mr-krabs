@@ -266,12 +266,16 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
 ┌ Respaldo ──────────────────────────────────────────────────────────────┐
 │ Guarda una copia cifrada de todos los datos en la carpeta que elijas   │
 │ (por ejemplo, iCloud Drive).                                            │
+│ Si creas un respaldo con una importación en revisión, el archivo       │
+│ conserva su texto del banco, aunque después termines o descartes la    │
+│ revisión.                                                              │
 │ [Crear respaldo…]  [Restaurar…]                                         │
 │ ✓ Respaldo guardado: mrkrabs-20261221-174500.mrkbackup                  │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
 - The card matches the others (`SettingsCard`): max width 720px, title `text-base font-semibold`. Description in `text-sm text-muted-foreground`.
+- Under the description, `text-xs text-muted-foreground`: what a backup keeps of an import under review *(DEC-936)*. It always shows.
 - Buttons: "Crear respaldo…" is `default`, "Restaurar…" is `outline`. The ellipsis says a dialog follows. They sit side by side, 8px apart.
 - Result line: `text-xs text-muted-foreground`, `role="status"`, with a `Check` icon. It shows the file name only, never the folder path, and stays until the next action.
 
@@ -320,6 +324,7 @@ check #2).
 |---|---|---|
 | backup card | Respaldo | Backup |
 | backup desc | Guarda una copia cifrada de todos los datos en la carpeta que elijas (por ejemplo, iCloud Drive). | Save an encrypted copy of all your data to a folder you choose (for example, iCloud Drive). |
+| import under review (DEC-936) | Si creas un respaldo con una importación en revisión, el archivo conserva su texto del banco, aunque después termines o descartes la revisión. | If you create a backup while an import is under review, the file keeps its bank text, even if you later finish or discard the review. |
 | create button | Crear respaldo… | Create backup… |
 | restore button | Restaurar… | Restore… |
 | create title | Crear respaldo | Create backup |
