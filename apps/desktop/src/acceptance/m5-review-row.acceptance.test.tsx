@@ -755,3 +755,11 @@ it("C15: a match taken since the dialog opened reads the rows again", async () =
   choose(again, MERGE);
   expect(option(again, /Farmacia/)).toHaveAttribute("aria-disabled", "true");
 });
+
+it("C17, C18: no name turns the line it is in", async () => {
+  const marked = (name: string) => `${name}\u202e`;
+  const nodes = await api.category.tree({});
+  api.category.tree.mockResolvedValue(nodes.map((n: { id: string; name: string }) => (n.id === "c-health" ? { ...n, name: marked("Salud") } : n)));
+  const d = await opened({ decision: "merge", matchedEntryId: "e-1", options: ["create", "merge", "skip"], candidates: [candidate()] });
+  await waitFor(() => expect(option(d, /Farmacia · Salud · −\$8\.500/)).toBeChecked());
+});

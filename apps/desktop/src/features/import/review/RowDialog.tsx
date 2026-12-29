@@ -17,11 +17,12 @@ import { addMonths, currentMonth, monthOf } from "@/lib/period";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
+import { inLine } from "../inLine";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
 import { answerIn, answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
-import { failed, inLine, useAnswerWords } from "./words";
+import { failed, useAnswerWords } from "./words";
 
 export interface RowDialogProps {
   row: ImportRowDto;

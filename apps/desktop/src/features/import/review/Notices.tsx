@@ -9,6 +9,7 @@ import type { RuleNames } from "@/features/rules/names";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { cn } from "@/lib/utils";
 
+import { inLine } from "../inLine";
 import type { Lock } from "../ImportProvider";
 
 const ICONS = { ok: Check, info: Info, warning: TriangleAlert } as const;
@@ -81,7 +82,7 @@ export function Notices({
         ))}
       {batch.totalsExcludePayments && <Notice tone="info">{t("import.review.noPayments")}</Notice>}
       {warnings.map((w, i) => {
-        const account = (id: string | undefined) => names.account(id ?? batch.accountId ?? "").name;
+        const account = (id: string | undefined) => inLine(names.account(id ?? batch.accountId ?? "").name);
         switch (w.code) {
           case "workbook_months": {
             const months = w.months.map((m, at) => (at === 0 ? dates.label(m) : dates.inText(m)));

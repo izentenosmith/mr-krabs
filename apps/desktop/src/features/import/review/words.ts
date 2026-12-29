@@ -4,6 +4,7 @@ import type { ImportCandidateDto, ImportDecision, ImportRowDto } from "@mr-krabs
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
 
+import { inLine } from "../inLine";
 import { alikeIn, WITH_CATEGORY, type Answer } from "./rowForm";
 
 /** Nothing will happen with them. */
@@ -17,9 +18,6 @@ export const isTransfer = (row: ImportRowDto) =>
   row.decision === "transfer" ||
   row.decision === "convert" ||
   (row.decision === "merge" && row.candidates.some((c) => c.kind === "recorded_transfer" && c.entryId === row.matchedEntryId));
-
-/** A text of a file or of the ledger, to go inside a line: without the marks that turn the reading direction, which would turn what follows too. */
-export const inLine = (text: string) => text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
 
 const joined = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(" · ");
 
@@ -65,7 +63,7 @@ export function useRowWords(names: RuleNames) {
         return { is: "decided", text, under: matched(row) };
       case "transfer": {
         const side = row.pairedRowId && candidateOf(row, (c) => c.rowId === row.pairedRowId);
-        return { is: "decided", text, under: joined(row.transferAccountId && names.account(row.transferAccountId).name, side && side.fileName && inLine(side.fileName)) };
+        return { is: "decided", text, under: joined(row.transferAccountId && inLine(names.account(row.transferAccountId).name), side && side.fileName && inLine(side.fileName)) };
       }
       case "installment_known":
         return { is: "decided", text, under: cuota(row) ?? undefined };
@@ -127,7 +125,7 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
     }
   };
   const describe = (c: ImportCandidateDto) =>
-    joined(c.date && dates.dayShort(c.date), inLine(c.description), c.categoryId && names.category(c.categoryId).name, c.amount?.display);
+    joined(c.date && dates.dayShort(c.date), inLine(c.description), c.categoryId && inLine(names.category(c.categoryId).name), c.amount?.display);
   const takenBy = (c: ImportCandidateDto) =>
     c.takenByDate
       ? t("import.review.row.takenByRow", { date: dates.dayShort(c.takenByDate) })
@@ -138,7 +136,7 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
           : undefined;
   /** The other side of a transfer, in a review. */
   const sideOf = (c: ImportCandidateDto) =>
-    joined(t("import.review.row.side", { account: names.account(c.accountId ?? "").name, date: c.date ? dates.dayShort(c.date) : "" }), c.fileName && inLine(c.fileName));
+    joined(t("import.review.row.side", { account: inLine(names.account(c.accountId ?? "").name), date: c.date ? dates.dayShort(c.date) : "" }), c.fileName && inLine(c.fileName));
   return { labelOf, describe, takenBy, sideOf };
 }
 export type AnswerWords = ReturnType<typeof useAnswerWords>;
