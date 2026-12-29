@@ -41,7 +41,8 @@ Nothing is paired until the new Mac confirms in step 4 and the first Mac answers
 
 ### 1. Tu pareja
 
-Only when the household has one member (DEC-813). The text says why; then, always, its own paragraph in the same `text-sm` says not to add a partner who already uses this household on their Mac, because the app can't tell a restored household from a new one *(M8/DEC-833)*; then the fields of "Agregar miembro" (`pages/settings.md`, M3), Nombre and Color, with their rules and errors. The primary is "Agregar y seguir".
+Only when the household has one member (DEC-813). The text says why; then, always, its own paragraph in the same `text-sm` says not to add a partner whose Mac already has this household with both people in it: the app can't tell a restored household from a new one
+*(M8/DEC-834)*. As the focus opens on Nombre, past both paragraphs, the dialog is described by them (`aria-describedby`), so a screen reader says them first. Then come the fields of "Agregar miembro" (`pages/settings.md`, M3), Nombre and Color, with their rules and errors. The primary is "Agregar y seguir".
 The line "Queda en tu hogar aunque no termines de vincular." is under the fields.
 
 ### 2. Lo que cambia aquí
@@ -92,6 +93,9 @@ Shown before the code (DEC-820), and only when at least one of the partner's acc
 - **Time and tries** under it, `text-sm text-muted-foreground`. A code lasts 2 minutes, takes 3 tries and pairs one Mac (DEC-806).
 - **A try that failed** (a wrong code, or a connection that dropped during it): the line becomes `text-warning` with `CircleAlert`: "Un intento no resultó. Quedan 2 intentos." The code stays the same.
 - **Expired** or **used up:** the code goes, and in its place there is the reason and the primary "Crear otro código". It never makes a new one by itself. Used up adds that, if nobody typed it, another device on the network is trying.
+- **This Mac has no network, or it is blocked** *(M8/DEC-834)*: nobody can find the code meanwhile. A line between the time and tries and "En el otro Mac abre…", with `CircleAlert` in `warning` and `text-sm`, says which of the two it is, from when discovery says so
+  until it stops. The code stays and its time goes on. If it expires meanwhile, the line stays beside "Crear otro código".
+- **The first time,** in that same place, that macOS will ask for permission to use the local network, as in "Looking" below (`text-xs text-muted-foreground`). The network line takes its place when there is one.
 - This Mac shows no name of who is trying: nothing is known about it until the code is right.
 
 ### 4. Falta el otro Mac
@@ -139,7 +143,8 @@ Shown before the code (DEC-820), and only when at least one of the partner's acc
 |---|---|
 | Looking | "Buscando el otro Mac…" (`muted-foreground`, `aria-busy`), and the first time that macOS will ask for permission to use the local network |
 | None found after 10 s | It keeps looking, and the help below appears under the line |
-| This Mac can't use the network | `CircleAlert` in `warning`: macOS or a VPN is blocking it. It is one text for both, because the app can't tell them apart (X-803). It keeps trying |
+| This Mac has no network *(M8/DEC-834)* | `CircleAlert` in `warning`, in the place of "Buscando el otro Mac…", without the help below: no Wi-Fi or cable with a local address. It keeps trying |
+| This Mac can't use the network | The same place and look: macOS or a VPN is blocking it. It is one text for both, because the app can't tell them apart (X-803). It keeps trying |
 | Wrong code | Field error, with the tries left. The field keeps its text, selected |
 | Expired, used up or cancelled there | Form-level message: ask for another code on the other Mac. The field empties and the list goes on |
 | Connection lost while the code is checked | Form-level message: nothing was paired, and the first Mac tells if the code still works: if it was right, or that was the last try, it is gone there. It has used up a try |
@@ -224,7 +229,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 |---|---|---|
 | partner title | Primero, agrega a tu pareja | First, add your partner |
 | partner body | El otro Mac será el de tu pareja, y todavía no está en este hogar. | The other Mac will be your partner's, and they aren't in this household yet. |
-| partner already here *(M8/DEC-833)* | Si tu pareja ya usa «{hogar}» en su Mac, no la agregues: cancela y elige «Escribir un código…», con un código de su Mac. | If your partner already uses “{household}” on their Mac, don't add them: cancel and choose “Type a code…”, with a code from their Mac. |
+| partner already here *(M8/DEC-834)* | Si el Mac de tu pareja ya tiene «{hogar}» y ahí aparecen los dos, no la agregues: cancela y escribe aquí un código de su Mac. | If your partner's Mac already has “{household}” with both of you in it, don't add them: cancel and type a code from their Mac here. |
 | partner stays | Queda en tu hogar aunque no termines de vincular. | They stay in your household even if you don't finish pairing. |
 | partner action | Agregar y seguir | Add and continue |
 | changes title | Lo que cambia en este Mac | What changes on this Mac |
@@ -279,6 +284,8 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | none permission | Mr Krabs está activado en Ajustes del Sistema → Privacidad y seguridad → Red local, en los dos. | Mr Krabs is turned on in System Settings → Privacy & Security → Local Network, on both. |
 | none second | Si allá ya hay un Mac vinculado, hay que desvincularlo primero. | If a Mac is already paired there, it has to be unpaired first. |
 | blocked | Este Mac no puede buscar en la red. Activa Mr Krabs en Ajustes del Sistema → Privacidad y seguridad → Red local; si usas una VPN, apágala mientras los vinculas. | This Mac can't search the network. Turn on Mr Krabs in System Settings → Privacy & Security → Local Network; if you use a VPN, turn it off while you pair them. |
+| no network, either Mac *(M8/DEC-834)* | Este Mac no está conectado a una red local. Conéctalo por Wi-Fi o por cable a la misma red que el otro Mac. | This Mac isn't connected to a local network. Connect it by Wi-Fi or cable to the same network as the other Mac. |
+| blocked, first Mac *(M8/DEC-834)* | Este Mac no puede usar la red. Activa Mr Krabs en Ajustes del Sistema → Privacidad y seguridad → Red local; si usas una VPN, apágala mientras los vinculas. | This Mac can't use the network. Turn on Mr Krabs in System Settings → Privacy & Security → Local Network; if you use a VPN, turn it off while you pair them. |
 | confirm title | Unirte a «{hogar}» | Join “{household}” |
 | confirm as | Entrarás como {yo}. | You will join as {me}. |
 | confirm not you | ¿No eres {yo}? Cancela: cada persona usa su propio Mac. | Not {me}? Cancel: each person uses their own Mac. |
@@ -300,7 +307,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | pairing, update there | El otro Mac tiene una versión anterior de Mr Krabs. Actualízalo allá y vincula de nuevo. | The other Mac has an earlier version of Mr Krabs. Update it there and pair again. |
 | key not saved, this Mac *(M8/DEC-824)* | Este Mac no pudo guardar la clave para conectarse con el otro, y no se vinculó nada. **What to do: open** | This Mac couldn't save the key to connect with the other one, and nothing was paired. **What to do: open** |
 | key not saved, the other Mac *(M8/DEC-824)* | El otro Mac no pudo guardar su clave, y no se vinculó nada. | The other Mac couldn't save its key, and nothing was paired. |
-| other members *(M8/DEC-833)* | Los dos Mac tienen «{hogar}», pero con miembros distintos, así que no se vinculó nada. En el que restauraste un respaldo, restaura uno de antes de agregar por segunda vez a la misma persona. Luego, sin agregar a nadie, elige «Escribir un código…» con un código del otro. | Both Macs have “{household}”, but with different members, so nothing was paired. On the one where you restored a backup, restore one from before the same person was added a second time. Then, without adding anyone, choose “Type a code…” with a code from the other one. |
+| other members *(M8/DEC-834)* | Los dos Mac tienen «{hogar}», pero con miembros distintos, así que no se vinculó nada. En el que restauraste un respaldo, restaura uno de antes de agregar por segunda vez a la misma persona. Luego, sin agregar a nadie, escribe en ese Mac un código del otro. | Both Macs have “{household}”, but with different members, so nothing was paired. On the one where you restored a backup, restore one from before the same person was added a second time. Then, without adding anyone, type a code from the other one on that Mac. |
 | first sync title | Copiando «{hogar}» a este Mac | Copying “{household}” to this Mac |
 | first sync left one / other | Queda {n} dato / Quedan {n} datos | {n} item left / {n} items left |
 | first sync connecting / ending | Conectando… / Terminando… | Connecting… / Finishing… |
@@ -347,7 +354,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 
 ## Accessibility (axe)
 
-- A polite live region says: the first Mac found; a new code; tries that failed; 30 seconds left, once; expired; code right; connection lost and back; the end of the first sync. The countdown and the number of items left are never announced as they change.
+- A polite live region says: the first Mac found; a new code; tries that failed; 30 seconds left, once; no network or a blocked one, once each time it appears; expired; code right; connection lost and back; the end of the first sync. The countdown and the number of items left are never announced as they change.
 - U1's Vitest tests include an axe check (M9/DEC-903 Q8) of each step on each Mac, with none found, with a wrong code, with the replacement open and with the first sync interrupted.
 
 ## What the build has to provide
@@ -359,7 +366,7 @@ Not for the reader of the screens: what each slice has to make true for the text
 | N2 | the state of the code (time left, tries left, a failed try, expired, used up), and on the new Mac whether the code was wrong or no longer valid; no name of who tries |
 | N2, C2 | nothing is kept as paired on either Mac before the new Mac confirms and the first one answers; a cancel or a lost connection before that leaves both as they were; a refusal reaches both |
 | N2 | the same Mac is recognised when it shows a new code, from its random name of that launch (DEC-811) |
-| N3 | only the Mac showing a code gives a readable name; names capped and cleaned; that this Mac can't use the network, from its failed sends (X-803) |
+| N3 | only the Mac showing a code gives a readable name; names capped and cleaned; whether this Mac has no network or can't use it, from its failed sends (X-803, X-815) |
 | C1 | the computer name of the paired Mac, exchanged after the code; the macOS prompt's text, in both languages |
 | C2 | the household's and the member's name only after the code; which of a, b or c applies (this same household as the first Mac's person is b, DEC-823), and joining always as the partner; the partner's accounts that lose something here and what stays of each |
 | C2 | during the first sync, the former household stays until the copy is complete, so "Cancelar" can go back to it; closing the app doesn't lose what arrived |
