@@ -301,21 +301,45 @@ fn a_mac_that_announces_does_not_answer_its_own_questions() {
 }
 
 #[test]
-fn a_new_search_asks_at_once_and_tells_all_again() {
+fn a_new_search_asks_at_once_and_begins_from_nothing() {
     let air = Air::new();
     let slow = Limits {
         first_ask: PATIENCE,
         ..quick()
     };
-    let mac = air.mac(slow);
+    let mac = Arc::new(air.mac(slow));
     let first = air.search(&mac);
     let other = Said::showing(&id(1), 40_029, "0000000a", b"Mac mini").packet();
     air.say(&other);
     until("it is there", &mac, |n| names(n) == ["Mac mini"]);
+    until_still(&mac);
 
-    let _second = air.search(&mac);
+    // Whoever is waiting is told at once.
+    let waiting = mac.clone();
+    let waits = std::thread::spawn(move || waiting.next(PATIENCE).unwrap().unwrap());
+    std::thread::sleep(ms(200));
+    let asked = air.count(&question());
+    let second = mac.search().unwrap();
+    assert!(in_time(move || waits.join().unwrap()).macs.is_empty());
+    soon("a question", || air.count(&question()) > asked);
+    drop(first); // Replaced already, so this one ends nothing.
+    let start = Instant::now();
+    while start.elapsed() < ms(600) {
+        if let Some(nearby) = mac.next(ms(100)).unwrap() {
+            assert_eq!(names(&nearby), [""; 0], "what the first one found");
+        }
+    }
     air.say(&other);
     until("it is there again", &mac, |n| names(n) == ["Mac mini"]);
-    drop(first); // Replaced already, so this one ends nothing.
-    assert!(mac.next(ms(400)).unwrap().is_none());
+    until_still(&mac);
+
+    let _announcing = mac.announce(Announcement::paired(40_030)).unwrap();
+    drop(second);
+    let after = mac.next(ms(0)).unwrap().expect("a change");
+    assert!(after.macs.is_empty());
+}
+
+/// Until nothing has changed for a while.
+fn until_still(mac: &Discovery) {
+    while mac.next(ms(300)).unwrap().is_some() {}
 }

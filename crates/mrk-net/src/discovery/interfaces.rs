@@ -105,6 +105,15 @@ mod tests {
         assert_eq!(choose(vec![wifi([10, 0, 0, 5], [0; 4])]).len(), 0);
     }
 
+    /// Asks the system and sends nothing.
+    #[test]
+    fn those_of_this_machine_are_fit_to_use() {
+        let all = of_this_mac();
+        assert!(all.len() <= 8);
+        assert!(all == choose(all.clone()));
+        assert!(all.iter().all(|one| !one.address.is_loopback()));
+    }
+
     #[test]
     fn what_the_system_says_of_an_interface_is_kept() {
         let of_system = |addr, oper_status, is_p2p| if_addrs::Interface {

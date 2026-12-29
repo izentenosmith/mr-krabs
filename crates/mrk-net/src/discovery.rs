@@ -204,6 +204,7 @@ impl Discovery {
             state.nearby.macs.clear();
             state.given = Nearby::NOTHING;
         })?;
+        self.shared.told.notify_all();
         let shared = self.shared.clone();
         Ok(Searching { ticket, shared })
     }

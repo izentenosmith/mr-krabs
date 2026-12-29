@@ -115,13 +115,14 @@ impl Worker {
         is_over
     }
 
-    /// The timers stop while the Mac sleeps, and what the others know of it doesn't last that long.
-    /// So it begins again, with new sockets.
+    /// The timers stop while the Mac sleeps, and it may wake in another place. So it begins again,
+    /// with new sockets.
     fn notice_sleep(&mut self, now: Instant, moment: Moment) {
         let has_slept = moment.since(self.awake) >= ASLEEP;
         self.awake = moment;
         if has_slept {
             self.links.clear();
+            self.found = Found::default();
             self.look = now;
         }
     }
@@ -226,7 +227,7 @@ impl Worker {
         }
         self.tell = now + TELL_EVERY;
         self.found.forget(Moment::now());
-        let network = self.network(now);
+        let network = self.network();
         if network != self.network {
             self.network = network;
             match network {
@@ -254,17 +255,14 @@ impl Worker {
         }
     }
 
-    fn network(&self, now: Instant) -> Network {
+    fn network(&self) -> Network {
         let blocked_after = self.shared.limits.blocked_after;
+        let mut links = self.links.iter();
         if self.links.is_empty() {
             Network::NoNetwork
         } else if self.links.iter().any(|link| link.works) {
             Network::Working
-        } else if self
-            .links
-            .iter()
-            .all(|link| link.has_failed_for(blocked_after, now))
-        {
+        } else if links.all(|link| link.has_failed_for(blocked_after)) {
             Network::Blocked
         } else if self.network == Network::NoNetwork {
             Network::Unknown
@@ -356,7 +354,7 @@ mod tests {
 
     use pretty_assertions::assert_eq;
 
-    use super::super::link::tests::{ABSENT, link};
+    use super::super::link::tests::{ABSENT, alone, link};
     use super::super::{Discovery, Interface, Interfaces};
     use super::*;
     use crate::Limits;
@@ -435,20 +433,37 @@ mod tests {
     fn it_is_blocked_only_when_no_interface_works() {
         let (mut mac, start) = (searching(), Instant::now());
         mac.links = vec![link(ABSENT), link(ABSENT)];
-        let limits = mac.shared.limits.clone();
-        let (again, late) = (start + limits.send_retry, start + limits.blocked_after);
-        let fail = |link: &mut Link| [start, again].map(|at| link.say(b"hola", at));
-        fail(&mut mac.links[0]);
-        assert!(
-            mac.network(late) == Network::Unknown,
-            "the other hasn't failed"
-        );
-        fail(&mut mac.links[1]);
-        assert!(mac.network(late - Duration::from_millis(1)) == Network::Unknown);
-        assert!(mac.network(late) == Network::Blocked);
+        let late = start + mac.shared.limits.blocked_after;
+        let say = |link: &mut Link, at| link.say(b"hola", at);
+        for at in [start, late] {
+            say(&mut mac.links[0], at);
+        }
+        assert!(mac.network() == Network::Unknown, "the other hasn't failed");
+        say(&mut mac.links[1], start);
+        say(&mut mac.links[1], late - Duration::from_millis(1));
+        assert!(mac.network() == Network::Unknown);
+        say(&mut mac.links[1], late);
+        assert!(mac.network() == Network::Blocked);
         mac.links[1] = link(Ipv4Addr::LOCALHOST);
-        fail(&mut mac.links[1]); // Which doesn't, now.
-        assert!(mac.network(late) == Network::Working);
+        for at in [start, late] {
+            say(&mut mac.links[1], at);
+        }
+        assert!(mac.network() == Network::Working);
+    }
+
+    #[test]
+    fn it_reads_sixty_four_packets_before_anything_else() {
+        let mut mac = searching();
+        mac.links = vec![alone()];
+        let now = Instant::now();
+        for _ in 0..100 {
+            mac.links[0].say(b"hola", now);
+        }
+        std::thread::sleep(REST);
+        let mut buffer = [0; LARGEST + 1];
+        // Of the hundred, 64 and then 36.
+        let turns = [(); 3].map(|()| mac.listen(&mut buffer, now));
+        assert_eq!(turns, [true, true, false]);
     }
 
     /// The seconds at which it rings, until `end`.
@@ -544,14 +559,17 @@ mod tests {
         let (mut mac, now, awake) = (searching(), Instant::now(), Moment::now());
         mac.awake = awake;
         mac.links[0].works = true;
+        mac.hears(at(1, 9), &said(MacId([1; 16])), now);
         mac.look = now + Duration::from_secs(4);
         mac.ask.at = now + Duration::from_secs(50);
         mac.notice_sleep(now, awake.later(9));
         mac.look_at_interfaces(now);
         assert!(mac.links[0].works && mac.ask.at > now, "awake");
+        assert_eq!(mac.found.macs().len(), 1);
         mac.notice_sleep(now, awake.later(9 + 10));
         mac.look_at_interfaces(now);
         assert!(!mac.links[0].works && mac.links.len() == 2);
+        assert_eq!(mac.found.macs().len(), 0, "it may be in another place");
         assert!(mac.ask.at == now && mac.announce.at == now);
     }
 

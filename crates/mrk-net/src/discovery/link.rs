@@ -31,8 +31,7 @@ pub(super) struct Link {
 /// From the first failure until something that goes out means that it works.
 struct Failing {
     since: Instant,
-    /// Once may be chance.
-    again: bool,
+    last: Instant,
     retry_at: Instant,
 }
 
@@ -122,7 +121,7 @@ impl Link {
         self.works = false;
         self.fails = Some(Failing {
             since: self.fails.as_ref().map_or(now, |failing| failing.since),
-            again: self.fails.is_some(),
+            last: now,
             retry_at: now + self.retry,
         });
     }
@@ -132,9 +131,10 @@ impl Link {
         failing.is_some_and(|failing| now >= failing.retry_at)
     }
 
-    pub(super) fn has_failed_for(&self, time: Duration, now: Instant) -> bool {
+    /// From its first failure to its last: what happened since the last isn't known.
+    pub(super) fn has_failed_for(&self, time: Duration) -> bool {
         let failing = self.fails.as_ref();
-        failing.is_some_and(|failing| failing.again && now - failing.since >= time)
+        failing.is_some_and(|failing| failing.last - failing.since >= time)
     }
 
     /// The next packet, if one is waiting.
@@ -181,6 +181,11 @@ pub(super) mod tests {
         Link::new(interface, 8_228, RETRY)
     }
 
+    /// The same on loopback, on a port that no other test uses.
+    pub fn alone() -> Link {
+        Link::new(link(Ipv4Addr::LOCALHOST).interface, 8_227, RETRY)
+    }
+
     /// An address for documentation, which no machine has.
     pub const ABSENT: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 
@@ -189,9 +194,11 @@ pub(super) mod tests {
         let (mut link, now) = (link(Ipv4Addr::LOCALHOST), Instant::now());
         for _ in 0..3 {
             link.say(b"hola", now);
-            assert!(!link.works && !link.has_failed_for(Duration::ZERO, now));
+            assert!(!link.works && !link.has_failed_for(Duration::ZERO));
         }
         assert!(!link.is_to_retry(now + RETRY), "nothing failed");
+        link.say(b"hola", now + RETRY / 2 - Duration::from_millis(1));
+        assert!(!link.works);
         link.say(b"hola", now + RETRY / 2);
         assert!(link.works);
     }
@@ -207,23 +214,26 @@ pub(super) mod tests {
         link.say(b"hola", then);
         let sure = then + RETRY / 2;
         assert!(!link.works && !link.is_to_retry(then) && link.is_to_retry(sure));
-        assert!(!link.has_failed_for(RETRY, sure), "it failed only once");
+        assert!(
+            !link.has_failed_for(Duration::from_millis(1)),
+            "it failed only once"
+        );
         link.say(b"hola", sure);
         assert!(link.works && !link.is_to_retry(sure + RETRY * 9));
     }
 
     #[test]
-    fn it_has_failed_for_as_long_as_since_the_first_of_two_failures() {
+    fn it_has_failed_from_the_first_failure_to_the_last() {
         let (mut link, start) = (link(ABSENT), Instant::now());
         link.say(b"hola", start);
         // It seems to go out in between, as a new socket's first does.
         link.interface.address = Ipv4Addr::LOCALHOST;
         link.say(b"hola", start + RETRY);
+        assert!(!link.has_failed_for(RETRY));
         link.interface.address = ABSENT;
         link.sockets = None;
-        let again = start + RETRY / 2 * 3;
-        link.say(b"hola", again);
-        assert!(link.has_failed_for(RETRY / 2 * 3, again));
-        assert!(!link.has_failed_for(RETRY * 2, again));
+        link.say(b"hola", start + RETRY / 2 * 3);
+        assert!(link.has_failed_for(RETRY / 2 * 3));
+        assert!(!link.has_failed_for(RETRY * 2));
     }
 }

@@ -100,6 +100,27 @@ fn ac15_a_thousand_questions_get_one_answer() {
     );
 }
 
+/// Few enough to be all read, one in each of its turns.
+#[test]
+fn questions_one_after_another_get_one_answer_a_second_too() {
+    let air = Air::new();
+    let mac = air.mac(calm());
+    let _announcing = mac.announce(Announcement::paired(40_031)).unwrap();
+    let packet = air.first_announced();
+    let start = Instant::now();
+    for _ in 0..15 {
+        air.say(&question());
+        thread::sleep(ms(50));
+    }
+    thread::sleep(ms(100));
+    let answers = air.count(&packet) - 1;
+    let seconds = start.elapsed().as_secs() as usize;
+    assert!(
+        (1..=1 + seconds).contains(&answers),
+        "{answers} in {seconds}"
+    );
+}
+
 #[test]
 fn ac16_packets_that_make_no_sense_are_ignored() {
     let air = Air::new();
