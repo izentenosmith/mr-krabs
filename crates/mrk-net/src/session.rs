@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,10 +11,10 @@ use tracing::info;
 use crate::handshake::Agreed;
 use crate::timed::Timed;
 use crate::wire::{FrameDecoder, Message, Stage, TAG, encode, read_record, record};
-use crate::{Frame, Limits, NetError, PublicKey, lock, wait_while};
+use crate::{Closer, Frame, Limits, NetError, PublicKey, lock, wait_while};
 
 /// The connection, shared by both halves and whoever may close it.
-struct Link {
+pub(crate) struct Link {
     stream: Arc<TcpStream>,
     noise: Mutex<TransportState>,
     limits: Limits,
@@ -40,6 +40,10 @@ impl Link {
         let seconds = self.opened.elapsed().as_secs();
         info!(code = reason.code(), seconds, "session ended");
         reason
+    }
+
+    pub(crate) fn close(&self) {
+        self.end(NetError::Closed);
     }
 
     fn check_open(&self) -> Result<(), NetError> {
@@ -137,7 +141,7 @@ struct Open(Arc<Link>);
 
 impl Drop for Open {
     fn drop(&mut self) {
-        self.0.end(NetError::Closed);
+        self.0.close();
     }
 }
 
@@ -188,7 +192,7 @@ impl Session {
     }
 
     pub fn closer(&self) -> Closer {
-        Closer(Arc::downgrade(&self.open.0))
+        Closer::of_connection(&self.open.0)
     }
 
     /// One half per direction, so that both Macs can send at once. The connection closes when
@@ -230,18 +234,6 @@ impl Receiver {
             if let Message::Frame(frame) = message {
                 return Ok(frame);
             }
-        }
-    }
-}
-
-/// Ends a session at once, from any thread. It doesn't keep the session open.
-#[derive(Clone)]
-pub struct Closer(Weak<Link>);
-
-impl Closer {
-    pub fn close(&self) {
-        if let Some(link) = self.0.upgrade() {
-            link.end(NetError::Closed);
         }
     }
 }

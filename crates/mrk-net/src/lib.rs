@@ -17,6 +17,8 @@
 //! key revoked between the handshake and keeping the closer would be missed: keep it first, then
 //! ask again before the first frame.
 
+mod calls;
+mod closer;
 mod dialer;
 mod error;
 mod handshake;
@@ -31,12 +33,13 @@ pub mod wire;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-pub use dialer::{Dialer, DialerCloser};
+pub use closer::Closer;
+pub use dialer::Dialer;
 pub use error::NetError;
 pub use key::{PublicKey, StaticKey};
 pub use limits::Limits;
 pub use listener::Listener;
-pub use session::{Closer, Receiver, Sender, Session};
+pub use session::{Receiver, Sender, Session};
 pub use wire::Frame;
 
 /// Two Macs talk only when theirs are equal; there is nothing to negotiate.
