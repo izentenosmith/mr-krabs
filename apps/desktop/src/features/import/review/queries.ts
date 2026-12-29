@@ -1,5 +1,5 @@
 import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
-import { api, type ImportFilter, type ImportRowDto, type Page } from "@mr-krabs/api-client";
+import { api, type ImportFilter, type ImportRowDto, type ImportSides, type Page } from "@mr-krabs/api-client";
 
 import { importsKey } from "../queries";
 
@@ -25,6 +25,10 @@ export const unknownQuery = (batchId: string) => ({
   queryKey: [...importsKey, "unknown", batchId] as const,
   queryFn: () => api.import.unknownCategories(batchId),
 });
+
+/** Every row with this name of the file takes the category. */
+export const resolveName = (batchId: string, name: string, appliesTo: ImportSides, categoryId: string) =>
+  api.import.resolveCategory({ batchId, name, appliesTo, target: { type: "category", categoryId } });
 
 /** After a change to its rows. The filter on screen keeps its rows until the new ones arrive; another one never shows old ones. */
 export function refreshReview(qc: QueryClient, batchId: string) {

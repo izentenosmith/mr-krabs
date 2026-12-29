@@ -25,7 +25,7 @@ import { Filters, SelectionBar } from "./FilterBar";
 import { focusGuard, isFocusFree } from "./focusGuard";
 import { archivedNotice, Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
-import { nextUnresolved, refreshReview, unknownQuery } from "./queries";
+import { nextUnresolved, refreshReview, resolveName, unknownQuery } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
 import { countSelected, everything, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
@@ -373,7 +373,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
         lock={lock}
         resolve={async (name, appliesTo, categoryId) => {
           try {
-            return (await write(() => api.import.resolveCategory({ batchId, name, appliesTo, target: { type: "category", categoryId } }))) !== null;
+            return (await write(() => resolveName(batchId, name, appliesTo, categoryId))) !== null;
           } catch (raw) {
             failedToast(raw);
             return false;

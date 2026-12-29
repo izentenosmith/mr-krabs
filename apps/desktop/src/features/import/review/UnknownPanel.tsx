@@ -19,7 +19,7 @@ import { useRunningImport, type Lock } from "../ImportProvider";
 import { importQuery } from "../queries";
 import { QueryNote } from "../QueryNote";
 import { Radios } from "../Radios";
-import { refreshReview, unknownQuery } from "./queries";
+import { refreshReview, resolveName, unknownQuery } from "./queries";
 import { useLeaveWhenGone } from "./useIsGone";
 
 /** Past these, only the names in view are drawn (MASTER §7): each one has a searchable select. */
@@ -69,6 +69,35 @@ function useNamesInView(names: UnknownCategoryDto[], isOpen: boolean) {
   return { ...of, drawn: items.map((item) => ({ ...item, unknown: names[item.index]! })), padBottom };
 }
 
+type Made = { unknown: UnknownCategoryDto; categoryId: string };
+
+/** A category just made waits for its name while another import runs; if the user leaves meanwhile, it still goes to it. */
+function useMadeCategory(batchId: string, isLocked: boolean, use: (made: Made) => void) {
+  const qc = useQueryClient();
+  const { afterRunning } = useRunningImport();
+  const [made, setMade] = useState<Made | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `made` says when there is something to do
+  useEffect(() => {
+    if (!made || isLocked) return;
+    setMade(null);
+    use(made);
+  });
+  const waiting = useRef(made);
+  waiting.current = made;
+  useEffect(
+    () => () => {
+      const last = waiting.current;
+      if (!last) return;
+      afterRunning(async () => {
+        await resolveName(batchId, last.unknown.name, sidesOf(last.unknown), last.categoryId);
+        await Promise.all([refreshReview(qc, batchId), qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey })]);
+      });
+    },
+    [afterRunning, batchId, qc],
+  );
+  return setMade;
+}
+
 /** The file's category names the app doesn't know (pages/importar.md "Unknown categories"). */
 export function UnknownPanel({
   batchId,
@@ -84,7 +113,6 @@ export function UnknownPanel({
   focusFilters: () => void;
 }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
   const query = useQuery(unknownQuery(batchId));
   const names = query.data ?? NO_NAMES;
   useLeaveWhenGone(batchId, query.error);
@@ -122,31 +150,7 @@ export function UnknownPanel({
     setSaving(null);
   };
 
-  // A category just created waits for its name while another import runs.
-  const [made, setMade] = useState<{ unknown: UnknownCategoryDto; categoryId: string } | null>(null);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `made` says when there is something to do
-  useEffect(() => {
-    if (!made || lock.locked) return;
-    setMade(null);
-    void choose(made.unknown, made.categoryId);
-  });
-
-  // Left before it could be used: it still goes to its name.
-  const { afterRunning } = useRunningImport();
-  const waiting = useRef(made);
-  waiting.current = made;
-  useEffect(
-    () => () => {
-      const last = waiting.current;
-      if (!last) return;
-      const { name } = last.unknown;
-      afterRunning(async () => {
-        await api.import.resolveCategory({ batchId, name, appliesTo: sidesOf(last.unknown), target: { type: "category", categoryId: last.categoryId } });
-        await Promise.all([refreshReview(qc, batchId), qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey })]);
-      });
-    },
-    [afterRunning, batchId, qc],
-  );
+  const setMade = useMadeCategory(batchId, lock.locked, (made) => void choose(made.unknown, made.categoryId));
 
   const rowsOf = (u: UnknownCategoryDto) => {
     const side = (key: "charges" | "credits" | "rows", n: number) => t(`import.review.unknown.${key}`, { count: n });
