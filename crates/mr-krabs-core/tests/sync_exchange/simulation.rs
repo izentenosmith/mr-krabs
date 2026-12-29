@@ -4,31 +4,35 @@
 //! A failing case prints its steps and is kept beside this file by proptest, which runs it first
 //! from then on; stamps and device ids are fixed, so it fails the same way again.
 //!
+//! Three copies run without knowing whose the others are, so they don't prove who may see what: only
+//! the runs with two do.
+//!
 //! Left out by name, each with the slice that adds it:
 //! - the money side of one entry changed on two copies, and a delete against it (6): only the
 //!   copy that made an entry changes its money, deletes it or restores it;
 //! - equal names and keys, moved and deleted categories (8): names, budget months and rate dates
 //!   are each copy's own;
 //! - a change of an account's visibility, and an entry moved to an account that is not fully
-//!   shared (5). A split with a friend has the same effect, so only an entry that was never in a
-//!   batch gets one;
+//!   shared (5);
 //! - the type of an entry changed on one copy and its category on another (6): an entry gets one
 //!   or the other;
 //! - the currency of an account changed while another copy posts to it: only an account that
 //!   nothing else posts to changes it.
 //!
 //! It also can't produce these, so its passing says nothing about them:
-//! - with three copies, one in the middle that keeps back an entry it got, or passes on one that
-//!   its author has hidden since (5), and changes of money made in turn by two copies that reach
-//!   the third from the last one (6). Each has a test that pins what happens today;
+//! - with three copies, before a third Mac is allowed (DEC-730): one in the middle that keeps back
+//!   an entry it got, or passes on one that its author has hidden since; a friend's part deleted
+//!   after a batch had it, which a copy that never had it doesn't pass on; and the type or
+//!   currency of an account changed on the second or the third, which are one person's and don't
+//!   know it, so each would keep its own;
+//! - with three copies, changes of money made in turn by two that reach the third from the last
+//!   one (6);
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
 //!   that another copy made (5, 6, 8);
 //! - imports, recurring items and settling up (5, 10);
 //! - currency exchanges, an entry moved between two shared accounts, another copy's change of a
 //!   transfer or an income, a change of a member or of the household's name, and a budget line
 //!   deleted;
-//! - an entry that uses an account this copy doesn't have, and `tx_edit_details`, which changes
-//!   only those: nothing makes one yet (5);
 //! - a backup restored or a database put back (11).
 
 use std::cell::RefCell;
@@ -70,7 +74,7 @@ enum Edit {
         split: bool,
         amount: u32,
     },
-    /// With somebody who is not in the household: it stays on this copy until that is undone.
+    /// With somebody who is not in the household: the others get what is owed as a hidden part.
     SpendWithFriend {
         amount: u32,
     },
@@ -252,6 +256,16 @@ impl World {
             super::link_partner(&macs[0], &c);
             macs.push(c);
         }
+        // M8 also tells each Mac whose the others are. With three, two are one person's, and what
+        // the first keeps to itself would never reach the other of the two (docs/05).
+        if let [a, b] = macs.as_slice() {
+            for (mac, other) in [(a, b), (b, a)] {
+                mac.exec(&format!(
+                    "UPDATE device SET member_id = '{}' WHERE is_local = 0",
+                    other.me()
+                ));
+            }
+        }
         let macs: Vec<Mac> = macs
             .into_iter()
             .map(|m| m.with_batch_rows(BATCH_ROWS))
@@ -399,8 +413,12 @@ impl World {
                     self.save_account(on, &id, json!({ "name": name }));
                 }
             }
+            // See the top: with three copies only the first is the only one of its person.
+            Edit::ChangeKind { .. } | Edit::ChangeCurrency { .. }
+                if self.macs.len() == 3 && on != 0 => {}
             Edit::ChangeKind { account, kind } => {
-                if let Some(id) = pick(mac.lines(ACCOUNTS), account) {
+                // Only its owner changes what an account is.
+                if let Some(id) = pick(self.own_accounts(on), account) {
                     let kind = kind.get(&["checking", "savings", "cash"]);
                     self.save_account(on, &id, json!({ "kind": kind }));
                 }
@@ -466,9 +484,7 @@ impl World {
                 );
             }
             Edit::AddFriend(at) => {
-                let mut ids = self.expenses(on, true);
-                ids.retain(|id| !self.was_in_a_batch(id));
-                if let Some(id) = pick(ids, at) {
+                if let Some(id) = pick(self.expenses(on, true), at) {
                     let split = mac.with_a_friend();
                     mac.edit(&id, json!({ "amount": clp(900), "split": split }));
                 }
@@ -480,6 +496,7 @@ impl World {
                 );
                 let mut ids = self.expenses(on, true);
                 ids.retain(|id| friends.contains(id));
+                ids.retain(|id| self.may_lose_its_friend(id));
                 if let Some(id) = pick(ids, at) {
                     mac.edit(&id, json!({ "split": null }));
                 }
@@ -494,7 +511,7 @@ impl World {
                      WHERE p.deleted = 0 AND p.account_id = '{open}' ORDER BY p.entry_id",
                     mac.device
                 ));
-                ids.retain(|id| !self.recategorized.contains(id));
+                ids.retain(|id| !self.recategorized.contains(id) && self.may_lose_its_friend(id));
                 let Some(id) = pick(ids, entry) else { return };
                 let mut input = json!({ "type": to.get(&["expense", "income", "transfer"]),
                     "amount": clp(*amount), "date": "2026-11-05", "description": "otro tipo" });
@@ -530,7 +547,9 @@ impl World {
                 amount,
                 split,
             } => {
-                if let Some(id) = pick(self.expenses(on, true), entry) {
+                let mut ids = self.expenses(on, true);
+                ids.retain(|id| self.may_lose_its_friend(id));
+                if let Some(id) = pick(ids, entry) {
                     let split = if *split { mac.halves() } else { Value::Null };
                     mac.edit(&id, json!({ "amount": clp(*amount), "split": split }));
                 }
@@ -555,12 +574,14 @@ impl World {
                 let mut entries = self.expenses(on, false);
                 entries.retain(|id| !self.retyped.contains(id));
                 if let Some(id) = pick(entries, entry) {
-                    mac.edit(&id, json!({ "categoryId": to }));
+                    self.edit_words(on, &id, json!({ "categoryId": to }));
                     self.recategorized.insert(id);
                 }
             }
             Edit::Delete(at) => {
-                if let Some(id) = pick(self.expenses(on, true), at) {
+                let mut ids = self.expenses(on, true);
+                ids.retain(|id| self.may_lose_its_friend(id));
+                if let Some(id) = pick(ids, at) {
                     mac.delete(&id);
                 }
             }
@@ -633,10 +654,16 @@ impl World {
         })
     }
 
-    /// Whether another copy has this entry, or may still get it from a batch that arrives late.
-    fn was_in_a_batch(&self, id: &str) -> bool {
+    /// With three copies, not once a batch had its friend's part.
+    fn may_lose_its_friend(&self, id: &str) -> bool {
+        let friend = format!(
+            "SELECT count(*) FROM entry_share WHERE entry_id = '{id}' AND deleted = 0 \
+             AND participant_id IS NOT NULL"
+        );
         let mut batches = self.made.iter().flatten();
-        batches.any(|b| b.bytes.windows(id.len()).any(|w| w == id.as_bytes()))
+        self.macs.len() == 2
+            || self.macs.iter().all(|m| m.int(&friend) == 0)
+            || !batches.any(|b| b.bytes.windows(id.len()).any(|w| w == id.as_bytes()))
     }
 
     /// Live expenses this copy holds; `own`: only the ones it made.
@@ -659,8 +686,41 @@ impl World {
 
     fn edit_any(&self, on: usize, entry: &Index, changes: Value) {
         if let Some(id) = pick(self.expenses(on, false), entry) {
-            self.macs[on].edit(&id, changes);
+            self.edit_words(on, &id, changes);
         }
+    }
+
+    /// Changes the date, description, note or category, as the screen does: with a command of its
+    /// own where part of the entry is hidden.
+    fn edit_words(&self, on: usize, id: &str, changes: Value) {
+        let mac = &self.macs[on];
+        let hidden = format!(
+            "SELECT count(*) FROM posting WHERE entry_id = '{id}' AND leg = 'hidden' \
+             AND deleted = 0"
+        );
+        if mac.int(&hidden) == 0 {
+            mac.edit(id, changes);
+            return;
+        }
+        let entry = mac.ok("tx_get", json!({ "id": id }));
+        let mut input = json!({ "id": id, "date": entry["date"],
+            "description": entry["description"], "memo": entry["memo"],
+            "categoryId": entry["categoryId"] });
+        for (key, value) in changes.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        mac.ok("tx_edit_details", json!({ "input": input }));
+    }
+
+    fn own_accounts(&self, on: usize) -> Vec<String> {
+        let mac = &self.macs[on];
+        let mut ids = mac.lines(ACCOUNTS);
+        let own = mac.lines(&format!(
+            "SELECT id FROM account WHERE owner_member_id = '{}'",
+            mac.me()
+        ));
+        ids.retain(|id| own.contains(id));
+        ids
     }
 
     /// Every pair, both ways, until a whole round finds nothing to send.
@@ -688,7 +748,7 @@ fn kind_of(edit: &Edit) -> String {
 }
 
 /// Every kind of edit the runs draw from changes something at least once, and the other copy is
-/// sent it, but for the kinds that stay home.
+/// sent it, but for the one that stays home.
 pub fn every_kind_of_edit_counts() {
     let mut runner = TestRunner::deterministic();
     let mut kinds: BTreeMap<String, Vec<Edit>> = BTreeMap::new();
@@ -700,7 +760,7 @@ pub fn every_kind_of_edit_counts() {
     world.settle();
     let mut idle = Vec::new();
     for (kind, drawn) in kinds {
-        let stays_home = ["AddFriend", "Private", "SpendWithFriend"].contains(&kind.as_str());
+        let stays_home = kind == "Private";
         let counts = drawn.iter().any(|edit| {
             let has_changed = world.has_changed(0, edit);
             let is_sent = push(&world.macs[0], &world.macs[1]) > 0;
@@ -752,7 +812,7 @@ pub fn run(copies: usize, cases: u32) {
                 let others = format!(
                     "SELECT count(*) FROM change_log WHERE device_id <> '{}' AND entity NOT IN \
                      ('household', 'member', 'category', 'account', 'journal_entry', 'posting', \
-                     'entry_share', 'budget_line', 'fx_rate')",
+                     'entry_share', 'budget_line', 'fx_rate', 'external_participant')",
                     mac.device
                 );
                 prop_assert_eq!(mac.int(&others), 0);

@@ -27,8 +27,8 @@ use crate::support::{
 use crate::transactions::SETTLEMENT;
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
-const INSTITUTION_MAX: usize = 100;
-const NUMBER_MASK_MAX: usize = 20;
+pub(crate) const INSTITUTION_MAX: usize = 100;
+pub(crate) const NUMBER_MASK_MAX: usize = 20;
 /// A mask shows at most the last four digits (of any script) of a number, never the number.
 const NUMBER_MASK_DIGITS: usize = 4;
 /// Balances count every live leg, at any date (Q-household-accounts-2).
@@ -103,6 +103,7 @@ impl App {
                 ));
             }
             let (mut row, opening) = account_from_input(Some(&existing), &input, &me)?;
+            self.ensure_mine_to_change(&existing, &row, &me)?;
             // Who paid a shared expense or a settlement is its account's owner
             // (DEC-203 Q11 (4), DEC-243).
             if (row.scope != existing.scope || row.owner_member_id != existing.owner_member_id)
@@ -175,6 +176,35 @@ impl App {
             })?;
             account_dto(&row)
         })
+    }
+
+    /// Who sees a personal account, whose it is, its currency and its type are its owner's to
+    /// change, once their Mac has joined (DEC-739, DEC-747).
+    fn ensure_mine_to_change(
+        &self,
+        old: &AccountRow,
+        new: &AccountRow,
+        me: &str,
+    ) -> Result<(), ApiError> {
+        let of = |a: &AccountRow| {
+            [
+                a.scope.clone(),
+                a.visibility.clone(),
+                a.currency_code.clone(),
+                a.kind.clone(),
+                a.owner_member_id.clone().unwrap_or_default(),
+            ]
+        };
+        match &old.owner_member_id {
+            Some(owner) if owner != me && of(old) != of(new) && self.store.has_joined(owner)? => {
+                Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "only its owner changes who sees the account, whose it is, its currency and \
+                     its type",
+                ))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn account_archive(&mut self, id: String) -> Result<AccountDto, ApiError> {
@@ -420,7 +450,7 @@ fn account_from_input(
     let institution = f.optional("institution", input.institution.as_deref(), INSTITUTION_MAX);
     let number_mask = f.optional("numberMask", input.number_mask.as_deref(), NUMBER_MASK_MAX);
     if let Some(mask) = &number_mask
-        && mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS
+        && is_full_number(mask)
     {
         f.add("numberMask", FieldReason::FullNumber);
     }
@@ -499,6 +529,11 @@ fn account_from_input(
         opening_tx(&row, o).expand().map_err(opening_error)?;
     }
     Ok((row, opening))
+}
+
+/// It has more digits, of any script, than a mask may show.
+pub(crate) fn is_full_number(mask: &str) -> bool {
+    mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS
 }
 
 fn opening_tx(row: &AccountRow, o: &Opening) -> NewTx {

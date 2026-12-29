@@ -244,6 +244,39 @@ impl Store {
         Ok(Some(stamp))
     }
 
+    /// Logs these fields of a row as changed now to the values they have, so that they win over a
+    /// change that another Mac made of them at `after` or before.
+    pub(crate) fn restamp(
+        &self,
+        tx: &Transaction<'_>,
+        entity: &str,
+        id: &str,
+        fields: &[&str],
+        after: Hlc,
+    ) -> Result<()> {
+        let local = self.local.as_ref().ok_or(StoreError::NoLocalDevice)?;
+        local.last.set(local.last.get().max(after));
+        let row = Self::row(tx, entity, id)?.unwrap_or_default();
+        let mut kept = Map::new();
+        for (field, value) in row.iter().filter(|(f, _)| fields.contains(&f.as_str())) {
+            let value = to_json(value, entity, field)?;
+            kept.insert(field.clone(), json!({ "old": value.clone(), "new": value }));
+        }
+        let stamp = local.tick(tx, self.now_ms())?;
+        tx.execute(
+            &format!("UPDATE {entity} SET hlc = ?1, hlc_device = ?2 WHERE id = ?3"),
+            params![stamp.hlc, stamp.device, id],
+        )?;
+        let change = LoggedChange {
+            entity,
+            id,
+            is_delete: false,
+            fields: kept,
+            visibility: Visibility::Household,
+        };
+        self.log(tx, &stamp, change)
+    }
+
     /// Writes one `change_log` row, and moves the clock of each of its fields to `stamp` unless it
     /// is past it.
     pub(crate) fn log(&self, tx: &Transaction<'_>, stamp: &Stamp, c: LoggedChange) -> Result<()> {

@@ -110,7 +110,7 @@ The same write updates `field_clock(entity, entity_id, field) = (hlc, device)` f
 
 **Amended for M3 by [ADR-0016](adr/0016-shared-and-settlement-entries-are-household-data.md)** *(approved, DEC-219)*: shared and settlement entries are household data and are sent whatever the accounts' visibility — the entry, its category legs, its shares and the participant rows they reference; the account leg's account reaches the partner only when it is `shared_full`, and the entry never arrives without a leg. "Por cobrar" accounts are `shared_summary` (DEC-211). Reimbursements and an entry's other references are M7's design, bound by ADR-0016's invariant: the receiving device never gets an unbalanced or dangling entry (DEC-212).
 
-**An entry with a hidden account** *(M7, DEC-704 Q4, DEC-706 Q8, DEC-712)*: the leg of an account the receiver may not have arrives as `hidden` ([data model](03-data-model.md)). *Today:* the app can show and change such an entry, but the exchange neither makes, sends nor takes one until slice 5 ("What is sent today"). On the Mac without the account:
+**An entry with a hidden account** *(M7, DEC-704 Q4, DEC-706 Q8, DEC-712)*: the leg of an account the receiver may not have arrives as `hidden` ([data model](03-data-model.md)). On the Mac without the account:
 
 - **Changing it:** only the date, description, note and category of a shared expense, with `tx_edit_details`. Everything else (`tx_update`, a recurring link, restoring it) is `CONFLICT` and writes nothing. It is the same when only the friends' part is hidden. No rule changes such an expense. A bank import may still confirm the side whose account is here, as in a payment between members (DEC-727).
 - **Purchases in *cuotas* and reimbursements** are read-only, and are deleted on the Mac that has the account. A friend's share of the partner's expense is reimbursed there too.
@@ -139,7 +139,7 @@ sequenceDiagram
 - **`held`** is what the sender holds of the other devices' changes, as in its hello. With it the receiver can tell a change of its own that the sender didn't know of.
 - **A batch holds rows as they are now**, each field with its value and stamp, never log entries or old values:
   - **Catalogue:** every household, member, category and account row with something the peer lacks, in every batch and never cut. A peer with no household yet gets every row of it that is shared.
-  - **Groups:** an entry with its postings and shares, a budget line, or a rate, oldest change first. A group is never split. One that passes a cap by itself is `TooLarge` and named; so is the household when it is the catalogue.
+  - **Groups:** an entry with its postings, shares and plan, a budget line, or a rate, oldest change first. The friends it names go in the catalogue with it. A group is never split. One that passes a cap by itself is `TooLarge` and named; so is the household when it is the catalogue.
 - Changes are relayed by origin, with their author's stamps, so a third Mac can get a change from either of two. Not all of it works yet: see "Only with a third Mac" below.
 - **Repeats and gaps:** a batch applied twice changes nothing. One that starts past what the receiver holds changes nothing either, and the receipt repeats the receiver's position. Nothing says that a private change was left out.
 - **Refused whole, nothing written:** another version, another household, a stamp over 24 hours ahead, a stamp of this Mac newer than its own record (it was restored; neither stamp is looked at in what this Mac keeps private), and `Malformed`: what this Mac would not have sent, a change of something it keeps private, or a value no command writes. Every refusal leaves a line in the log, with no names or amounts.
@@ -148,13 +148,22 @@ sequenceDiagram
 | Rows | Sent when |
 |---|---|
 | `household`, `member`, `category`, `fx_rate` | always |
-| `account` | `shared_full`, and not one the app keeps ("Por cobrar") |
-| `journal_entry` with its `posting` and `entry_share` | every live account leg is on a `shared_full` account that this Mac has (none is `hidden`), no friend has a live share, nothing is reconciled and it isn't a purchase in *cuotas* |
-| `budget_line` | `scope = household` |
+| `account` | the other member may see it whole ([ADR-0023](adr/0023-what-each-member-may-see.md)): the household's, their own, or one that is `shared_full`; never the "Por cobrar" of the other. Its link to a card's section goes only when they may see both |
+| `journal_entry` with its `posting`, `entry_share` and, in *cuotas*, `installment_plan` and `installment` | they may see one of its accounts whole, or it has shares, is a payment between members or a friend's reimbursement; and nothing is reconciled |
+| `external_participant` | an entry or a usual split that is sent names that friend |
+| `budget_line` | `scope = household`, or it is that member's own |
 
-A deleted entry is sent unless a posting on an account that isn't shared died with it. The sender tells by the order: the app deletes an entry before its postings. The other tables, and references to them, wait for their slices of M7.
+"The other member" is the one the paired device belongs to in this Mac's own list. One that belongs to nobody yet gets only what both may see. The other tables, and references to them, wait for the next parts of slice 5.
 
-**A `hidden` leg never travels before slice 5.** A Mac that holds an entry with one, live or deleted with the entry, sends nothing of it: not what `tx_edit_details` changes, nor a payment deleted there, a side that a bank import confirms, or a category merged. It doesn't take a change of it from the other Mac either, which stops that direction, and sharing the account again doesn't release it. A `hidden` leg that arrives, even a deleted one, is `Malformed`: whoever has the account would lose it. No Mac holds one yet, because nothing makes them. Slice 5 makes them when it sends, and has to say how each kind of change goes back to the Mac with the account. What changed before that isn't asked for again, so no entry may have a `hidden` leg before slice 5.
+**An account they may not see goes as a `hidden` part:** the posting's id, amount and currency. Its account and status go empty and without a stamp, so they never replace the real ones, and a change of nothing else is not mentioned. A `hidden` part that has a stamp there is `Malformed`. What the Mac without the account changes goes back like any other change.
+
+**A deleted `hidden` part** goes as its id, its entry and its deletion, without the amount: the other Mac may never have had it. A Mac that has it deletes it, and one that hasn't ignores it. An entry it never had that comes deleted with one is ignored whole. What is restored arrives whole again.
+
+**A friend's share that is reimbursed** goes as still open while its reimbursement is not on the other Mac nor in the same batch, and the next batch closes it.
+
+**Only the owner changes** who sees a personal account, whose it is, its currency and its type, once their Mac has joined (DEC-739, DEC-747). `account_update` answers `CONFLICT`. A change that arrives anyway is not taken: the owner's Mac stamps its own values again.
+
+**`mark_join_final`** records that the other Mac can no longer cancel its first sync. It is this Mac's own note and is never sent.
 
 ### What is refused for now
 Each stops that direction until the data changes, and both copies stay as they were. The answer is `Storage`, or `Malformed` for a change of something the other Mac no longer shares; neither is solved by trying again. The slices are those of M7: 5 is what each person may see, 6 conflicts, 8 names, categories and budgets, 10 imports, 11 restoring a backup, and 12 speed. M8 must not use the exchange for real before slices 5, 6, 8 and 11 are merged (DEC-731).
@@ -180,21 +189,22 @@ Each stops that direction until the data changes, and both copies stay as they w
 - Categories nested without limit, by crafted bytes only: the category screen could close the app (slice 8).
 - An account's scope, owner or kind changed although entries that were never sent forbid it on the other Mac (slice 5).
 - An entry that pays a recurring item here and is turned into something else on the other Mac: it still counts as the payment (slice 5).
-- A card with a section in another currency: the other Mac gets two cards that know nothing of each other (slice 5).
 - An entry deleted after it moved to an account that isn't shared: the other Mac keeps the copy it had (slice 5). It also keeps it, on the old account, when the entry only moved; and if that account is then handed over, the copy says that somebody paid who no longer owns it.
 - An account changed on one Mac while the other has an import for it under review (slice 5).
-- By crafted bytes only: texts longer than the app allows, an empty name, a full card number, and new rows with no stamp, whose later changes are ignored (slice 5).
 - A modified partner that guesses the exact instant of a change can have it confirmed by this Mac, private or not (slice 5).
 - The same payment between the two people recorded on both Macs (slice 10).
 - Undoing an import says nothing about lines of the other Mac's imports that were joined to it, and its preview can miss an edit made with a slower clock (slice 10).
 - A backup from before a Mac was revoked brings that Mac back (slice 11).
 - A backup restored after an exchange was cut short: the other Mac may hold a change that the backup lacks, and nothing says so (slice 11).
+- What the owner changed after the backup in an account's visibility, type or currency comes back through the partner's Mac. The restored Mac has a new device id, so it would take that for the partner's own change and keep the backup's old value (slice 11).
 - A clock that was once years ahead: a restore keeps its last stamp, so the other Mac refuses every change made after it (slice 11).
 - A backup restored on a new Mac: it never had the last stamps the old one gave, and may give them again (slice 11).
 
 **Only with a third Mac:**
-- What the Mac in the middle keeps to itself never reaches the third one from its author either, because the batch claims it (slice 5).
-- A Mac passes on what its author has made private since (slice 5).
+- What the Mac in the middle keeps to itself never reaches the third one from its author either, because the batch claims it (before a third Mac is allowed, DEC-730).
+- A Mac passes on what its author has made private since (before a third Mac is allowed, DEC-730).
+- A deleted `hidden` part is ignored by a Mac that never had it, so that Mac doesn't pass the deletion on: the third one keeps the part, and refuses the entry until it hears from its author (before a third Mac is allowed, DEC-730).
+- Two Macs of one person don't know they are one person's: when the type or currency of one of that person's accounts changes on one of them, each keeps its own value and the exchange never ends (before a third Mac is allowed, DEC-730).
 - Two changes made in turn can look like changes made at once (slice 6).
 - A database put back is not noticed when a change relayed by another Mac hides the gap (slice 11).
 

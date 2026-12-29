@@ -26,9 +26,9 @@ use crate::support::{
 use crate::{ApiError, App, ErrorCode};
 
 /// Longest category name, in characters (DEC-30 Q10).
-const CATEGORY_NAME_MAX: usize = 80;
+pub(crate) const CATEGORY_NAME_MAX: usize = 80;
 /// Longest icon name, in characters.
-const ICON_MAX: usize = 64;
+pub(crate) const ICON_MAX: usize = 64;
 
 impl App {
     /// Seeded and user categories at any depth, siblings ordered by sort order, name, id.

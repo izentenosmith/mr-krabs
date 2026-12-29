@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::wire::{Group, Payload};
+use crate::wire::{Group, Payload, Row};
 use crate::{Batch, Hlc, MAX_BATCH_BYTES, MAX_BATCH_ROWS, Position, Stamp, SyncError};
 
 /// A batch being filled: the catalogue, then the groups from the one with the oldest change the
@@ -66,19 +66,37 @@ impl Filling {
         })
     }
 
-    /// Adds a group; `lacks` are its changes the peer doesn't have. An error names it `id`, or the
-    /// household when it is the catalogue that leaves it no room.
+    /// Adds a group and the catalogue rows it `names` that are not in the batch yet; `lacks` are the
+    /// group's changes the peer doesn't have. An error names it `id`, or the household when it is the
+    /// catalogue that leaves it no room.
     /// `false` when it doesn't fit: the caller tells [`Self::leave`] of it and of all after it.
-    pub fn add(&mut self, id: &str, group: Group, lacks: &[Stamp]) -> Result<bool, SyncError> {
+    pub fn add(
+        &mut self,
+        id: &str,
+        group: Group,
+        mut names: Vec<Row>,
+        lacks: &[Stamp],
+    ) -> Result<bool, SyncError> {
+        let is_in = |r: &Row| {
+            let mut catalogue = self.payload.catalogue.iter();
+            catalogue.any(|c| c.table == r.table && c.id == r.id)
+        };
+        names.retain(|r| !is_in(r));
         let rows = self.group_rows + group.rows.len();
         let group_bytes =
             self.group_bytes + usize::from(!self.payload.groups.is_empty()) + json_len(&group)?;
+        // Each with a comma, needed or not: only the first of all has none before it.
+        let mut name_bytes = 0;
+        for row in &names {
+            name_bytes += json_len(row)? + 1;
+        }
         // The reach at its longest, as if nothing were left out: a batch never comes out larger.
         let mut last_sent = self.last_sent.clone();
         last_sent.raise_to(lacks);
-        let bytes = self.base_bytes + json_len(&last_sent)? + group_bytes;
+        let bytes = self.base_bytes + name_bytes + json_len(&last_sent)? + group_bytes;
 
-        let fits = self.base_rows + rows <= MAX_BATCH_ROWS && bytes <= MAX_BATCH_BYTES;
+        let fits =
+            self.base_rows + names.len() + rows <= MAX_BATCH_ROWS && bytes <= MAX_BATCH_BYTES;
         if self.is_first && !fits {
             let fits_alone =
                 rows <= MAX_BATCH_ROWS && bytes - self.catalogue_bytes <= MAX_BATCH_BYTES;
@@ -95,6 +113,9 @@ impl Filling {
         if !fits || (!self.is_first && rows > self.max_rows) {
             return Ok(false);
         }
+        self.base_rows += names.len();
+        self.base_bytes += name_bytes;
+        self.payload.catalogue.extend(names);
         self.payload.groups.push(group);
         self.is_first = false;
         self.group_rows = rows;
@@ -142,7 +163,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::wire::{FORMAT, Field, Row, Value};
+    use crate::wire::{FORMAT, Field, Value};
 
     const SCHEMA: u32 = 11;
 
@@ -200,7 +221,7 @@ mod tests {
     fn fill(mut f: Filling, groups: &[(Vec<Stamp>, usize)]) -> Result<Option<Batch>, SyncError> {
         let mut is_open = true;
         for (stamps, size) in groups {
-            is_open = is_open && f.add("g", group(stamps, *size), stamps)?;
+            is_open = is_open && f.add("g", group(stamps, *size), Vec::new(), stamps)?;
             if !is_open {
                 f.leave(stamps.len(), stamps);
             }
@@ -212,6 +233,25 @@ mod tests {
     }
     fn run(device: &str, hlcs: std::ops::Range<u64>) -> Vec<Stamp> {
         hlcs.map(|hlc| stamp(hlc, device)).collect()
+    }
+
+    /// The friends a group names go in the catalogue, once, and only with a group that fits.
+    #[test]
+    fn what_a_group_names_goes_once_and_with_it() {
+        let named = |id: &str| Row {
+            table: "external_participant".into(),
+            id: id.into(),
+            fields: BTreeMap::new(),
+        };
+        let mut f = filling(2);
+        for (hlc, friend, fits) in [(1, "f1", true), (2, "f1", true), (3, "f2", false)] {
+            let lacks = [stamp(hlc, "a")];
+            let added = f.add("g", group(&lacks, 1), vec![named(friend)], &lacks);
+            assert_eq!(added, Ok(fits));
+        }
+        let sent = read(&f.finish().unwrap().unwrap());
+        let ids: Vec<&str> = sent.catalogue.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["f1"]);
     }
 
     #[test]

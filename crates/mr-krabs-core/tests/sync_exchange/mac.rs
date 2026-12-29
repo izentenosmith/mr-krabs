@@ -18,15 +18,22 @@ pub const T0: u64 = 1_800_000_000_000;
 
 const PASSPHRASE: &str = "frase de prueba larga";
 
-/// The tables this slice sends, the columns it never sends, and which rows may be sent.
-const SHARED: [(&str, &[&str], &str); 9] = [
+/// The tables that are sent, the columns that never are or that depend on who gets them, and the
+/// rows that both members may see.
+const SHARED: [(&str, &[&str], &str); 12] = [
     ("household", &[], "1"),
     ("member", &[], "1"),
     ("category", &[], "1"),
     (
         "account",
-        &["linked_account_id", "usual_split_json"],
-        "visibility = 'shared_full'",
+        &["linked_account_id"],
+        "visibility = 'shared_full' AND system_role IS NULL",
+    ),
+    (
+        "external_participant",
+        &[],
+        "id IN (SELECT participant_id FROM entry_share WHERE deleted = 0 \
+         AND entry_id NOT IN (SELECT id FROM hidden_entry))",
     ),
     (
         "journal_entry",
@@ -35,43 +42,57 @@ const SHARED: [(&str, &[&str], &str); 9] = [
             "recurring_rule_id",
             "recurring_date",
             "import_batch_id",
-            "installment_plan_id",
             "fingerprint",
         ],
-        "id NOT IN (SELECT entry_id FROM hidden_entry)",
+        "id NOT IN (SELECT id FROM hidden_entry)",
     ),
     (
         "posting",
         &["reconciliation_id"],
-        "entry_id NOT IN (SELECT entry_id FROM hidden_entry) \
-         AND id NOT IN (SELECT id FROM hidden_posting)",
+        "entry_id NOT IN (SELECT id FROM hidden_entry) \
+         AND NOT (deleted = 1 AND id IN (SELECT id FROM hidden_posting))",
     ),
     (
         "entry_share",
-        &["settled_entry_id"],
-        "entry_id NOT IN (SELECT entry_id FROM hidden_entry) AND participant_id IS NULL",
+        &[],
+        "entry_id NOT IN (SELECT id FROM hidden_entry)",
+    ),
+    (
+        "installment_plan",
+        &["account_id"],
+        "id IN (SELECT installment_plan_id FROM journal_entry \
+         WHERE id NOT IN (SELECT id FROM hidden_entry))",
+    ),
+    (
+        "installment",
+        &["paid_entry_id"],
+        "plan_id IN (SELECT installment_plan_id FROM journal_entry \
+         WHERE id NOT IN (SELECT id FROM hidden_entry))",
     ),
     ("budget_line", &[], "scope = 'household'"),
     ("fx_rate", &[], "1"),
 ];
 
-/// Postings on an account that is not fully shared or not here, and the entries that stay home:
-/// those with one of them or a friend's share, live or deleted with the entry. One deleted before
-/// leaves no mark.
+/// What a hidden part doesn't say.
+const NOT_TOLD: [&str; 5] = ["leg", "account_id", "status", "hlc", "hlc_device"];
+
+/// Postings on an account that only its owner sees, or that is not here; and the entries that
+/// can't be compared: those that stay home, and a deleted one that ever had a hidden part or a
+/// friend, which a Mac that never had it alive ignores.
 const HIDDEN: &str = "
-    CREATE TEMP TABLE hidden_posting AS SELECT p.id, p.entry_id, p.deleted FROM posting p
+    CREATE TEMP TABLE hidden_posting AS SELECT p.id, p.entry_id FROM posting p
         LEFT JOIN account a ON a.id = p.account_id
-        WHERE a.visibility <> 'shared_full' OR p.leg = 'hidden';
-    CREATE TEMP TABLE hidden_entry AS
-        SELECT entry_id FROM hidden_posting WHERE deleted = 0
-        UNION SELECT entry_id FROM entry_share WHERE participant_id IS NOT NULL AND deleted = 0
-        UNION SELECT h.entry_id FROM hidden_posting h
-            JOIN journal_entry e ON e.id = h.entry_id AND e.deleted = 1
-            JOIN field_clock p ON p.entity = 'posting' AND p.entity_id = h.id
-                AND p.field = 'deleted'
-            JOIN field_clock d ON d.entity = 'journal_entry' AND d.entity_id = e.id
-                AND d.field = 'deleted'
-            WHERE p.hlc > d.hlc;";
+        WHERE p.leg = 'hidden' OR a.visibility <> 'shared_full' OR a.system_role IS NOT NULL;
+    CREATE TEMP TABLE hidden_entry AS SELECT e.id FROM journal_entry e
+        WHERE (e.kind <> 'settlement'
+            AND NOT EXISTS (SELECT 1 FROM entry_share s WHERE s.entry_id = e.id AND s.deleted = 0)
+            AND NOT EXISTS (SELECT 1 FROM posting p WHERE p.entry_id = e.id AND p.leg = 'account'
+                AND (p.deleted = 0 OR e.deleted = 1)
+                AND p.id NOT IN (SELECT id FROM hidden_posting)))
+        OR (e.deleted = 1 AND (
+            EXISTS (SELECT 1 FROM hidden_posting h WHERE h.entry_id = e.id)
+            OR EXISTS (SELECT 1 FROM entry_share s WHERE s.entry_id = e.id
+                AND s.participant_id IS NOT NULL)));";
 
 pub struct Mac {
     pub dir: PathBuf,
@@ -349,6 +370,13 @@ impl Mac {
             )
             .into_iter()
             .filter(|c| !withheld.contains(&c.as_str()))
+            .map(|c| {
+                if table == "posting" && NOT_TOLD.contains(&c.as_str()) {
+                    format!("iif(id IN (SELECT id FROM hidden_posting), 'hidden', {c})")
+                } else {
+                    c
+                }
+            })
             .collect();
             let columns = columns.join(", ");
             for line in lines_of(
@@ -364,7 +392,9 @@ impl Mac {
                 &format!(
                     "SELECT entity_id, field, hlc, device_id FROM field_clock \
                      WHERE entity = '{table}' AND field NOT IN ({withheld}) \
-                       AND entity_id IN (SELECT id FROM {table} WHERE {visible})"
+                       AND entity_id IN (SELECT id FROM {table} WHERE {visible}) \
+                       AND NOT (field IN ('leg', 'account_id', 'status') \
+                           AND entity_id IN (SELECT id FROM hidden_posting))"
                 ),
             ) {
                 out.push(format!("clock of {table}: {line}"));

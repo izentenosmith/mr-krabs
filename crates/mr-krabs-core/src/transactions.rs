@@ -424,6 +424,10 @@ impl App {
             };
             // As in `tx_update`: the category it has may be archived, a new one may not.
             self.check_category(&edited, input.category_id != *category)?;
+            if let Some(rule) = self.live_link(&entry)? {
+                let old: Vec<Posting> = legs.iter().map(|l| l.posting.clone()).collect();
+                self.keep_link(&rule, &old, &edited.postings())?;
+            }
             let row = self
                 .store
                 .entry_postings(&entry.id)?
@@ -948,7 +952,10 @@ impl App {
 
     /// The legs as edited and read: a shared expense's receivable leg folded back into its
     /// category leg (`fold_receivable`), and that receivable leg.
-    fn fold(&self, legs: &[StoredLeg]) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), ApiError> {
+    pub(crate) fn fold(
+        &self,
+        legs: &[StoredLeg],
+    ) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), ApiError> {
         let receivables = self.receivable_ids()?;
         fold_receivable(legs, |a| receivables.iter().any(|r| r == a)).map_err(internal)
     }
@@ -1128,6 +1135,8 @@ impl App {
         }
         if entry.kind == FX_EXCHANGE {
             let x = FxExchange::of_legs(&legs).map_err(internal)?;
+            let (from, to) = fx_exchange_legs(&legs).map_err(internal)?;
+            let owner = self.hidden_owner()?;
             return Ok(TxDetailDto {
                 id: entry.id,
                 kind: TxKind::Transfer,
@@ -1136,7 +1145,7 @@ impl App {
                 memo: entry.memo,
                 account_id: x.from,
                 category_id: None,
-                to_account_id: Some(x.to),
+                to_account_id: target(&to.posting.leg),
                 amount: MoneyDto::from_money(x.from_amount),
                 status: entry_status(&legs),
                 recurring_rule_id: None,
@@ -1149,11 +1158,10 @@ impl App {
                 is_settlement: false,
                 reimbursed_participant_id: None,
                 refund_reopens_date: false,
-                // An exchange is never shared, so both its accounts are here.
-                is_account_hidden: false,
-                hidden_account_member_id: None,
-                is_counter_account_hidden: false,
-                hidden_counter_account_member_id: None,
+                is_account_hidden: is_hidden(from),
+                hidden_account_member_id: hidden_member(from, owner.as_deref()),
+                is_counter_account_hidden: is_hidden(to),
+                hidden_counter_account_member_id: hidden_member(to, owner.as_deref()),
                 is_receivable_hidden: false,
             });
         }
@@ -1859,24 +1867,27 @@ fn tx_kind(
 }
 
 /// Whether an entry of this kind, with these live legs, is one that a command writes, so that the
-/// lists and the settling up can show it.
+/// lists and the settling up can show it. A friends' part is folded first; the legs of a purchase
+/// in cuotas are checked with its plan.
 pub(crate) fn has_known_shape(entry: &EntryRow, legs: &[StoredLeg], is_shared: bool) -> bool {
     let counter = || roles(legs).ok().map(|(_, counter)| &counter.posting.leg);
     let is_between_accounts = || {
-        roles(legs).is_ok_and(|(from, to)| {
-            matches!(to.posting.leg, Leg::Account(_)) && from.posting.leg != to.posting.leg
+        roles(legs).is_ok_and(|(from, to)| match (&from.posting.leg, &to.posting.leg) {
+            (Leg::Account(from), Leg::Account(to)) => from != to,
+            (_, to) => matches!(to, Leg::Account(_) | Leg::Hidden),
         })
     };
     let has_payer = entry.payer_member_id.is_some();
     match entry.kind.as_str() {
         REGULAR => match counter() {
             Some(Leg::Category(_)) => !is_shared || has_payer,
-            Some(Leg::Account(_)) => !is_shared && is_between_accounts(),
+            Some(Leg::Account(_) | Leg::Hidden) => !is_shared && is_between_accounts(),
             _ => false,
         },
         SETTLEMENT => !is_shared && has_payer && is_between_accounts(),
         OPENING_BALANCE => !is_shared && counter() == Some(&Leg::FxTrading),
         FX_EXCHANGE => !is_shared && fx_exchange_legs(legs).is_ok(),
+        INSTALLMENT_PURCHASE => !is_shared || has_payer,
         _ => false,
     }
 }

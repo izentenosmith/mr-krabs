@@ -188,33 +188,29 @@ fn a_merge_logs_one_row_per_change_of_the_author_and_holds_it() {
     assert!(b.int("SELECT hlc FROM journal_entry") > last);
 }
 
-/// The sender's columns that never travel stay as they are here.
+/// A link to an account the other may not see goes empty, and says nothing of when it was made.
 #[test]
-fn a_withheld_column_is_neither_sent_nor_touched_nor_hinted_at() {
+fn a_link_to_a_private_account_is_neither_sent_nor_touched_nor_hinted_at() {
     let (a, b) = pair();
+    for mac in [&a, &b] {
+        let card = "UPDATE account SET kind = 'credit_card'";
+        mac.store.connection().execute_batch(card).unwrap();
+    }
     a.set("account", "open", "name = 'Diaria'");
     b.merge(&a.payload(&b)).unwrap();
-    b.set("account", "open", "usual_split_json = '{}'");
-    a.set(
-        "account",
-        "open",
-        "linked_account_id = NULL, usual_split_json = '[]'",
-    );
+    a.set("account", "open", "linked_account_id = 'closed'");
     let hidden = a.int("SELECT max(hlc) FROM change_log");
     assert_eq!(a.batch(&b), None);
     a.set("account", "open", "name = 'Otra'");
     let payload = a.payload(&b);
-    let fields = &payload.catalogue[0].fields;
-    assert!(!fields.contains_key("usual_split_json") && !fields.contains_key("linked_account_id"));
-    let bytes = payload.encode().unwrap();
-    assert!(
-        !String::from_utf8(bytes)
-            .unwrap()
-            .contains(&hidden.to_string())
-    );
+    let link = &payload.catalogue[0].fields["linked_account_id"];
+    assert_eq!((&link.value, &link.stamp), (&Value::Null, &None));
+    let bytes = String::from_utf8(payload.encode().unwrap()).unwrap();
+    assert!(!bytes.contains("closed") && !bytes.contains(&hidden.to_string()));
+    b.set("account", "open", "linked_account_id = 'closed'");
     b.merge(&payload).unwrap();
-    let kept = "SELECT name || usual_split_json FROM account WHERE id = 'open'";
-    assert_eq!(b.text(kept), "Otra{}");
+    let kept = "SELECT name || linked_account_id FROM account WHERE id = 'open'";
+    assert_eq!(b.text(kept), "Otraclosed");
 }
 
 /// An entry, its postings and its shares travel without their withheld columns, and a change of
@@ -243,10 +239,8 @@ fn the_withheld_columns_of_an_entry_are_not_sent_nor_hinted_at() {
         "recurring_rule_id",
         "recurring_date",
         "import_batch_id",
-        "installment_plan_id",
         "fingerprint",
         "reconciliation_id",
-        "settled_entry_id",
     ];
     assert_eq!(ids(&payload.groups[0].rows), ["e", "e-a", "e-c", "s"]);
     for field in payload.rows().flat_map(|r| r.fields.keys()) {
@@ -258,37 +252,30 @@ fn the_withheld_columns_of_an_entry_are_not_sent_nor_hinted_at() {
     assert_eq!(b.int("SELECT max(hlc) FROM change_log"), shown);
 }
 
-/// The app deletes an entry and then its postings; the friend's leg was deleted long before.
+/// Whatever died first: of the part on the private account only its deletion goes.
 #[test]
-fn a_deleted_entry_is_announced_unless_a_private_posting_died_with_it() {
-    let delete = |mac: &Mac, rows: &[(&str, &str)]| {
-        for (entity, id) in rows {
-            mac.set(entity, id, "deleted = 1");
-        }
-    };
+fn a_deleted_entry_is_announced_and_its_private_posting_says_only_that_it_died() {
     let entry = ("journal_entry", "e");
     let (account, category, old) = (("posting", "e-a"), ("posting", "e-c"), ("posting", "e-old"));
-    let with_an_old_leg = || {
+    for order in [
+        [old, entry, account, category],
+        [entry, account, category, old],
+        [old, account, category, entry],
+    ] {
         let (a, b) = pair();
         a.expense("e", "open");
-        a.leg("e-old", "e", Some("closed"), -1_000);
-        (a, b)
-    };
-    let (a, b) = with_an_old_leg();
-    delete(&a, &[old, entry, account, category]);
-    assert_eq!(ids(&a.payload(&b).groups[0].rows), ["e", "e-a", "e-c"]);
-    let (a, b) = with_an_old_leg();
-    delete(&a, &[entry, account, category, old]);
-    assert_eq!(a.batch(&b), None);
-    // Nothing died after the entry, so it can't be told when the private one did.
-    let (a, b) = with_an_old_leg();
-    delete(&a, &[old, account, category, entry]);
-    assert_eq!(a.batch(&b), None);
+        a.leg("e-old", "e", Some("closed"), SECRET);
+        for (entity, id) in order {
+            a.set(entity, id, "deleted = 1");
+        }
+        let payload = deletion(&a, &b, "e-old");
+        assert_eq!(ids(&payload.groups[0].rows), ["e", "e-a", "e-c", "e-old"]);
+    }
 }
 
-/// What a friend owes is private by itself, wherever the money went.
+/// A shared expense is household data, whoever it is shared with.
 #[test]
-fn a_live_share_of_a_friend_keeps_the_entry_here() {
+fn a_live_share_of_a_friend_goes_with_the_friend_it_names() {
     let (a, b) = pair();
     a.expense("e", "open");
     a.write(
@@ -297,7 +284,9 @@ fn a_live_share_of_a_friend_keeps_the_entry_here() {
         "INSERT INTO entry_share (id,entry_id,participant_id,amount_minor,currency_code,hlc,hlc_device) \
          VALUES ('s','e','friend',500,'CLP',0,'')",
     );
-    assert_eq!(a.batch(&b), None);
+    let payload = a.payload(&b);
+    assert_eq!(ids(&payload.groups[0].rows), ["e", "e-a", "e-c", "s"]);
+    assert_eq!(ids(&payload.catalogue), ["friend"]);
 }
 
 /// Its postings are deleted with it, so none is live to say where it was.
@@ -324,25 +313,150 @@ fn a_deleted_private_entry_is_not_announced() {
     assert_eq!(ids(&a.payload(&b).groups[0].rows), ["f", "f-a", "f-c"]);
 }
 
+/// An amount that no stamp or id holds by chance.
+const SECRET: i64 = -987_654_321;
+
+/// What `a` tells `b` of the deleted hidden part `id`: that it is deleted, and nothing else.
+fn deletion(a: &Mac, b: &Mac, id: &str) -> Payload {
+    let mut payload = a.payload(b);
+    let bytes = String::from_utf8(payload.encode().unwrap()).unwrap();
+    assert!(!bytes.contains("987654321"), "the amount is in the bytes");
+    let part = row(&mut payload, id);
+    let told: Vec<&str> = part
+        .fields
+        .iter()
+        .filter(|(_, f)| f.stamp.is_some())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(told, ["deleted"]);
+    assert_eq!(part.fields["amount_minor"].value, Value::Null);
+    assert_eq!(part.fields["currency_code"].value, Value::Null);
+    payload
+}
+
+/// The second Mac has the part, although what it says it holds doesn't reach it.
 #[test]
-fn a_dead_part_that_points_at_something_private_is_left_out() {
+fn a_hidden_part_deleted_after_a_batch_cut_short_is_deleted_there() {
     let (a, b) = pair();
     a.expense("e", "open");
-    a.leg("e-old", "e", Some("closed"), -1_000);
-    a.write(
-        "entry_share",
-        "s",
-        "INSERT INTO entry_share (id,entry_id,participant_id,amount_minor,currency_code,hlc,hlc_device) \
-         VALUES ('s','e','friend',500,'CLP',0,'')",
-    );
-    assert_eq!(a.batch(&b), None, "while they are live, nothing of it goes");
-    a.set("posting", "e-old", "deleted = 1");
-    a.set("entry_share", "s", "deleted = 1");
-    assert_eq!(ids(&a.payload(&b).groups[0].rows), ["e", "e-a", "e-c"]);
+    a.expense("f", "open");
+    a.leg("e-x", "e", Some("closed"), SECRET);
+    let cut = a
+        .store
+        .next_batch(&b.device, "h", b.store.held().unwrap(), false, 1)
+        .unwrap()
+        .unwrap();
+    let schema = a.store.schema_version().unwrap();
+    b.merge(&Payload::decode(&cut.bytes, schema).unwrap())
+        .unwrap();
+    let live = "SELECT count(*) FROM posting WHERE id = 'e-x' AND deleted = 0";
+    assert_eq!(b.int(live), 1);
+    let made = "SELECT hlc FROM field_clock WHERE entity_id = 'e-x' AND field = 'entry_id'";
+    let made = Hlc::from_u64(a.int(made) as u64);
+    let held = b.store.held().unwrap();
+    assert!(held.iter().all(|(_, hlc)| hlc < made), "the case at hand");
+
+    a.set("posting", "e-x", "deleted = 1");
+    b.merge(&deletion(&a, &b, "e-x")).unwrap();
+    assert_eq!(b.int(live), 0);
+    let amount = "SELECT amount_minor FROM posting WHERE id = 'e-x'";
+    assert_eq!(b.int(amount), SECRET, "it keeps what it knew");
+    assert_eq!(a.batch(&b), None);
+}
+
+/// Its amount no longer goes, but the other Mac was told of that change while the part was live, and
+/// must not take it for one that this Mac doesn't know.
+#[test]
+fn what_was_told_of_a_hidden_part_still_counts_as_seen_once_the_other_mac_deletes_it() {
+    let (a, b) = pair();
+    a.expense("e", "open");
+    a.leg("e-x", "e", Some("closed"), 1);
+    a.set("posting", "e-x", &format!("amount_minor = {SECRET}"));
+    let told = Hlc::from_u64(a.int("SELECT max(hlc) FROM change_log") as u64);
+    b.merge(&a.payload(&b)).unwrap();
+    b.set("posting", "e-x", "deleted = 1");
+    a.merge(&b.payload(&a)).unwrap();
+
+    let payload = deletion(&a, &Mac::new(3), "e-x");
+    assert_eq!(payload.groups[0].seen.get(&a.device), Some(told));
 }
 
 #[test]
-fn entries_that_later_slices_send_are_not_sent() {
+fn a_hidden_part_made_and_deleted_before_the_other_mac_had_it_leaves_nothing_there() {
+    let (a, b) = pair();
+    a.expense("e", "open");
+    a.leg("e-x", "e", Some("closed"), SECRET);
+    a.set("posting", "e-x", "deleted = 1");
+    // A payment between members, whole: it is known only by its deletion.
+    a.entry("p");
+    a.set("journal_entry", "p", "kind = 'settlement'");
+    a.leg("p-x", "p", Some("closed"), SECRET);
+    a.set("journal_entry", "p", "deleted = 1");
+    a.set("posting", "p-x", "deleted = 1");
+    let payload = deletion(&a, &b, "e-x");
+    deletion(&a, &b, "p-x");
+    for _ in 0..2 {
+        b.merge(&payload).unwrap();
+        assert_eq!(b.int("SELECT count(*) FROM posting"), 2);
+        assert_eq!(b.text("SELECT group_concat(id) FROM journal_entry"), "e");
+    }
+    assert_eq!(a.batch(&b), None, "it isn't told again");
+
+    // Restored, the payment it never had arrives whole.
+    a.set("journal_entry", "p", "deleted = 0");
+    a.set("posting", "p-x", "deleted = 0");
+    b.merge(&a.payload(&b)).unwrap();
+    let amount = "SELECT amount_minor FROM posting WHERE id = 'p-x' AND deleted = 0";
+    assert_eq!(b.int(amount), SECRET);
+}
+
+#[test]
+fn a_hidden_part_that_comes_back_to_life_arrives_with_its_amount() {
+    for had_it in [true, false] {
+        let (a, b) = pair();
+        a.expense("e", "open");
+        a.leg("e-x", "e", Some("closed"), SECRET);
+        if had_it {
+            b.merge(&a.payload(&b)).unwrap();
+        }
+        a.set("posting", "e-x", "deleted = 1");
+        b.merge(&deletion(&a, &b, "e-x")).unwrap();
+        a.set("posting", "e-x", "deleted = 0");
+        b.merge(&a.payload(&b)).unwrap();
+        let amount = "SELECT amount_minor FROM posting WHERE id = 'e-x' AND deleted = 0";
+        assert_eq!(b.int(amount), SECRET, "had it: {had_it}");
+        assert_eq!(b.text("SELECT leg FROM posting WHERE id = 'e-x'"), "hidden");
+    }
+}
+
+#[test]
+fn the_deletion_of_a_hidden_part_arrives_twice_and_changes_once() {
+    let (a, b) = pair();
+    a.expense("e", "open");
+    a.leg("e-x", "e", Some("closed"), SECRET);
+    b.merge(&a.payload(&b)).unwrap();
+    a.set("posting", "e-x", "deleted = 1");
+    let payload = deletion(&a, &b, "e-x");
+    assert_eq!(b.merge(&payload).unwrap().changed, 1);
+    let logged = b.int("SELECT count(*) FROM change_log");
+    assert_eq!(b.merge(&payload).unwrap().changed, 0);
+    assert_eq!(b.int("SELECT count(*) FROM change_log"), logged);
+}
+
+#[test]
+fn a_deleted_hidden_part_that_says_more_is_malformed() {
+    let (a, b) = pair();
+    a.expense("e", "open");
+    a.leg("e-x", "e", Some("closed"), SECRET);
+    a.set("posting", "e-x", "deleted = 1");
+    let mut payload = deletion(&a, &b, "e-x");
+    let fields = &mut row(&mut payload, "e-x").fields;
+    fields.get_mut("amount_minor").unwrap().value = Value::Int(5);
+    assert_eq!(b.merge(&payload), Err(SyncError::Malformed));
+}
+
+#[test]
+fn a_reconciled_entry_is_not_sent() {
     let (a, b) = pair();
     a.expense("reconciled", "open");
     a.store
@@ -351,16 +465,6 @@ fn entries_that_later_slices_send_are_not_sent() {
             "PRAGMA foreign_keys = OFF; \
              UPDATE posting SET status = 'reconciled', reconciliation_id = 'r' \
              WHERE id = 'reconciled-a'; PRAGMA foreign_keys = ON;",
-        )
-        .unwrap();
-    assert_eq!(a.batch(&b), None);
-    a.expense("cuotas", "open");
-    a.store
-        .connection()
-        .execute_batch(
-            "PRAGMA foreign_keys = OFF; \
-             UPDATE journal_entry SET kind = 'installment_purchase', installment_plan_id = 'p' \
-             WHERE id = 'cuotas'; PRAGMA foreign_keys = ON;",
         )
         .unwrap();
     assert_eq!(a.batch(&b), None);

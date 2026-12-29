@@ -1,7 +1,8 @@
 //! What the sync engine reads from this database for another Mac, and writes into it (docs/05).
 //!
-//! A row travels as it is now. Whether it may is decided on the row as it is now (ADR-0012), by
-//! the same rules on both sides: a row that this Mac would not send, it does not take either.
+//! A row travels as it is now. Whether it may is decided on the row as it is now (ADR-0012) and on
+//! the member who gets it (ADR-0023): the sender asks what the other member may see, the receiver
+//! what its own may. An account that they may not see goes as a hidden part of its entry.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -25,7 +26,7 @@ enum Place {
     Catalogue,
     /// With its parts, or not at all.
     Entry,
-    /// With the entry its `entry_id` names.
+    /// With the entry it is of: see [`entry_of`].
     Part,
     /// By itself.
     Alone,
@@ -45,7 +46,7 @@ struct Table {
 
 /// The tables that travel. One that is not here is never sent, and is refused when it comes.
 /// The catalogue goes first: what the entries need is read before them.
-static TABLES: [Table; 9] = [
+static TABLES: [Table; 12] = [
     Table {
         fixed: &["base_currency_code"],
         ..table("household", Place::Catalogue)
@@ -55,17 +56,14 @@ static TABLES: [Table; 9] = [
         fixed: &["kind"],
         ..table("category", Place::Catalogue)
     },
-    Table {
-        withheld: &["linked_account_id", "usual_split_json"],
-        ..table("account", Place::Catalogue)
-    },
+    table("account", Place::Catalogue),
+    table("external_participant", Place::Catalogue),
     Table {
         withheld: &[
             "payee_id",
             "recurring_rule_id",
             "recurring_date",
             "import_batch_id",
-            "installment_plan_id",
             "fingerprint",
         ],
         descriptive: &["entry_date", "description", "memo"],
@@ -76,9 +74,11 @@ static TABLES: [Table; 9] = [
         descriptive: &["category_id", "memo"],
         ..table("posting", Place::Part)
     },
+    table("entry_share", Place::Part),
+    table("installment_plan", Place::Part),
     Table {
-        withheld: &["settled_entry_id"],
-        ..table("entry_share", Place::Part)
+        withheld: &["paid_entry_id"],
+        ..table("installment", Place::Part)
     },
     table("budget_line", Place::Alone),
     table("fx_rate", Place::Alone),
@@ -93,6 +93,22 @@ const fn table(name: &'static str, place: Place) -> Table {
         descriptive: &[],
     }
 }
+
+/// What only its owner decides about a personal account (DEC-739).
+const OWNERS: [&str; 5] = [
+    "scope",
+    "owner_member_id",
+    "visibility",
+    "currency_code",
+    "kind",
+];
+
+/// `local_setting` key of a device whose join is final.
+const JOINED: &str = "sync.join_final.";
+
+/// Who gets a row: the member a Mac belongs to, `None` while it has none. Always read from this
+/// Mac's list of devices, never from what the other one sends.
+type Viewer<'a> = Option<&'a str>;
 
 /// What a merge changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -175,6 +191,42 @@ impl Store {
         )?)
     }
 
+    /// Notes that the first sync with `peer` is over and it can't cancel it. The value is this
+    /// Mac's own device: one with a new id, put back from a copy, starts without the mark.
+    pub fn mark_join_final(&self, w: &Write<'_>, peer: &str) -> Result<()> {
+        let me = self.local_device_id().ok_or(StoreError::NoLocalDevice)?;
+        let key = format!("{JOINED}{peer}");
+        if self.local_setting(&key)?.as_deref() != Some(me) {
+            w.set_local_setting(&key, me)?;
+        }
+        Ok(())
+    }
+
+    /// A Mac of this member is paired, or its join was final: then they decide about their own
+    /// accounts for good, also once that Mac is gone (DEC-747).
+    pub fn has_joined(&self, member: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM device d WHERE d.member_id = ?1 AND d.is_local = 0 \
+             AND d.paired_at IS NOT NULL AND (d.revoked_at IS NULL OR EXISTS \
+                 (SELECT 1 FROM local_setting s WHERE s.key = ?2 || d.id)))",
+            [member, JOINED],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The member another device belongs to.
+    fn member_of(&self, device: &str) -> Result<Option<String>> {
+        let member = self
+            .conn
+            .query_row(
+                "SELECT member_id FROM device WHERE id = ?1",
+                [device],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(member.flatten())
+    }
+
     /// `peer`, which holds `held` of the others' changes, knew every change of this row.
     pub fn is_known_to(&self, peer: &str, held: &Position, table: &str, id: &str) -> Result<bool> {
         let row = match Table::named(table) {
@@ -223,6 +275,8 @@ impl Store {
         // This Mac may have one of a third device's later changes and still lack an earlier one. A
         // batch claims no more than its sender holds, or the peer would never ask for that one.
         let me = self.local_device_id().ok_or(StoreError::NoLocalDevice)?;
+        let member = self.member_of(peer)?;
+        let viewer = member.as_deref();
         let held = payload.held.clone();
         let can_claim = |s: &Stamp| s.device == me || held.holds(s);
         let mut lacks = Vec::new();
@@ -235,7 +289,7 @@ impl Store {
         }
         for (index, id) in changed {
             let table = &TABLES[index];
-            let Some(rows) = shared_rows(conn, table, &id)? else {
+            let Some(rows) = shared_rows(conn, table, &id, viewer)? else {
                 continue;
             };
             let lacking = lacking(&rows, peer, &payload.from);
@@ -272,27 +326,132 @@ impl Store {
         if lacks.is_empty() && pending.is_empty() {
             return Ok(None);
         }
+        let splits = payload.catalogue.iter();
+        let splits: Vec<&str> = splits.filter_map(|r| text(r, "usual_split_json")).collect();
+        let friends = named_in_splits(conn, &splits)?;
+        for friend in friends {
+            if !payload.catalogue.iter().any(|r| r.id == friend.id) {
+                payload.catalogue.push(friend);
+            }
+        }
         pending.sort_by(|a, b| (&a.lacks, &a.id).cmp(&(&b.lacks, &b.id)));
 
-        fill(conn, Filling::new(payload, &lacks, max_rows)?, &pending)
+        let from = payload.from.clone();
+        let mut filling = Filling::new(payload, &lacks, max_rows)?;
+        fill(conn, &mut filling, &pending, viewer, |s| {
+            s.device == peer || from.holds(s)
+        })?;
+        filling.finish()
     }
 }
 
 /// Adds the groups in order until one doesn't fit; the rest is only counted. Each is read again:
 /// only the ones that go are held in memory.
-fn fill(conn: &Connection, mut filling: Filling, pending: &[Pending]) -> SyncResult<Option<Batch>> {
+fn fill(
+    conn: &Connection,
+    filling: &mut Filling,
+    pending: &[Pending],
+    viewer: Viewer<'_>,
+    has: impl Fn(&Stamp) -> bool,
+) -> SyncResult<()> {
     let mut is_open = true;
+    let mut added = HashSet::new();
     for p in pending {
         if is_open {
-            let rows = shared_rows(conn, p.table, &p.id)?.ok_or(SyncError::Storage)?;
+            let mut rows = shared_rows(conn, p.table, &p.id, viewer)?.ok_or(SyncError::Storage)?;
             let seen = seen(conn, &rows)?;
-            is_open = filling.add(&p.id, Group { seen, rows }, &p.lacks)?;
+            let early = hold_back_settlements(conn, &mut rows, &added, &has)?;
+            let lacks: Vec<Stamp> = p
+                .lacks
+                .iter()
+                .filter(|s| !early.contains(s))
+                .cloned()
+                .collect();
+            let names = named_participants(conn, &rows)?;
+            is_open = filling.add(&p.id, Group { seen, rows }, names, &lacks)?;
+            if is_open {
+                filling.leave(0, &early);
+                added.insert(p.id.as_str());
+            }
         }
         if !is_open {
             filling.leave(p.rows, &p.lacks);
         }
     }
-    filling.finish()
+    Ok(())
+}
+
+/// A friend's share names the reimbursement that closed it, which must be there first. When it is
+/// neither in this batch nor on the other Mac, the share goes as still open and the change that
+/// closed it is answered: it is left for the next batch.
+fn hold_back_settlements(
+    conn: &Connection,
+    rows: &mut [Row],
+    added: &HashSet<&str>,
+    has: impl Fn(&Stamp) -> bool,
+) -> Result<Vec<Stamp>> {
+    let mut early = Vec::new();
+    for share in rows.iter_mut().filter(|r| r.table == "entry_share") {
+        let Some(paid) = text(share, "settled_entry_id") else {
+            continue;
+        };
+        // The change that made it: nothing changes an entry's kind.
+        let made = conn
+            .prepare_cached(
+                "SELECT hlc, device_id FROM field_clock \
+                 WHERE entity = 'journal_entry' AND entity_id = ?1 AND field = 'kind'",
+            )?
+            .query_row([paid], |r| {
+                Ok(Stamp {
+                    hlc: stored_hlc(r.get(0)?),
+                    device: r.get(1)?,
+                })
+            })
+            .optional()?;
+        if added.contains(paid) || made.is_none_or(|s| has(&s)) {
+            continue;
+        }
+        early.extend(share.fields["settled_entry_id"].stamp.clone());
+        mask(share, &["settled_entry_id"]);
+    }
+    Ok(early)
+}
+
+/// The friends these rows name. They go with whatever names them: the position doesn't say whether
+/// the other Mac has one that nothing sent had named.
+fn named_participants(conn: &Connection, rows: &[Row]) -> Result<Vec<Row>> {
+    let ids: BTreeSet<&str> = rows
+        .iter()
+        .filter_map(|r| text(r, "participant_id"))
+        .collect();
+    let Some(table) = Table::named("external_participant") else {
+        return Ok(Vec::new());
+    };
+    let mut named = Vec::new();
+    for id in ids {
+        named.extend(read(conn, table, id)?);
+    }
+    Ok(named)
+}
+
+/// The friends these usual splits name, which hold ids inside their text.
+fn named_in_splits(conn: &Connection, splits: &[&str]) -> Result<Vec<Row>> {
+    let Some(table) = Table::named("external_participant") else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn.prepare_cached(
+        "SELECT id FROM external_participant WHERE instr(?1, id) > 0 ORDER BY id",
+    )?;
+    let mut named = BTreeMap::new();
+    for split in splits {
+        for id in stmt.query_map([split], |r| r.get::<_, String>(0))? {
+            let id = id?;
+            if let Some(row) = read(conn, table, &id)? {
+                named.insert(id, row);
+            }
+        }
+    }
+    Ok(named.into_values().collect())
 }
 
 /// The catalogue rows and groups with a change past `held`, of any device but `peer`: each with
@@ -331,7 +490,7 @@ fn changed_since(
                 continue;
             }
             let entry: Option<String> = conn
-                .prepare_cached(&format!("SELECT entry_id FROM {entity} WHERE id = ?1"))?
+                .prepare_cached(entry_of(TABLES[index].name))?
                 .query_row([&id], |r| r.get(0))
                 .optional()?;
             let entries = TABLES.iter().position(|t| t.place == Place::Entry);
@@ -339,6 +498,19 @@ fn changed_since(
         }
     }
     Ok(changed)
+}
+
+/// The entry a part is of.
+fn entry_of(table: &str) -> &'static str {
+    match table {
+        "posting" => "SELECT entry_id FROM posting WHERE id = ?1",
+        "entry_share" => "SELECT entry_id FROM entry_share WHERE id = ?1",
+        "installment_plan" => "SELECT id FROM journal_entry WHERE installment_plan_id = ?1",
+        _ => {
+            "SELECT e.id FROM installment i JOIN journal_entry e \
+             ON e.installment_plan_id = i.plan_id WHERE i.id = ?1"
+        }
+    }
 }
 
 /// Every row of the catalogue, as in [`changed_since`].
@@ -381,86 +553,248 @@ fn follows_a_currency(rows: &[Row], converted: &HashSet<String>) -> bool {
     })
 }
 
-/// A row, or an entry with its parts, as the other Mac may see it; `None` when it may not.
+/// A row, or an entry with its parts, as `viewer` may see it; `None` when they may not.
 ///
-/// A dead part that points at something the other Mac doesn't get is left out. When the entry is
-/// deleted too, a posting like that may have died with it, and then the whole entry stays here. The
-/// app deletes an entry before its postings, so one that died first was gone already. Where no
-/// posting died after the entry the order says nothing, and it stays here too.
-fn shared_rows(conn: &Connection, table: &Table, id: &str) -> Result<Option<Vec<Row>>> {
-    let Some(row) = read(conn, table, id)? else {
+/// A member sees an entry when they see one of its accounts whole, or when it is household data
+/// (ADR-0016): it has shares, it is a payment between members, or a friend's reimbursement. An
+/// account they don't see whole goes as a hidden part.
+fn shared_rows(
+    conn: &Connection,
+    table: &Table,
+    id: &str,
+    viewer: Viewer<'_>,
+) -> Result<Option<Vec<Row>>> {
+    let Some(mut row) = read(conn, table, id)? else {
         return Ok(None);
     };
     if table.place != Place::Entry {
-        return Ok(is_shared(conn, &row)?.then(|| vec![row]));
+        if !is_shared(conn, &row, viewer)? {
+            return Ok(None);
+        }
+        if let Some(link) = text(&row, "linked_account_id")
+            && !account(conn, link)?.is_some_and(|a| a.is_whole_for(viewer))
+        {
+            mask(&mut row, &["linked_account_id"]);
+        }
+        return Ok(Some(vec![row]));
     }
-    if text(&row, "kind") == Some("installment_purchase") {
+    let mut parts = parts(conn, &row)?;
+    if !is_entry_shared(conn, &row, &parts, viewer)? {
         return Ok(None);
     }
-    let entry_died = is_dead(&row).then(|| row.fields["deleted"].stamp.clone());
-    let died_with_it = |part: &Row| {
-        let entry_died = entry_died.as_ref();
-        part.table == "posting" && entry_died.is_some_and(|e| part.fields["deleted"].stamp > *e)
-    };
-    let mut rows = vec![row];
-    let mut has_hidden_posting = false;
-    for part in parts(conn, id)? {
-        if is_shared(conn, &part)? {
-            rows.push(part);
-        } else if !is_dead(&part) || died_with_it(&part) {
-            return Ok(None);
-        } else {
-            has_hidden_posting |= part.table == "posting";
+    for part in &mut parts {
+        let is_seen = match text(part, "account_id") {
+            Some(id) => account(conn, id)?.is_some_and(|a| a.is_whole_for(viewer)),
+            None => text(part, "leg") != Some("hidden"),
+        };
+        if !is_seen {
+            hide_account(part);
+            if is_dead(part) && part.table == "posting" {
+                leave_only_deletion(part);
+            }
         }
     }
-    let is_order_unknown = entry_died.is_some() && !rows.iter().any(died_with_it);
-    Ok((!(has_hidden_posting && is_order_unknown)).then_some(rows))
+    let mut rows = vec![row];
+    rows.append(&mut parts);
+    Ok(Some(rows))
 }
 
-/// Whether both members see this row, on its own terms: an entry also depends on its parts. An
-/// account the app keeps for itself is never one of these, whatever its visibility, and nothing
-/// deletes a household, a member or an account. A posting whose account this Mac doesn't have stays
-/// here with its entry: whoever has the account would lose it (docs/05, slice 5).
-fn is_shared(conn: &Connection, row: &Row) -> Result<bool> {
+/// The accounts and shares of a deleted entry are those it was deleted with: an edit changes them
+/// in place, but for the friends' part, which counts only beside no category.
+fn is_entry_shared(
+    conn: &Connection,
+    entry: &Row,
+    parts: &[Row],
+    viewer: Viewer<'_>,
+) -> Result<bool> {
+    let legs = || {
+        let postings = parts.iter().filter(|p| p.table == "posting");
+        postings.filter(|p| is_dead(entry) || !is_dead(p))
+    };
+    // Reconciled entries wait for slice 6 of M7, whoever may see them.
+    if legs().any(|p| text(p, "status") == Some("reconciled")) {
+        return Ok(false);
+    }
+    let is_live_share = |p: &Row| p.table == "entry_share" && !is_dead(p);
+    if text(entry, "kind") == Some("settlement") || parts.iter().any(is_live_share) {
+        return Ok(true);
+    }
+    let has_category = legs().any(|p| text(p, "leg") == Some("category"));
+    for leg in legs() {
+        // It came from the member who has the account.
+        if text(leg, "leg") == Some("hidden") {
+            return Ok(true);
+        }
+        let Some(account) = text(leg, "account_id")
+            .map(|id| account(conn, id))
+            .transpose()?
+            .flatten()
+        else {
+            continue;
+        };
+        let is_seen = if account.is_receivable {
+            !has_category
+        } else {
+            account.is_whole_for(viewer)
+        };
+        if is_seen {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What says who may see an account.
+struct Account {
+    is_household: bool,
+    owner: Option<String>,
+    is_open: bool,
+    /// A "Por cobrar", which the app keeps for its owner.
+    is_receivable: bool,
+}
+
+impl Account {
+    /// The rule of who sees what (DEC-704), and the only place it is written: the household's
+    /// accounts are both members' whole, a personal one its owner's, and the other member sees it
+    /// whole only when it is "Completa". Never a "Por cobrar".
+    fn is_whole_for(&self, viewer: Viewer<'_>) -> bool {
+        let is_own = self.owner.is_some() && self.owner.as_deref() == viewer;
+        is_own || (!self.is_receivable && (self.is_household || self.is_open))
+    }
+
+    fn belongs_to(&self, member: Viewer<'_>) -> bool {
+        !self.is_household && self.owner.is_some() && self.owner.as_deref() == member
+    }
+
+    fn of_row(row: &Row) -> Self {
+        Self {
+            is_household: text(row, "scope") == Some("household"),
+            owner: text(row, "owner_member_id").map(str::to_owned),
+            is_open: text(row, "visibility") == Some("shared_full"),
+            is_receivable: text(row, "system_role").is_some(),
+        }
+    }
+}
+
+fn account(conn: &Connection, id: &str) -> Result<Option<Account>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT scope, owner_member_id, visibility, system_role FROM account WHERE id = ?1",
+        )?
+        .query_row([id], |r| {
+            Ok(Account {
+                is_household: r.get::<_, String>(0)? == "household",
+                owner: r.get(1)?,
+                is_open: r.get::<_, String>(2)? == "shared_full",
+                is_receivable: r.get::<_, Option<String>>(3)?.is_some(),
+            })
+        })
+        .optional()?)
+}
+
+/// Whether `viewer` sees this row, which is no entry nor part of one. Nothing deletes a household,
+/// a member or an account.
+fn is_shared(conn: &Connection, row: &Row, viewer: Viewer<'_>) -> Result<bool> {
     Ok(match row.table.as_str() {
         "household" | "member" => !is_dead(row),
-        "account" => {
-            !is_dead(row)
-                && text(row, "visibility") == Some("shared_full")
-                && text(row, "system_role").is_none()
+        "account" => !is_dead(row) && Account::of_row(row).is_whole_for(viewer),
+        "budget_line" => {
+            text(row, "scope") == Some("household")
+                || (viewer.is_some() && text(row, "member_id") == viewer)
         }
-        "budget_line" => text(row, "scope") == Some("household"),
-        "entry_share" => text(row, "participant_id").is_none(),
-        "posting" => {
-            let is_on_shared_account = match text(row, "account_id") {
-                Some(account) => conn
-                    .prepare_cached(
-                        "SELECT visibility = 'shared_full' AND system_role IS NULL \
-                         FROM account WHERE id = ?1",
-                    )?
-                    .query_row([account], |r| r.get(0))
-                    .optional()?
-                    .unwrap_or(false),
-                None => true,
-            };
-            is_on_shared_account
-                && text(row, "leg") != Some("hidden")
-                && text(row, "status") != Some("reconciled")
-        }
+        "external_participant" => is_named(conn, &row.id, viewer)?,
         _ => true,
     })
 }
 
-/// The postings and then the shares of an entry, dead ones too.
-fn parts(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
+/// Whether something `viewer` sees names this friend: an entry, or an account's usual split.
+fn is_named(conn: &Connection, participant: &str, viewer: Viewer<'_>) -> Result<bool> {
+    let ids = |sql: &str| -> Result<Vec<String>> {
+        let mut stmt = conn.prepare_cached(sql)?;
+        let ids = stmt.query_map([participant], |r| r.get(0))?;
+        Ok(ids.collect::<std::result::Result<_, _>>()?)
+    };
+    if let Some(entries) = Table::named("journal_entry") {
+        for id in ids("SELECT DISTINCT entry_id FROM entry_share WHERE participant_id = ?1")? {
+            if shared_rows(conn, entries, &id, viewer)?.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    for id in ids("SELECT id FROM account WHERE instr(usual_split_json, ?1) > 0")? {
+        if account(conn, &id)?.is_some_and(|a| a.is_whole_for(viewer)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Leaves the account of a posting or a plan out: what is behind the amount, not that something is.
+fn hide_account(part: &mut Row) {
+    if part.table == "posting" {
+        mask(part, &HIDDEN);
+        if let Some(leg) = part.fields.get_mut("leg") {
+            leg.value = Value::Text("hidden".to_owned());
+        }
+    } else {
+        mask(part, &["account_id"]);
+    }
+}
+
+/// A deleted hidden part says only that: the other Mac may never have had it, and this one can't
+/// always tell (N-718). One that has it knows the rest.
+fn leave_only_deletion(part: &mut Row) {
+    for (name, field) in &mut part.fields {
+        match name.as_str() {
+            "deleted" => {}
+            // Which entry it is of, and that it is hidden, without saying since when.
+            "entry_id" | "leg" => field.stamp = None,
+            _ => {
+                *field = Field {
+                    value: Value::Null,
+                    stamp: None,
+                }
+            }
+        }
+    }
+}
+
+fn is_deleted_hidden(row: &Row) -> bool {
+    row.table == "posting" && text(row, "leg") == Some("hidden") && is_dead(row)
+}
+
+/// What a hidden part doesn't say. They carry no stamp, so they never win over the real ones, and
+/// a change of nothing else is not mentioned.
+const HIDDEN: [&str; 3] = ["leg", "account_id", "status"];
+
+fn mask(row: &mut Row, columns: &[&str]) {
+    for column in columns {
+        if let Some(field) = row.fields.get_mut(*column) {
+            *field = Field {
+                value: Value::Null,
+                stamp: None,
+            };
+        }
+    }
+}
+
+/// The postings, the shares and the plan with its installments of an entry, dead ones too.
+fn parts(conn: &Connection, entry: &Row) -> Result<Vec<Row>> {
+    let plan = text(entry, "installment_plan_id");
     let mut rows = Vec::new();
     for table in TABLES.iter().filter(|t| t.place == Place::Part) {
+        let (column, of) = match table.name {
+            "installment_plan" => ("id", plan),
+            "installment" => ("plan_id", plan),
+            _ => ("entry_id", Some(entry.id.as_str())),
+        };
+        let Some(of) = of else { continue };
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT id FROM {} WHERE entry_id = ?1 ORDER BY id",
+            "SELECT id FROM {} WHERE {column} = ?1 ORDER BY id",
             table.name
         ))?;
         let ids: Vec<String> = stmt
-            .query_map([entry], |r| r.get(0))?
+            .query_map([of], |r| r.get(0))?
             .collect::<std::result::Result<_, _>>()?;
         for id in ids {
             rows.extend(read(conn, table, &id)?);
@@ -526,7 +860,9 @@ fn read(conn: &Connection, table: &Table, id: &str) -> Result<Option<Row>> {
 }
 
 /// The last change of an entry's `rows` that this Mac knows, per device, from its log: a clock
-/// keeps only the change that won. A change of nothing but withheld columns is not mentioned.
+/// keeps only the change that won. A change of nothing but columns that don't go, or go masked, is
+/// not mentioned: a masked one has no stamp, and one that ever changed has. Of a deleted hidden part,
+/// what the other Mac was told while it was live counts too.
 /// Empty for a row by itself, which has no money side.
 fn seen(conn: &Connection, rows: &[Row]) -> Result<Position> {
     let mut seen = Position::default();
@@ -543,7 +879,13 @@ fn seen(conn: &Connection, rows: &[Row]) -> Result<Position> {
         for change in found {
             let (device, hlc, fields) = change?;
             let fields: Map<String, Json> = serde_json::from_str(&fields).unwrap_or_default();
-            if fields.keys().any(|f| row.fields.contains_key(f)) {
+            let is_sent = |f: &String| {
+                let was_told = is_deleted_hidden(row) && !HIDDEN.contains(&f.as_str());
+                row.fields
+                    .get(f)
+                    .is_some_and(|f| f.stamp.is_some() || was_told)
+            };
+            if fields.keys().any(is_sent) {
                 seen.raise(&device, stored_hlc(hlc));
             }
         }
@@ -595,23 +937,42 @@ impl Write<'_> {
             .local_device_id()
             .ok_or(StoreError::NoLocalDevice)?;
         check_shape(conn, payload)?;
+        let (mine, theirs) = (
+            self.store().local_member_id()?,
+            self.store().member_of(peer)?,
+        );
+        let (member, viewer) = (mine.as_deref(), theirs.as_deref());
 
-        let hidden = hidden_roots(conn, payload)?;
+        let hidden = hidden_roots(conn, payload, viewer)?;
         let catalogue = payload.catalogue.iter().map(std::slice::from_ref);
         let groups = payload.groups.iter().map(|g| g.rows.as_slice());
         let mut open_rows: Vec<&Row> = Vec::new();
         for rows in catalogue.chain(groups) {
-            if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
+            if is_unknown_deletion(conn, rows)? {
+                continue;
+            }
+            if is_lost_here(conn, rows, member)? {
+                // Slice 11 decides what the person sees of it.
+                tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
+            } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
                 open_rows.extend(rows);
+            } else if takes_over(conn, &rows[0], peer, member, viewer)? {
+                tracing::warn!(account = %rows[0].id, "only its owner changes who sees an account");
             } else if !self.is_old_news(rows, me)? {
                 return Err(SyncError::Malformed);
             }
         }
 
         let mut changes = Vec::new();
+        // What the other member changed of this one's accounts and only its owner may.
+        let mut kept: Vec<(&Row, Vec<&str>)> = Vec::new();
         for theirs in open_rows {
             let table = Table::named(&theirs.table).ok_or(SyncError::Malformed)?;
             let mine = read(conn, table, &theirs.id)?;
+            // The deletion of a part this Mac never had.
+            if mine.is_none() && is_deleted_hidden(theirs) {
+                continue;
+            }
             let is_moved = |m: &Row| text(m, "entry_id") != text(theirs, "entry_id");
             if table.place == Place::Part && mine.as_ref().is_some_and(is_moved) {
                 return Err(SyncError::Malformed);
@@ -625,7 +986,18 @@ impl Write<'_> {
             if mine.as_ref().is_some_and(is_refixed) {
                 return Err(SyncError::Malformed);
             }
-            let won = winners(mine.as_ref(), theirs, me, self.store().now_ms())?;
+            let mut won = winners(mine.as_ref(), theirs, me, self.store().now_ms())?;
+            if let Some(mine) = mine.as_ref().filter(|m| is_of(m, member, viewer))
+                && !was_taken_here(conn, mine, theirs, me)?
+            {
+                let is_owners = |f: &&str| {
+                    OWNERS.contains(f) && mine.fields[*f].value != theirs.fields[*f].value
+                };
+                if won.iter().any(is_owners) {
+                    kept.push((theirs, won.iter().copied().filter(is_owners).collect()));
+                    won.retain(|f| !is_owners(f));
+                }
+            }
             if !won.is_empty() {
                 changes.push(Change {
                     table,
@@ -643,7 +1015,7 @@ impl Write<'_> {
             return Err(SyncError::Storage);
         }
         for group in &payload.groups {
-            if money_side_met(conn, payload, group)? {
+            if money_side_met(conn, payload, group, viewer)? {
                 return Err(SyncError::Storage);
             }
         }
@@ -660,9 +1032,16 @@ impl Write<'_> {
             self.write_change(c)?;
         }
 
-        check_result(conn, payload, &changed)?;
+        // Stamped again, so that the other Mac takes them back.
+        for (account, fields) in &kept {
+            let after = account.stamps().map(|s| s.hlc).max().unwrap_or_default();
+            self.store()
+                .restamp(self.tx(), "account", &account.id, fields, after)?;
+        }
+
+        check_result(conn, payload, &changed, member)?;
         for c in changes.iter().filter(|c| is_handed_over(c)) {
-            if has_unknown_payment(conn, &c.theirs.id, peer, &payload.held)? {
+            if has_unknown_payment(conn, &c.theirs.id, (peer, viewer), &payload.held)? {
                 return Err(SyncError::Storage);
             }
         }
@@ -819,24 +1198,40 @@ fn check_shape(conn: &Connection, payload: &Payload) -> SyncResult<()> {
             columns.insert(table.name, sent_columns(conn, table)?);
         }
         let columns = &columns[table.name];
+        let is_deletion = is_deleted_hidden(row);
         let holds = |(name, field): (&String, &Field)| {
             columns.get(name).is_some_and(|c| match field.value {
-                Value::Null => !c.is_required,
+                Value::Null => !c.is_required || is_deletion,
                 Value::Int(_) => !c.is_text,
                 Value::Text(_) => c.is_text,
             })
         };
         let is_whole = row.fields.len() == columns.len() && row.fields.iter().all(holds);
         let is_other_household = table.name == "household" && row.id != payload.household;
-        if !is_whole || is_other_household {
+        // What a hidden part doesn't say, it doesn't claim to know either.
+        let is_told = |f: &&str| row.fields.get(*f).is_some_and(|f| f.stamp.is_some());
+        let is_bare = text(row, "leg") != Some("hidden") || !HIDDEN.iter().any(is_told);
+        let says_more = is_deletion && {
+            let mut bare = row.clone();
+            leave_only_deletion(&mut bare);
+            bare != *row
+        };
+        if !is_whole || is_other_household || !is_bare || says_more {
             return Err(SyncError::Malformed);
         }
     }
     let place = |r: &Row| Table::named(&r.table).map(|t| t.place);
     let is_group = |g: &Group| match g.rows.split_first() {
-        Some((first, parts)) if place(first) == Some(Place::Entry) => parts.iter().all(|p| {
-            place(p) == Some(Place::Part) && text(p, "entry_id") == Some(first.id.as_str())
-        }),
+        Some((first, parts)) if place(first) == Some(Place::Entry) => {
+            let plan = text(first, "installment_plan_id");
+            parts.iter().all(|p| match p.table.as_str() {
+                "installment_plan" => plan == Some(p.id.as_str()),
+                "installment" => plan.is_some() && text(p, "plan_id") == plan,
+                _ => {
+                    place(p) == Some(Place::Part) && text(p, "entry_id") == Some(first.id.as_str())
+                }
+            })
+        }
         Some((first, rest)) => place(first) == Some(Place::Alone) && rest.is_empty(),
         None => false,
     };
@@ -875,16 +1270,120 @@ fn sent_columns(conn: &Connection, table: &Table) -> Result<BTreeMap<String, Col
 fn hidden_roots<'p>(
     conn: &Connection,
     payload: &'p Payload,
+    viewer: Viewer<'_>,
 ) -> SyncResult<HashSet<(&'p str, &'p str)>> {
     let mut hidden = HashSet::new();
     let groups = payload.groups.iter().map(|g| &g.rows[0]);
     for root in payload.catalogue.iter().chain(groups) {
         let table = Table::named(&root.table).ok_or(SyncError::Malformed)?;
-        if read(conn, table, &root.id)?.is_some() && shared_rows(conn, table, &root.id)?.is_none() {
+        if read(conn, table, &root.id)?.is_some()
+            && shared_rows(conn, table, &root.id, viewer)?.is_none()
+        {
             hidden.insert((table.name, root.id.as_str()));
         }
     }
     Ok(hidden)
+}
+
+/// An account of this Mac's `member`, seen from the Mac of another one.
+fn is_of(row: &Row, member: Viewer<'_>, sender: Viewer<'_>) -> bool {
+    row.table == "account" && member != sender && Account::of_row(row).belongs_to(member)
+}
+
+/// The other member's Mac says it changed who sees this one's private account, or whose it is. Told
+/// from what came alone: an answer that depended on the values or stamps here would give them away.
+fn takes_over(
+    conn: &Connection,
+    theirs: &Row,
+    peer: &str,
+    member: Viewer<'_>,
+    sender: Viewer<'_>,
+) -> Result<bool> {
+    let Some(table) = Table::named(&theirs.table) else {
+        return Ok(false);
+    };
+    let is_mine = read(conn, table, &theirs.id)?.is_some_and(|m| is_of(&m, member, sender));
+    let is_theirs = |f: &&str| {
+        let stamp = theirs.fields.get(*f).and_then(|f| f.stamp.as_ref());
+        stamp.is_some_and(|s| s.device == peer)
+    };
+    Ok(is_mine && OWNERS.iter().any(is_theirs))
+}
+
+/// This Mac's own change made the account its member's, taking it from the member who claims it
+/// back in `theirs`, when their Mac was already paired. Only bytes nobody's app writes do that, and
+/// defending it would go back and forth forever.
+fn was_taken_here(conn: &Connection, mine: &Row, theirs: &Row, me: &str) -> Result<bool> {
+    let (Some(stamp), Some(claimant)) = (
+        &mine.fields["owner_member_id"].stamp,
+        text(theirs, "owner_member_id"),
+    ) else {
+        return Ok(false);
+    };
+    if stamp.device != me {
+        return Ok(false);
+    }
+    let hlc = column_hlc(stamp.hlc);
+    let log: Option<String> = conn
+        .prepare_cached(
+            "SELECT fields_json FROM change_log WHERE entity = 'account' AND entity_id = ?1 \
+             AND device_id = ?2 AND hlc = ?3",
+        )?
+        .query_row(params![mine.id, me, hlc], |r| r.get(0))
+        .optional()?;
+    let log: Map<String, Json> = log
+        .and_then(|l| serde_json::from_str(&l).ok())
+        .unwrap_or_default();
+    let had = log.get("owner_member_id").and_then(|c| c["old"].as_str());
+    let millis = i64::try_from(stamp.hlc.millis()).unwrap_or(i64::MAX);
+    let was_paired: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM device WHERE member_id = ?1 AND is_local = 0 \
+         AND unixepoch(paired_at) * 1000 <= ?2)",
+        params![claimant, millis],
+        |r| r.get(0),
+    )?;
+    Ok(had == Some(claimant) && was_paired)
+}
+
+/// An entry this Mac never had comes deleted, with a hidden part that doesn't say its amount. There
+/// is nothing to delete, and without that part it could not be restored. If it is, it comes whole.
+fn is_unknown_deletion(conn: &Connection, rows: &[Row]) -> Result<bool> {
+    let Some(table) = Table::named(&rows[0].table).filter(|t| t.place == Place::Entry) else {
+        return Ok(false);
+    };
+    Ok(is_dead(&rows[0])
+        && rows.iter().any(is_deleted_hidden)
+        && read(conn, table, &rows[0].id)?.is_none())
+}
+
+/// An entry that comes with a hidden part for an account of this Mac's `member` which this Mac
+/// doesn't have: only a lost or restored database gets one. Taking it would say that the account is
+/// the other member's.
+fn is_lost_here(conn: &Connection, rows: &[Row], member: Viewer<'_>) -> Result<bool> {
+    let (entry, Some(member)) = (&rows[0], member) else {
+        return Ok(false);
+    };
+    let Some(payer) = text(entry, "payer_member_id") else {
+        return Ok(false);
+    };
+    let is_payment = text(entry, "kind") == Some("settlement");
+    let table = Table::named("posting");
+    let is_live_hidden = |r: &&Row| text(r, "leg") == Some("hidden") && !is_dead(r);
+    for part in rows.iter().filter(is_live_hidden) {
+        let is_paid_from = matches!(part.fields["amount_minor"].value, Value::Int(i) if i < 0);
+        let is_own = if is_paid_from {
+            payer == member
+        } else {
+            is_payment && payer != member
+        };
+        if is_own
+            && let Some(table) = table
+            && read(conn, table, &part.id)?.is_none()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// An account that got another owner, or became the household's.
@@ -905,7 +1404,7 @@ fn is_handed_over(c: &Change<'_>) -> bool {
 fn has_unknown_payment(
     conn: &Connection,
     account: &str,
-    peer: &str,
+    (peer, viewer): (&str, Viewer<'_>),
     held: &Position,
 ) -> SyncResult<bool> {
     let entries = Table::named("journal_entry").ok_or(SyncError::Storage)?;
@@ -922,8 +1421,7 @@ fn has_unknown_payment(
         .and_then(Iterator::collect)
         .map_err(StoreError::from)?;
     for id in paid {
-        // One that is never sent waits for slice 5 (docs/05).
-        if let Some(rows) = shared_rows(conn, entries, &id)?
+        if let Some(rows) = shared_rows(conn, entries, &id, viewer)?
             && !knows(peer, held, &rows)
         {
             return Ok(true);
@@ -950,14 +1448,19 @@ fn mixes_currencies(c: &Change<'_>) -> bool {
 /// The money side of this entry changed on both Macs, neither knowing the other's change. Its
 /// deletion is part of it, unless both deleted it. Only what both Macs have counts: the other can't
 /// know a change of a part that was never sent.
-fn money_side_met(conn: &Connection, payload: &Payload, theirs: &Group) -> Result<bool> {
+fn money_side_met(
+    conn: &Connection,
+    payload: &Payload,
+    theirs: &Group,
+    viewer: Viewer<'_>,
+) -> Result<bool> {
     let (Some(entry), Some(table)) = (theirs.rows.first(), Table::named("journal_entry")) else {
         return Ok(false);
     };
     if entry.table != table.name {
         return Ok(false);
     }
-    let Some(mine) = shared_rows(conn, table, &entry.id)? else {
+    let Some(mine) = shared_rows(conn, table, &entry.id, viewer)? else {
         return Ok(false);
     };
     let is_retyped = is_retyped(conn, payload, &mine, &theirs.rows)?;
@@ -1032,16 +1535,35 @@ fn touches(group: &Group, changed: &HashSet<(&str, &str)>) -> bool {
     group.rows.iter().any(is_changed)
 }
 
-/// What changed is something this Mac would send, the categories still form a tree and none was
+/// What changed is something this Mac's `member` may see, the categories still form a tree and none was
 /// merged into itself by way of others, and no account has two opening balances.
 fn check_result(
     conn: &Connection,
     payload: &Payload,
     changed: &HashSet<(&str, &str)>,
+    member: Viewer<'_>,
 ) -> SyncResult<()> {
     for (table, id) in changed_roots(payload, changed)? {
-        if shared_rows(conn, table, id)?.is_none() {
+        // What names a friend may come in a later batch.
+        if table.name == "external_participant" {
+            continue;
+        }
+        // A Mac that is joining doesn't know yet whose it is, but nothing deletes these.
+        if matches!(table.name, "household" | "member" | "account")
+            && read(conn, table, id)?.is_some_and(|r| is_dead(&r))
+        {
             return Err(SyncError::Malformed);
+        }
+        if member.is_some() && shared_rows(conn, table, id, member)?.is_none() {
+            return Err(SyncError::Malformed);
+        }
+    }
+    // An account that isn't sent is never named.
+    for group in payload.groups.iter().filter(|g| touches(g, changed)) {
+        for named in group.rows.iter().filter_map(|r| text(r, "account_id")) {
+            if account(conn, named)?.is_none() {
+                return Err(SyncError::Malformed);
+            }
         }
     }
     if changed.iter().any(|(table, _)| *table == "category")
@@ -1118,8 +1640,18 @@ fn refusal(conn: &Connection, e: rusqlite::Error, c: &Change<'_>) -> SyncError {
     }
 }
 
-/// This Mac's row has a value in a column that is never sent.
+/// This Mac's row has a value in a column that is never sent, or that came masked.
 fn holds_withheld(conn: &Connection, c: &Change<'_>) -> Result<bool> {
+    let is_masked = |(name, mine): (&String, &Field)| {
+        let theirs = &c.theirs.fields[name];
+        mine.stamp.is_some() && theirs.stamp.is_none() && mine.value != theirs.value
+    };
+    if c.mine
+        .as_ref()
+        .is_some_and(|m| m.fields.iter().any(is_masked))
+    {
+        return Ok(true);
+    }
     if c.table.withheld.is_empty() {
         return Ok(false);
     }

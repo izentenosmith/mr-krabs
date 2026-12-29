@@ -30,11 +30,25 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Makes an entry so large that no other one fits in its batch.
 fn fill_a_batch(mac: &Mac, account: &str) -> String {
+    large_entry(mac, account, MAX_BATCH_BYTES * 5 / 8)
+}
+
+fn large_entry(mac: &Mac, account: &str, bytes: usize) -> String {
     let id = mac.spend(account, &food(), "1000", "relleno");
-    let size = MAX_BATCH_BYTES * 5 / 8;
+    // The longest note the app takes, of a letter that JSON writes with six bytes, in as many
+    // deleted parts as it needs.
+    let parts = bytes / (2_000 * 6);
     mac.exec(&format!(
-        "UPDATE journal_entry SET memo = replace(hex(zeroblob({})), '00', 'xx') WHERE id = '{id}'",
-        size / 2
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {parts}) \
+         INSERT INTO posting (id, entry_id, leg, category_id, amount_minor, currency_code, memo, \
+             deleted, hlc, hlc_device) \
+         SELECT substr(p.id, 1, 24) || printf('%012x', i), entry_id, leg, category_id, \
+             amount_minor, currency_code, replace(hex(zeroblob(2000)), '00', char(1)), 1, hlc, \
+             hlc_device \
+         FROM posting p, n WHERE entry_id = '{id}' AND leg = 'category'; \
+         INSERT INTO field_clock (entity, entity_id, field, hlc, device_id) \
+         SELECT 'posting', id, 'deleted', hlc, hlc_device FROM posting \
+         WHERE entry_id = '{id}' AND deleted = 1;"
     ));
     id
 }
@@ -230,7 +244,7 @@ fn an_entry_is_never_split_and_no_batch_passes_a_cap() {
             .sum::<i64>()
     };
     let half_entries = "SELECT count(*) FROM journal_entry e WHERE \
-         (SELECT count(*) FROM posting p WHERE p.entry_id = e.id) <> 2 OR \
+         (SELECT count(*) FROM posting p WHERE p.entry_id = e.id AND p.deleted = 0) <> 2 OR \
          (SELECT count(*) FROM entry_share s WHERE s.entry_id = e.id) \
            <> (CASE WHEN e.description = 'relleno' THEN 0 ELSE 2 END)";
     let (mut state, mut batches, mut left) = (b.hello_for(&a), 0, u64::MAX);
@@ -694,10 +708,7 @@ fn another_household_is_refused() {
 fn an_entry_too_large_for_a_batch_stops_the_sync_by_name() {
     let (a, b) = couple("too-large");
     let account = a.account("Corriente", "shared_full");
-    let id = fill_a_batch(&a, &account);
-    a.exec(&format!(
-        "UPDATE journal_entry SET memo = memo || memo WHERE id = '{id}'"
-    ));
+    let id = large_entry(&a, &account, MAX_BATCH_BYTES * 5 / 4);
     match a.engine.next_batch(&b.peer(), &b.hello_for(&a)) {
         Err(SyncError::TooLarge { id: named, bytes }) => {
             assert_eq!(named, id);
@@ -1473,7 +1484,17 @@ fn a_private_account_of_this_mac_is_not_changed_by_the_other() {
         narrow(&a, &account);
         b.tick();
         write(&b, &account);
-        assert_offer_refused(&b, &a, &SyncError::Malformed);
+        if what == "open-again" {
+            // Only its owner opens it: the change is left out, and stops nothing (DEC-739).
+            let before = a.lines("SELECT * FROM account");
+            assert_eq!(offer(&b, &a).unwrap().changed, 0);
+            assert_eq!(a.lines("SELECT * FROM account"), before);
+        } else if what == "post" {
+            // The partner didn't know, and the owner gets what is on their account (DEC-749).
+            assert_eq!(offer(&b, &a).unwrap().changed, 3);
+        } else {
+            assert_offer_refused(&b, &a, &SyncError::Malformed);
+        }
     }
 }
 
@@ -1601,7 +1622,7 @@ fn an_entry_or_a_rate_that_no_command_writes_is_malformed() {
     let rate = b.rate("2026-11-05", "950,12");
     sync(&a, &b);
     let leg = b.text(&format!(
-        "SELECT id FROM posting WHERE entry_id = '{entry}' AND leg = 'account'"
+        "SELECT id FROM posting WHERE entry_id = '{entry}' AND leg = 'category'"
     ));
     let cases = [
         (
@@ -1615,8 +1636,7 @@ fn an_entry_or_a_rate_that_no_command_writes_is_malformed() {
             "posting",
             &leg,
             format!(
-                "leg = 'category', account_id = NULL, status = NULL, category_id = '{}'",
-                delivery()
+                "leg = 'account', account_id = '{account}', status = 'cleared', category_id = NULL"
             ),
         ),
         ("rate", "fx_rate", &rate, "rate = 'abc'".to_owned()),
@@ -1695,65 +1715,6 @@ fn what_settling_up_cannot_read_is_malformed() {
         answers,
         ["payer", "settlement", "opening", "member"].map(|w| (w, malformed.clone()))
     );
-}
-
-/// Until slice 5 decides what each person sees, no Mac tells another about an entry that uses an
-/// account it doesn't have: it would arrive as if nobody had that account.
-#[test]
-fn an_entry_with_a_hidden_part_stays_on_its_mac() {
-    let (a, b) = couple("hidden-kept");
-    let account = a.account("De Ana", "shared_full");
-    let entry = a.spend(&account, &food(), "1000", "pan");
-    a.edit(&entry, json!({ "split": a.halves() }));
-    sync(&a, &b);
-    b.exec(&format!(
-        "UPDATE posting SET leg = 'hidden', account_id = NULL, status = NULL \
-         WHERE entry_id = '{entry}' AND leg = 'account'"
-    ));
-    b.ok(
-        "tx_edit_details",
-        json!({ "input": { "id": entry, "date": "2026-11-06", "description": "RESERVADO",
-                           "memo": "", "categoryId": food() } }),
-    );
-    assert!(b.batch_for(&a, &a.hello_for(&b)).is_none());
-    b.category("Mascotas");
-    let batch = b.batch_for(&a, &a.hello_for(&b)).unwrap();
-    let text = String::from_utf8(batch.bytes.clone()).unwrap();
-    assert!(!text.contains("RESERVADO") && !text.contains(&entry));
-    assert!(a.take(&b, &batch).unwrap().changed > 0);
-    let leg = format!("SELECT leg FROM posting WHERE entry_id = '{entry}' AND amount_minor < 0");
-    assert_eq!(a.text(&leg), "account");
-    // What the Mac with the account changes of it is not taken either.
-    a.edit(&entry, json!({ "description": "pan y queso" }));
-    assert_offer_refused(&a, &b, &SyncError::Malformed);
-}
-
-/// Its hidden part is deleted with it, and is no less hidden.
-#[test]
-fn a_payment_deleted_where_it_has_a_hidden_part_stays_on_its_mac() {
-    let (a, b) = couple("hidden-deleted");
-    let (theirs, mine) = (
-        a.account("De Ana", "shared_full"),
-        b.account("De Beto", "shared_full"),
-    );
-    sync(&a, &b);
-    let paid = b.ok(
-        "settlement_create",
-        json!({ "input": { "fromAccountId": mine, "toAccountId": theirs, "date": "2026-11-05",
-                           "amount": { "amount": "1000", "currency": "CLP" } } }),
-    );
-    let paid = paid["id"].as_str().unwrap();
-    sync(&a, &b);
-    let is_compared = |mac: &Mac| mac.shared().iter().any(|line| line.contains(paid));
-    assert!(is_compared(&a) && is_compared(&b));
-    b.exec(&format!(
-        "UPDATE posting SET leg = 'hidden', account_id = NULL, status = NULL \
-         WHERE account_id = '{theirs}'"
-    ));
-    assert!(!is_compared(&b));
-    b.delete(paid);
-    assert!(b.batch_for(&a, &a.hello_for(&b)).is_none());
-    assert!(!is_compared(&b));
 }
 
 #[test]
@@ -2052,7 +2013,7 @@ fn when_a_private_account_changed_is_not_told() {
 
 /// The other Mac can't know of the link, which is never sent, so it did nothing wrong.
 #[test]
-fn a_card_with_a_section_that_the_other_mac_makes_another_account_is_not_its_fault() {
+fn a_card_with_a_section_that_the_other_mac_makes_another_account_stays_a_card() {
     let (a, b) = couple("section");
     let card = |name: &str, currency: &str| {
         json!({ "name": name, "kind": "credit_card", "currency": currency,
@@ -2072,7 +2033,12 @@ fn a_card_with_a_section_that_the_other_mac_makes_another_account_is_not_its_fau
         "account_update",
         json!({ "id": made["id"], "input": input }),
     );
-    assert_offer_refused(&b, &a, &SyncError::Storage);
+    sync(&b, &a);
+    for mac in [&a, &b] {
+        let account = &mac.ok("account_get", json!({ "id": made["id"] }))["account"];
+        assert_eq!(account["kind"], "credit_card");
+    }
+    assert_eq!(a.shared(), b.shared());
 }
 
 /// "Por cobrar" is the app's own and never fully shared: one that comes from the other Mac would
@@ -2080,7 +2046,7 @@ fn a_card_with_a_section_that_the_other_mac_makes_another_account_is_not_its_fau
 #[test]
 fn an_account_only_the_app_makes_is_refused() {
     let (a, b) = couple("planted");
-    let account = a.account("Corriente", "shared_full");
+    a.account("Corriente", "shared_full");
     sync(&a, &b);
     let planted = "0190d000-0000-7000-8000-0000000000aa";
     b.forge(
@@ -2090,7 +2056,7 @@ fn an_account_only_the_app_makes_is_refused() {
             "INSERT INTO account (id, name, kind, currency_code, scope, owner_member_id, \
              visibility, sort_order, hlc, hlc_device) VALUES ('{planted}', \
              'Por cobrar', 'other_asset', 'CLP', 'personal', '{}', 'shared_full', -1, 0, '')",
-            a.me()
+            b.me()
         ),
     );
     // An honest Mac never sends one, so the bytes say what the account is.
@@ -2103,19 +2069,6 @@ fn an_account_only_the_app_makes_is_refused() {
     let twin = a.twin("planted");
     assert!(twin.engine.apply(&b.peer(), &good).unwrap().changed > 0);
     let answer = a.engine.apply(&b.peer(), &bytes).map(|x| x.changed);
-    let entry = a.spend(&account, &food(), "9000", "cena");
-    a.edit(&entry, json!({ "split": a.with_a_friend() }));
-    let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
-    let friend = a.text("SELECT id FROM external_participant");
-    a.ok(
-        "reimbursement_create",
-        json!({ "input": { "participantId": friend, "shareIds": [share], "toAccountId": account,
-            "date": "2026-11-06", "description": "RESERVADO reembolso" } }),
-    );
-    if let Some(batch) = a.batch_for(&b, &b.hello_for(&a)) {
-        let text = String::from_utf8(batch.bytes).unwrap();
-        assert!(!text.contains("RESERVADO"), "the reimbursement was sent");
-    }
     assert_eq!(answer, Err(SyncError::Malformed));
 }
 

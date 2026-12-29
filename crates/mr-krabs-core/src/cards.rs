@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use mrk_domain::card::{
     self, CardDays, CardError, CardLeg, Cycle, DueInstallment, InstallmentPlan, LimitState,
 };
-use mrk_domain::{EntryKind, LegStatus, Posting, Share, validate_balanced, validate_civil_date};
+use mrk_domain::{
+    EntryKind, LegStatus, Posting, Share, validate_balanced, validate_civil_date, validate_period,
+};
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, InstallmentPlanRow, InstallmentRow, PostingRow, Visibility};
 
@@ -464,6 +466,41 @@ impl App {
         })
     }
 
+    /// Whether a purchase that came from another Mac is one this app could have made: its plan and
+    /// its installments are there, alive, and add up to what the card owes.
+    pub(crate) fn is_whole_purchase(&self, entry_id: &str) -> Result<bool, ApiError> {
+        let mut legs = self.store.entry_postings(entry_id)?;
+        legs.retain(|p| !p.deleted);
+        let Some(plan) = self.store.plan_of_entry(entry_id)? else {
+            return Ok(false);
+        };
+        let Some(plan) = self.store.installment_plan(&plan)? else {
+            return Ok(false);
+        };
+        let mut installments = self.store.installments_of(std::slice::from_ref(&plan.id))?;
+        installments.retain(|i| !i.deleted);
+        let Ok(parts) = InstallmentLegs::of(&legs) else {
+            return Ok(false);
+        };
+        let is_numbered = installments
+            .iter()
+            .zip(1..)
+            .all(|(i, number)| i.number == number && is_month(&i.due_month));
+        let sum: i128 = installments
+            .iter()
+            .map(|i| i128::from(i.amount_minor))
+            .sum();
+        Ok(!plan.deleted
+            && is_month(&plan.first_due_month)
+            && validate_civil_date(&plan.purchase_date).is_ok()
+            && is_numbered
+            && i64::try_from(installments.len()) == Ok(plan.installments)
+            && sum == i128::from(plan.total_minor)
+            && i128::from(plan.total_minor) == -i128::from(parts.account.amount_minor)
+            && plan.currency_code == parts.account.currency_code
+            && plan.account_id == parts.account.account_id)
+    }
+
     /// The installment count of an installment purchase's plan.
     pub(crate) fn installment_count(&self, entry_id: &str) -> Result<u8, ApiError> {
         let plan = self
@@ -789,6 +826,10 @@ pub(crate) struct InstallmentLegs<'a> {
     pub account: &'a PostingRow,
     pub price: &'a PostingRow,
     pub interest: Option<&'a PostingRow>,
+}
+
+fn is_month(text: &str) -> bool {
+    validate_period(text).is_ok()
 }
 
 impl<'a> InstallmentLegs<'a> {

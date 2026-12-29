@@ -299,6 +299,11 @@ pub fn seed_categories(locale: Locale) -> Vec<SeedCategory> {
         .collect()
 }
 
+/// Whether this is the id of a default account. Accounts have no `seed_key` to tell by.
+pub fn is_seed_account(id: &str) -> bool {
+    ACCOUNTS.iter().any(|a| seed_id(a.slug) == id)
+}
+
 /// The default savings and investment accounts, in the household's base currency.
 pub fn seed_accounts(locale: Locale, base_currency: &str) -> Vec<SeedAccount> {
     ACCOUNTS

@@ -135,7 +135,7 @@ fn household_reports(mac: &Mac) -> [Value; 2] {
 fn friends(mac: &Mac) -> Vec<String> {
     let all = mac.ok("participant_list", json!({}));
     let all = all.as_array().unwrap().iter();
-    all.map(|p| p["displayName"].as_str().unwrap().to_owned())
+    all.map(|p| p["name"].as_str().unwrap().to_owned())
         .collect()
 }
 fn code(answer: Result<Value, ApiError>) -> Option<ErrorCode> {
@@ -448,6 +448,8 @@ fn only_its_owner_changes_a_personal_accounts_visibility_owner_currency_and_type
         change(&b, &account, json!({ "name": "Corriente" })).unwrap();
         change(&b, &joint, json!({ "kind": "savings" })).unwrap();
         change(&b, &joint, json!({ "currency": "USD" })).unwrap();
+        // Before the account is hidden: what comes after is part 2's.
+        exchange(&a, &b);
         change(&a, &account, changes.clone()).unwrap();
     }
 }
@@ -743,13 +745,17 @@ fn the_partners_bytes_never_change_whose_an_account_is_or_who_sees_it() {
     exchange(&a, &b);
     change(&a, &account, json!({ "visibility": "private" })).unwrap();
     a.spend(&account, &food(), "7654321", "RESERVADO");
-    b.forge(
-        "account",
-        &account,
-        &format!(
-            "UPDATE account SET visibility = 'shared_full', sort_order = 3 WHERE id = '{account}'"
-        ),
-    );
+    // Two changes, or the one that opens it would change nothing there and not be sent.
+    for visibility in ["private", "shared_full"] {
+        b.forge(
+            "account",
+            &account,
+            &format!(
+                "UPDATE account SET visibility = '{visibility}', sort_order = 3 \
+                 WHERE id = '{account}'"
+            ),
+        );
+    }
     super::push(&b, &a);
     assert_eq!(settings(&a, &account)[0], "private");
     assert!(!first_bytes(&a, &b).contains("RESERVADO"));
@@ -796,20 +802,29 @@ fn texts_the_app_never_writes_and_new_rows_nobody_stamped_are_malformed() {
         }
     }
     let wrong = [
-        ("account", &account, "name = ''"),
-        ("account", &account, "name = '  '"),
-        ("account", &account, "number_mask = '•••• 44170'"),
-        ("member", &member, "display_name = ''"),
-        ("category", &category, "name = '', name_key = ''"),
+        ("account", &account, "name", ""),
+        ("account", &account, "name", "  "),
+        ("account", &account, "number_mask", "•••• 44170"),
+        ("member", &member, "display_name", ""),
+        ("category", &category, "name", ""),
     ];
-    for (n, (table, row, set)) in wrong.into_iter().enumerate() {
+    for (n, (table, row, column, text)) in wrong.into_iter().enumerate() {
         let from = b.twin(&format!("crafted-wrong-{n}"));
+        // The table refuses an empty name, so the bytes say it.
         from.forge(
             table,
             row,
-            &format!("UPDATE {table} SET {set} WHERE id = '{row}'"),
+            &format!("UPDATE {table} SET {column} = 'Otro' WHERE id = '{row}'"),
         );
-        let bytes = from.batch_for(&a, &a.hello_for(&from)).unwrap().bytes;
+        let good = from.batch_for(&a, &a.hello_for(&from)).unwrap().bytes;
+        let mut batch: Value = serde_json::from_slice(&good).unwrap();
+        let mut rows = batch["catalogue"].as_array_mut().unwrap().iter_mut();
+        let sent = rows.find(|r| r["id"] == **row).unwrap();
+        sent["fields"][column][0] = json!(text);
+        if table == "category" {
+            sent["fields"]["name_key"][0] = json!(text);
+        }
+        let bytes = serde_json::to_vec(&batch).unwrap();
         assert_refused(&from, &a, &bytes, &SyncError::Malformed);
     }
     // A second rate beside a good one, of which nobody says who made it.

@@ -8,13 +8,18 @@ use mrk_domain::{
     Leg, StoredLeg, normalize_name, roles, validate_balanced, validate_civil_date, validate_period,
 };
 use mrk_money::{Money, parse_rate_stored};
-use mrk_store::{EntryRow, Write};
+use mrk_store::{EntryRow, EntryShareRow, Write};
 use mrk_sync::wire::{FORMAT, Payload, Row, State, Value};
 use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, Position, SyncEngine, SyncError};
 
+use crate::accounts::{INSTITUTION_MAX, NUMBER_MASK_MAX, is_full_number};
+use crate::cards::INSTALLMENT_PURCHASE;
+use crate::categories::{CATEGORY_NAME_MAX, ICON_MAX};
+use crate::household::NAME_MAX;
 use crate::members::MAX_MEMBERS;
+use crate::seed::{is_seed_account, seed_id};
 use crate::support::{currency_code, sort_order, stored_leg};
-use crate::transactions::{SETTLEMENT, has_known_shape};
+use crate::transactions::{DESCRIPTION_MAX, MEMO_MAX, SETTLEMENT, has_known_shape};
 use crate::{ApiError, App, ErrorCode};
 
 /// One Mac's side of a sync. Locks the app for one call at a time, never while waiting.
@@ -55,7 +60,10 @@ impl SyncHandle {
     ///
     /// `UnknownPeer`: never paired, or revoked. `Storage`: not stored; call again.
     pub fn mark_join_final(&self, peer: &PeerId) -> Result<(), SyncError> {
-        self.call(peer, |_, _| Err(SyncError::Storage))
+        self.call(peer, |app, w| {
+            app.store.mark_join_final(w, peer.as_str())?;
+            Ok(())
+        })
     }
 
     /// Runs `f` in one transaction, once `peer` is known to be paired. A panic in `f` rolls it back
@@ -203,16 +211,22 @@ impl App {
     /// settlement goes to an account of the other member. The other Mac may have handed the account
     /// over meanwhile, so breaking this is nobody's fault.
     fn check_payer(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<(), SyncError> {
-        let owner = |leg: &StoredLeg| match &leg.posting.leg {
-            Leg::Account(id) => self.payer_of_account(id).map_err(refused),
+        // A hidden account is the other member's; a Mac that is joining doesn't know yet which.
+        let me = self.store.local_member_id()?;
+        let payer = &entry.payer_member_id;
+        let is_payers = |leg: &StoredLeg| match &leg.posting.leg {
+            Leg::Account(id) => {
+                let owner = self.payer_of_account(id).map_err(refused)?;
+                Ok(owner.map(|o| Some(&o) == payer.as_ref()))
+            }
+            Leg::Hidden => Ok::<_, SyncError>(me.as_ref().map(|me| Some(me) != payer.as_ref())),
             _ => Ok(None),
         };
+        let is_unknown = |leg: &StoredLeg| me.is_none() && leg.posting.leg == Leg::Hidden;
         let (from, to) = roles(legs).map_err(malformed)?;
-        let is_paid_by_owner = owner(from)? == entry.payer_member_id;
-        let is_paid_to_other = entry.kind != SETTLEMENT || {
-            let payee = owner(to)?;
-            payee.is_some() && payee != entry.payer_member_id
-        };
+        let is_paid_by_owner = is_unknown(from) || is_payers(from)? == Some(true);
+        let is_paid_to_other =
+            entry.kind != SETTLEMENT || is_unknown(to) || is_payers(to)? == Some(false);
         if is_paid_by_owner && is_paid_to_other {
             Ok(())
         } else {
@@ -237,11 +251,43 @@ impl App {
         validate_balanced(&postings).map_err(malformed)?;
 
         let shares = self.store.shares_of_entry(id)?;
-        if !has_known_shape(&entry, &legs, !shares.is_empty()) {
+        let is_purchase = entry.kind == INSTALLMENT_PURCHASE;
+        // The friends' part goes back into the category's: a purchase in cuotas has none.
+        let (legs, receivable) = if is_purchase {
+            (legs, None)
+        } else {
+            self.fold(&legs).map_err(refused)?
+        };
+        let has_plan = self.store.plan_of_entry(id)?.is_some();
+        if !has_known_shape(&entry, &legs, !shares.is_empty())
+            || has_plan != is_purchase
+            || (is_purchase && !self.is_whole_purchase(id).map_err(refused)?)
+        {
             return Err(SyncError::Malformed);
         }
         if entry.kind == SETTLEMENT || !shares.is_empty() {
-            self.check_payer(&entry, &legs)?;
+            // The two category legs of a purchase with interest have no role of their own.
+            let paid: Vec<_> = legs
+                .iter()
+                .filter(|l| !matches!(l.posting.leg, Leg::Category(_)))
+                .chain(
+                    legs.iter()
+                        .find(|l| matches!(l.posting.leg, Leg::Category(_))),
+                )
+                .cloned()
+                .collect();
+            self.check_payer(&entry, &paid)?;
+        }
+        let owed: i128 = shares
+            .iter()
+            .filter(|s| s.participant_id.is_some())
+            .map(|s| i128::from(s.amount_minor))
+            .sum();
+        let expected = receivable.map_or(0, |l| i128::from(l.posting.amount.minor));
+        let is_settled_by_friend =
+            |s: &EntryShareRow| s.settled_entry_id.is_none() || s.participant_id.is_some();
+        if owed != expected || !shares.iter().all(is_settled_by_friend) {
+            return Err(SyncError::Malformed);
         }
         let Some(first) = shares.first() else {
             return Ok(());
@@ -256,11 +302,11 @@ impl App {
             shared = shared.checked_add(part).map_err(malformed)?;
         }
         let mut spent = Money::zero(currency);
-        for p in postings
+        for l in legs
             .iter()
-            .filter(|p| matches!(p.leg, Leg::Category(_)))
+            .filter(|l| matches!(l.posting.leg, Leg::Category(_)))
         {
-            spent = spent.checked_add(p.amount).map_err(malformed)?;
+            spent = spent.checked_add(l.posting.amount).map_err(malformed)?;
         }
         if shared == spent && spent.minor > 0 && shares.iter().all(|s| s.amount_minor >= 0) {
             Ok(())
@@ -292,14 +338,40 @@ fn is_valid(row: &Row) -> bool {
         Some(Value::Int(i)) => sort_order(*i).is_ok(),
         _ => false,
     };
+    let is_short = |name: &str, most: usize| text(name).chars().count() <= most;
+    let is_name = |name: &str, most: usize| !text(name).trim().is_empty() && is_short(name, most);
+    // Nobody logged the default rows (ADR-0008). Any other row was made by someone.
+    let is_default = || match row.table.as_str() {
+        "category" => !text("seed_key").is_empty() && seed_id(text("seed_key")) == row.id,
+        "account" => is_seed_account(&row.id),
+        _ => false,
+    };
     is_id(&row.id)
         && row.stamps().all(|s| is_id(&s.device))
+        && (row.stamps().next().is_some() || is_default())
         && match row.table.as_str() {
-            "account" => is_placed(),
-            "category" => is_placed() && text("name_key") == normalize_name(text("name")),
-            "journal_entry" => validate_civil_date(text("entry_date")).is_ok(),
-            // No Mac sends one before slice 5, not even deleted (docs/05).
-            "posting" => text("leg") != "hidden",
+            "household" => is_name("name", NAME_MAX),
+            "member" => is_name("display_name", NAME_MAX),
+            "external_participant" => is_name("name", NAME_MAX),
+            "account" => {
+                is_placed()
+                    && is_name("name", NAME_MAX)
+                    && is_short("institution", INSTITUTION_MAX)
+                    && is_short("number_mask", NUMBER_MASK_MAX)
+                    && !is_full_number(text("number_mask"))
+            }
+            "category" => {
+                is_placed()
+                    && is_name("name", CATEGORY_NAME_MAX)
+                    && is_short("icon", ICON_MAX)
+                    && text("name_key") == normalize_name(text("name"))
+            }
+            "journal_entry" => {
+                validate_civil_date(text("entry_date")).is_ok()
+                    && is_short("description", DESCRIPTION_MAX)
+                    && is_short("memo", MEMO_MAX)
+            }
+            "posting" => is_short("memo", MEMO_MAX),
             "budget_line" => validate_period(text("period")).is_ok(),
             "fx_rate" => {
                 validate_civil_date(text("rate_date")).is_ok()
