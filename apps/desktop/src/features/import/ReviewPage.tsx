@@ -17,6 +17,7 @@ import { isNotImplemented } from "@/lib/api-errors";
 
 import { useLockedWhileRunning, useRunningImport } from "./ImportProvider";
 import { importQuery, refreshImports } from "./queries";
+import { ReadAgainDialog } from "./ReadAgainDialog";
 import { RetryArea } from "./RetryArea";
 import { Review } from "./review/Review";
 
@@ -32,6 +33,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const batch = review.data;
   const [isDiscarding, setDiscarding] = useState(false);
   const [primarySlot, setPrimarySlot] = useState<HTMLElement | null>(null);
+  const [isReadingAgain, setReadingAgain] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   /** This page ended it, and knows. */
   const hasEnded = useRef(false);
@@ -62,6 +64,8 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
     void navigate({ to: "/import", replace: true });
   };
 
+  // Only a PDF has sums of its own, or none found.
+  const hasColumns = batch?.kind === "statement" && batch.checks?.length === 0;
   const isOpen = batch !== undefined && !isGone;
   return (
     <GridPage className="gap-3">
@@ -76,6 +80,16 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {hasColumns && (
+                  <DropdownMenuItem
+                    aria-disabled={lock.locked || undefined}
+                    aria-describedby={lock["aria-describedby"]}
+                    className="aria-disabled:opacity-50"
+                    onSelect={(e) => (lock.locked ? e.preventDefault() : setReadingAgain(true))}
+                  >
+                    {t("import.review.otherColumns")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   variant="destructive"
                   aria-disabled={lock.locked || undefined}
@@ -126,6 +140,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
           </div>
         </>
       )}
+      {isReadingAgain && batch && <ReadAgainDialog batch={batch} onClose={() => setReadingAgain(false)} focusOpener={() => menu.current?.focus()} />}
       {isDiscarding && (
         <ConfirmDialog
           title={t("import.discard.title")}

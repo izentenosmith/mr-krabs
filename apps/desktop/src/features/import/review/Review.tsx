@@ -5,18 +5,22 @@ import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-q
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type ImportAskedAgainDto, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportAskedAgainDto, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto, type RuleSaveDto } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
-import { useRuleData } from "@/features/rules/queries";
+import { isNegative } from "@/components/report/ReportAmount";
+import { ignoredQuery, rulesQuery, useRuleData } from "@/features/rules/queries";
+import { ruleStartOf, type RuleStart } from "@/features/rules/ruleForm";
+import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
+import { importQuery } from "../queries";
 import { QueryNote } from "../QueryNote";
 import { RetryArea } from "../RetryArea";
 import { AccountDialog } from "./AccountDialog";
@@ -26,7 +30,7 @@ import { focusGuard, isFocusFree } from "./focusGuard";
 import { archivedNotice, Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview, resolveName, unknownQuery } from "./queries";
-import { ReviewTable, type ReviewTableHandle, type Target } from "./ReviewTable";
+import { ReviewTable, type ReviewTableHandle, type RowAction, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
 import { countSelected, everything, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
 import { StaleNote } from "./StaleNote";
@@ -37,7 +41,7 @@ import { useReviewRows } from "./useReviewRows";
 import { useRowChanges } from "./useRowChanges";
 import { useRowWords } from "./words";
 
-type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
+type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
 /**
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
@@ -161,11 +165,43 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
       setDialog({ type: "row", row: next, isNext: true });
     } else setDialog(null);
   };
-  const omit = async (row: ImportRowDto, isOmitted: boolean) => {
+  const createRule = async (row: ImportRowDto) => {
+    const back = near(row.id);
+    const proposal = await api.rule.propose({ type: "row", rowId: row.id }).catch(failedToRead);
+    if (!proposal) return;
+    returnTo.current = back;
+    setDialog((open) => open ?? { type: "rule", start: ruleStartOf(proposal) });
+  };
+  const ruleSaved = ({ reviewRowsChanged: count }: RuleSaveDto) => {
+    hasChanged.current = true;
+    setRefusal(null);
+    toast([t("rules.created"), count && t("import.review.ruleUsed", { count })].filter(Boolean).join(" "));
+    void refreshReview(qc, batchId);
+    void qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
+    void qc.invalidateQueries({ queryKey: rulesQuery.queryKey });
+    setDialog(null);
+  };
+  /** The file's own text, which is what Rust learned from. */
+  const ignoreSuggestion = async ({ fileDescription, categoryId }: ImportRowDto): Promise<Pick<ImportRowsChangeDto, "askedAgain"> & Partial<ImportRowsChangeDto>> => {
+    await api.suggestion.ignore({ description: fileDescription, categoryId: categoryId! });
+    void qc.invalidateQueries({ queryKey: ignoredQuery.queryKey });
+    return { askedAgain: [] };
+  };
+  const act = async (row: ImportRowDto, action: RowAction) => {
+    if (action === "rule") return createRule(row);
     const back = near(row.id);
     const mayMove = focusGuard(`[data-treegrid-row="${row.id}"]`, '[role="menu"]');
+    const patch: ImportRowPatch =
+      action === "turn" ? { direction: isNegative(row.amount!) ? "credit" : "charge" } : { choice: { type: action === "omit" ? "skip" : "restore" } };
     try {
-      if (!(await update({ type: "ids", ids: [row.id] }, { choice: { type: isOmitted ? "skip" : "restore" } }))) return;
+      const answer = action === "ignore" ? await write(() => ignoreSuggestion(row)) : await update({ type: "ids", ids: [row.id] }, patch);
+      if (!answer) return;
+      // Turned, it started again: its dialog says what that lost.
+      const asked = answer.askedAgain.find((a) => a.row.id === row.id);
+      if (asked) {
+        returnTo.current = back;
+        return setDialog((open) => open ?? { type: "row", row: asked.row, isNext: false, asked });
+      }
       if (seen.current.filter === filter) setAwaited({ target: back, filter, mayMove });
     } catch (raw) {
       failedToast(raw);
@@ -314,11 +350,15 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
         }}
         onSelectAll={(isAll) => setSelection(isAll ? everything(filter) : picked(filter))}
         onOpen={openRow}
-        onOmit={(row, isOmitted) => void omit(row, isOmitted)}
+        onAct={(row, action) => void act(row, action)}
       />
     );
   };
 
+  const focusBack = () => {
+    if (table.current && returnTo.current) table.current.focus(returnTo.current);
+    else focusPrimary();
+  };
   /** Focus after a dialog closes; the table takes it when its rows are there. */
   const closing = (act: () => void) => (e: Event) => {
     e.preventDefault();
@@ -368,6 +408,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
       />
       <UnknownPanel
         batchId={batchId}
+        profileId={batch.profileId}
         lock={lock}
         resolve={async (name, appliesTo, categoryId) => {
           try {
@@ -411,11 +452,11 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
           lock={lock}
           onCancel={() => setDialog(null)}
           onSave={saveRow}
-          onCloseAutoFocus={closing(() => {
-            if (table.current && returnTo.current) table.current.focus(returnTo.current);
-            else focusPrimary();
-          })}
+          onCloseAutoFocus={closing(focusBack)}
         />
+      )}
+      {dialog?.type === "rule" && (
+        <SaveRuleDialog start={dialog.start} reviewId={batchId} onSaved={ruleSaved} onClose={() => setDialog(null)} onCloseAutoFocus={closing(focusBack)} />
       )}
       {dialog?.type === "category" && (
         <CategoryDialog

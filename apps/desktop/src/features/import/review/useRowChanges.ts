@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ImportRowsChangeDto } from "@mr-krabs/api-client";
+import type { ImportBatchDto } from "@mr-krabs/api-client";
 
 import { useLockedWhileRunning, type Lock } from "../ImportProvider";
 import { importQuery, keepBatch } from "../queries";
@@ -16,7 +16,7 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
   const lock: Lock = whileRunning.locked ? whileRunning : { locked: isSaving };
 
   /** Sends one change; `null` when it can't start, or the review is gone and the page says so. */
-  const write = async (call: () => Promise<ImportRowsChangeDto>) => {
+  const write = async <T extends { batch?: ImportBatchDto }>(call: () => Promise<T>) => {
     if (lock.locked) return null;
     setSaving(true);
     try {

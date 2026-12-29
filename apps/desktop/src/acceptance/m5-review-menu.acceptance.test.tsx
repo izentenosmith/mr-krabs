@@ -216,7 +216,7 @@ describe("C36: Usar otras columnas…", () => {
   });
 
   it("isn't in the menu of a PDF", async () => {
-    load([row(9, "CINE")], { fileName: "cartola-dic.pdf" });
+    load([row(9, "CINE")], { fileName: "cartola-dic.pdf", checks: null });
     const first = await openTable();
     expect((await actions()).queryByRole("menuitem", { name: "Usar otras columnas…" })).not.toBeInTheDocument();
     first.unmount();

@@ -103,7 +103,9 @@ interface RunningImport {
   commit: (batch: ImportBatchDto) => Promise<void>;
   /** Prepares a review again with another account, and says whether it did; or `refused` says why not. */
   setAccount: (batch: ImportBatchDto, accountId: string) => Promise<boolean>;
-  /** Opens Asociar columnas for a file, new or of an open review (U2). A PDF has no columns. */
+  /** Reads the file of an open review again; `null` when the user left it meanwhile, or another import runs. */
+  detectAgain: (batch: ImportBatchDto, path: string) => Promise<ImportDetectDto | null>;
+  /** Opens Asociar columnas for a file, new or of an open review. A PDF has no columns. */
   match: (matching: Matching) => void;
   refuse: (error: ApiError) => void;
   cancel: () => void;
@@ -402,6 +404,11 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const detectAgain: RunningImport["detectAgain"] = async (batch, path) => {
+    const done = await during({ kind: "read", fileName: batch.fileName, batchId: batch.id }, () => api.import.detect({ path }));
+    return done && at.current === `${IMPORT}/${batch.id}` ? done.result : null;
+  };
+
   const undo = async (input: Parameters<typeof api.import.undo>[0]): Promise<ImportUndoDto | null> => {
     const done = await during({ kind: "undo", fileName: undoing?.batch.fileName }, async () => {
       const answer = await api.import.undo(input);
@@ -451,6 +458,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     stage,
     commit,
     setAccount,
+    detectAgain,
     match: (next) => {
       if (next.found.format === "pdf") return;
       setMatching(next);

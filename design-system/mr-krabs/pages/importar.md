@@ -839,7 +839,7 @@ Strings already given in both languages above are not repeated.
 | other columns | Usar otras columnas… | Use other columns… |
 | change account | Cambiar | Change |
 | account in another currency | Elige una cuenta en {moneda}: los montos de esta revisión están en esa moneda. | Choose an account in {currency}: this review's amounts are in that currency. |
-| account under review | No se puede cambiar: la cuenta tiene una importación en revisión. | *(not approved yet)* |
+| account under review | No se puede cambiar: la cuenta tiene una importación en revisión. | Can't change: the account has an import under review. *(DEC-553)* |
 | change account warning | La revisión se prepara de nuevo y se pierde lo que elegiste. | The review is prepared again and your choices are lost. |
 | balance agrees | El saldo final coincide: {saldo}. | The closing balance matches: {balance}. |
 | balance differs | El saldo final no coincide: el archivo dice {archivo} y en Mr Krabs quedaría {app}. | The closing balance doesn't match: the file says {file} and Mr Krabs would have {app}. |

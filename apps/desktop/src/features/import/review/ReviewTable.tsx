@@ -5,7 +5,7 @@ import { ArrowLeftRight, CircleAlert, MoreHorizontal, Users } from "lucide-react
 import type { ImportRowDto } from "@mr-krabs/api-client";
 
 import { CUT_ROW, CutText } from "@/components/CutText";
-import { isNegative } from "@/components/report/ReportAmount";
+import { isNegative, isZero } from "@/components/report/ReportAmount";
 import { GridRegion } from "@/components/treegrid/GridRegion";
 import { ROW_RING_STYLE, rowRing } from "@/components/treegrid/rowRing";
 import { MENU_TRIGGER_KEYS, useTreegridKeyboard, type TreegridFocus, type TreegridRowModel } from "@/components/treegrid/useTreegridKeyboard";
@@ -54,6 +54,9 @@ interface Slot {
   row?: ImportRowDto;
 }
 
+/** What the row's menu does. */
+export type RowAction = "turn" | "rule" | "ignore" | "omit" | "restore";
+
 interface Props {
   rows: ImportRowDto[];
   /** How many more there are, still on their way. */
@@ -68,7 +71,7 @@ interface Props {
   onSelect: (id: string) => void;
   onSelectAll: (isAll: boolean) => void;
   onOpen: (row: ImportRowDto) => void;
-  onOmit: (row: ImportRowDto, isOmitted: boolean) => void;
+  onAct: (row: ImportRowDto, action: RowAction) => void;
   ref: Ref<ReviewTableHandle>;
 }
 
@@ -237,6 +240,16 @@ const linksToRule = (row: ImportRowDto, words: RowWords) => {
 /** A line of $0 has nothing to offer (DEC-553). */
 const hasMenu = (row: ImportRowDto) => row.decision !== "skip" || row.canRestore;
 
+/** The menu's items and their texts, in order (pages/importar.md "The row menu"). */
+function actionsOf(row: ImportRowDto) {
+  const items: [RowAction, "toCredit" | "toCharge" | "createRule" | "ignoreSuggestion" | "restore" | "skip"][] = [];
+  if (row.amount && !isZero(row.amount)) items.push(["turn", isNegative(row.amount) ? "toCredit" : "toCharge"]);
+  items.push(["rule", "createRule"]);
+  if (row.categorySource === "suggested") items.push(["ignore", "ignoreSuggestion"]);
+  items.push(row.decision === "skip" ? ["restore", "restore"] : ["omit", "skip"]);
+  return items;
+}
+
 /** A place in a row, or the row itself when it has nothing there. */
 const colIn = (row: ImportRowDto, col: number | null) => (col === MENU && !hasMenu(row) ? null : col);
 
@@ -294,14 +307,14 @@ function ReviewRow({
   lock,
   onSelect,
   onOpen,
-  onOmit,
+  onAct,
 }: {
   row: ImportRowDto;
   index: number;
   words: RowWords;
   kb: ReturnType<typeof useTreegridKeyboard>;
   isChecked: boolean;
-} & Pick<Props, "lock" | "onSelect" | "onOpen" | "onOmit">) {
+} & Pick<Props, "lock" | "onSelect" | "onOpen" | "onAct">) {
   const { t } = useTranslation();
   const name = row.fileDescription;
   /** Its menu closes because of a choice, not Escape. */
@@ -433,18 +446,21 @@ function ReviewRow({
                 kb.setFocus({ rowKey: row.id, col: null }, { dom: true });
               }}
             >
-              <DropdownMenuItem
-                aria-disabled={lock.locked || undefined}
-                aria-describedby={lock["aria-describedby"]}
-                className="aria-disabled:opacity-50"
-                onSelect={(e) => {
-                  if (lock.locked) return e.preventDefault();
-                  hasActed.current = true;
-                  onOmit(row, row.decision !== "skip");
-                }}
-              >
-                {t(row.decision === "skip" ? "import.review.restore" : "import.review.skip")}
-              </DropdownMenuItem>
+              {actionsOf(row).map(([action, label]) => (
+                <DropdownMenuItem
+                  key={action}
+                  aria-disabled={lock.locked || undefined}
+                  aria-describedby={lock["aria-describedby"]}
+                  className="aria-disabled:opacity-50"
+                  onSelect={(e) => {
+                    if (lock.locked) return e.preventDefault();
+                    hasActed.current = true;
+                    onAct(row, action);
+                  }}
+                >
+                  {t(`import.review.${label}`)}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
