@@ -20,6 +20,10 @@ it("while locked keeps focus, ignores a press and does not submit (MASTER §7.3 
   const button = screen.getByRole("button", { name: "Guardar" });
   button.focus();
   rerender(form(true));
+  // A press lands on the button and its default, moving focus, is cancelled (DEC-1005): with
+  // `pointer-events-none` it would land on what is behind and take focus there.
+  expect(button).not.toHaveClass("aria-disabled:pointer-events-none");
+  expect(fireEvent.mouseDown(button)).toBe(false);
   fireEvent.click(button);
   expect(button).toHaveFocus();
   expect(button).toHaveAttribute("aria-disabled", "true");
@@ -29,6 +33,7 @@ it("while locked keeps focus, ignores a press and does not submit (MASTER §7.3 
   await expectNoAxeViolations();
 
   rerender(form(false));
+  expect(fireEvent.mouseDown(button)).toBe(true);
   fireEvent.click(button);
   expect(onClick).toHaveBeenCalledOnce();
   expect(onSubmit).toHaveBeenCalledOnce();

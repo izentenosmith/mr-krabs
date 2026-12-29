@@ -50,6 +50,7 @@ export function PlannedCell({
   tabIndex = -1,
 }: PlannedCellProps) {
   const input = useRef<HTMLInputElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
   const errorId = useId();
   const hintId = useId();
   const opened = edit !== null;
@@ -68,6 +69,15 @@ export function PlannedCell({
   useEffect(() => {
     if (error) input.current?.focus(); // a blur commit's error takes focus back
   }, [error]);
+
+  // A message the grid's edge would cut scrolls the grid just enough to show it whole (N-1014).
+  useEffect(() => {
+    const el = messages.current;
+    const region = el?.closest<HTMLElement>("[data-treegrid-scroll]");
+    if (!el || !region) return;
+    const cut = el.getBoundingClientRect().bottom - region.getBoundingClientRect().bottom;
+    if (cut > 0) region.scrollTop += Math.ceil(cut);
+  }, [opened, error]);
 
   // Unmounting with an edit open (year mode, a collapsed or scrolled-out row) is a blur: new
   // text is sent, and an edit with nothing left to send (unchanged, or rejected) ends.
@@ -144,7 +154,10 @@ export function PlannedCell({
         />
         {(hint || error) && (
           // MASTER §7.2's cell popover: a group's hint first, the error below it (N-1013).
-          <div className="bg-popover absolute top-full left-0 z-40 mt-1 flex w-max flex-col gap-1 rounded-md border px-2 py-1 text-left text-xs font-normal shadow-md">
+          <div
+            ref={messages}
+            className="bg-popover absolute top-full left-0 z-40 mt-1 flex w-max flex-col gap-1 rounded-md border px-2 py-1 text-left text-xs font-normal shadow-md"
+          >
             {hint && (
               <p id={hintId} className="text-muted-foreground">
                 {hint}

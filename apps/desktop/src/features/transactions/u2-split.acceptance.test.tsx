@@ -1322,7 +1322,14 @@ describe("U2 remediation", () => {
     await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
     const remove = d.getByRole("button", { name: "Eliminar" });
     expect(remove).toHaveAttribute("aria-disabled", "true");
-    expect(remove).toHaveClass("aria-disabled:opacity-50", "aria-disabled:pointer-events-none");
+    expect(remove).toHaveClass("aria-disabled:opacity-50");
+    // A mouse press lands on it, keeps focus and does nothing (DEC-1005, N-1015).
+    remove.focus();
+    expect(remove).not.toHaveClass("aria-disabled:pointer-events-none");
+    expect(fireEvent.mouseDown(remove)).toBe(false);
+    fireEvent.click(remove);
+    expect(remove).toHaveFocus();
+    expect(api.tx.delete).not.toHaveBeenCalled();
   });
 
   it("AC12 marks: a shared row shows its payer's dot and initial hidden from AT; an attributed row shows its member's dot", async () => {
