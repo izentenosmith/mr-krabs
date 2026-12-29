@@ -188,12 +188,13 @@ fn contents(
 fn a_version_4_database_migrates_without_losing_a_row() {
     let db = Db::v4("rows", ROWS);
     let before = db.open();
-    // import_row is rebuilt and payee_rule replaced: each has its own check.
+    // import_row is rebuilt and payee_rule replaced: each has its own check. sync_conflict is made
+    // again by a later migration; nothing had ever written it.
     let tables: BTreeMap<String, Vec<String>> = before
         .table_names()
         .unwrap()
         .into_iter()
-        .filter(|t| t != "import_row" && t != "payee_rule")
+        .filter(|t| !["import_row", "payee_rule", "sync_conflict"].contains(&t.as_str()))
         .map(|t| {
             let cols = columns(&before, &t);
             (t, cols)

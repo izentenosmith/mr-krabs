@@ -71,6 +71,17 @@ impl Write<'_> {
         })
     }
 
+    /// Logs one field of a replicated row as changed, with the value it has.
+    pub(crate) fn restamp(
+        &self,
+        entity: &str,
+        id: &str,
+        visibility: Visibility,
+        field: &str,
+    ) -> Result<()> {
+        self.store.restamp(&self.tx, entity, id, visibility, field)
+    }
+
     /// Sets columns of one replicated row and logs the fields that changed (none: no log).
     pub(crate) fn update(
         &self,

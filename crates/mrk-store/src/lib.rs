@@ -51,7 +51,7 @@ pub use rules::{
     RuleConditionRow, RuleRow,
 };
 pub use shares::ParticipantRow;
-pub use sync::Merged;
+pub use sync::{EntryConflictRow, Merged};
 pub use write::Write;
 
 pub use categories::{
@@ -98,6 +98,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0011_hidden_leg",
         include_str!("../migrations/0011_hidden_leg.sql"),
+    ),
+    (
+        "pending_entry-merge__entry_conflicts",
+        include_str!("../migrations/pending_entry-merge__entry_conflicts.sql"),
     ),
 ];
 
@@ -770,6 +774,45 @@ mod tests {
             .collect()
     }
 
+    /// REQ-710: the conflicts are made again, and every row of every other table stays as it is.
+    #[test]
+    fn entry_conflicts_migration_carries_every_other_row() {
+        let at = MIGRATIONS
+            .iter()
+            .position(|(name, _)| name.ends_with("entry_conflicts"))
+            .expect("no migration makes the conflicts again");
+        let mut s = v1_with("");
+        s.migrate_to(at as u32).unwrap();
+        let mut tables = s.table_names().unwrap();
+        tables.retain(|t| t != "sync_conflict");
+        // Not every table has an `id`, and nothing here changes the order they are kept in.
+        let contents = |s: &Store| -> Vec<Vec<String>> {
+            let lines = |t: &String| {
+                let mut stmt = s
+                    .connection()
+                    .prepare(&format!("SELECT * FROM {t}"))
+                    .unwrap();
+                let columns = stmt.column_count();
+                stmt.query_map([], |r| {
+                    let values = (0..columns).map(|i| r.get::<_, rusqlite::types::Value>(i));
+                    Ok(format!("{:?}", values.collect::<Vec<_>>()))
+                })
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+            };
+            tables.iter().map(lines).collect()
+        };
+        let before = contents(&s);
+        assert!(before.iter().filter(|rows| !rows.is_empty()).count() > 10);
+
+        assert_eq!(s.migrate().unwrap(), Store::latest_version());
+        assert_eq!(contents(&s), before);
+        assert_eq!(count(&s, "SELECT count(*) FROM entry_seen"), 0);
+        assert_eq!(s.foreign_key_violations().unwrap(), 0);
+        assert!(foreign_keys_on(&s));
+    }
+
     /// REQ-704: the migration that lets a leg hide its account rebuilds `posting` and
     /// `installment_plan`, so everything they hold, deleted rows included, must survive.
     #[test]
@@ -903,7 +946,8 @@ mod tests {
             "INSERT INTO recurring_rule (id,name,kind,rrule,amount_mode,expected_minor,next_date,hlc,hlc_device) VALUES ('x','C','bill','R','exact',1,'2026-12-01',1,'a')",
             "INSERT INTO recurring_rule_posting (id,rule_id,leg,account_id,amount_minor,currency_code,hlc,hlc_device) VALUES ('x','rr','account','chk',1,'USD',1,'a')",
             "INSERT INTO recurring_rule_share (id,rule_id,amount_minor,currency_code,hlc,hlc_device) VALUES ('x','rr',1,'CLP',1,'a')",
-            "INSERT INTO sync_conflict (id,entity,entity_id,kind,details_json,created_at) VALUES ('x','e','1','other','{}','2026-11-22')",
+            "INSERT INTO sync_conflict (id,kind,hlc,hlc_device) VALUES ('x','other',1,'a')",
+            "INSERT INTO sync_conflict (id,kind,hlc,hlc_device) VALUES ('x','entry_money',1,'a')",
         ];
         for sql in rejected {
             assert!(s.connection().execute(sql, []).is_err(), "accepted: {sql}");

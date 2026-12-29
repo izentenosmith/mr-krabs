@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mrk_sync::fill::Filling;
-use mrk_sync::merge::{is_concurrent, winners};
+use mrk_sync::merge::{check_ahead, winners};
 use mrk_sync::wire::{FORMAT, Field, Group, Payload, Row, Value};
 use mrk_sync::{Batch, Hlc, Position, Stamp, SyncError};
 use rusqlite::types::Value as Sql;
@@ -15,6 +15,11 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::change_log::{LoggedChange, NOT_FIELDS};
 use crate::{Result, Store, StoreError, Visibility, Write};
+
+mod conflicts;
+
+pub use conflicts::EntryConflictRow;
+use conflicts::{Meeting, check_conflict, is_conflict_shared};
 
 type SyncResult<T> = std::result::Result<T, SyncError>;
 
@@ -38,14 +43,11 @@ struct Table {
     withheld: &'static [&'static str],
     /// Columns that no command changes once the row is there.
     fixed: &'static [&'static str],
-    /// Columns of an entry that merge one by one. The others are its money side, which changes as
-    /// a whole.
-    descriptive: &'static [&'static str],
 }
 
 /// The tables that travel. One that is not here is never sent, and is refused when it comes.
 /// The catalogue goes first: what the entries need is read before them.
-static TABLES: [Table; 9] = [
+static TABLES: [Table; 10] = [
     Table {
         fixed: &["base_currency_code"],
         ..table("household", Place::Catalogue)
@@ -68,18 +70,17 @@ static TABLES: [Table; 9] = [
             "installment_plan_id",
             "fingerprint",
         ],
-        descriptive: &["entry_date", "description", "memo"],
         ..table("journal_entry", Place::Entry)
     },
     Table {
         withheld: &["reconciliation_id"],
-        descriptive: &["category_id", "memo"],
         ..table("posting", Place::Part)
     },
     Table {
         withheld: &["settled_entry_id"],
         ..table("entry_share", Place::Part)
     },
+    table("sync_conflict", Place::Part),
     table("budget_line", Place::Alone),
     table("fx_rate", Place::Alone),
 ];
@@ -90,7 +91,6 @@ const fn table(name: &'static str, place: Place) -> Table {
         place,
         withheld: &[],
         fixed: &[],
-        descriptive: &[],
     }
 }
 
@@ -101,6 +101,8 @@ pub struct Merged {
     pub changed: u64,
     /// Entries of which something changed, for the caller to check that they still add up.
     pub entries: Vec<String>,
+    /// Conflicts that are open and weren't.
+    pub conflicts: u64,
 }
 
 impl From<StoreError> for SyncError {
@@ -118,24 +120,6 @@ impl Table {
 
     fn sends(&self, column: &str) -> bool {
         !NOT_FIELDS.contains(&column) && !self.withheld.contains(&column)
-    }
-
-    /// `is_retyped`: an entry's category is part of its money side while its type changes.
-    /// `is_gone`: deleted on both Macs, so its deletion is nothing they disagree on.
-    fn money_stamps<'r>(
-        &self,
-        row: &'r Row,
-        is_retyped: bool,
-        is_gone: bool,
-    ) -> impl Iterator<Item = &'r Stamp> {
-        row.fields
-            .iter()
-            .filter(move |(name, _)| match name.as_str() {
-                "deleted" => !is_gone,
-                "category_id" if is_retyped => true,
-                name => !self.descriptive.contains(&name),
-            })
-            .filter_map(|(_, f)| f.stamp.as_ref())
     }
 }
 
@@ -330,10 +314,12 @@ fn changed_since(
                 changed.insert((index, id));
                 continue;
             }
+            // A part of a version that lost is gone, and some conflicts are about no entry.
             let entry: Option<String> = conn
                 .prepare_cached(&format!("SELECT entry_id FROM {entity} WHERE id = ?1"))?
                 .query_row([&id], |r| r.get(0))
-                .optional()?;
+                .optional()?
+                .flatten();
             let entries = TABLES.iter().position(|t| t.place == Place::Entry);
             changed.extend(entries.zip(entry));
         }
@@ -387,6 +373,8 @@ fn follows_a_currency(rows: &[Row], converted: &HashSet<String>) -> bool {
 /// deleted too, a posting like that may have died with it, and then the whole entry stays here. The
 /// app deletes an entry before its postings, so one that died first was gone already. Where no
 /// posting died after the entry the order says nothing, and it stays here too.
+///
+/// A conflict that the other Mac may not have is left out alone.
 fn shared_rows(conn: &Connection, table: &Table, id: &str) -> Result<Option<Vec<Row>>> {
     let Some(row) = read(conn, table, id)? else {
         return Ok(None);
@@ -407,6 +395,8 @@ fn shared_rows(conn: &Connection, table: &Table, id: &str) -> Result<Option<Vec<
     for part in parts(conn, id)? {
         if is_shared(conn, &part)? {
             rows.push(part);
+        } else if part.table == "sync_conflict" {
+            // The entry goes without it, and nothing says that there is one.
         } else if !is_dead(&part) || died_with_it(&part) {
             return Ok(None);
         } else {
@@ -433,25 +423,29 @@ fn is_shared(conn: &Connection, row: &Row) -> Result<bool> {
         "entry_share" => text(row, "participant_id").is_none(),
         "posting" => {
             let is_on_shared_account = match text(row, "account_id") {
-                Some(account) => conn
-                    .prepare_cached(
-                        "SELECT visibility = 'shared_full' AND system_role IS NULL \
-                         FROM account WHERE id = ?1",
-                    )?
-                    .query_row([account], |r| r.get(0))
-                    .optional()?
-                    .unwrap_or(false),
+                Some(account) => is_account_shared(conn, account)?,
                 None => true,
             };
             is_on_shared_account
                 && text(row, "leg") != Some("hidden")
                 && text(row, "status") != Some("reconciled")
         }
+        "sync_conflict" => is_conflict_shared(conn, row)?,
         _ => true,
     })
 }
 
-/// The postings and then the shares of an entry, dead ones too.
+fn is_account_shared(conn: &Connection, account: &str) -> Result<bool> {
+    let shared = conn
+        .prepare_cached(
+            "SELECT visibility = 'shared_full' AND system_role IS NULL FROM account WHERE id = ?1",
+        )?
+        .query_row([account], |r| r.get(0))
+        .optional()?;
+    Ok(shared.unwrap_or(false))
+}
+
+/// The postings, the shares and then the conflicts of an entry, dead ones too.
 fn parts(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
     let mut rows = Vec::new();
     for table in TABLES.iter().filter(|t| t.place == Place::Part) {
@@ -525,8 +519,8 @@ fn read(conn: &Connection, table: &Table, id: &str) -> Result<Option<Row>> {
     }))
 }
 
-/// The last change of an entry's `rows` that this Mac knows, per device, from its log: a clock
-/// keeps only the change that won. A change of nothing but withheld columns is not mentioned.
+/// The last change of an entry's `rows` that this Mac knows, per device: from its log, since a clock
+/// keeps only the change that won, and from what was noted at each merge. A change of nothing but withheld columns is not mentioned.
 /// Empty for a row by itself, which has no money side.
 fn seen(conn: &Connection, rows: &[Row]) -> Result<Position> {
     let mut seen = Position::default();
@@ -547,6 +541,13 @@ fn seen(conn: &Connection, rows: &[Row]) -> Result<Position> {
                 seen.raise(&device, stored_hlc(hlc));
             }
         }
+    }
+    let mut stmt =
+        conn.prepare_cached("SELECT device_id, hlc FROM entry_seen WHERE entry_id = ?1")?;
+    let noted = stmt.query_map([&rows[0].id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+    for change in noted {
+        let (device, hlc) = change?;
+        seen.raise(&device, stored_hlc(hlc));
     }
     Ok(seen)
 }
@@ -625,6 +626,10 @@ impl Write<'_> {
             if mine.as_ref().is_some_and(is_refixed) {
                 return Err(SyncError::Malformed);
             }
+            // What an entry takes is decided on the whole of it, below.
+            if is_of_entry(theirs) {
+                continue;
+            }
             let won = winners(mine.as_ref(), theirs, me, self.store().now_ms())?;
             if !won.is_empty() {
                 changes.push(Change {
@@ -635,6 +640,28 @@ impl Write<'_> {
                 });
             }
         }
+        let mut met = Vec::new();
+        for group in &payload.groups {
+            if hidden.contains(&(group.rows[0].table.as_str(), group.rows[0].id.as_str())) {
+                continue;
+            }
+            if let Some(meeting) = Meeting::of(conn, payload, group)? {
+                let taken = meeting.merge(conn, me, self.store().now_ms())?;
+                met.push((group, meeting, taken));
+            }
+        }
+        for (group, meeting, taken) in &met {
+            for (table, id, fields) in &taken.won {
+                let mut rows = group.rows.iter();
+                let theirs = rows.find(|r| r.table == *table && r.id == *id);
+                changes.push(Change {
+                    table: Table::named(table).ok_or(SyncError::Malformed)?,
+                    theirs: theirs.ok_or(SyncError::Malformed)?,
+                    mine: meeting.mine(table, id).cloned(),
+                    won: fields.iter().map(String::as_str).collect(),
+                });
+            }
+        }
         let changed: HashSet<(&str, &str)> = changes
             .iter()
             .map(|c| (c.table.name, c.theirs.id.as_str()))
@@ -642,12 +669,6 @@ impl Write<'_> {
         if changes.iter().any(mixes_currencies) {
             return Err(SyncError::Storage);
         }
-        for group in &payload.groups {
-            if money_side_met(conn, payload, group)? {
-                return Err(SyncError::Storage);
-            }
-        }
-
         // Two rows may swap a name: none of them holds one while the others are written.
         self.defer_foreign_keys()?;
         for c in changes.iter().filter(|c| c.mine.is_some()) {
@@ -656,18 +677,31 @@ impl Write<'_> {
                 .and_then(|mut s| s.execute([&c.theirs.id]))
                 .map_err(StoreError::from)?;
         }
+        for (_, _, taken) in &met {
+            for (table, id) in &taken.removed {
+                self.remove_part(table, id)?;
+            }
+        }
         for c in &changes {
             self.write_change(c)?;
         }
 
         check_result(conn, payload, &changed)?;
+        for c in changes.iter().filter(|c| c.table.name == "sync_conflict") {
+            check_conflict(conn, c.theirs)?;
+        }
         for c in changes.iter().filter(|c| is_handed_over(c)) {
             if has_unknown_payment(conn, &c.theirs.id, peer, &payload.held)? {
                 return Err(SyncError::Storage);
             }
         }
         self.hold(&payload.to, me)?;
+        let mut conflicts = 0;
+        for (_, meeting, taken) in &met {
+            conflicts += u64::from(self.settle(meeting, taken)?);
+        }
         Ok(Merged {
+            conflicts,
             changed: changes.len() as u64,
             entries: payload
                 .groups
@@ -745,6 +779,20 @@ impl Write<'_> {
         conn.prepare_cached(&sql)
             .and_then(|mut s| s.execute(params_from_iter(values)))
             .map_err(|e| refusal(conn, e, c))?;
+        if is_of_entry(c.theirs) {
+            // The version that lost may have the later stamps: they go with it.
+            let mut stmt = conn
+                .prepare_cached(
+                    "DELETE FROM field_clock WHERE entity = ?1 AND entity_id = ?2 AND field = ?3",
+                )
+                .map_err(StoreError::from)?;
+            for name in &c.won {
+                stmt.execute(params![c.table.name, id, name])
+                    .map_err(StoreError::from)?;
+            }
+            self.log_change(c)?;
+            return Ok(self.stamp_from_clocks(c.table.name, id)?);
+        }
         if let Some(last) = last {
             // A row carries the last stamp of its fields (docs/05).
             let sql = format!(
@@ -757,6 +805,25 @@ impl Write<'_> {
                 .map_err(StoreError::from)?;
         }
         self.log_change(c)
+    }
+
+    /// A row carries the last stamp of its fields (docs/05), also when that is an earlier one than
+    /// it had.
+    fn stamp_from_clocks(&self, table: &str, id: &str) -> Result<()> {
+        let conn: &Connection = self.tx();
+        let last: Option<(i64, String)> = conn
+            .prepare_cached(
+                "SELECT hlc, device_id FROM field_clock WHERE entity = ?1 AND entity_id = ?2 \
+                 ORDER BY hlc DESC, device_id DESC LIMIT 1",
+            )?
+            .query_row([table, id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        if let Some((hlc, device)) = last {
+            let sql = format!("UPDATE {table} SET hlc = ?1, hlc_device = ?2 WHERE id = ?3");
+            conn.prepare_cached(&sql)?
+                .execute(params![hlc, device, id])?;
+        }
+        Ok(())
     }
 
     /// One log row per change of its author, with the fields it gave their value, so that a third
@@ -947,35 +1014,9 @@ fn mixes_currencies(c: &Change<'_>) -> bool {
     both.is_some_and(|(currency, limit)| currency != limit)
 }
 
-/// The money side of this entry changed on both Macs, neither knowing the other's change. Its
-/// deletion is part of it, unless both deleted it. Only what both Macs have counts: the other can't
-/// know a change of a part that was never sent.
-fn money_side_met(conn: &Connection, payload: &Payload, theirs: &Group) -> Result<bool> {
-    let (Some(entry), Some(table)) = (theirs.rows.first(), Table::named("journal_entry")) else {
-        return Ok(false);
-    };
-    if entry.table != table.name {
-        return Ok(false);
-    }
-    let Some(mine) = shared_rows(conn, table, &entry.id)? else {
-        return Ok(false);
-    };
-    let is_retyped = is_retyped(conn, payload, &mine, &theirs.rows)?;
-    let is_gone = is_dead(entry) && mine.first().is_some_and(is_dead);
-    let money = |rows: &'_ [Row]| -> Vec<Stamp> {
-        rows.iter()
-            .filter_map(|r| Some((Table::named(&r.table)?, r)))
-            .flat_map(|(t, r)| t.money_stamps(r, is_retyped, is_gone))
-            .cloned()
-            .collect()
-    };
-    let (my_money, their_money) = (money(&mine), money(&theirs.rows));
-    Ok(is_concurrent(
-        &my_money,
-        &theirs.seen,
-        &their_money,
-        &seen(conn, &mine)?,
-    ))
+/// The entry itself, a posting or a share: what [`mrk_sync::entry`] merges as a whole.
+fn is_of_entry(row: &Row) -> bool {
+    ["journal_entry", "posting", "entry_share"].contains(&row.table.as_str())
 }
 
 /// Whether the two copies of an entry are of different types. A posting changes in place from a
@@ -989,12 +1030,14 @@ fn is_retyped(conn: &Connection, payload: &Payload, mine: &[Row], theirs: &[Row]
         if let Some(c) = sent.find(|c| c.table == "category" && c.id == id) {
             return Ok(text(c, "kind").map(str::to_owned));
         }
-        Ok(conn
-            .prepare_cached("SELECT kind FROM category WHERE id = ?1")?
-            .query_row([id], |r| r.get(0))
-            .optional()?)
+        category_kind(conn, Some(id))
     };
-    for t in theirs.iter().filter(|t| t.table == "posting") {
+    // A deleted part that comes without its amount says nothing of its category either (N-718).
+    let has_category = |t: &&Row| {
+        let amount = t.fields.get("amount_minor");
+        t.table == "posting" && amount.is_some_and(|f| f.value != Value::Null)
+    };
+    for t in theirs.iter().filter(has_category) {
         let Some(m) = mine.iter().find(|m| m.table == t.table && m.id == t.id) else {
             continue;
         };
@@ -1003,6 +1046,16 @@ fn is_retyped(conn: &Connection, payload: &Payload, mine: &[Row], theirs: &[Row]
         }
     }
     Ok(false)
+}
+
+fn category_kind(conn: &Connection, id: Option<&str>) -> Result<Option<String>> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    Ok(conn
+        .prepare_cached("SELECT kind FROM category WHERE id = ?1")?
+        .query_row([id], |r| r.get(0))
+        .optional()?)
 }
 
 /// The catalogue rows and the groups in which something changed, by the row that stands for each.

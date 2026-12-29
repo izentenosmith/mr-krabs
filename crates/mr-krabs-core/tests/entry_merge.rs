@@ -456,6 +456,57 @@ fn deleted_on_both_macs_is_no_conflict() {
     }
 }
 
+/// "a" deletes it and undoes that, and "b" deletes it in between.
+fn with_a_deletion_that_lost(test: &str, order: Order) -> (Mac, Mac, String) {
+    let (mut a, mut b, entry) = with_an_expense(test);
+    a.delete(&entry);
+    b.tick();
+    b.delete(&entry);
+    later(&mut a, &mut b);
+    a.ok("tx_restore", json!({ "id": entry }));
+    exchange(&a, &b, order);
+    later(&mut a, &mut b);
+    (a, b, entry)
+}
+
+#[test]
+fn a_deletion_that_loses_to_a_restore_made_without_knowing_it_is_told_and_can_be_chosen() {
+    for order in ORDERS {
+        for is_on_first in [true, false] {
+            for choice in [Keep, UseOther] {
+                let test = format!("undone-{order:?}-{is_on_first}-{choice:?}");
+                let (a, b, entry) = with_a_deletion_that_lost(&test, order);
+                for mac in [&a, &b] {
+                    assert!(!is_deleted(mac, &entry));
+                    let found = the_conflict(mac);
+                    assert_eq!(found.kind, ConflictKind::EditVsDelete);
+                    assert!(found.lost.is_deleted);
+                }
+                assert_eq!(the_conflict(&a), the_conflict(&b));
+                answer(if is_on_first { &a } else { &b }, choice);
+                exchange(&a, &b, order);
+                for mac in [&a, &b] {
+                    assert_eq!(is_deleted(mac, &entry), choice == UseOther);
+                    assert_eq!(open(mac), []);
+                }
+            }
+        }
+        // Each chose another: the later answer holds.
+        for is_keep_later in [true, false] {
+            let test = format!("undone-both-{order:?}-{is_keep_later}");
+            let (mut a, mut b, entry) = with_a_deletion_that_lost(&test, order);
+            if is_keep_later { &mut a } else { &mut b }.tick();
+            answer(&a, Keep);
+            answer(&b, UseOther);
+            exchange(&a, &b, order);
+            for mac in [&a, &b] {
+                assert_eq!(is_deleted(mac, &entry), !is_keep_later);
+                assert_eq!(open(mac), []);
+            }
+        }
+    }
+}
+
 // ── Answers ──
 
 #[test]
@@ -729,7 +780,7 @@ fn an_old_batch_after_the_answer_opens_nothing() {
 fn a_batch_says_how_many_conflicts_it_left_open() {
     let (mut a, b, entry) = with_an_expense("count");
     let other = a.spend(
-        &tx(&a, &entry)["accountId"].as_str().unwrap().to_owned(),
+        tx(&a, &entry)["accountId"].as_str().unwrap(),
         &food(),
         "10",
         "té",

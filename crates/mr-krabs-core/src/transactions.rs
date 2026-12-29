@@ -10,7 +10,10 @@ use mrk_domain::{
     fold_receivable, fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
 use mrk_money::{Currency, Money};
-use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility, Write};
+use mrk_store::{
+    EntryConflictRow, EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility,
+    Write,
+};
 
 use crate::FieldReason;
 use crate::accounts::OPENING_BALANCE;
@@ -456,31 +459,38 @@ impl App {
     }
 
     pub fn tx_delete(&mut self, id: String) -> Result<(), ApiError> {
-        command("tx_delete", || {
-            let (entry, legs) = self.editable(&id)?;
-            if entry.deleted {
-                return Ok(());
-            }
-            // Either member of a settlement may delete it, from the Mac with their side of it
-            // (DEC-712); any other entry, only from the Mac with its account.
-            let is_my_settlement =
-                entry.kind == SETTLEMENT && legs.iter().any(|l| account_of(&l.posting).is_some());
-            if !is_my_settlement {
-                ensure_no_hidden(&legs)?;
-            }
-            ensure_unlocked(&legs).map_err(domain_error)?;
-            // A friend's reimbursed share stays on its entry (DEC-203 Q11 (3)).
-            if self
-                .shares_of(&id)?
-                .iter()
-                .any(|s| s.settled_entry_id.is_some())
-            {
-                return Err(reimbursed());
-            }
-            // Deleting a reimbursement reopens the shares it closed (DEC-203 Q11 (3), DEC-244).
-            let reopened = self.store.shares_settled_by(std::slice::from_ref(&id))?;
-            self.set_deleted(&entry, &legs, true, &reopened)
-        })
+        command("tx_delete", || self.delete_entry(&id, None))
+    }
+
+    /// `answered`: the conflict that this deletion answers.
+    pub(crate) fn delete_entry(
+        &self,
+        id: &str,
+        answered: Option<&EntryConflictRow>,
+    ) -> Result<(), ApiError> {
+        let (entry, legs) = self.editable(id)?;
+        if entry.deleted {
+            return Ok(());
+        }
+        // Either member of a settlement may delete it, from the Mac with their side of it
+        // (DEC-712); any other entry, only from the Mac with its account.
+        let is_my_settlement =
+            entry.kind == SETTLEMENT && legs.iter().any(|l| account_of(&l.posting).is_some());
+        if !is_my_settlement {
+            ensure_no_hidden(&legs)?;
+        }
+        ensure_unlocked(&legs).map_err(domain_error)?;
+        // A friend's reimbursed share stays on its entry (DEC-203 Q11 (3)).
+        if self
+            .shares_of(id)?
+            .iter()
+            .any(|s| s.settled_entry_id.is_some())
+        {
+            return Err(reimbursed());
+        }
+        // Deleting a reimbursement reopens the shares it closed (DEC-203 Q11 (3), DEC-244).
+        let reopened = self.store.shares_settled_by(&[id.to_owned()])?;
+        self.set_deleted(&entry, &legs, true, &reopened, answered)
     }
 
     pub fn tx_restore(&mut self, id: String) -> Result<(), ApiError> {
@@ -509,40 +519,50 @@ impl App {
                 {
                     self.ensure_payer_still_owns(&entry, card)?;
                 }
-                return self.set_deleted(&entry, &legs, false, &[]);
+                return self.set_deleted(&entry, &legs, false, &[], None);
             }
-            if entry.kind == FX_EXCHANGE {
-                let x = FxExchange::of_legs(&legs).map_err(internal)?;
-                let postings = x.postings().map_err(internal)?;
-                x.validate(&self.ledger_context(&postings)?)
-                    .map_err(|e| fx_error(None, e))?;
-                return self.set_deleted(&entry, &legs, false, &[]);
-            }
-            // The accounts and category may have changed since: the entry must still be one
-            // that could be written today.
-            let folded = self.folded(&legs)?;
-            let (account, counter) = roles(&folded).map_err(internal)?;
-            let journal = JournalEntry {
-                tx_type: match self.kind_of(&entry, &legs)? {
-                    TxKind::Expense => TxType::Expense,
-                    TxKind::Income => TxType::Income,
-                    TxKind::Transfer => TxType::Transfer,
-                    TxKind::OpeningBalance => TxType::OpeningBalance,
-                    TxKind::Refund => TxType::Refund,
-                },
-                account_leg: account.posting.clone(),
-                counter_leg: counter.posting.clone(),
-            };
-            journal
-                .validate(&self.ledger_context(&journal.postings())?)
-                .map_err(|e| tx_error(None, e))?;
-            self.check_category(&journal, true)?;
-            self.ensure_payer_still_owns(&entry, &account.posting.leg)?;
-            if entry.kind == SETTLEMENT {
-                self.check_settlement_restorable(&entry, &folded)?;
-            }
-            self.set_deleted(&entry, &legs, false, &[])
+            self.ensure_writable(&entry, &legs)?;
+            self.set_deleted(&entry, &legs, false, &[], None)
         })
+    }
+
+    /// Its accounts and category may have changed since it was written: the entry must still be one
+    /// that could be written today.
+    pub(crate) fn ensure_writable(
+        &self,
+        entry: &EntryRow,
+        legs: &[StoredLeg],
+    ) -> Result<(), ApiError> {
+        if entry.kind == FX_EXCHANGE {
+            let x = FxExchange::of_legs(legs).map_err(internal)?;
+            let postings = x.postings().map_err(internal)?;
+            return x
+                .validate(&self.ledger_context(&postings)?)
+                .map(drop)
+                .map_err(|e| fx_error(None, e));
+        }
+        let folded = self.folded(legs)?;
+        let (account, counter) = roles(&folded).map_err(internal)?;
+        let journal = JournalEntry {
+            tx_type: match self.kind_of(entry, legs)? {
+                TxKind::Expense => TxType::Expense,
+                TxKind::Income => TxType::Income,
+                TxKind::Transfer => TxType::Transfer,
+                TxKind::OpeningBalance => TxType::OpeningBalance,
+                TxKind::Refund => TxType::Refund,
+            },
+            account_leg: account.posting.clone(),
+            counter_leg: counter.posting.clone(),
+        };
+        journal
+            .validate(&self.ledger_context(&journal.postings())?)
+            .map_err(|e| tx_error(None, e))?;
+        self.check_category(&journal, true)?;
+        self.ensure_payer_still_owns(entry, &account.posting.leg)?;
+        if entry.kind == SETTLEMENT {
+            self.check_settlement_restorable(entry, &folded)?;
+        }
+        Ok(())
     }
 
     /// A shared expense comes back only on a personal account its payer still owns: the AC 17
@@ -654,6 +674,7 @@ impl App {
         legs: &[StoredLeg],
         deleted: bool,
         reopened: &[EntryShareRow],
+        answered: Option<&EntryConflictRow>,
     ) -> Result<(), ApiError> {
         let postings: Vec<Posting> = legs.iter().map(|l| l.posting.clone()).collect();
         let vis = self.visibility(&postings)?;
@@ -690,6 +711,9 @@ impl App {
                     a.is_archived = false;
                     w.update_account(&a)?;
                 }
+            }
+            if let Some(conflict) = answered {
+                w.mark_answered(conflict)?;
             }
             self.ensure_balances(false)
         })?;

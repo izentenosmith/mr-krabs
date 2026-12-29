@@ -2,7 +2,7 @@
 
 use crate::hlc::MAX_DRIFT_MS;
 use crate::wire::Row;
-use crate::{Position, Stamp, SyncError};
+use crate::{Stamp, SyncError};
 
 /// The fields of `theirs` that replace this Mac's: those with the later stamp, or all of them when
 /// this Mac lacks the row. `me` is this Mac's device and `now_ms` its clock.
@@ -18,9 +18,7 @@ pub fn winners<'a>(
         // No stamp is before every stamp.
         let is_later = my.is_none_or(|my| their.stamp > my.stamp);
         if let Some(stamp) = &their.stamp {
-            if stamp.hlc.millis() > now_ms.saturating_add(MAX_DRIFT_MS) {
-                return Err(SyncError::ClockAhead);
-            }
+            check_ahead(stamp, now_ms)?;
             if is_later && stamp.device == me {
                 return Err(SyncError::IdentityReset);
             }
@@ -32,15 +30,12 @@ pub fn winners<'a>(
     Ok(won)
 }
 
-/// Both Macs changed the same thing, neither knowing the other's change. `mine` and `theirs` are
-/// the stamps of that thing on each, `my_seen` and `their_seen` what each knew of the group.
-pub fn is_concurrent<'a>(
-    mine: impl IntoIterator<Item = &'a Stamp>,
-    their_seen: &Position,
-    theirs: impl IntoIterator<Item = &'a Stamp>,
-    my_seen: &Position,
-) -> bool {
-    mine.into_iter().any(|s| !their_seen.holds(s)) && theirs.into_iter().any(|s| !my_seen.holds(s))
+/// A change that this Mac's clock puts more than a day ahead is refused.
+pub fn check_ahead(stamp: &Stamp, now_ms: u64) -> Result<(), SyncError> {
+    if stamp.hlc.millis() > now_ms.saturating_add(MAX_DRIFT_MS) {
+        return Err(SyncError::ClockAhead);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -136,33 +131,5 @@ mod tests {
             let theirs = row(&[("name", 2, Some(stamp(NOW + ahead, "a")))]);
             assert_eq!(winners(None, &theirs, ME, NOW), answer);
         }
-    }
-
-    #[test]
-    fn changes_are_concurrent_only_when_neither_mac_knew_the_others() {
-        let seen = |of: &[(&str, u64)]| {
-            let mut p = Position::default();
-            for (device, millis) in of {
-                p.raise(device, Hlc::new(*millis, 0));
-            }
-            p
-        };
-        let (mine, theirs) = (stamp(6, "b"), stamp(5, "a"));
-        for (their_seen, my_seen, concurrent) in [
-            (seen(&[("a", 5)]), seen(&[("b", 6)]), true),
-            (seen(&[("a", 5), ("b", 6)]), seen(&[("b", 6)]), false),
-            (seen(&[("a", 5)]), seen(&[("a", 5), ("b", 6)]), false),
-            (
-                seen(&[("a", 5), ("b", 3)]),
-                seen(&[("a", 2), ("b", 6)]),
-                true,
-            ),
-        ] {
-            let answer = is_concurrent([&mine], &their_seen, [&theirs], &my_seen);
-            assert_eq!(answer, concurrent, "{their_seen:?} {my_seen:?}");
-        }
-        // Only one of them changed it.
-        assert!(!is_concurrent([], &seen(&[]), [&theirs], &seen(&[])));
-        assert!(!is_concurrent([&mine], &seen(&[]), [], &seen(&[])));
     }
 }

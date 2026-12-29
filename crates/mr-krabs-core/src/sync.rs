@@ -127,7 +127,7 @@ impl SyncEngine for SyncHandle {
             if mine.as_ref().is_some_and(|h| h.id != payload.household) {
                 return Err(SyncError::OtherHousehold);
             }
-            let mut changed = 0;
+            let (mut changed, mut conflicts) = (0, 0);
             // A batch made for a Mac that holds more than this one would leave a gap.
             if app.store.held()?.covers(&payload.from) {
                 if !payload.rows().all(is_valid) {
@@ -144,12 +144,12 @@ impl SyncEngine for SyncHandle {
                     return Err(SyncError::Malformed);
                 }
                 app.check_members(peer, &payload.held)?;
-                changed = merged.changed;
+                (changed, conflicts) = (merged.changed, merged.conflicts);
             }
             Ok(Applied {
                 receipt: app.sync_state()?.encode()?,
                 changed,
-                conflicts: 0,
+                conflicts,
             })
         })
     }
@@ -210,7 +210,7 @@ impl App {
 
     /// A live entry that came from another Mac is one the app could have made: its legs fit its kind
     /// and add up to zero, and its shares, none below zero, to what it spent.
-    fn check_entry(&self, id: &str) -> Result<(), SyncError> {
+    pub(crate) fn check_entry(&self, id: &str) -> Result<(), SyncError> {
         let entry = self.store.entry(id)?.ok_or(SyncError::Malformed)?;
         if entry.deleted {
             return Ok(());
@@ -288,6 +288,9 @@ fn is_valid(row: &Row) -> bool {
             "journal_entry" => validate_civil_date(text("entry_date")).is_ok(),
             // No Mac sends one before slice 5, not even deleted (docs/05).
             "posting" => text("leg") != "hidden",
+            "sync_conflict" => ["lost_device", "against_device", "answered_device"]
+                .iter()
+                .all(|c| value(c) == Some(&Value::Null) || is_id(text(c))),
             "budget_line" => validate_period(text("period")).is_ok(),
             "fx_rate" => {
                 validate_civil_date(text("rate_date")).is_ok()

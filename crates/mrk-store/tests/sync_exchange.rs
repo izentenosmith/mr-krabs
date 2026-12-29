@@ -158,6 +158,7 @@ fn a_merge_logs_one_row_per_change_of_the_author_and_holds_it() {
     assert_eq!(
         merged,
         Merged {
+            conflicts: 0,
             changed: 3,
             entries: vec!["e".into()]
         }

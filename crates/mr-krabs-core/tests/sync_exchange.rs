@@ -850,6 +850,13 @@ fn a_poisoned_app_answers_storage_and_position_still_works() {
 
 // ── What slices 6 and 8 will merge is refused until then (DEC-718, Q-3) ──
 
+/// Both take what the other has, and end the same (see `entry_merge.rs` for what holds).
+fn assert_both_merge(a: &Mac, b: &Mac) {
+    while push(a, b) + push(b, a) > 0 {}
+    assert_eq!(a.shared(), b.shared());
+    assert_eq!((a.broken(), b.broken()), (vec![], vec![]));
+}
+
 /// Both Macs refuse what the other has, and both stay as they were.
 fn assert_neither_takes(a: &Mac, b: &Mac) {
     assert_offer_refused(a, b, &SyncError::Storage);
@@ -857,7 +864,7 @@ fn assert_neither_takes(a: &Mac, b: &Mac) {
 }
 
 #[test]
-fn what_is_not_merged_yet_the_money_side_of_one_entry_changed_on_both() {
+fn the_money_side_of_one_entry_changed_on_both_merges() {
     let (a, b) = couple("money");
     let account = a.account("Corriente", "shared_full");
     let entry = a.spend(&account, &food(), "1000", "pan");
@@ -879,11 +886,11 @@ fn what_is_not_merged_yet_the_money_side_of_one_entry_changed_on_both() {
         json!({ "amount": { "amount": "2000", "currency": "CLP" } }),
     );
     b.edit(&entry, json!({ "split": b.halves() }));
-    assert_neither_takes(&a, &b);
+    assert_both_merge(&a, &b);
 }
 
 #[test]
-fn what_is_not_merged_yet_an_entry_deleted_on_one_and_its_money_changed_on_the_other() {
+fn an_entry_deleted_on_one_and_its_money_changed_on_the_other_merges() {
     let (a, b) = couple("delete-money");
     let account = a.account("Corriente", "shared_full");
     let entry = a.spend(&account, &food(), "1000", "pan");
@@ -893,13 +900,13 @@ fn what_is_not_merged_yet_an_entry_deleted_on_one_and_its_money_changed_on_the_o
         &entry,
         json!({ "amount": { "amount": "2000", "currency": "CLP" } }),
     );
-    assert_neither_takes(&a, &b);
+    assert_both_merge(&a, &b);
 }
 
 /// Its category says what an entry is, so a change of type and one of category are the same thing
 /// changed on both.
 #[test]
-fn what_is_not_merged_yet_the_type_of_an_entry_changed_on_one_and_its_category_on_the_other() {
+fn the_type_of_an_entry_changed_on_one_and_its_category_on_the_other_merge() {
     for what in ["income", "transfer"] {
         let (a, mut b) = couple(&format!("type-{what}"));
         let account = a.account("Corriente", "shared_full");
@@ -917,7 +924,7 @@ fn what_is_not_merged_yet_the_type_of_an_entry_changed_on_one_and_its_category_o
         a.ok("tx_update", json!({ "id": entry, "input": input }));
         b.tick();
         b.edit(&entry, json!({ "categoryId": delivery() }));
-        assert_neither_takes(&a, &b);
+        assert_both_merge(&a, &b);
     }
 }
 
@@ -1033,9 +1040,9 @@ fn what_is_not_merged_yet_an_entry_that_the_copy_in_the_middle_keeps_to_itself()
 }
 
 /// The first Mac knew the second one's change when it made its own. The third got only the last
-/// one, and can't tell.
+/// one, and what came with it says so.
 #[test]
-fn what_is_not_merged_yet_two_changes_in_turn_that_a_third_copy_got_from_the_last() {
+fn two_changes_in_turn_that_a_third_copy_got_from_the_last_merge() {
     let (mut a, mut b) = couple("in-turn");
     let c = Mac::new("in-turn", 3);
     pair(&a, &c);
@@ -1052,7 +1059,7 @@ fn what_is_not_merged_yet_two_changes_in_turn_that_a_third_copy_got_from_the_las
     a.tick();
     a.edit(&entry, amount("3000"));
     push(&a, &c);
-    assert_neither_takes(&b, &c);
+    assert_both_merge(&b, &c);
 }
 
 #[test]
@@ -1279,10 +1286,9 @@ fn an_entry_deleted_on_both_macs_stops_nothing() {
     assert_eq!(a.shared(), b.shared());
 }
 
-/// Only the deletion is the same on both. What each changed before it still counts, for when the
-/// entry is restored.
+/// What each changed before it still counts, for when the entry is restored.
 #[test]
-fn an_entry_whose_money_changed_on_both_macs_is_not_merged_by_deleting_it() {
+fn an_entry_deleted_on_both_macs_merges_whatever_each_changed_before() {
     for is_edited_twice in [false, true] {
         let (a, mut b) = couple("edited-and-deleted");
         let account = a.account("Corriente", "shared_full");
@@ -1296,12 +1302,7 @@ fn an_entry_whose_money_changed_on_both_macs_is_not_merged_by_deleting_it() {
         }
         a.delete(&entry);
         b.delete(&entry);
-        if is_edited_twice {
-            assert_neither_takes(&a, &b);
-        } else {
-            sync(&a, &b);
-            assert_eq!(a.shared(), b.shared());
-        }
+        assert_both_merge(&a, &b);
     }
 }
 
@@ -2373,7 +2374,7 @@ fn no_name_description_or_amount_is_logged_or_in_an_error() {
                 json!({ "amount": { "amount": amount, "currency": "CLP" } }),
             );
         }
-        errors.push(offer(&a, &b).unwrap_err());
+        assert_eq!(offer(&a, &b).unwrap().conflicts, 1);
         // One name on both: the database refuses it.
         let (a, b) = couple("log-name");
         a.category("RESERVADO nombre");
@@ -2386,10 +2387,8 @@ fn no_name_description_or_amount_is_logged_or_in_an_error() {
         b.exec("UPDATE posting SET amount_minor = amount_minor + 1 WHERE leg = 'category'");
         errors.push(offer(&b, &a).unwrap_err());
     });
-    assert_eq!(
-        errors,
-        [SyncError::Storage, SyncError::Storage, SyncError::Malformed]
-    );
+    assert_eq!(errors, [SyncError::Storage, SyncError::Malformed]);
+    assert!(log.contains("has a conflict"), "{log}");
     assert!(log.contains("sync stopped by the database"), "{log}");
     for text in errors.iter().map(|e| format!("{e} {e:?}")).chain([log]) {
         for secret in ["RESERVADO", "765432"] {
@@ -2401,14 +2400,18 @@ fn no_name_description_or_amount_is_logged_or_in_an_error() {
 /// A refusal that comes again and again until somebody acts has to be findable in the log.
 #[test]
 fn a_refusal_leaves_a_line_in_the_log() {
+    // Both gave one account its opening balance: refused, with no error of the database.
     let (a, b) = couple("log-refusal");
-    let account = a.account("Corriente", "shared_full");
-    let entry = a.spend(&account, &food(), "1000", "pan");
+    let id = a.account("Corriente", "shared_full");
     sync(&a, &b);
     for (mac, amount) in [(&a, "2000"), (&b, "3000")] {
-        mac.edit(
-            &entry,
-            json!({ "amount": { "amount": amount, "currency": "CLP" } }),
+        let opening = json!({ "amount": { "amount": amount, "currency": "CLP" },
+                              "date": "2026-11-01" });
+        mac.ok(
+            "account_update",
+            json!({ "id": id, "input": {
+                "name": "Corriente", "kind": "checking", "currency": "CLP", "scope": "personal",
+                "visibility": "shared_full", "openingBalance": opening } }),
         );
     }
     let refused = info_log("sync-log-refused", || {

@@ -97,6 +97,8 @@ fn every_row_survives_and_no_paid_date_is_made_up() {
         .table_names()
         .unwrap()
         .into_iter()
+        // Made again later with other columns; nothing had ever written it.
+        .filter(|t| t != "sync_conflict")
         .map(|t| (t.clone(), columns(&s, &t)))
         .collect();
     let old = contents(&s, &tables);

@@ -244,6 +244,39 @@ impl Store {
         Ok(Some(stamp))
     }
 
+    /// Logs one field of a row as changed to the value it has.
+    pub(crate) fn restamp(
+        &self,
+        tx: &Transaction<'_>,
+        entity: &str,
+        id: &str,
+        visibility: Visibility,
+        field: &str,
+    ) -> Result<()> {
+        let not_tracked = || StoreError::NotTracked {
+            entity: entity.into(),
+            id: id.into(),
+        };
+        let local = self.local.as_ref().ok_or(StoreError::NoLocalDevice)?;
+        let row = Self::row(tx, entity, id)?.ok_or_else(not_tracked)?;
+        let value = to_json(row.get(field).ok_or_else(not_tracked)?, entity, field)?;
+        let stamp = local.tick(tx, self.now_ms())?;
+        tx.execute(
+            &format!("UPDATE {entity} SET hlc = ?1, hlc_device = ?2 WHERE id = ?3"),
+            params![stamp.hlc, stamp.device, id],
+        )?;
+        let mut fields = Map::new();
+        fields.insert(field.to_owned(), json!({"old": value, "new": value}));
+        let change = LoggedChange {
+            entity,
+            id,
+            is_delete: false,
+            fields,
+            visibility,
+        };
+        self.log(tx, &stamp, change)
+    }
+
     /// Writes one `change_log` row, and moves the clock of each of its fields to `stamp` unless it
     /// is past it.
     pub(crate) fn log(&self, tx: &Transaction<'_>, stamp: &Stamp, c: LoggedChange) -> Result<()> {
