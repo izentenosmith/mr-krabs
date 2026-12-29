@@ -44,7 +44,7 @@ flowchart TB
 - The announcement is anonymous (M8/DEC-811): it says only that a Mr Krabs is here, under a random name for each launch. The key check decides who the peer is. A readable name shows only while the pairing window is open.
 - `mrk-net` speaks the little of multicast DNS that this needs itself, on `socket2` and `if-addrs` (M8/DEC-832): `mdns-sd` can't say that nothing goes out, nor bound what strangers make it hold.
 - A Mac announces itself only while paired with the app open, or while it shows a code; one that searches asks and says nothing of itself. An announcement lasts 120 s, and a goodbye ends it.
-- Only Wi-Fi and cable with a private IPv4 address, never the default route, which with a VPN is the tunnel. The caller learns whether the network works, is blocked (macOS or a VPN) or isn't there.
+- Only Wi-Fi and cable with a private or link-local IPv4 address, never the default route, which with a VPN is the tunnel. The caller learns whether the network works, is blocked (macOS or a VPN) or isn't there.
 - What is heard is a hint: the address used is the one the packet came from, and the lists and rates are bounded.
 - There is no connecting by typed address (M8/DEC-812): when the Macs don't find each other, the app says what to check.
 

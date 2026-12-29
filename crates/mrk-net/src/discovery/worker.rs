@@ -21,6 +21,10 @@ const GOODBYE_AGAIN: Duration = Duration::from_millis(250);
 /// Packets looked at in a second: from one address, and in all. The rest are dropped unread.
 const FROM_ONE: u32 = 20;
 const FROM_ALL: u32 = 200;
+/// Packets read from one interface before doing anything else.
+const AT_ONCE: usize = 64;
+/// The thread never stops for this long unless the Mac sleeps.
+const ASLEEP: Duration = Duration::from_secs(10);
 
 pub(super) struct Worker {
     id: MacId,
@@ -29,13 +33,15 @@ pub(super) struct Worker {
     found: Found,
     budget: Budget,
     announcing: Option<(Ticket, Said)>,
-    is_searching: bool,
+    searching: Option<Ticket>,
     /// The goodbye to say once more, and when.
     farewell: Option<(Said, Instant)>,
     announce: Timer,
     ask: Timer,
     look: Instant,
     tell: Instant,
+    /// When it last was awake.
+    awake: Moment,
     network: Network,
 }
 
@@ -68,12 +74,13 @@ impl Worker {
             found: Found::default(),
             budget: Budget::new(now),
             announcing: None,
-            is_searching: false,
+            searching: None,
             farewell: None,
             announce: timer(limits.announce_again),
             ask: timer(limits.first_ask),
             look: now,
             tell: now,
+            awake: Moment::now(),
             network: Network::Unknown,
             shared,
         }
@@ -83,6 +90,7 @@ impl Worker {
         let mut buffer = [0; LARGEST + 1];
         while !self.is_over() {
             let now = Instant::now();
+            self.notice_sleep(now, Moment::now());
             self.obey(now);
             self.look_at_interfaces(now);
             self.speak(now);
@@ -107,9 +115,20 @@ impl Worker {
         is_over
     }
 
+    /// The timers stop while the Mac sleeps, and what the others know of it doesn't last that long.
+    /// So it begins again, with new sockets.
+    fn notice_sleep(&mut self, now: Instant, moment: Moment) {
+        let has_slept = moment.since(self.awake) >= ASLEEP;
+        self.awake = moment;
+        if has_slept {
+            self.links.clear();
+            self.look = now;
+        }
+    }
+
     fn obey(&mut self, now: Instant) {
         let state = lock(&self.shared.state);
-        let (announcing, is_searching) = (state.announcing.clone(), state.searching.is_some());
+        let (announcing, searching) = (state.announcing.clone(), state.searching);
         drop(state);
         let ticket = |order: &Option<(Ticket, Said)>| order.as_ref().map(|(ticket, _)| *ticket);
         if ticket(&announcing) != ticket(&self.announcing) {
@@ -123,13 +142,12 @@ impl Worker {
                 self.farewell = Some((said, now + GOODBYE_AGAIN));
             }
         }
-        if is_searching != self.is_searching {
-            self.is_searching = is_searching;
-            if is_searching {
+        if searching != self.searching {
+            self.searching = searching;
+            self.found = Found::default();
+            if searching.is_some() {
                 debug!("searching");
                 self.restart_asking(now);
-            } else {
-                self.found = Found::default();
             }
         }
     }
@@ -157,9 +175,9 @@ impl Worker {
         if self.links.len() == before && there.is_empty() {
             return;
         }
-        let port = self.shared.port;
+        let (port, retry) = (self.shared.port, self.shared.limits.send_retry);
         self.links
-            .extend(there.into_iter().map(|one| Link::new(one, port)));
+            .extend(there.into_iter().map(|one| Link::new(one, port, retry)));
         let links = &self.links;
         self.found
             .keep_at(|from| links.iter().any(|link| link.interface.reaches(from)));
@@ -172,9 +190,10 @@ impl Worker {
         let every = limits.announce_every;
         let is_time = self.announcing.is_some() && self.announce.rings(now, |_| every);
         let longest = limits.longest_ask;
-        let is_to_ask = self.is_searching && self.ask.rings(now, |wait| (wait * 2).min(longest));
+        let is_to_ask =
+            self.searching.is_some() && self.ask.rings(now, |wait| (wait * 2).min(longest));
         for link in &mut self.links {
-            let retries = link.is_to_retry(now, limits.send_retry);
+            let retries = link.is_to_retry(now);
             if let Some((_, said)) = &self.announcing {
                 let may_answer = |at| now - at >= limits.answer_every;
                 let answers = link.is_asked && link.answered_at.is_none_or(may_answer);
@@ -186,7 +205,7 @@ impl Worker {
                     link.say(&said.announcement(link.interface.address), now);
                 }
             }
-            if self.is_searching && (is_to_ask || retries) {
+            if self.searching.is_some() && (is_to_ask || retries) {
                 link.say(&packet::question(), now);
             }
         }
@@ -217,15 +236,21 @@ impl Worker {
                 Network::NoNetwork => debug!("there is no network"),
             }
         }
-        let macs = self.found.macs();
+        let nearby = Nearby {
+            macs: self.found.macs(),
+            network,
+        };
         let mut state = lock(&self.shared.state);
-        if state.nearby.macs.len() != macs.len() {
-            debug!(macs = macs.len(), "found");
+        // What was found by a search that has ended is nobody's.
+        if state.nearby == nearby || state.searching != self.searching {
+            return;
         }
-        let nearby = Nearby { macs, network };
-        if state.nearby != nearby {
-            state.nearby = nearby;
-            self.shared.told.notify_all();
+        let (before, macs) = (state.nearby.macs.len(), nearby.macs.len());
+        state.nearby = nearby;
+        self.shared.told.notify_all();
+        drop(state);
+        if macs != before {
+            debug!(macs, "found");
         }
     }
 
@@ -248,12 +273,15 @@ impl Worker {
         }
     }
 
-    /// One packet from each interface, so that a flood never keeps the rest waiting. Whether
+    /// A few packets from each interface, so that a flood never keeps the rest waiting. Whether
     /// there was any.
     fn listen(&mut self, buffer: &mut [u8], now: Instant) -> bool {
         let mut is_any = false;
         for n in 0..self.links.len() {
-            if let Some((len, from)) = self.links[n].hear(buffer, now) {
+            for _ in 0..AT_ONCE {
+                let Some((len, from)) = self.links[n].hear(buffer, now) else {
+                    break;
+                };
                 is_any = true;
                 self.hear(n, from, &buffer[..len], now);
             }
@@ -272,7 +300,9 @@ impl Worker {
         }
         match packet::read(packet) {
             Some(Heard::Question) => self.links[n].is_asked = self.announcing.is_some(),
-            Some(Heard::Announcement(said, life)) if self.is_searching && said.id != self.id => {
+            Some(Heard::Announcement(said, life))
+                if self.searching.is_some() && said.id != self.id =>
+            {
                 let life = Duration::from_secs(life.into());
                 let life = life.min(self.shared.limits.announced_life);
                 self.found.hear(said, address, life, Moment::now());
@@ -322,10 +352,12 @@ impl Budget {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use pretty_assertions::assert_eq;
 
     use super::super::link::tests::{ABSENT, link};
-    use super::super::{Discovery, Interface};
+    use super::super::{Discovery, Interface, Interfaces};
     use super::*;
     use crate::Limits;
 
@@ -345,10 +377,14 @@ mod tests {
             };
             vec![one(1), one(2)]
         };
-        let mac = Discovery::on(1, Arc::new(there), Limits::default()).unwrap();
+        with(Arc::new(there))
+    }
+
+    fn with(interfaces: Interfaces) -> Worker {
+        let mac = Discovery::on(1, interfaces, Limits::default()).unwrap();
         let mut worker = Worker::new(mac.id, mac.shared.clone());
         worker.look_at_interfaces(worker.look);
-        worker.is_searching = true;
+        worker.searching = Some(1);
         worker
     }
 
@@ -399,20 +435,124 @@ mod tests {
     fn it_is_blocked_only_when_no_interface_works() {
         let (mut mac, start) = (searching(), Instant::now());
         mac.links = vec![link(ABSENT), link(ABSENT)];
-        let late = start + mac.shared.limits.blocked_after;
-        let say = |link: &mut Link| link.say(b"hola", start);
-        say(&mut mac.links[0]);
+        let limits = mac.shared.limits.clone();
+        let (again, late) = (start + limits.send_retry, start + limits.blocked_after);
+        let fail = |link: &mut Link| [start, again].map(|at| link.say(b"hola", at));
+        fail(&mut mac.links[0]);
         assert!(
             mac.network(late) == Network::Unknown,
             "the other hasn't failed"
         );
-        say(&mut mac.links[1]);
+        fail(&mut mac.links[1]);
         assert!(mac.network(late - Duration::from_millis(1)) == Network::Unknown);
         assert!(mac.network(late) == Network::Blocked);
         mac.links[1] = link(Ipv4Addr::LOCALHOST);
-        say(&mut mac.links[1]);
-        say(&mut mac.links[1]);
+        fail(&mut mac.links[1]); // Which doesn't, now.
         assert!(mac.network(late) == Network::Working);
+    }
+
+    /// The seconds at which it rings, until `end`.
+    fn rings(end: u64, mut rings: impl FnMut(Instant) -> bool, start: Instant) -> Vec<u64> {
+        let at = |second: &u64| rings(start + Duration::from_secs(*second));
+        (0..end).filter(at).collect()
+    }
+
+    #[test]
+    fn it_asks_less_and_less_and_announces_every_forty_seconds() {
+        let mut mac = searching();
+        // Without interfaces nothing is said, but the times are the same.
+        mac.links.clear();
+        let start = Instant::now();
+        mac.look = start + Duration::from_secs(1_000);
+        mac.restart_asking(start);
+        let asks = |now| {
+            let before = mac.ask.at;
+            mac.speak(now);
+            mac.ask.at != before
+        };
+        assert_eq!(
+            rings(250, asks, start),
+            [0, 1, 3, 7, 15, 31, 63, 123, 183, 243]
+        );
+
+        let said = Said {
+            id: mac.id,
+            port: 5_000,
+            code: None,
+        };
+        mac.announcing = Some((1, said));
+        mac.restart_announcing(start);
+        let announces = |now| {
+            let before = mac.announce.at;
+            mac.speak(now);
+            mac.announce.at != before
+        };
+        assert_eq!(rings(130, announces, start), [0, 1, 41, 81, 121]);
+    }
+
+    #[test]
+    fn changes_are_told_four_times_a_second_at_most() {
+        let mut mac = searching();
+        lock(&mac.shared.state).searching = mac.searching;
+        let start = Instant::now();
+        let told = |mac: &Worker| lock(&mac.shared.state).nearby.macs.len();
+        mac.hears(at(1, 9), &said(MacId([1; 16])), start);
+        mac.tell(start);
+        assert_eq!(told(&mac), 1);
+        mac.hears(at(1, 10), &said(MacId([2; 16])), start);
+        mac.tell(start + Duration::from_millis(249));
+        assert_eq!(told(&mac), 1);
+        mac.tell(start + Duration::from_millis(250));
+        assert_eq!(told(&mac), 2);
+        // Nor is what a search found told once it has ended.
+        lock(&mac.shared.state).searching = Some(2);
+        mac.found = Found::default();
+        mac.tell(start + Duration::from_secs(1));
+        assert_eq!(told(&mac), 2);
+    }
+
+    #[test]
+    fn an_interface_with_another_address_is_another_one() {
+        let one = |n| {
+            vec![Interface {
+                address: at(1, n),
+                ..link(ABSENT).interface
+            }]
+        };
+        let now_there = Arc::new(Mutex::new(one(5)));
+        let read = now_there.clone();
+        let mut mac = with(Arc::new(move || lock(&read).clone()));
+        let every = mac.shared.limits.look_every;
+        mac.links[0].works = true;
+        mac.look_at_interfaces(mac.look);
+        assert!(mac.links[0].works, "it is the same");
+        *lock(&now_there) = one(6);
+        mac.ask.at += every * 9;
+        let look = mac.look;
+        mac.look_at_interfaces(look - Duration::from_millis(1));
+        assert!(mac.links[0].works, "too soon to look");
+        mac.look_at_interfaces(look);
+        assert!(!mac.links[0].works && mac.links[0].interface.address == at(1, 6));
+        assert!(
+            mac.ask.at == look && mac.announce.at == look,
+            "it begins again"
+        );
+    }
+
+    #[test]
+    fn after_sleeping_it_begins_again_with_new_sockets() {
+        let (mut mac, now, awake) = (searching(), Instant::now(), Moment::now());
+        mac.awake = awake;
+        mac.links[0].works = true;
+        mac.look = now + Duration::from_secs(4);
+        mac.ask.at = now + Duration::from_secs(50);
+        mac.notice_sleep(now, awake.later(9));
+        mac.look_at_interfaces(now);
+        assert!(mac.links[0].works && mac.ask.at > now, "awake");
+        mac.notice_sleep(now, awake.later(9 + 10));
+        mac.look_at_interfaces(now);
+        assert!(!mac.links[0].works && mac.links.len() == 2);
+        assert!(mac.ask.at == now && mac.announce.at == now);
     }
 
     #[test]

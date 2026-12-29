@@ -196,9 +196,14 @@ impl Discovery {
     }
 
     /// Searches until what this gives is dropped, and then forgets what it found. Another call
-    /// replaces it.
+    /// replaces it and begins again.
     pub fn search(&self) -> Result<Searching, NetError> {
-        let ticket = self.order(|state, ticket| state.searching = Some(ticket))?;
+        let ticket = self.order(|state, ticket| {
+            state.searching = Some(ticket);
+            // So that `next` tells it all again.
+            state.nearby.macs.clear();
+            state.given = Nearby::NOTHING;
+        })?;
         let shared = self.shared.clone();
         Ok(Searching { ticket, shared })
     }
@@ -223,7 +228,7 @@ impl Discovery {
 
     /// What is known now, once it isn't what the last call gave, or `None` if `wait` ends first.
     /// Changes come four times a second at most; what changed meanwhile comes together. After
-    /// closing, [`NetError::Closed`].
+    /// closing, [`NetError::Closed`]. For one caller: two would share the changes out.
     pub fn next(&self, wait: Duration) -> Result<Option<Nearby>, NetError> {
         let shared = &self.shared;
         let is_same = |state: &mut State| !state.is_closed && state.nearby == state.given;
@@ -289,7 +294,9 @@ impl Drop for Searching {
         let mut state = lock(&self.shared.state);
         if state.searching == Some(self.ticket) {
             state.searching = None;
+            state.nearby.macs.clear();
             self.shared.ordered.notify_all();
+            self.shared.told.notify_all();
         }
     }
 }
@@ -321,3 +328,45 @@ hides!(
     Announcing
 );
 hides!(Searching, Discovery, Interface);
+
+/// On loopback only, on the port 8228.
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    fn soon(is_so: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !is_so() {
+            assert!(start.elapsed() < Duration::from_secs(15), "never happened");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn there_is_a_thread_only_while_it_does_something() {
+        let there = || vec![link::tests::link(std::net::Ipv4Addr::LOCALHOST).interface];
+        let mac = Discovery::on(8_228, Arc::new(there), Limits::default()).unwrap();
+        let shared = Arc::downgrade(&mac.shared);
+        // This Mac, and the thread, when there is one.
+        let holders = || shared.strong_count();
+        assert_eq!(holders(), 1);
+        for _ in 0..2 {
+            let announcing = mac.announce(Announcement::paired(40_000)).unwrap();
+            let searching = mac.search().unwrap();
+            assert_eq!(holders(), 4);
+            drop(announcing);
+            thread::sleep(Duration::from_millis(500));
+            assert_eq!(holders(), 3, "it still searches");
+            drop(searching);
+            soon(|| holders() == 1);
+        }
+        // Dropped with a guard alive.
+        let searching = mac.search().unwrap();
+        drop(mac);
+        soon(|| holders() == 1);
+        drop(searching);
+        assert_eq!(holders(), 0);
+    }
+}

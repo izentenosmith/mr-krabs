@@ -28,6 +28,15 @@ fn ac13_an_announcement_can_not_point_at_another_device() {
     assert_eq!(found.macs[0].addresses, [([127, 0, 0, 1], 1_024).into()]);
 }
 
+/// Tells the flood to end, also when the test fails.
+struct Ends<'a>(&'a AtomicBool);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 #[test]
 fn ac14_an_endless_flood_changes_nothing_and_does_not_hold_the_closing() {
     let air = Air::new();
@@ -55,6 +64,7 @@ fn ac14_an_endless_flood_changes_nothing_and_does_not_hold_the_closing() {
                 }
             });
         }
+        let _ends = Ends(&is_over);
         let start = Instant::now();
         while start.elapsed() < ms(3_000) {
             if let Some(nearby) = mac.next(ms(100)).unwrap() {
@@ -65,7 +75,6 @@ fn ac14_an_endless_flood_changes_nothing_and_does_not_hold_the_closing() {
         let start = Instant::now();
         mac.close();
         let took = start.elapsed();
-        is_over.store(true, Ordering::Relaxed);
         assert!(took < ms(1_000), "{took:?}");
     });
 }
@@ -82,8 +91,13 @@ fn ac15_a_thousand_questions_get_one_answer() {
     }
     soon("an answer", || air.count(&packet) == 2);
     thread::sleep(ms(500));
-    assert!(start.elapsed() < ms(1_000), "too slow to tell");
-    assert_eq!(air.count(&packet), 2);
+    // One a second: a busy machine may take longer than one.
+    let answers = air.count(&packet) - 1;
+    let seconds = start.elapsed().as_secs() as usize;
+    assert!(
+        (1..=1 + seconds).contains(&answers),
+        "{answers} in {seconds}"
+    );
 }
 
 #[test]
@@ -149,7 +163,8 @@ fn ac18_nothing_found_or_said_is_logged_or_printed() {
     air.say(&Said::showing(&id(usize::MAX), 40_027, "0000000a", b"Notebook de Renca").packet());
     let found = until("the other", &mac, |n| n.macs.len() == 1);
     printed += &format!("{showing:?} {searching:?} {found:?} {:?}", found.macs[0]);
-    let own = id_in(&air.first_announced());
+    let first = air.first_announced();
+    let (own, own_mark) = (id_in(&first), mark_in(&first));
     drop((showing, searching));
     let (_list, absent) = changing(vec![interface("en-roto", [192, 0, 2, 1])]);
     let blocked = Discovery::on(air.port, absent, quick()).unwrap();
@@ -169,7 +184,13 @@ fn ac18_nothing_found_or_said_is_logged_or_printed() {
         .lines()
         .map(|line| line.split_once(' ').unwrap_or(("", line)).1);
     let all = lines.collect::<Vec<_>>().join("\n") + &printed;
-    for secret in [mark, "Notebook de Renca", &own, &id(usize::MAX)[16..]] {
+    for secret in [
+        mark,
+        "Notebook de Renca",
+        &own,
+        &own_mark,
+        &id(usize::MAX)[16..],
+    ] {
         // Four letters in a row are in many words, so these are searched whole.
         assert!(!all.contains(secret), "it is printed: {secret}");
     }

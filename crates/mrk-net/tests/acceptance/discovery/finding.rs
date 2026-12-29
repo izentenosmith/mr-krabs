@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,12 +16,12 @@ use crate::support::*;
 #[test]
 fn ac01_two_processes_find_each_other_and_one_connects() {
     let air = Air::new();
-    let mut other = Command::new(example("discovery_peer"))
+    let other = Command::new(example("discovery_peer"))
         .arg(air.port.to_string())
         .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut said = BufReader::new(other.stdout.take().unwrap()).lines();
+        .spawn();
+    let mut other = Ended(other.unwrap());
+    let mut said = BufReader::new(other.0.stdout.take().unwrap()).lines();
     let port: u16 = said.next().unwrap().unwrap().parse().unwrap();
     let theirs = id_in(&air.first_announced());
 
@@ -35,7 +35,17 @@ fn ac01_two_processes_find_each_other_and_one_connects() {
     let _announcing = mac.announce(Announcement::paired(40_001)).unwrap();
     assert_eq!(said.next().unwrap().unwrap(), "127.0.0.1:40001 true");
     TcpStream::connect(found.macs[0].addresses[0]).unwrap();
-    assert!(other.wait().unwrap().success());
+    assert!(other.0.wait().unwrap().success());
+}
+
+/// A process that doesn't outlive its test.
+struct Ended(Child);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 fn hex_of(id: MacId) -> String {
@@ -261,11 +271,14 @@ fn ac19_closing_ends_it_all_within_a_second_and_another_can_start() {
         let waits = std::thread::spawn(move || while let Ok(_state) = waiting.next(PATIENCE) {});
         let start = Instant::now();
         mac.close();
-        assert!(start.elapsed() < ms(1_000), "{:?}", start.elapsed());
+        let took = start.elapsed();
+        assert!(took < ms(1_000), "{took:?}");
         in_time(move || waits.join().unwrap());
         assert_eq!(mac.next(ms(1)), Err(NetError::Closed));
         assert!(mac.search().is_err() && mac.announce(Announcement::paired(40_015)).is_err());
         if announces {
+            // The second goodbye goes 250 ms after the first, and closing waits for it.
+            assert!(took >= ms(250), "{took:?}");
             let last = air.heard().pop().unwrap();
             let said = Said::paired(&id_in(&last), 40_015);
             let goodbye = Said { ttl: 0, ..said }.packet();
@@ -274,4 +287,35 @@ fn ac19_closing_ends_it_all_within_a_second_and_another_can_start() {
         drop((announcing, searching));
         assert_eq!(air.said_in(ms(500)), Vec::<Vec<u8>>::new());
     }
+}
+
+#[test]
+fn a_mac_that_announces_does_not_answer_its_own_questions() {
+    let air = Air::new();
+    let mac = air.mac(calm());
+    let _announcing = mac.announce(Announcement::paired(40_028)).unwrap();
+    let _searching = mac.search().unwrap();
+    soon("two questions", || air.count(&question()) >= 2);
+    air.said_in(ms(300));
+    assert_eq!(air.announced().len(), 1);
+}
+
+#[test]
+fn a_new_search_asks_at_once_and_tells_all_again() {
+    let air = Air::new();
+    let slow = Limits {
+        first_ask: PATIENCE,
+        ..quick()
+    };
+    let mac = air.mac(slow);
+    let first = air.search(&mac);
+    let other = Said::showing(&id(1), 40_029, "0000000a", b"Mac mini").packet();
+    air.say(&other);
+    until("it is there", &mac, |n| names(n) == ["Mac mini"]);
+
+    let _second = air.search(&mac);
+    air.say(&other);
+    until("it is there again", &mac, |n| names(n) == ["Mac mini"]);
+    drop(first); // Replaced already, so this one ends nothing.
+    assert!(mac.next(ms(400)).unwrap().is_none());
 }

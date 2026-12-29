@@ -16,14 +16,14 @@ const MOST_ADDRESSES: usize = 4;
 pub(super) struct Found(Vec<Mac>);
 
 struct Mac {
-    said: Said,
+    id: MacId,
     /// Never empty. The first one rules the name and the code.
     places: Vec<Place>,
 }
 
 struct Place {
     address: Ipv4Addr,
-    port: u16,
+    said: Said,
     heard: Moment,
     life: Duration,
 }
@@ -32,27 +32,23 @@ impl Found {
     /// `from` is where the packet came from, not what it says.
     pub(super) fn hear(&mut self, said: Said, from: Ipv4Addr, life: Duration, now: Moment) {
         self.forget(now);
+        let id = said.id;
         let place = Place {
             address: from,
-            port: said.port,
+            said,
             heard: now,
             life,
         };
         let there = self.0.iter().filter(|mac| mac.is_at(from)).count();
-        let Some(mac) = self.0.iter_mut().find(|mac| mac.said.id == said.id) else {
+        let Some(mac) = self.0.iter_mut().find(|mac| mac.id == id) else {
             if self.0.len() < MOST_MACS && there < MOST_MACS_THERE {
                 let places = vec![place];
-                self.0.push(Mac { said, places });
+                self.0.push(Mac { id, places });
             }
             return;
         };
         match mac.places.iter().position(|known| known.address == from) {
-            Some(n) => {
-                mac.places[n] = place;
-                if n == 0 {
-                    mac.said = said;
-                }
-            }
+            Some(n) => mac.places[n] = place,
             None if mac.places.len() < MOST_ADDRESSES && there < MOST_MACS_THERE => {
                 mac.places.push(place);
             }
@@ -61,30 +57,30 @@ impl Found {
     }
 
     pub(super) fn goodbye(&mut self, id: MacId, from: Ipv4Addr) {
-        self.keep(|mac, place| mac.id != id || place.address != from);
+        self.keep(|place| place.said.id != id || place.address != from);
     }
 
     pub(super) fn forget(&mut self, now: Moment) {
-        self.keep(|_, place| now.since(place.heard) < place.life);
+        self.keep(|place| now.since(place.heard) < place.life);
     }
 
     /// Forgets those at the addresses that this Mac no longer reaches.
     pub(super) fn keep_at(&mut self, is_reached: impl Fn(Ipv4Addr) -> bool) {
-        self.keep(|_, place| is_reached(place.address));
+        self.keep(|place| is_reached(place.address));
     }
 
-    fn keep(&mut self, is_kept: impl Fn(&Said, &Place) -> bool) {
+    fn keep(&mut self, is_kept: impl Fn(&Place) -> bool) {
         for mac in &mut self.0 {
-            mac.places.retain(|place| is_kept(&mac.said, place));
+            mac.places.retain(&is_kept);
         }
         self.0.retain(|mac| !mac.places.is_empty());
     }
 
     pub(super) fn macs(&self) -> Vec<FoundMac> {
         let shown = |mac: &Mac| FoundMac {
-            id: mac.said.id,
+            id: mac.id,
             addresses: mac.places.iter().map(Place::to_dial).collect(),
-            code: mac.said.code.clone(),
+            code: mac.places[0].said.code.clone(),
         };
         self.0.iter().map(shown).collect()
     }
@@ -98,7 +94,7 @@ impl Mac {
 
 impl Place {
     fn to_dial(&self) -> SocketAddr {
-        (self.address, self.port).into()
+        (self.address, self.said.port).into()
     }
 }
 
@@ -153,8 +149,10 @@ mod tests {
         // Nor can it say goodbye for the first.
         found.goodbye(MacId([1; 16]), at(66));
         assert_eq!(seen(&found), [(1, vec![5], "Mac de Ana".to_owned())]);
+        // Once the first is gone, what the next said itself counts.
+        found.hear(said(1, 6_000, "Nuevo nombre"), at(66), LIFE, now);
         found.goodbye(MacId([1; 16]), at(5));
-        assert_eq!(seen(&found), []);
+        assert_eq!(seen(&found), [(1, vec![66], "Nuevo nombre".to_owned())]);
     }
 
     #[test]
@@ -203,11 +201,11 @@ mod tests {
                     _ => found.hear(said(id, 5_000, "Mac"), at(from), LIFE, start.later(time)),
                 }
                 let macs = seen(&found);
-                prop_assert!(macs.len() <= MOST_MACS);
-                prop_assert!(macs.iter().all(|m| (1..=MOST_ADDRESSES).contains(&m.1.len())));
+                prop_assert!(macs.len() <= 16);
+                prop_assert!(macs.iter().all(|m| (1..=4).contains(&m.1.len())));
                 for from in 0..30 {
                     let there = macs.iter().filter(|m| m.1.contains(&from)).count();
-                    prop_assert!(there <= MOST_MACS_THERE);
+                    prop_assert!(there <= 2);
                 }
                 let ids: Vec<u8> = macs.iter().map(|m| m.0).collect();
                 let stayed: Vec<u8> = before.iter().copied().filter(|b| ids.contains(b)).collect();

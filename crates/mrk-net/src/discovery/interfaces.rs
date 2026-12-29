@@ -1,8 +1,10 @@
 //! Which of this Mac's interfaces are the home network. The default route is never asked: with a
 //! VPN it is the tunnel (X-803).
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 use std::sync::Arc;
+
+use if_addrs::IfAddr;
 
 /// How many are used at once.
 pub(super) const MOST: usize = 8;
@@ -37,28 +39,31 @@ pub type Interfaces = Arc<dyn Fn() -> Vec<Interface> + Send + Sync>;
 
 /// Those of this Mac. None if the system doesn't say.
 pub(super) fn of_this_mac() -> Vec<Interface> {
-    let all = if_addrs::get_if_addrs().unwrap_or_default().into_iter();
-    let ipv4 = all.filter_map(|one| {
-        let (IpAddr::V4(address), if_addrs::IfAddr::V4(v4)) = (one.ip(), &one.addr) else {
-            return None;
-        };
-        Some(Interface {
-            address,
-            mask: v4.netmask,
-            is_up: one.is_oper_up(),
-            is_point_to_point: one.is_p2p(),
-            name: one.name,
-        })
-    });
-    choose(ipv4.collect())
+    let all = if_addrs::get_if_addrs().unwrap_or_default();
+    choose(all.into_iter().filter_map(from_system).collect())
 }
 
-/// The Wi-Fi and cable ones, with an address of a private network.
+/// `None` for an IPv6 address.
+fn from_system(one: if_addrs::Interface) -> Option<Interface> {
+    let IfAddr::V4(v4) = &one.addr else {
+        return None;
+    };
+    Some(Interface {
+        address: v4.ip,
+        mask: v4.netmask,
+        is_up: one.is_oper_up(),
+        is_point_to_point: one.is_p2p(),
+        name: one.name,
+    })
+}
+
+/// The Wi-Fi and cable ones, with a private address or one they gave themselves.
 pub fn choose(mut all: Vec<Interface>) -> Vec<Interface> {
     all.retain(|one| {
         one.is_up
             && !one.is_point_to_point
             && HOME.iter().any(|start| one.name.starts_with(start))
+            && !one.mask.is_unspecified() // Unknown: every address would be of its network.
             && (one.address.is_private() || one.address.is_link_local())
     });
     all.truncate(MOST);
@@ -67,31 +72,71 @@ pub fn choose(mut all: Vec<Interface>) -> Vec<Interface> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv6Addr;
+
+    use if_addrs::{IfOperStatus, Ifv4Addr, Ifv6Addr};
+    use pretty_assertions::assert_eq;
+
     use super::*;
+
+    fn wifi(address: [u8; 4], mask: [u8; 4]) -> Interface {
+        Interface {
+            name: "en0".to_owned(),
+            address: address.into(),
+            mask: mask.into(),
+            is_up: true,
+            is_point_to_point: false,
+        }
+    }
 
     #[test]
     fn a_network_reaches_as_far_as_its_mask() {
-        let wifi = Interface {
-            name: "en0".to_owned(),
-            address: Ipv4Addr::new(192, 168, 1, 5),
-            mask: Ipv4Addr::new(255, 255, 254, 0),
-            is_up: true,
-            is_point_to_point: false,
-        };
+        let wifi = wifi([192, 168, 1, 5], [255, 255, 254, 0]);
         assert!(wifi.reaches(Ipv4Addr::new(192, 168, 0, 9)));
         assert!(!wifi.reaches(Ipv4Addr::new(192, 168, 2, 9)));
         assert!(!wifi.reaches(Ipv4Addr::new(10, 0, 0, 1)));
-
-        let many = choose(vec![wifi; 20]);
-        assert_eq!(many.len(), MOST);
     }
 
-    /// Asks the system and sends nothing. What it has is not said if this fails.
     #[test]
-    fn those_of_this_mac_are_private_and_not_loopback() {
-        let all = of_this_mac();
-        assert!(all.len() <= MOST);
-        let is_fit = |one: &Interface| !one.address.is_loopback() && !one.mask.is_unspecified();
-        assert!(all.iter().all(is_fit));
+    fn eight_at_most_and_none_without_a_mask() {
+        let (fine, given_by_itself) = ([255, 255, 0, 0], [169, 254, 7, 7]);
+        assert_eq!(choose(vec![wifi([10, 0, 0, 5], fine); 20]).len(), 8);
+        assert_eq!(choose(vec![wifi(given_by_itself, fine)]).len(), 1);
+        assert_eq!(choose(vec![wifi([10, 0, 0, 5], [0; 4])]).len(), 0);
+    }
+
+    #[test]
+    fn what_the_system_says_of_an_interface_is_kept() {
+        let of_system = |addr, oper_status, is_p2p| if_addrs::Interface {
+            name: "en0".to_owned(),
+            addr,
+            index: Some(4),
+            oper_status,
+            is_p2p,
+        };
+        let v4 = || {
+            IfAddr::V4(Ifv4Addr {
+                ip: Ipv4Addr::new(192, 168, 1, 5),
+                netmask: Ipv4Addr::new(255, 255, 255, 0),
+                prefixlen: 24,
+                broadcast: None,
+            })
+        };
+        let up = from_system(of_system(v4(), IfOperStatus::Up, false));
+        let expected = wifi([192, 168, 1, 5], [255, 255, 255, 0]);
+        assert!(up.as_ref() == Some(&expected));
+        assert_eq!(choose(up.into_iter().collect()).len(), 1);
+
+        let down = from_system(of_system(v4(), IfOperStatus::Down, false)).unwrap();
+        assert!(!down.is_up);
+        let tunnel = from_system(of_system(v4(), IfOperStatus::Up, true)).unwrap();
+        assert!(tunnel.is_point_to_point);
+        let v6 = IfAddr::V6(Ifv6Addr {
+            ip: Ipv6Addr::LOCALHOST,
+            netmask: Ipv6Addr::UNSPECIFIED,
+            prefixlen: 128,
+            broadcast: None,
+        });
+        assert!(from_system(of_system(v6, IfOperStatus::Up, false)).is_none());
     }
 }

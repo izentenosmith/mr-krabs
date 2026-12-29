@@ -5,6 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
 use socket2::{Domain, Socket, Type};
+use tracing::debug;
 
 use super::interfaces::Interface;
 
@@ -16,14 +17,23 @@ const TTL: u32 = 255;
 pub(super) struct Link {
     pub(super) interface: Interface,
     port: u16,
+    /// Before trying again after a failure.
+    retry: Duration,
     sockets: Option<Sockets>,
-    /// The last thing said went out, and it wasn't the first.
+    /// The last thing said went out, and that means something.
     pub(super) works: bool,
-    fails_since: Option<Instant>,
-    failed_at: Option<Instant>,
+    fails: Option<Failing>,
     /// Somebody asked and nobody has answered.
     pub(super) is_asked: bool,
     pub(super) answered_at: Option<Instant>,
+}
+
+/// From the first failure until something that goes out means that it works.
+struct Failing {
+    since: Instant,
+    /// Once may be chance.
+    again: bool,
+    retry_at: Instant,
 }
 
 /// Two, because the system's own Bonjour has the port too: bound to the group, the one that
@@ -33,8 +43,9 @@ struct Sockets {
     mouth: UdpSocket,
     /// Where the mouth speaks from.
     own: SocketAddr,
-    /// The first packet of a new socket always seems to go out, allowed or not (X-803).
-    has_spoken: bool,
+    /// The first packet of a new socket always seems to go out, allowed or not (X-803), and
+    /// perhaps those right after it. So what goes out means nothing until a while later.
+    first_said: Option<Instant>,
 }
 
 impl Sockets {
@@ -59,20 +70,20 @@ impl Sockets {
             ear: ear.into(),
             own: mouth.local_addr()?,
             mouth,
-            has_spoken: false,
+            first_said: None,
         })
     }
 }
 
 impl Link {
-    pub(super) fn new(interface: Interface, port: u16) -> Self {
+    pub(super) fn new(interface: Interface, port: u16, retry: Duration) -> Self {
         Self {
             interface,
             port,
+            retry,
             sockets: None,
             works: false,
-            fails_since: None,
-            failed_at: None,
+            fails: None,
             is_asked: false,
             answered_at: None,
         }
@@ -80,43 +91,50 @@ impl Link {
 
     /// Opens the sockets if they aren't, and says it to the whole group.
     pub(super) fn say(&mut self, packet: &[u8], now: Instant) {
-        match self.try_to_say(packet) {
+        match self.try_to_say(packet, now) {
             Ok(true) => {
                 self.works = true;
-                self.fails_since = None;
-                self.failed_at = None;
+                self.fails = None;
             }
             Ok(false) => {
-                // It says nothing yet: one that was failing tries again as if it still did.
-                self.failed_at = self.fails_since.map(|_| now);
+                if let Some(failing) = &mut self.fails {
+                    failing.retry_at = now + self.retry / 2;
+                }
             }
-            Err(_) => self.fail(now),
+            Err(e) => self.fail(&e, now),
         }
     }
 
     /// Whether its going out means anything.
-    fn try_to_say(&mut self, packet: &[u8]) -> io::Result<bool> {
+    fn try_to_say(&mut self, packet: &[u8], now: Instant) -> io::Result<bool> {
         let sockets = match &mut self.sockets {
             Some(open) => open,
             none => none.insert(Sockets::open(self.interface.address, self.port)?),
         };
         sockets.mouth.send_to(packet, (GROUP, self.port))?;
-        Ok(std::mem::replace(&mut sockets.has_spoken, true))
+        let first = *sockets.first_said.get_or_insert(now);
+        Ok(now - first >= self.retry / 2)
     }
 
-    fn fail(&mut self, now: Instant) {
+    fn fail(&mut self, error: &io::Error, now: Instant) {
+        debug!(why = ?error.kind(), "an interface fails");
         self.sockets = None;
         self.works = false;
-        self.fails_since.get_or_insert(now);
-        self.failed_at = Some(now);
+        self.fails = Some(Failing {
+            since: self.fails.as_ref().map_or(now, |failing| failing.since),
+            again: self.fails.is_some(),
+            retry_at: now + self.retry,
+        });
     }
 
-    pub(super) fn is_to_retry(&self, now: Instant, every: Duration) -> bool {
-        self.failed_at.is_some_and(|at| now - at >= every)
+    pub(super) fn is_to_retry(&self, now: Instant) -> bool {
+        let failing = self.fails.as_ref();
+        failing.is_some_and(|failing| now >= failing.retry_at)
     }
 
     pub(super) fn has_failed_for(&self, time: Duration, now: Instant) -> bool {
-        self.fails_since.is_some_and(|since| now - since >= time)
+        let failing = self.fails.as_ref();
+        failing.is_some_and(|failing| failing.again && now - failing.since >= time)
     }
 
     /// The next packet, if one is waiting.
@@ -131,7 +149,7 @@ impl Link {
             Err(e) => {
                 let is_nothing = [io::ErrorKind::WouldBlock, io::ErrorKind::Interrupted];
                 if !is_nothing.contains(&e.kind()) {
-                    self.fail(now);
+                    self.fail(&e, now);
                 }
                 None
             }
@@ -150,7 +168,7 @@ impl Link {
 pub(super) mod tests {
     use super::*;
 
-    const EVERY: Duration = Duration::from_secs(2);
+    const RETRY: Duration = Duration::from_secs(2);
 
     pub fn link(address: Ipv4Addr) -> Link {
         let interface = Interface {
@@ -160,35 +178,52 @@ pub(super) mod tests {
             is_up: true,
             is_point_to_point: false,
         };
-        Link::new(interface, 8_228)
+        Link::new(interface, 8_228, RETRY)
     }
 
     /// An address for documentation, which no machine has.
     pub const ABSENT: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 
     #[test]
-    fn the_first_packet_of_a_new_socket_proves_nothing() {
+    fn what_a_new_socket_says_at_first_proves_nothing() {
         let (mut link, now) = (link(Ipv4Addr::LOCALHOST), Instant::now());
-        link.say(b"hola", now);
-        assert!(!link.works && !link.has_failed_for(Duration::ZERO, now));
-        assert!(!link.is_to_retry(now + EVERY, EVERY), "nothing failed");
-        link.say(b"hola", now);
+        for _ in 0..3 {
+            link.say(b"hola", now);
+            assert!(!link.works && !link.has_failed_for(Duration::ZERO, now));
+        }
+        assert!(!link.is_to_retry(now + RETRY), "nothing failed");
+        link.say(b"hola", now + RETRY / 2);
         assert!(link.works);
     }
 
     #[test]
-    fn one_that_failed_tries_until_its_second_packet_goes_out() {
+    fn one_that_failed_tries_until_what_it_says_proves_that_it_works() {
         let (mut link, start) = (link(ABSENT), Instant::now());
         link.say(b"hola", start);
-        assert!(!link.is_to_retry(start, EVERY) && link.is_to_retry(start + EVERY, EVERY));
+        assert!(!link.is_to_retry(start) && link.is_to_retry(start + RETRY));
 
         link.interface.address = Ipv4Addr::LOCALHOST;
-        let then = start + EVERY;
+        let then = start + RETRY;
         link.say(b"hola", then);
-        assert!(!link.works && link.has_failed_for(EVERY, then));
-        assert!(!link.is_to_retry(then, EVERY) && link.is_to_retry(then + EVERY, EVERY));
-        link.say(b"hola", then + EVERY);
-        assert!(link.works && !link.has_failed_for(Duration::ZERO, then + EVERY));
-        assert!(!link.is_to_retry(then + EVERY * 9, EVERY));
+        let sure = then + RETRY / 2;
+        assert!(!link.works && !link.is_to_retry(then) && link.is_to_retry(sure));
+        assert!(!link.has_failed_for(RETRY, sure), "it failed only once");
+        link.say(b"hola", sure);
+        assert!(link.works && !link.is_to_retry(sure + RETRY * 9));
+    }
+
+    #[test]
+    fn it_has_failed_for_as_long_as_since_the_first_of_two_failures() {
+        let (mut link, start) = (link(ABSENT), Instant::now());
+        link.say(b"hola", start);
+        // It seems to go out in between, as a new socket's first does.
+        link.interface.address = Ipv4Addr::LOCALHOST;
+        link.say(b"hola", start + RETRY);
+        link.interface.address = ABSENT;
+        link.sockets = None;
+        let again = start + RETRY / 2 * 3;
+        link.say(b"hola", again);
+        assert!(link.has_failed_for(RETRY / 2 * 3, again));
+        assert!(!link.has_failed_for(RETRY * 2, again));
     }
 }
