@@ -187,7 +187,7 @@ mod tests {
 
     use super::*;
 
-    const SCHEMA: u32 = 10;
+    const SCHEMA: u32 = 11;
 
     fn field(value: Value, stamp: Option<(u64, &str)>) -> Field {
         Field {
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(Payload::decode(&bytes, SCHEMA), Ok(payload()));
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
-            r#"{"format":1,"schema":10,"household":"h1","from":{"a":5},"to":{"a":7},"held":{"b":3},"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
+            r#"{"format":1,"schema":11,"household":"h1","from":{"a":5},"to":{"a":7},"held":{"b":3},"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
         );
     }
 

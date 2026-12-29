@@ -355,14 +355,19 @@ pub fn plan_update(
     })
 }
 
+/// Whether the leg is an account, one this Mac has or a hidden one.
+fn is_any_account(l: &StoredLeg) -> bool {
+    matches!(l.posting.leg, Leg::Account(_) | Leg::Hidden)
+}
+
 /// Splits a stored two-leg entry into (account leg, counter leg). The account leg is the only
-/// account leg or, for a transfer, the one money leaves (negative).
+/// account leg or, for a transfer, the one money leaves (negative). A hidden account takes an
+/// account's role.
 pub fn roles(legs: &[StoredLeg]) -> Result<(&StoredLeg, &StoredLeg), DomainError> {
     let [a, b] = legs else {
         return Err(DomainError::UnsupportedEntryShape);
     };
-    let is_account = |l: &StoredLeg| matches!(l.posting.leg, Leg::Account(_));
-    match (is_account(a), is_account(b)) {
+    match (is_any_account(a), is_any_account(b)) {
         (true, false) => Ok((a, b)),
         (false, true) => Ok((b, a)),
         (true, true) if a.posting.amount.minor < 0 && b.posting.amount.minor > 0 => Ok((a, b)),
@@ -397,14 +402,19 @@ pub fn with_receivable(
 /// The inverse of [`with_receivable`] on stored legs: an expense's receivable leg (the one
 /// account leg `is_receivable` accepts, beside one other account leg and a category leg) is
 /// folded back into its category leg, so the entry reads and is edited as its two-leg form;
-/// the receivable leg comes back on its own. Any other shape is returned as it is.
+/// the receivable leg comes back on its own. When the payer's accounts are hidden, the friends'
+/// part is the hidden leg money went into. Any other shape is returned as it is.
 pub fn fold_receivable(
     legs: &[StoredLeg],
     is_receivable: impl Fn(&str) -> bool,
 ) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), DomainError> {
-    let receivable = |l: &StoredLeg| matches!(&l.posting.leg, Leg::Account(a) if is_receivable(a));
+    let receivable = |l: &StoredLeg| match &l.posting.leg {
+        Leg::Account(a) => is_receivable(a),
+        Leg::Hidden => l.posting.amount.minor > 0,
+        _ => false,
+    };
     let category = |l: &StoredLeg| matches!(l.posting.leg, Leg::Category(_));
-    let account = |l: &StoredLeg| matches!(l.posting.leg, Leg::Account(_)) && !receivable(l);
+    let account = |l: &StoredLeg| is_any_account(l) && !receivable(l);
     let count = |f: &dyn Fn(&StoredLeg) -> bool| legs.iter().filter(|l| f(l)).count();
     if legs.len() != 3 || count(&receivable) != 1 || count(&category) != 1 || count(&account) != 1 {
         return Ok((legs.to_vec(), None));

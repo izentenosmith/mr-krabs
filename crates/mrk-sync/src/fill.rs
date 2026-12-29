@@ -144,7 +144,7 @@ mod tests {
     use super::*;
     use crate::wire::{FORMAT, Field, Row, Value};
 
-    const SCHEMA: u32 = 10;
+    const SCHEMA: u32 = 11;
 
     fn stamp(hlc: u64, device: &str) -> Stamp {
         Stamp {

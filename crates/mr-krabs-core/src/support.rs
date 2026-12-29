@@ -186,6 +186,7 @@ pub(crate) fn stored_leg(p: &PostingRow) -> Result<StoredLeg, ApiError> {
         ("account", Some(a), None) => Leg::Account(a.clone()),
         ("category", None, Some(c)) => Leg::Category(c.clone()),
         ("fx", None, None) => Leg::FxTrading,
+        ("hidden", None, None) => Leg::Hidden,
         _ => return Err(ApiError::internal(format!("malformed posting {}", p.id))),
     };
     let status = match p.status.as_deref() {
@@ -205,6 +206,28 @@ pub(crate) fn stored_leg(p: &PostingRow) -> Result<StoredLeg, ApiError> {
     })
 }
 
+/// Whether a leg is on an account this Mac doesn't have (REQ-704).
+pub(crate) fn is_hidden(leg: &StoredLeg) -> bool {
+    leg.posting.leg == Leg::Hidden
+}
+
+/// The one refusal of REQ-705: an entry with a hidden account is changed on the Mac that has it.
+pub(crate) fn account_hidden() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "the transaction uses an account this Mac doesn't have",
+    )
+}
+
+/// [`account_hidden`] when a leg is on such an account. Every command that changes an entry's
+/// money, accounts, shares or existence asks this first.
+pub(crate) fn ensure_no_hidden(legs: &[StoredLeg]) -> Result<(), ApiError> {
+    if legs.iter().any(is_hidden) {
+        return Err(account_hidden());
+    }
+    Ok(())
+}
+
 /// A domain leg as the posting row to store; account legs get `status`.
 pub(crate) fn posting_row(
     id: String,
@@ -216,6 +239,7 @@ pub(crate) fn posting_row(
         Leg::Account(a) => ("account", Some(a.clone()), None),
         Leg::Category(c) => ("category", None, Some(c.clone())),
         Leg::FxTrading => ("fx", None, None),
+        Leg::Hidden => ("hidden", None, None),
     };
     let status = (leg == "account").then(|| {
         match status {

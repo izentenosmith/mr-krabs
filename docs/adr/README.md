@@ -17,7 +17,7 @@
 | [0013](0013-installment-purchase-one-entry.md) | An installment purchase is one entry; budget mode attributes at report time | Accepted; amended (2026-12-28) |
 | [0014](0014-fx-conversion-per-posting.md) | Reports convert each posting at the latest rate on or before its date, then sum | Accepted |
 | [0015](0015-one-household-create-per-household.md) | One `household_create` per household; later devices join and link to an existing member | Accepted (DEC-200, DEC-219) |
-| [0016](0016-shared-and-settlement-entries-are-household-data.md) | Shared and settlement entries are household data for sync; account leg only if `shared_full` (amends 0012) | Accepted (DEC-202, DEC-219) |
+| [0016](0016-shared-and-settlement-entries-are-household-data.md) | Shared and settlement entries are household data for sync; account leg only if `shared_full` (amends 0012) | Accepted (DEC-202, DEC-219); amended (M7/DEC-704: hidden leg) |
 | [0017](0017-backup-file-format.md) | Backup file format v1: age/scrypt passphrase stream behind a versioned header, read forever | Accepted (M9/DEC-901 to 903, DEC-907, DEC-920, DEC-922; Design/DEC-1014); amended (M9/DEC-925, 2026-12-28) |
 | [0018](0018-release-signing.md) | Releases are ad-hoc signed until Developer ID secrets exist; tagged from `main`; no updater | Accepted (DEC-901, DEC-902, DEC-904, DEC-916, DEC-944) |
 | [0019](0019-own-pdf-reader.md) | Bank PDFs are read by a small reader of our own | Accepted (DEC-548, DEC-549, DEC-550); amended (DEC-559) |

@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::report::{self, Month};
 use mrk_domain::{
-    AccountKind, BudgetMatrix, CategoryKind as Kind, CategoryTree, Cell, Excluded, MatrixMonth,
-    NetWorthData, ReportAccount, ReportBudgetLine, ReportData, ReportError, ReportInstallment,
-    ReportPlan, ReportPosting, ReportShare, Scope, ShareHolder, TreeRow, Viewer,
+    AccountKind, BudgetMatrix, CategoryKind as Kind, CategoryTree, Cell, Excluded, Leg,
+    MatrixMonth, NetWorthData, ReportAccount, ReportBudgetLine, ReportData, ReportError,
+    ReportInstallment, ReportPlan, ReportPosting, ReportShare, Scope, ShareHolder, TreeRow, Viewer,
 };
 use mrk_money::{CurrencyCode, Money};
 use mrk_store::{DatedPosting, EntryShareRow, InstallmentRow};
@@ -418,6 +418,14 @@ fn report_posting(p: &DatedPosting) -> Result<ReportPosting, ApiError> {
         entry_id: p.posting.entry_id.clone(),
         entry_date: p.entry_date.clone(),
         opening_balance: p.entry_kind == OPENING_BALANCE,
+        // Only shared entries come with a hidden leg, and "Por cobrar" is the payer's too.
+        hidden_scope: match leg.leg {
+            Leg::Hidden => p
+                .payer_member_id
+                .clone()
+                .map(|owner| Scope::Personal { owner }),
+            _ => None,
+        },
         leg: leg.leg,
         amount: leg.amount,
     })

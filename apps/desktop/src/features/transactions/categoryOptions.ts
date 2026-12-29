@@ -1,6 +1,6 @@
-import type { CategoryNodeDto } from "@mr-krabs/api-client";
+import type { CategoryNodeDto, TxDetailDto } from "@mr-krabs/api-client";
 
-import type { CategoryOption } from "./TxDialog";
+import type { CategoryOption, CategoryOptions } from "./TxDialog";
 
 const bySortOrder = (a: CategoryNodeDto, b: CategoryNodeDto) => a.sortOrder - b.sortOrder;
 const live = (nodes: CategoryNodeDto[]) => nodes.filter((n) => !n.isArchived).sort(bySortOrder);
@@ -40,4 +40,21 @@ export function categoryName(tree: CategoryNodeDto[], id: string): string | unde
     if (below !== undefined) return below;
   }
   return undefined;
+}
+
+/** The picker's list for a type: a purchase takes expense categories; transfers take none. */
+export const listFor = (categories: CategoryOptions, type: string) =>
+  type === "income"
+    ? categories.income
+    : type === "transfer" || type === "fx_exchange"
+      ? []
+      : categories.expense;
+
+/**
+ * Whether an edited transaction's stored category can stay: it is in its kind's list, or
+ * that list is unavailable (so nothing can be checked and the edit must still save, F10).
+ */
+export function keepsCategory(categories: CategoryOptions, initial: TxDetailDto) {
+  const list = listFor(categories, initial.kind);
+  return list === undefined || list.some((c) => c.id === initial.categoryId);
 }

@@ -9,6 +9,8 @@ import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
 import { cn } from "@/lib/utils";
 
+import { HiddenAccount } from "./HiddenAccount";
+import { nameOf as memberName } from "./hiddenEntry";
 import { isSettleEntry, reimbursedParticipantId, settleDescription } from "./settlement";
 
 export interface TransactionsTableProps {
@@ -52,6 +54,7 @@ export function isEditable(row: TxRowDto) {
 
 function CategoryCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
+  const members = useContext(MembersContext);
   if (row.kind === "opening_balance") return <>{t("tx.openingBalance")}</>;
   if (row.kind === "transfer") {
     // A settlement or a friend's reimbursement: HandCoins instead of ⇄ (transactions.md, DEC-242).
@@ -61,7 +64,11 @@ function CategoryCell({ row }: { row: TxRowDto }) {
       <span className="text-muted-foreground flex min-w-0 items-center gap-1">
         <Icon aria-hidden className="size-3.5" />
         <span className="sr-only">{t("tx.transferTo")}</span>
-        <CutText label={t("tx.col.category")}>{row.counterAccountName ?? ""}</CutText>
+        {row.isCounterAccountHidden ? (
+          <HiddenAccount name={memberName(members, row.hiddenCounterAccountMemberId)} label={t("tx.col.category")} />
+        ) : (
+          <CutText label={t("tx.col.category")}>{row.counterAccountName ?? ""}</CutText>
+        )}
       </span>
     );
   }
@@ -72,11 +79,13 @@ function CategoryCell({ row }: { row: TxRowDto }) {
   );
 }
 
-function AccountCell({ name }: { name: string }) {
+function AccountCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
+  const members = useContext(MembersContext);
+  if (row.isAccountHidden) return <HiddenAccount name={memberName(members, row.hiddenAccountMemberId)} label={t("tx.col.account")} />;
   return (
     <CutText className="block" label={t("tx.col.account")}>
-      {name}
+      {row.accountName}
     </CutText>
   );
 }
@@ -206,7 +215,7 @@ const columns = column.columns([
   column.accessor("accountName", {
     id: "account",
     header: () => <Header k="account" />,
-    cell: ({ row }) => <AccountCell name={row.original.accountName} />,
+    cell: ({ row }) => <AccountCell row={row.original} />,
   }),
   column.display({
     id: "status",

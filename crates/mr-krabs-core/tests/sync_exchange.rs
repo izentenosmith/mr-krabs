@@ -1695,6 +1695,96 @@ fn what_settling_up_cannot_read_is_malformed() {
     );
 }
 
+/// Until slice 5 decides what each person sees, no Mac tells another about an entry that uses an
+/// account it doesn't have: it would arrive as if nobody had that account.
+#[test]
+fn an_entry_with_a_hidden_part_stays_on_its_mac() {
+    let (a, b) = couple("hidden-kept");
+    let account = a.account("De Ana", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    a.edit(&entry, json!({ "split": a.halves() }));
+    sync(&a, &b);
+    b.exec(&format!(
+        "UPDATE posting SET leg = 'hidden', account_id = NULL, status = NULL \
+         WHERE entry_id = '{entry}' AND leg = 'account'"
+    ));
+    b.ok(
+        "tx_edit_details",
+        json!({ "input": { "id": entry, "date": "2026-11-06", "description": "RESERVADO",
+                           "memo": "", "categoryId": food() } }),
+    );
+    assert!(b.batch_for(&a, &a.hello_for(&b)).is_none());
+    b.category("Mascotas");
+    let batch = b.batch_for(&a, &a.hello_for(&b)).unwrap();
+    let text = String::from_utf8(batch.bytes.clone()).unwrap();
+    assert!(!text.contains("RESERVADO") && !text.contains(&entry));
+    assert!(a.take(&b, &batch).unwrap().changed > 0);
+    let leg = format!("SELECT leg FROM posting WHERE entry_id = '{entry}' AND amount_minor < 0");
+    assert_eq!(a.text(&leg), "account");
+    // What the Mac with the account changes of it is not taken either.
+    a.edit(&entry, json!({ "description": "pan y queso" }));
+    assert_offer_refused(&a, &b, &SyncError::Malformed);
+}
+
+#[test]
+fn a_hidden_part_that_arrives_is_malformed() {
+    let (a, b) = couple("hidden-arrives");
+    let (theirs, mine) = (
+        a.account("De Ana", "shared_full"),
+        b.account("De Beto", "shared_full"),
+    );
+    let known = a.spend(&theirs, &food(), "1000", "pan");
+    sync(&a, &b);
+    let hide = |row: &mut Value| {
+        row["fields"]["leg"][0] = json!("hidden");
+        row["fields"]["account_id"][0] = Value::Null;
+        row["fields"]["status"][0] = Value::Null;
+    };
+    for what in ["expense", "shared", "paid", "received", "known", "dead"] {
+        let from = b.twin(&format!("hidden-{what}"));
+        let to = a.twin(&format!("hidden-to-{what}"));
+        match what {
+            "known" => from.edit(&known, json!({ "description": "pan y queso" })),
+            "paid" | "received" => {
+                from.ok(
+                    "settlement_create",
+                    json!({ "input": { "fromAccountId": mine, "toAccountId": theirs,
+                        "date": "2026-11-05",
+                        "amount": { "amount": "1000", "currency": "CLP" } } }),
+                );
+            }
+            _ => {
+                let entry = from.spend(&mine, &food(), "1000", "uno");
+                if what == "shared" {
+                    from.edit(&entry, json!({ "split": from.halves() }));
+                }
+            }
+        }
+        let good = from.batch_for(&to, &to.hello_for(&from)).unwrap();
+        let mut batch: Value = serde_json::from_slice(&good.bytes).unwrap();
+        let rows = batch["groups"][0]["rows"].as_array_mut().unwrap();
+        let account = if what == "received" { &theirs } else { &mine };
+        let account = if what == "known" { &theirs } else { account };
+        let leg = rows
+            .iter_mut()
+            .find(|r| r["fields"]["account_id"][0] == **account)
+            .unwrap();
+        if what == "dead" {
+            // Beside the live ones, a part that somebody took out.
+            let mut gone = leg.clone();
+            gone["id"] = json!("0190d000-0000-7000-8000-0000000000dd");
+            gone["fields"]["deleted"][0] = json!(1);
+            hide(&mut gone);
+            rows.push(gone);
+        } else {
+            hide(leg);
+        }
+        let bytes = serde_json::to_vec(&batch).unwrap();
+        assert_refused(&from, &to, &bytes, &SyncError::Malformed);
+        assert!(to.take(&from, &good).unwrap().changed > 0, "{what}");
+    }
+}
+
 /// Rows that no command writes, each valid by itself: every one would change what this Mac's
 /// screens say, with no command to put it right.
 #[test]

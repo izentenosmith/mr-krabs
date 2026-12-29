@@ -1,8 +1,11 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { AccountDto, TxDetailDto } from "@mr-krabs/api-client";
+import type { AccountDto, MemberDto, TxDetailDto } from "@mr-krabs/api-client";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
+import { HiddenAccount } from "./HiddenAccount";
+import { hasHiddenAccount, hiddenOwnerId, isHalfHiddenPayment, nameOf as memberName } from "./hiddenEntry";
 import { InstallmentSchedule } from "./InstallmentSchedule";
 import { isSettleEntry } from "./settlement";
 import type { CategoryOptions } from "./TxDialog";
@@ -18,11 +21,14 @@ export const isReadOnly = (detail: TxDetailDto | undefined) =>
 export function TxSummary({
   detail,
   accounts,
+  members,
   categories,
   categoryName: nameOf,
 }: {
   detail: TxDetailDto;
   accounts: AccountDto[];
+  /** To name whose a hidden account is. */
+  members: MemberDto[];
   categories: CategoryOptions;
   /** Archived categories included; the live options are the fallback. */
   categoryName?: (id: string) => string | undefined;
@@ -30,14 +36,28 @@ export function TxSummary({
   const { t } = useTranslation();
   const names = usePeriodNames();
   const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? "—";
+  const from = detail.isAccountHidden ? (
+    <HiddenAccount name={memberName(members, detail.hiddenAccountMemberId)} isTabStop />
+  ) : (
+    accountName(detail.accountId)
+  );
+  const to = detail.isCounterAccountHidden ? (
+    <HiddenAccount name={memberName(members, detail.hiddenCounterAccountMemberId)} isTabStop />
+  ) : (
+    accountName(detail.toAccountId)
+  );
+  const hiddenOwner = memberName(members, hiddenOwnerId(detail));
+  const note = !hasHiddenAccount(detail)
+    ? t("tx.form.readOnlyHint")
+    : hiddenOwner && t(isHalfHiddenPayment(detail) ? "tx.hidden.payment" : "tx.hidden.elsewhere", { name: hiddenOwner });
   const categoryName = (id: string | null) =>
     (id && nameOf?.(id)) ??
     [...(categories.expense ?? []), ...(categories.income ?? [])].find((c) => c.id === id)?.name ??
     "—";
   const plan = detail.installment;
-  const rows: Array<[string, string]> = plan
+  const rows: Array<[string, ReactNode]> = plan
     ? [
-        [t("tx.form.card"), accountName(detail.accountId)],
+        [t("tx.form.card"), from],
         [t("tx.form.category"), categoryName(detail.categoryId)],
         [t("tx.form.price"), plan.price.display],
         [t("tx.form.count"), String(plan.installments)],
@@ -48,16 +68,16 @@ export function TxSummary({
       ]
     : detail.toAmount
       ? [
-          [t("tx.form.from"), accountName(detail.accountId)],
+          [t("tx.form.from"), from],
           [t("tx.form.outAmount"), detail.amount.display],
-          [t("tx.form.to"), accountName(detail.toAccountId)],
+          [t("tx.form.to"), to],
           [t("tx.form.inAmount"), detail.toAmount.display],
           [t("tx.form.date"), names.dayInText(detail.date)],
         ]
       : // A settlement or reimbursement: one currency, one amount.
         [
-          [t("tx.form.from"), accountName(detail.accountId)],
-          [t("tx.form.to"), accountName(detail.toAccountId)],
+          [t("tx.form.from"), from],
+          [t("tx.form.to"), to],
           [t("tx.form.amount"), detail.amount.display],
           [t("tx.form.date"), names.dayInText(detail.date)],
         ];
@@ -65,16 +85,16 @@ export function TxSummary({
   if (detail.memo) rows.push([t("tx.form.memo"), detail.memo]);
   return (
     <div className="grid gap-4">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
             <dt className="text-muted-foreground">{label}</dt>
-            <dd>{value}</dd>
+            <dd className="min-w-0">{value}</dd>
           </div>
         ))}
       </dl>
       {plan && <InstallmentSchedule schedule={plan.schedule} total={plan.total} interest={plan.interest} />}
-      <p className="text-muted-foreground text-sm">{t("tx.form.readOnlyHint")}</p>
+      {note && <p className="text-muted-foreground text-sm">{note}</p>}
     </div>
   );
 }
