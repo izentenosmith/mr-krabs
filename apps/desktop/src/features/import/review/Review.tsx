@@ -181,7 +181,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     toast([t(`import.review.${key}`, { count: changed }), stayed].filter(Boolean).join(" "));
   };
   const omitSelected = async () => {
-    const mayMove = focusGuard(filters.current);
+    const mayMove = focusGuard("[data-selection-bar]");
     try {
       const answer = await update(sent(selection), { choice: { type: "skip" } });
       if (!answer) return;

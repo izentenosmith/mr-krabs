@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, bare, change, db, deferred, ID, load, record, report, resetReview, review, row, step, unknown, warning } from "./m5-review-fixtures";
+import { answer, api, bare, change, db, deferred, ID, load, record, report, resetReview, review, row, step, unknown, warning } from "./m5-review-fixtures";
 import { button, check, dialog, dialogGone, expectLocked, filter, focused, layOut, openRow, openTable, pickCategory, pickNative, press, primary, rowOf, save, title } from "./m5-review-screen";
 import { go, menuItem, open } from "./m5-import-screen";
 
@@ -591,4 +591,19 @@ it("C9: old rows that couldn't be read again stay marked as such while the user 
   await settle();
   expect(screen.getByRole("button", { name: "Reintentar" })).toBeInTheDocument();
   undo();
+});
+
+it("C13: «Quitar selección» while the bar saves keeps focus on the filter", async () => {
+  load(two);
+  await openTable();
+  await check("CINE");
+  const late = deferred<unknown>();
+  api.import.updateRows.mockReturnValueOnce(late.promise);
+  await press("Omitir");
+  await press("Quitar selección");
+  const all = await filter("Todas");
+  await focused(() => all);
+  await act(async () => late.resolve(answer(1)));
+  await settle();
+  expect(all).toHaveFocus();
 });

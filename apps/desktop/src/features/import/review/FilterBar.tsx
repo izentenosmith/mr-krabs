@@ -75,7 +75,7 @@ export function SelectionBar({
   };
   const text = t("import.review.selected", { count: selected });
   return (
-    <div role="group" aria-label={text} className="flex items-center gap-2 text-sm">
+    <div role="group" aria-label={text} data-selection-bar="" className="flex items-center gap-2 text-sm">
       <span role="status" className="tabular-nums">
         {text}
       </span>
