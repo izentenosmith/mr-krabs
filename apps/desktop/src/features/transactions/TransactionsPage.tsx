@@ -18,6 +18,7 @@ import { accountsListQuery } from "@/features/accounts/queries";
 import { useLens } from "@/features/lens/lens";
 import { rulesQuery } from "@/features/recurring/queries";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { takeNewTx, useNewTxAsked } from "@/features/shell/newTx";
 import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -257,6 +258,17 @@ export function TransactionsPage({
     focusAfter.opened();
     setDialog({ mode: "create", key: ++lastOpen.current });
   };
+
+  // ⌘N does what Nuevo does, once Nuevo can be pressed. Focus outside the page's own controls goes
+  // to Nuevo first, so a cancel lands there (§7.3 R11 c).
+  const newTxAsked = useNewTxAsked();
+  useEffect(() => {
+    if (!newTxAsked || !treesSettled || !takeNewTx() || notAvailable) return;
+    const active = document.activeElement;
+    if (active === title.current || !section.current?.contains(active)) nuevo.current?.focus({ preventScroll: true });
+    openCreate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per ⌘N
+  }, [newTxAsked, treesSettled]);
 
   const open = async (row: TxRowDto) => {
     ruleOffer.close();

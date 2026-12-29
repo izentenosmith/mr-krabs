@@ -63,6 +63,31 @@ function renderAt(path: string) {
   );
 }
 
+/**
+ * MASTER §5 (Design/DEC-1036), on every page: the sidebar is as tall as the window and stays in
+ * it; the brand and lens above and the footer below are outside the one block that scrolls, the
+ * menu with the accounts. That block is positioned: its hidden (`sr-only`, absolute) texts
+ * scroll with it instead of making the window taller (SB-2).
+ */
+function expectFixedSidebar() {
+  const aside = screen.getByRole("complementary");
+  expect(aside).toHaveClass("sticky", "top-0", "h-screen");
+  expect(aside).not.toHaveClass("overflow-y-auto");
+  const nav = screen.getByRole("navigation", { name: "Principal" });
+  const scroller = nav.parentElement!;
+  expect(scroller).toHaveClass("relative", "min-h-0", "flex-1", "overflow-y-auto");
+  expect(scroller).toContainElement(screen.getByRole("region", { name: "Cuentas" }));
+  for (const fixed of [
+    screen.getByText("Mr Krabs"),
+    screen.getByRole("radiogroup", { name: "Vista" }),
+    screen.getByRole("link", { name: "Ajustes" }),
+    screen.getByRole("radiogroup", { name: "Idioma" }),
+  ]) {
+    expect(aside).toContainElement(fixed);
+    expect(scroller).not.toContainElement(fixed);
+  }
+}
+
 it("a grid page bounds the shell to the window; its region fills the rest and scrolls inside", async () => {
   renderAt("/grid");
   await screen.findByRole("heading", { name: "Grilla" });
@@ -78,8 +103,7 @@ it("a grid page bounds the shell to the window; its region fills the rest and sc
   expect(region).toHaveClass("min-h-0", "flex-1", "overflow-auto");
   // The keyboard's horizontal-scroll guard key can't be removed by a caller (F8).
   expect(region).toHaveAttribute("data-treegrid-scroll");
-  // The sidebar scrolls on its own when the window doesn't.
-  expect(screen.getByRole("navigation", { name: "Principal" }).closest("aside")).toHaveClass("overflow-y-auto");
+  expectFixedSidebar();
 });
 
 it("a non-grid child of a grid route keeps window scroll: the leaf route decides (F1)", async () => {
@@ -99,8 +123,8 @@ it("any other page keeps window scroll", async () => {
   expect(main).not.toHaveClass("overflow-hidden");
   expect(main.parentElement).toHaveClass("min-h-screen");
   expect(main.parentElement).not.toHaveClass("h-screen");
-  // The sidebar isn't a scroll container on other pages (F7).
-  expect(screen.getByRole("navigation", { name: "Principal" }).closest("aside")).not.toHaveClass("overflow-y-auto");
+  // The sidebar holds its place while the window scrolls.
+  expectFixedSidebar();
 });
 
 it("a caller's classes can't undo the region's sizing or scrolling (F15)", () => {
