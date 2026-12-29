@@ -2518,6 +2518,12 @@ export type TxDetailDto = {
 	/**  The same for `toAccountId`, whose fields are then `null`. */
 	isCounterAccountHidden?: boolean,
 	hiddenCounterAccountMemberId?: string | null,
+	/**
+	 *  Whether the friends' part of a shared expense is on a "Por cobrar" this Mac doesn't have,
+	 *  `payerMemberId`'s: the entry is then changed with `tx_edit_details` also when `accountId`
+	 *  is here. Always sent; optional in TS as above.
+	 */
+	isReceivableHidden?: boolean,
 };
 
 /**  `tx_edit_details` (REQ-705): all that can be changed of an entry whose account is hidden. */

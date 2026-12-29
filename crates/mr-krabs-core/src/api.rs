@@ -1153,8 +1153,7 @@ pub struct TxDetailDto {
     pub is_receivable_hidden: bool,
 }
 
-/// `tx_edit_details` (REQ-705): all that can be changed of an expense with a hidden
-/// part, its account or only what friends owe (DEC-722).
+/// `tx_edit_details` (REQ-705): all that can be changed of an entry whose account is hidden.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TxEditDetailsInput {
