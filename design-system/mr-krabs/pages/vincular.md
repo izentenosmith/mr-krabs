@@ -41,8 +41,8 @@ Nothing is paired until the new Mac confirms in step 4 and the first Mac answers
 
 ### 1. Tu pareja
 
-Only when the household has one member (DEC-813). The text says why; then, always, its own paragraph in the same `text-sm` says not to add a partner whose Mac already has this household with both people in it: the app can't tell a restored household from a new one
-*(M8/DEC-834)*. As the focus opens on Nombre, past both paragraphs, the dialog is described by them (`aria-describedby`), so a screen reader says them first. Then come the fields of "Agregar miembro" (`pages/settings.md`, M3), Nombre and Color, with their rules and errors. The primary is "Agregar y seguir".
+Only when the household has one member (DEC-813). The text says why; then, always, its own paragraph in the same `text-sm` says not to add a partner whose own Mac already has this household. "(tú)" beside their name in Ajustes → Hogar there tells it from a Mac that holds a copy of
+someone else's data; the app can't tell a restored household from a new one *(M8/DEC-836)*. As the focus opens on Nombre, past both paragraphs, the dialog is described by them (`aria-describedby`), so a screen reader says them first. Then come the fields of "Agregar miembro" (`pages/settings.md`, M3), Nombre and Color, with their rules and errors. The primary is "Agregar y seguir".
 The line "Queda en tu hogar aunque no termines de vincular." is under the fields.
 
 ### 2. Lo que cambia aquí
@@ -94,8 +94,9 @@ Shown before the code (DEC-820), and only when at least one of the partner's acc
 - **A try that failed** (a wrong code, or a connection that dropped during it): the line becomes `text-warning` with `CircleAlert`: "Un intento no resultó. Quedan 2 intentos." The code stays the same.
 - **Expired** or **used up:** the code goes, and in its place there is the reason and the primary "Crear otro código". It never makes a new one by itself. Used up adds that, if nobody typed it, another device on the network is trying.
 - **This Mac has no network, or it is blocked** *(M8/DEC-834)*: nobody can find the code meanwhile. A line between the time and tries and "En el otro Mac abre…", with `CircleAlert` in `warning` and `text-sm`, says which of the two it is, from when discovery says so
-  until it stops. The code stays and its time goes on. If it expires meanwhile, the line stays beside "Crear otro código".
-- **The first time,** in that same place, that macOS will ask for permission to use the local network, as in "Looking" below (`text-xs text-muted-foreground`). The network line takes its place when there is one.
+  until it stops. The code stays and its time goes on. If it expires meanwhile, the line stays beside "Crear otro código", as it was last known, until a new code has a
+  known state of its own: discovery reports nothing without a code.
+- **The first time,** in that same place, that macOS will ask for permission to use the local network, as in "Looking" below (`text-xs text-muted-foreground`). "No network" takes its place; with "blocked" both show, the network line first, because macOS's question may still be open.
 - This Mac shows no name of who is trying: nothing is known about it until the code is right.
 
 ### 4. Falta el otro Mac
@@ -143,8 +144,8 @@ Shown before the code (DEC-820), and only when at least one of the partner's acc
 |---|---|
 | Looking | "Buscando el otro Mac…" (`muted-foreground`, `aria-busy`), and the first time that macOS will ask for permission to use the local network |
 | None found after 10 s | It keeps looking, and the help below appears under the line |
-| This Mac has no network *(M8/DEC-834)* | `CircleAlert` in `warning`, in the place of "Buscando el otro Mac…", without the help below: no Wi-Fi or cable with a local address. It keeps trying |
-| This Mac can't use the network | The same place and look: macOS or a VPN is blocking it. It is one text for both, because the app can't tell them apart (X-803). It keeps trying |
+| This Mac has no network *(M8/DEC-834)* | `CircleAlert` in `warning`, in the place of "Buscando el otro Mac…", without the help below: no Wi-Fi or cable with a local address. With a Mac in the list, under the list. It keeps trying |
+| This Mac can't use the network | The same places and look, and the line about macOS's permission stays: macOS or a VPN is blocking it. It is one text for both, because the app can't tell them apart (X-803). It keeps trying |
 | Wrong code | Field error, with the tries left. The field keeps its text, selected |
 | Expired, used up or cancelled there | Form-level message: ask for another code on the other Mac. The field empties and the list goes on |
 | Connection lost while the code is checked | Form-level message: nothing was paired, and the first Mac tells if the code still works: if it was right, or that was the last try, it is gone there. It has used up a try |
@@ -194,8 +195,9 @@ An earlier copy can also hold whole accounts of the partner's: then the texts an
 
 - The versions differ: which of the two to update. Each Mac says it from its side.
 - One of the Macs couldn't save its pairing key: each says which one. The remedy is open, as in MASTER §5.6's last problem.
-- This same household (M8/DEC-825), but the two Macs together would have more than two members. It happens when a backup from before the partner was added is restored and the partner is added again, on either Mac. Pairing would leave the partner twice, so it is
-  refused, with the same text on both Macs: the app can't tell which one was restored. A copy that only lacks the partner is fine: that is c.
+- This same household, this Mac's data isn't {nombre}'s, so it would keep it, and the two Macs together would have more than two members (M8/DEC-825, DEC-836). It happens when a backup from before the partner was added is restored and the partner is added
+  again, on either Mac. Pairing would leave the partner twice, so it is refused, with the same text on both Macs: the app can't tell which one was restored. A copy that only lacks the partner is fine: that is c. When this Mac's data is
+  {nombre}'s, it is b and the members aren't compared: what is replaced takes the partner added twice with it.
 
 **Other endings of this step,** back on "Buscar y escribir el código" with a form-level message: cancelled on the first Mac, or the connection was lost (both need another code). If it is lost just as this Mac confirms, it can't know whether the first one heard: the
 message says to unpair there if it shows as paired.
@@ -229,7 +231,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 |---|---|---|
 | partner title | Primero, agrega a tu pareja | First, add your partner |
 | partner body | El otro Mac será el de tu pareja, y todavía no está en este hogar. | The other Mac will be your partner's, and they aren't in this household yet. |
-| partner already here *(M8/DEC-834)* | Si el Mac de tu pareja ya tiene «{hogar}» y ahí aparecen los dos, no la agregues: cancela y escribe aquí un código de su Mac. | If your partner's Mac already has “{household}” with both of you in it, don't add them: cancel and type a code from their Mac here. |
+| partner already here *(M8/DEC-836)* | Si el Mac de tu pareja ya tiene «{hogar}» y en Ajustes → Hogar dice «(tú)» junto a su nombre, no la agregues: cancela y escribe aquí un código de su Mac. | If your partner's Mac already has “{household}”, and Settings → Household says “(you)” next to their name, don't add them: cancel and type a code from their Mac here. |
 | partner stays | Queda en tu hogar aunque no termines de vincular. | They stay in your household even if you don't finish pairing. |
 | partner action | Agregar y seguir | Add and continue |
 | changes title | Lo que cambia en este Mac | What changes on this Mac |
@@ -373,5 +375,5 @@ Not for the reader of the screens: what each slice has to make true for the text
 | M7, C2 | **the first Mac removes nothing until the new Mac's first sync has finished and it can no longer cancel** (X-807, M7/N-710), even for an account already confirmed. Then C2 calls M7's function for that peer; it is safe to call twice |
 | C2, N4 | the new Mac first saves for good that it stays, and only then sends "first sync finished"; it repeats it at every connection until the first Mac confirms it. A Mac that keeps its data (4c) sends it too, once it has what it lacked |
 | C2, N4 | **in 4c the new Mac may remove too** (an earlier copy with the partner's accounts whole), so the first Mac sends it the same signal once it has received what it lacked. Without it nothing is ever removed there |
-| C2 | for this same household, the members of both Macs are compared by id before a, b or c is offered: more than two in all is refused, and nothing changes |
+| C2 | for this same household, first whose data the new Mac has: the first Mac's person's is b, with no comparison of members (DEC-836). Otherwise the members of both Macs are compared by id before c is offered: more than two in all is refused, and nothing changes |
 | N4 | how much is left on the receiving Mac |
