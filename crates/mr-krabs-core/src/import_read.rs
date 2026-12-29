@@ -140,6 +140,7 @@ refusal_keys! {
     UnknownLayout => "unknownLayout",
     SheetsMissing => "sheetsMissing",
     DaysUnreadable => "daysUnreadable",
+    HeadingsChanged => "headingsChanged",
 }
 
 pub(crate) fn refused(reason: Refusal) -> ApiError {

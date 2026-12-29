@@ -6,7 +6,7 @@ use std::fs::File;
 use std::ops::ControlFlow;
 use std::process::ExitCode;
 
-use mrk_import::statement::{ReadError, Refusal, Spent, Workbook, open};
+use mrk_import::statement::{HeadingAnswers, ReadError, Refusal, Spent, Workbook, open};
 use mrk_money::Currency;
 
 fn main() -> ExitCode {
@@ -37,7 +37,13 @@ fn read(path: &OsStr, year: i16) -> Result<Workbook, ReadError> {
     let mut spent = Spent::default();
     let file = open(&mut source, "xlsx", None, &mut spent)?;
     let go_on = &mut |_| ControlFlow::Continue(());
-    file.read_workbook(year, Currency::CLP, &mut spent, go_on)
+    file.read_workbook(
+        year,
+        Currency::CLP,
+        &HeadingAnswers::new(),
+        &mut spent,
+        go_on,
+    )
 }
 
 fn tell(workbook: &Workbook) {
@@ -57,7 +63,6 @@ fn tell(workbook: &Workbook) {
         workbook.sheet_totals.len(),
         counts.without_days
     );
-    println!("headings: {}", counts.headings);
     println!(
         "labels: {}, not in every month: {}",
         workbook.labels.len(),

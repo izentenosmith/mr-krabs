@@ -32,7 +32,8 @@ macro_rules! redacted {
 
 pub use cells::installment;
 pub use workbook::{
-    MAX_NOTE, MonthSheets, SheetPart, Workbook, WorkbookCounts, WorkbookLabel, WorkbookRow,
+    HeadingAnswer, HeadingAnswers, MAX_NOTE, MonthSheets, ROWS_SHOWN, SheetPart, UnusedName,
+    Workbook, WorkbookCounts, WorkbookHeading, WorkbookHeadings, WorkbookLabel, WorkbookRow,
 };
 
 mod cells;
@@ -152,6 +153,8 @@ pub enum Refusal {
     SheetsMissing,
     #[error("the workbook's days, or the name of an amount, can't be read")]
     DaysUnreadable,
+    #[error("the workbook's headings are not the ones that were answered")]
+    HeadingsChanged,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

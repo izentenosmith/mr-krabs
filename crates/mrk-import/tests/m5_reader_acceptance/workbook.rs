@@ -16,6 +16,8 @@ use crate::hostile::{MAIN, PACKAGE, RELATIONS, sheet};
 use crate::styles::{original_styles, with_parts};
 use crate::support::*;
 
+mod headings;
+
 const YEAR: i16 = 2026;
 const MONTHS: [&str; 12] = [
     "Enero",
@@ -286,12 +288,30 @@ fn sheets_found(bytes: &[u8]) -> Result<Option<MonthSheets>, Refusal> {
     open_bytes(bytes, "xlsx", &mut Spent::default())?.month_sheets()
 }
 
+/// The headings, and what these files mean by them: what is proposed, or expenses.
+pub fn answered(
+    file: &SourceFile,
+    year: i16,
+    spent: &mut Spent,
+) -> Result<(WorkbookHeadings, HeadingAnswers), Refusal> {
+    let list = file.workbook_headings(year, Currency::CLP, &HeadingAnswers::new(), spent)?;
+    let expenses = HeadingAnswer::Part(SheetPart::Expense);
+    let answers = list.headings.iter();
+    let answers = answers.map(|h| (h.key.clone(), Some(h.proposed.unwrap_or(expenses))));
+    let answers = answers.collect();
+    Ok((list, answers))
+}
+
 fn read_bytes(bytes: &[u8], year: i16) -> Result<Workbook, ReadError> {
     let mut spent = Spent::default();
     let file = open_bytes(bytes, "xlsx", &mut spent)?;
-    file.read_workbook(year, Currency::CLP, &mut spent, &mut |_| {
-        ControlFlow::Continue(())
-    })
+    read_file(&file, year, &mut spent)
+}
+
+fn read_file(file: &SourceFile, year: i16, spent: &mut Spent) -> Result<Workbook, ReadError> {
+    let (_, answers) = answered(file, year, spent)?;
+    let go_on = &mut |_| ControlFlow::Continue(());
+    file.read_workbook(year, Currency::CLP, &answers, spent, go_on)
 }
 
 fn refused(bytes: &[u8]) -> Option<Refusal> {
@@ -369,11 +389,13 @@ fn workbook_ac03_a_generated_year_gives_exactly_its_amounts() {
     );
     let mut spent = Spent::default();
     let source = open_bytes(&file.bytes, "xlsx", &mut spent).unwrap();
+    let (_, answers) = answered(&source, file.year, &mut spent).expect("its headings");
     let mut told = Vec::new();
-    let read = source.read_workbook(file.year, Currency::CLP, &mut spent, &mut |count| {
+    let on_row = &mut |count| {
         told.push(count);
         ControlFlow::Continue(())
-    });
+    };
+    let read = source.read_workbook(file.year, Currency::CLP, &answers, &mut spent, on_row);
     let read = read.expect("it reads");
     assert!(file.rows.len() >= 200);
     assert_eq!(read.rows.len(), file.rows.len());
@@ -402,16 +424,11 @@ fn workbook_ac03_a_generated_year_gives_exactly_its_amounts() {
     }
 
     // It stops when told.
-    let stopped =
-        source.read_workbook(
-            file.year,
-            Currency::CLP,
-            &mut spent,
-            &mut |count| match count {
-                10 => ControlFlow::Break(()),
-                _ => ControlFlow::Continue(()),
-            },
-        );
+    let on_row = &mut |count| match count {
+        10 => ControlFlow::Break(()),
+        _ => ControlFlow::Continue(()),
+    };
+    let stopped = source.read_workbook(file.year, Currency::CLP, &answers, &mut spent, on_row);
     assert_eq!(stopped.err(), Some(ReadError::Stopped));
 }
 
@@ -535,7 +552,7 @@ fn labels_of(sheets: &[Sheet]) -> Vec<(String, SheetPart, usize)> {
     let read = read_bytes(&bytes(sheets), YEAR).expect("a workbook");
     let count = |at| read.rows.iter().filter(|r| r.label == at).count();
     let labels = read.labels.iter().enumerate();
-    let labels = labels.map(|(at, l)| (l.name.clone(), l.part, count(at)));
+    let labels = labels.map(|(at, l)| (l.name.clone(), l.part.expect("a part"), count(at)));
     labels.filter(|(.., count)| *count > 0).collect()
 }
 
@@ -884,7 +901,7 @@ fn workbook_ac13_a_row_called_total_is_a_sum_of_others() {
         );
         // With nothing beside it, it is no heading either.
         let read = with(heading(name));
-        assert_eq!((read.labels.len(), read.counts.headings), (2, 1), "{name}");
+        assert_eq!(read.labels.len(), 2, "{name}");
     }
     // Any other name is a row.
     for name in ["Total feria", "Subtotal", "Total (feria)", "Total:"] {
@@ -1197,7 +1214,6 @@ fn workbook_ac17_the_probe_counts_and_says_nothing() {
     april.push(line("Total", &[(1, "10"), (5, "7")]).note(1, "secreto"));
     let wanted = "\
         months: 12, without their row of days: 1\n\
-        headings: 2\n\
         labels: 5, not in every month: 2\n\
         rows: 5, bad: 2, without a name: 1\n\
         notes on amounts: 1, elsewhere: 2\n\
@@ -1273,9 +1289,7 @@ fn workbook_ac15_many_targets_from_a_long_folder_take_no_memory() {
     let copied = |more| {
         let mut spent = Spent::default();
         let file = open_bytes(&named(more), "xlsx", &mut spent).unwrap();
-        let read = file.read_workbook(YEAR, Currency::CLP, &mut spent, &mut |_| {
-            ControlFlow::Continue(())
-        });
+        let read = read_file(&file, YEAR, &mut spent);
         assert_eq!(read.err(), Some(Refusal::Damaged.into()));
         spent.text_bytes
     };
@@ -1735,7 +1749,7 @@ fn workbook_ac03_a_generated_year_with_every_part_keeps_each_direction() {
         (
             (r.month, r.day),
             &*label.name,
-            label.part,
+            label.part.unwrap(),
             amount,
             r.note.clone(),
         )
@@ -1801,7 +1815,6 @@ fn workbook_ac17_each_count_counts_its_own() {
     parts.insert(june, shifted.replace("<sheetData>", above));
     let counts = read_bytes(&zipped(&parts), YEAR).unwrap().counts;
     let wanted = WorkbookCounts {
-        headings: 1,
         without_days: 0,
         // "Luz inventada", in six months, and what has no name, in one.
         not_in_every_month: 2,
@@ -1809,6 +1822,7 @@ fn workbook_ac17_each_count_counts_its_own() {
         numbers_outside: 1,
         without_name: 2,
         without_total: 0,
+        only_total: 0,
         sums: 0,
         // What has no name has no total either, and the others do.
         unsure: 1,
@@ -1871,7 +1885,7 @@ fn told_of(bytes: &[u8]) -> Vec<(String, SheetPart, bool)> {
     let labels = (0..read.labels.len()).filter(has_rows);
     let labels: Vec<_> = labels
         .map(|at| &read.labels[at])
-        .map(|l| (l.name.clone(), l.part, l.is_unsure))
+        .map(|l| (l.name.clone(), l.part.expect("a part"), l.is_unsure))
         .collect();
     let unsure = labels.iter().filter(|l| l.2).count();
     assert_eq!(read.counts.unsure as usize, unsure);
@@ -2434,9 +2448,7 @@ fn workbook_ac15_a_part_of_notes_counts_each_time_it_is_gone_through() {
         parts.insert(part.into(), notes);
         let mut spent = Spent::default();
         let file = open_bytes(&zipped(&parts), "xlsx", &mut spent).unwrap();
-        let read = file.read_workbook(YEAR, Currency::CLP, &mut spent, &mut |_| {
-            ControlFlow::Continue(())
-        });
+        let read = read_file(&file, YEAR, &mut spent);
         assert!(read.is_ok());
         spent.searched_bytes
     };
@@ -2535,9 +2547,7 @@ fn workbook_ac15_a_formula_counts_as_text() {
         let mut spent = Spent::default();
         let file = open_bytes(&bytes(&sheets), "xlsx", &mut spent).unwrap();
         let before = spent.text_bytes;
-        let read = file.read_workbook(YEAR, Currency::CLP, &mut spent, &mut |_| {
-            ControlFlow::Continue(())
-        });
+        let read = read_file(&file, YEAR, &mut spent);
         (read.map(|read| rows_of(&read)), spent.text_bytes - before)
     };
     let (short, long) = (with(300), with(90_000));
@@ -2971,7 +2981,9 @@ fn workbook_ac08_a_generated_year_has_each_label_whole() {
     wanted.extend(expenses.map(|name| (name.to_owned(), Expense, name == "Peajes imaginarios")));
     let read = read_bytes(&files::household_year(SEED).bytes, YEAR).unwrap();
     let labels = read.labels.into_iter();
-    let labels: Vec<_> = labels.map(|l| (l.name, l.part, l.is_unsure)).collect();
+    let labels: Vec<_> = labels
+        .map(|l| (l.name, l.part.unwrap(), l.is_unsure))
+        .collect();
     assert_eq!(labels, wanted);
 }
 
@@ -3320,7 +3332,6 @@ fn workbook_ac07_a_row_of_days_without_one_part_makes_it_uncertain() {
     both[4].lines = vec![days_line("Ingresos y gastos", 31, false), pay()];
     let wanted = [unsure("Sueldo inventado", SheetPart::Expense)];
     assert_eq!(told(&both), wanted);
-    assert_eq!(read_bytes(&bytes(&both), YEAR).unwrap().counts.headings, 0);
     // Lower down, a row of days that says nothing.
     let below = |days: &'static str, first: Option<Line<'static>>| {
         let mut lines = vec![heading("INGRESOS"), pay()];
@@ -3951,8 +3962,9 @@ fn workbook_ac04_only_the_year_of_a_title_is_no_amount() {
         let sheets = june(vec![above, days_line("GASTOS", 31, false), light()]);
         let mut spent = Spent::default();
         let file = open_bytes(&bytes(&sheets), "xlsx", &mut spent).unwrap();
+        let (_, answers) = answered(&file, YEAR, &mut spent).ok()?;
         let go_on = &mut |_| ControlFlow::Continue(());
-        let read = file.read_workbook(YEAR, currency, &mut spent, go_on);
+        let read = file.read_workbook(YEAR, currency, &answers, &mut spent, go_on);
         read.ok().map(|read| read.rows.len())
     };
     for currency in [Currency::CLP, Currency::USD] {

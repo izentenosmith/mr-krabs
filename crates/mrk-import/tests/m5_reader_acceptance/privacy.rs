@@ -188,9 +188,10 @@ fn workbook_ac16_nothing_of_a_workbook_is_ever_said() {
         let read = open_bytes(&file, "xlsx", &mut spent).map_err(ReadError::from);
         let read = read.and_then(|source| {
             said += &format!("{source:?} {:?}", source.month_sheets());
-            source.read_workbook(2026, Currency::CLP, &mut spent, &mut |_| {
-                ControlFlow::Continue(())
-            })
+            let (list, answers) = crate::workbook::answered(&source, 2026, &mut spent)?;
+            said += &format!("{list:?}{:?}{:?}", list.headings, list.unused);
+            let go_on = &mut |_| ControlFlow::Continue(());
+            source.read_workbook(2026, Currency::CLP, &answers, &mut spent, go_on)
         });
         match read {
             Ok(read) => {

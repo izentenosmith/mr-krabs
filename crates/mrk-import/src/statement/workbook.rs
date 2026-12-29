@@ -1,7 +1,7 @@
 //! The household's yearly workbook: a sheet per month, a column per day and a row per label
 //! (DEC-559). Budgets and planned savings are not read.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::ControlFlow;
 
@@ -30,21 +30,73 @@ pub struct MonthSheets {
     pub year: Option<i16>,
 }
 
-/// The part of the sheet that a label is in, by its heading.
+/// The part of the sheet that a label is in, as the user confirms it for its heading (DEC-576).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SheetPart {
     Income,
-    /// Any heading that isn't known as one of the others.
     Expense,
     Savings,
 }
+
+/// What the user says of a name that looks like a heading (DEC-577, DEC-579).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadingAnswer {
+    Part(SheetPart),
+    /// Its line is a row, and what is under it is of the heading before.
+    NotHeading,
+    /// Each label under it must be asked about.
+    DependsOnRow,
+}
+
+/// By [`WorkbookHeading::key`]. `None` says that a name is a heading, and not yet of what.
+pub type HeadingAnswers = BTreeMap<String, Option<HeadingAnswer>>;
+
+/// A name that looks like a heading and has amounts under it, all year.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WorkbookHeading {
+    /// What its answer goes by. Empty for the rows that no heading has.
+    pub key: String,
+    /// Without its remarks; `None` for the rows that no heading has.
+    pub name: Option<String>,
+    /// The first of the names under it that have amounts, up to [`ROWS_SHOWN`].
+    pub rows: Vec<String>,
+    pub more_rows: u32,
+    pub amounts: u32,
+    /// How many have some of its amounts.
+    pub months: u32,
+    /// Of its cells as they are written, since nobody has said their direction. `None` when it is
+    /// too much to add.
+    pub total: Option<Money>,
+    /// `None` when its words don't say it, and the user must.
+    pub proposed: Option<HeadingAnswer>,
+    /// Whether what is under it can be of both directions: it is twice in some month, or no
+    /// heading at all.
+    pub may_depend: bool,
+}
+
+/// A name without amounts all year, that may be a heading written as a row.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UnusedName {
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct WorkbookHeadings {
+    /// In the file's order.
+    pub headings: Vec<WorkbookHeading>,
+    pub unused: Vec<UnusedName>,
+}
+
+/// Most names that say what is under a heading.
+pub const ROWS_SHOWN: usize = 3;
 
 /// Told apart by its name and its part (DEC-511).
 #[derive(Clone, PartialEq, Eq)]
 pub struct WorkbookLabel {
     pub name: String,
-    /// The likeliest one when it is unsure.
-    pub part: SheetPart,
+    /// `None` when its heading's answer is that it depends on the row.
+    pub part: Option<SheetPart>,
     /// Whether the sheet doesn't say what some row of it is, so that the user must (DEC-571,
     /// DEC-573).
     pub is_unsure: bool,
@@ -71,8 +123,6 @@ pub struct WorkbookRow {
 /// How many of each the file has. Nothing it says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorkbookCounts {
-    /// Different ones.
-    pub headings: u32,
     /// Months without their row of days.
     pub without_days: u32,
     /// Labels that some month doesn't have.
@@ -85,6 +135,8 @@ pub struct WorkbookCounts {
     pub without_name: u32,
     /// Named lines without a total, in every month.
     pub without_total: u32,
+    /// Named lines that only have a total, which is no row.
+    pub only_total: u32,
     /// Lines that add others up, by their formulas, their amounts or their names, headings'
     /// subtotals included. They are not read.
     pub sums: u32,
@@ -104,7 +156,14 @@ pub struct Workbook {
     pub counts: WorkbookCounts,
 }
 
-redacted!(WorkbookLabel, WorkbookRow, Workbook);
+redacted!(
+    WorkbookHeading,
+    UnusedName,
+    WorkbookHeadings,
+    WorkbookLabel,
+    WorkbookRow,
+    Workbook
+);
 
 /// As [`normalize_name`] leaves them.
 pub(super) const MONTHS: [&str; 12] = [
@@ -148,12 +207,28 @@ impl SourceFile {
         Ok(None)
     }
 
+    /// The headings of its months, as the answers so far leave them. An answer for a name that isn't
+    /// one says nothing.
+    pub fn workbook_headings(
+        &self,
+        _year: i16,
+        _currency: Currency,
+        _answers: &HeadingAnswers,
+        _spent: &mut Spent,
+    ) -> Result<WorkbookHeadings, Refusal> {
+        Ok(WorkbookHeadings {
+            headings: Vec::new(),
+            unused: Vec::new(),
+        })
+    }
+
     /// Reads every amount of its months as of `year`, telling `on_row` how many there are so far;
     /// it can stop the reading. A workbook without amounts gives no rows.
     pub fn read_workbook(
         &self,
         year: i16,
         currency: Currency,
+        _answers: &HeadingAnswers,
         spent: &mut Spent,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<Workbook, ReadError> {
@@ -262,11 +337,7 @@ struct Reading {
 
 impl Reading {
     fn new(months: &[Month], year: i16, currency: Currency) -> Self {
-        let sections = months.iter().flat_map(|month| &month.sections);
-        let headings = sections.filter_map(|s| s.heading.as_deref());
-        let headings: BTreeSet<String> = headings.map(normalize_name).collect();
         let counts = WorkbookCounts {
-            headings: count(headings.len()),
             without_days: count(months.iter().filter(|m| !m.has_days).count()),
             numbers_outside: count(months.iter().map(|m| m.numbers_outside).sum()),
             sums: count(months.iter().map(|m| m.sums).sum()),
@@ -433,7 +504,7 @@ impl Reading {
         *place.or_insert_with(|| {
             self.workbook.labels.push(WorkbookLabel {
                 name,
-                part,
+                part: Some(part),
                 is_unsure: false,
             });
             self.label_months.push(0);
