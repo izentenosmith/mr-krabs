@@ -4,6 +4,9 @@
 //! message. A frame is its kind (1 byte), the length of its body (4), `remaining` (8) and the
 //! body. It starts on a new record and fills every record but its last, so it has exactly one
 //! encoding, and nobody can trickle empty or tiny records.
+//!
+//! Records of kind 2 are pairing's. Its first messages are not frames, nor all encrypted: see
+//! `proof.rs`.
 
 use std::fmt;
 use std::io::Read;

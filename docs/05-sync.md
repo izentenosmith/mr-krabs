@@ -2,7 +2,7 @@
 
 Two Mr Krabs instances in the same household converge over the home LAN — no server, no cloud relay.
 
-**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)). Everything else here is design: merging and conflicts are M7; discovery, pairing and transport are M8.
+**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)). `mrk-net` can connect and pair two Macs, but the app doesn't use it yet. Everything else here is design: merging and conflicts are M7; discovery, and pairing and transport in the app, are M8.
 
 ## Goals & non-goals
 - ✅ Offline-first: each device is fully functional alone; sync is opportunistic.
@@ -39,9 +39,8 @@ flowchart TB
 
 ## Discovery (mDNS / Bonjour)
 - Service type `_mrkrabs._tcp.local`, random high TCP port.
-- TXT record: `v=1`, `hh=<sha256(household_id)[0..8]>` (does not reveal the ID), `dev=<device_id short>`.
-- Browsing only shows peers with matching household hash once paired; unpaired peers appear only while the pairing dialog is open.
-- Crate: `mdns-sd` (pure Rust). Fallback: manual "connect to IP:port".
+- The announcement is anonymous (M8/DEC-811): it says only that a Mr Krabs is here, under a random name for each launch. The key check decides who the peer is. A readable name shows only while the pairing window is open.
+- Crate: `mdns-sd` (pure Rust). There is no connecting by typed address (M8/DEC-812): when the Macs don't find each other, the app says what to check.
 
 ## Pairing (explicit, one time)
 
@@ -49,18 +48,26 @@ flowchart TB
 sequenceDiagram
     participant A as Device A (has household)
     participant B as Device B (new)
-    A->>A: user clicks "Pair new device" → 6-digit code + QR, valid 2 min
-    B->>B: user picks A from discovered list, types code (or scans QR)
+    A->>A: user clicks "Pair new device" → 6-digit code, valid 2 min
+    B->>B: user picks A from discovered list, types the code
     B->>A: TCP connect
-    A-->>B: SPAKE2 (password = code) — mutual proof of code, derives shared key K
-    Note over A,B: Under K: exchange static public keys, device ids, member identity
-    A-->>B: household id, member list (B selects/creates its member)
-    A->>A: store B pubkey (trusted)
-    B->>B: store A pubkey (trusted)
+    B->>A: SPAKE2 with the code
+    A-->>B: SPAKE2, or "no longer valid"
+    B->>A: Noise XXpsk0 under SPAKE2's key: proves the code
+    A-->>B: proves it too, and says version, public key, device id and card, or "wrong code"
+    B->>A: version, public key, device id and card
+    Note over A,B: The person on B decides, with no time limit
+    B->>B: store A's public key
+    B->>A: confirmed
+    A->>A: store B's public key
+    A-->>B: accepted
     Note over A,B: Pairing done. All later sessions use Noise XX with pinned keys.
 ```
 
-- SPAKE2 prevents an active attacker on the Wi-Fi from MITM-ing the key exchange without knowing the code; 3 wrong attempts invalidate the code.
+- SPAKE2 prevents an active attacker on the Wi-Fi from MITM-ing the key exchange without knowing the code. A code allows 3 started attempts, right or wrong, and is used once ([ADR-00XX](adr/00XX-pairing-with-a-typed-code.md)).
+- The code lasts 2 minutes, the time the Mac sleeps included.
+- The card is what each Mac says about its household and its member. `mrk-net` carries it without reading it.
+- Each Mac undoes what it stored if its last call fails. If "accepted" is lost, A alone counts them as paired: B says so, and A is unpaired there.
 - `sync_unpair` sets `revoked_at`; the revoked key is rejected at handshake.
 
 ## Transport

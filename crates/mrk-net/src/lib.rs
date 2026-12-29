@@ -1,16 +1,26 @@
 //! The connection between the two Macs of a household (ADR-0004): one listens, the other dials,
-//! and once each trusts the other's key they exchange frames of opaque bytes, encrypted.
+//! and once each trusts the other's key they exchange frames of opaque bytes, encrypted. Two that
+//! don't know each other are paired first, by a code that a person types.
 //!
 //! Ordinary threads and blocking calls. Everything that comes from the network is untrusted: a
 //! length is checked before its bytes are read, everything has a deadline ([`Limits`]), and a
 //! violation ends the connection, never the process. Logs and `Debug` texts hold no key, no
-//! payload and no address.
+//! code, no payload and no address.
+//!
+//! # Pairing
+//! The first Mac starts a [`PairingHost`] and shows its [`Code`]; on the new one, a [`Joiner`]
+//! dials it with what the person typed. With the right code each gets the other's key, device id
+//! and card, and nothing counts yet: the joiner confirms, then the host accepts. Each saves the
+//! other first, and undoes it if its last call fails. If the host's last word is lost, the host
+//! alone counts them as paired and the joiner gets [`PairingError::NoAnswer`]: nothing can rule
+//! that out, since whoever speaks last never knows whether it was heard.
 //!
 //! # Frozen
 //! Two versions can only tell each other apart while both speak the same handshake. So these
 //! never change, whatever [`TRANSPORT_VERSION`] says: the prologue, the 3-byte record header, the
 //! three Noise XX messages with the version as payload of the second and third, and the verdict.
-//! Frames may change with the version.
+//! In pairing: the names given to SPAKE2 and Noise, the first four messages, and the version at the
+//! start of what each Mac then says. The rest may change with the version.
 //!
 //! # Unpairing
 //! Trust is asked once, in the handshake. To cut a session already open, keep its [`Closer`]. A
