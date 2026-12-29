@@ -1,4 +1,5 @@
 import { useState, type ComponentProps } from "react";
+import { defaultFilter } from "cmdk";
 import { CheckIcon, ChevronsUpDownIcon } from "lucide-react";
 
 import { CUT_ROW, CutText } from "@/components/CutText";
@@ -25,6 +26,9 @@ export interface SearchSelectProps
   searchPlaceholder: string;
   emptyText: string;
 }
+
+/** Matches the visible label only, never the hidden id (DEC-1032). */
+const byLabel = (_id: string, search: string, [label = ""]: string[] = []) => defaultFilter(label, search);
 
 /**
  * Searchable select for long lists (MASTER §7.1): shadcn's combobox, a Popover + Command.
@@ -77,7 +81,7 @@ export function SearchSelect({
         </button>
       </PopoverTrigger>
       <PopoverContent {...named} className="flex w-(--radix-popover-trigger-width) flex-col p-0" align="start">
-        <Command className="h-auto min-h-0">
+        <Command filter={byLabel} className="h-auto min-h-0">
           <CommandInput placeholder={searchPlaceholder} />
           {/* Outside the list, which may hold only options, and there before its text so it is announced. */}
           <div role="status">

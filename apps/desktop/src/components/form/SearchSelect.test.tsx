@@ -5,7 +5,7 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 
 import { Field } from "./Field";
-import { SearchSelect } from "./SearchSelect";
+import { SearchSelect, type SearchSelectOption } from "./SearchSelect";
 
 const cut = stubCut();
 const long = "Cuenta corriente del Banco Internacional de Fomento";
@@ -74,6 +74,22 @@ describe("SearchSelect list (SB-3, SB-19)", () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Dentro de" }));
     return { onChange, search: screen.getByPlaceholderText("Buscar") };
   };
+  const openWith = (options: SearchSelectOption[]) => {
+    const onChange = vi.fn();
+    render(
+      <SearchSelect
+        aria-label="Categoría"
+        value=""
+        onChange={onChange}
+        options={options}
+        placeholder="Elige"
+        searchPlaceholder="Buscar"
+        emptyText="Sin resultados"
+      />,
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "Categoría" }));
+    return { onChange, search: screen.getByPlaceholderText("Buscar") };
+  };
   const highlighted = () => screen.getByRole("option", { selected: true });
 
   it("arrows and Enter work on opening when the first option is the empty one", () => {
@@ -103,6 +119,32 @@ describe("SearchSelect list (SB-3, SB-19)", () => {
     expect(status).toHaveTextContent("Sin resultados");
     expect(list).not.toContainElement(status);
     await expectNoAxeViolations(popover);
+  });
+
+  it("the search reads the visible label, never the hidden id (DEC-1032)", () => {
+    const { search } = openWith([
+      { value: "0190cafe-0000-7000-8000-000000000001", label: "Transporte" },
+      { value: "0190aaaa-0000-7000-8000-000000000002", label: "Cafetería" },
+    ]);
+    fireEvent.change(search, { target: { value: "cafe" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Cafetería"]);
+    fireEvent.change(search, { target: { value: "0190" } });
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Sin resultados");
+  });
+
+  it("two options with the same label stay apart: one highlighted, and the chosen one returned (DEC-1032)", () => {
+    const { onChange, search } = openWith([
+      { value: "id-1", label: "Otros", group: "Casa" },
+      { value: "id-2", label: "Otros", group: "Comida" },
+    ]);
+    fireEvent.change(search, { target: { value: "otros" } });
+    const [first, second] = screen.getAllByRole("option");
+    expect(highlighted()).toBe(first);
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(highlighted()).toBe(second);
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("id-2");
   });
 
   it("without a Field, the popover and its list take the trigger's aria-label", async () => {
