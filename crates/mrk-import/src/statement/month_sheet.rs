@@ -54,16 +54,33 @@ pub(super) struct SheetRow<'a> {
 /// What the cells of a line's days say, by day, in the currency's units.
 type Days = [i64; 32];
 
+/// Where a line is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Above the first row of days.
+    Above,
+    OfDays,
+    Below,
+}
+
+impl Place {
+    fn of(line: &Line, day_rows: &[u32]) -> Self {
+        match day_rows.first() {
+            Some(first) if line.number < *first => Self::Above,
+            _ if day_rows.binary_search(&line.number).is_ok() => Self::OfDays,
+            _ => Self::Below,
+        }
+    }
+}
+
 struct Entry<'a> {
     line: &'a Line,
+    place: Place,
     /// Its texts before the days, and all of them as its name and its key. Without any, both are
     /// empty.
     names: Vec<String>,
     name: String,
     key: String,
-    is_of_days: bool,
-    /// Whether it is above the first row of days.
-    is_above: bool,
     days: Days,
     /// Whether some day has more than a 0 or a dash, even if it can't be read.
     has_amounts: bool,
@@ -74,23 +91,38 @@ struct Entry<'a> {
 }
 
 impl<'a> Entry<'a> {
-    fn new(sheet: &'a SheetLines, columns: Columns, line: &'a Line, currency: Currency) -> Self {
+    fn new(
+        sheet: &'a SheetLines,
+        columns: Columns,
+        (line, place): (&'a Line, Place),
+        currency: Currency,
+    ) -> Self {
         let names = columns.names(line);
         let name = names.join(" ");
         let mut days = columns.days(line);
+        let (own_days, refers) = match place {
+            Place::OfDays => ([0; 32], None),
+            Place::Above | Place::Below => (
+                shown(columns, line, currency),
+                refers(columns, &sheet.formulas, line),
+            ),
+        };
         Self {
             line,
+            place,
             key: normalize_name(&name),
             names,
             name,
-            is_of_days: false,
-            is_above: false,
-            days: shown(columns, line, currency),
+            days: own_days,
             has_amounts: days.any(|(_, _, cell)| !is_nothing(cell, currency)),
             total: columns.total(line).and_then(|(_, c)| minor(c, currency)),
-            refers: refers(columns, &sheet.formulas, line),
+            refers,
             beside: Beside::Nothing,
         }
+    }
+
+    fn is_of_days(&self) -> bool {
+        self.place == Place::OfDays
     }
 
     fn looks_like_heading(&self) -> bool {
@@ -107,9 +139,7 @@ impl<'a> Entry<'a> {
 
     /// Its total, or its own days when it has none.
     fn total_or_days(&self) -> i64 {
-        let days = self.days.iter();
-        let own_days = || days.fold(0_i64, |sum, day| sum.saturating_add(*day));
-        self.total.unwrap_or_else(own_days)
+        self.total.unwrap_or_else(|| sum_of_days(&self.days))
     }
 }
 
@@ -153,7 +183,7 @@ pub(super) fn months(
     });
     let tables = tables.collect::<Result<Vec<Table>, Refusal>>()?;
     let entries = tables.iter().flat_map(|table| &table.entries);
-    let named = entries.filter(|e| !e.is_of_days && !e.name.is_empty() && !e.is_sum());
+    let named = entries.filter(|e| !e.is_of_days() && !e.name.is_empty() && !e.is_sum());
     let headings = Headings::of(named.map(|entry| Named {
         name: &entry.name,
         key: &entry.key,
@@ -191,8 +221,7 @@ fn fits(grid: &Grid, columns: Columns, currency: Currency) -> bool {
         cells.any(|(_, cell)| is_amount(cell, currency))
     });
     let is_added_up = |line: &Line| {
-        let days = shown(columns, line, currency);
-        let sum = days.iter().fold(0_i64, |sum, day| sum.saturating_add(*day));
+        let sum = sum_of_days(&shown(columns, line, currency));
         let total = columns.total(line).and_then(|(_, c)| minor(c, currency));
         sum != 0 && total == Some(sum)
     };
@@ -201,9 +230,8 @@ fn fits(grid: &Grid, columns: Columns, currency: Currency) -> bool {
 
 impl<'a> Table<'a> {
     fn new(sheet: &'a SheetLines, columns: Columns, day_rows: &[u32], currency: Currency) -> Self {
-        let start = day_rows.first().copied().unwrap_or(0);
-        let lines = sheet.grid.lines.iter();
-        let (above, lines): (Vec<&Line>, Vec<&Line>) = lines.partition(|l| l.number < start);
+        let is_above = |line: &&Line| Place::of(line, day_rows) == Place::Above;
+        let (above, lines): (Vec<&Line>, Vec<&Line>) = sheet.grid.lines.iter().partition(is_above);
         // They are only titles, unless one of them has amounts.
         let has_amounts = |line: &&Line| {
             let mut days = columns.days(line);
@@ -217,16 +245,9 @@ impl<'a> Table<'a> {
         let mut entries: Vec<Entry> = rows_above
             .into_iter()
             .chain(lines)
+            .map(|line| (line, Place::of(line, day_rows)))
             .map(|line| Entry::new(sheet, columns, line, currency))
             .collect();
-        for entry in &mut entries {
-            entry.is_above = entry.line.number < start;
-            if day_rows.binary_search(&entry.line.number).is_ok() {
-                entry.is_of_days = true;
-                entry.days = [0; 32];
-                entry.refers = None;
-            }
-        }
         let beside: Vec<Beside> = (0..entries.len())
             .map(|at| beside(columns, &entries[at..], currency))
             .collect();
@@ -235,7 +256,7 @@ impl<'a> Table<'a> {
         }
         let of_titles = titles.iter().flat_map(|line| line.cells());
         let of_titles = of_titles.filter(|(_, cell)| is_number(cell)).count();
-        let rows = entries.iter().filter(|entry| !entry.is_of_days);
+        let rows = entries.iter().filter(|entry| !entry.is_of_days());
         let of_rows: usize = rows.map(|e| columns.numbers_outside(e.line)).sum();
         Self {
             columns,
@@ -254,7 +275,7 @@ impl<'a> Table<'a> {
             reading.start(title, &normalize_name(title), false);
         }
         for (at, entry) in self.entries.iter().enumerate() {
-            if entry.is_of_days {
+            if entry.is_of_days() {
                 match is_heading_of_days(&entry.key) {
                     true => reading.start(&entry.name, &entry.key, false),
                     false => reading.days_without_heading(),
@@ -284,7 +305,7 @@ impl<'a> Table<'a> {
                         || reading.adds_up(&entry.days)
                         || entry.looks_like_heading() && adds_up_below(&self.entries[at..]);
                     let is_unsure = adds_up
-                        || entry.is_above
+                        || entry.place == Place::Above
                         || entry.names.len() > 1
                         || states_totals && columns.total(entry.line).is_none();
                     reading.row(entry, is_unsure, adds_up);
@@ -302,7 +323,10 @@ impl<'a> Table<'a> {
 
     /// Whether some row says its total, so that one without it stands out.
     fn states_totals(&self, headings: &Headings) -> bool {
-        let rows = self.entries.iter().filter(|e| !e.is_of_days && !e.is_sum());
+        let rows = self
+            .entries
+            .iter()
+            .filter(|e| !e.is_of_days() && !e.is_sum());
         let is_row = |e: &&Entry| {
             let kind = headings.kind(&e.key);
             kind == Kind::Row || kind == Kind::RowOrHeading && !e.looks_like_heading()
@@ -403,12 +427,8 @@ impl<'a> Sections<'a> {
     /// Whether these days are the sum of rows before them: of a section, of all those of a part or
     /// of the sheet.
     fn adds_up(&self, days: &Days) -> bool {
-        let mut sums = self
-            .of_parts
-            .values()
-            .chain([&self.of_section, &self.of_sheet]);
         let is_earlier = |has_rows: &bool| is_sum_of(days, *has_rows);
-        sums.any(|sum| sum.is(days)) || self.earlier.get(days).is_some_and(is_earlier)
+        self.sums_so_far().any(|sum| sum.is(days)) || self.earlier.get(days).is_some_and(is_earlier)
     }
 
     /// The same of a line that only has its total.
@@ -416,11 +436,15 @@ impl<'a> Sections<'a> {
         let Some(total) = entry.total.filter(|t| *t != 0 && !entry.has_amounts) else {
             return false;
         };
-        let mut sums = self
-            .of_parts
-            .values()
-            .chain([&self.of_section, &self.of_sheet]);
-        sums.any(|sum| sum.rows > 1 && sum.total == total) || self.earlier_totals.contains(&total)
+        self.sums_so_far()
+            .any(|sum| sum.rows > 1 && sum.total == total)
+            || self.earlier_totals.contains(&total)
+    }
+
+    /// Of the open section, of each part and of the sheet.
+    fn sums_so_far(&self) -> impl Iterator<Item = &SumOfRows> {
+        let parts = self.of_parts.values();
+        parts.chain([&self.of_section, &self.of_sheet])
     }
 
     fn row(&mut self, entry: &Entry<'a>, is_unsure: bool, is_sum: bool) {
@@ -497,6 +521,10 @@ fn shown(columns: Columns, line: &Line, currency: Currency) -> Days {
     days
 }
 
+fn sum_of_days(days: &Days) -> i64 {
+    days.iter().copied().fold(0, i64::saturating_add)
+}
+
 fn minor(cell: &Cell, currency: Currency) -> Option<i64> {
     cells::amount(cell, ',', currency).map(|amount| amount.minor)
 }
@@ -550,7 +578,7 @@ fn beside(columns: Columns, entries: &[Entry], currency: Currency) -> Beside {
         let below = rows_below(entries).map(Entry::total_or_days);
         entry.total == Some(below.fold(0_i64, i64::saturating_add))
     };
-    match entry.looks_like_heading() && !entry.is_of_days && is_subtotal() {
+    match entry.looks_like_heading() && !entry.is_of_days() && is_subtotal() {
         true => Beside::SumOfBelow,
         false => Beside::Something,
     }
@@ -559,7 +587,7 @@ fn beside(columns: Columns, entries: &[Entry], currency: Currency) -> Beside {
 /// The rows between the first of `entries` and the next name that looks like a heading.
 fn rows_below<'e, 'a>(entries: &'e [Entry<'a>]) -> impl Iterator<Item = &'e Entry<'a>> {
     let below = entries.iter().skip(1);
-    let below = below.take_while(|entry| !entry.is_of_days && !entry.looks_like_heading());
+    let below = below.take_while(|entry| !entry.is_of_days() && !entry.looks_like_heading());
     below.filter(|entry| !entry.is_sum())
 }
 
