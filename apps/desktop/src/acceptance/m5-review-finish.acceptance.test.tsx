@@ -267,6 +267,49 @@ describe("C25: ⌘Z", () => {
     expect(api.import.undo).not.toHaveBeenCalled();
   });
 
+  // The toast gives focus back to where it was as soon as it loses it, which was behind the dialog.
+  it.each([
+    ["the toast's own button", (undo: HTMLElement) => fireEvent.click(undo)],
+    ["⌘Z over the toast", (undo: HTMLElement) => undoKey(undo)],
+  ])("from %s the preview takes focus, and gives it back", async (_, start) => {
+    load(two);
+    api.import.undoPreview.mockResolvedValue(undoPreview({ batchId: ID, deletedCount: 2 }));
+    await openTable();
+    await press("Importar 2 en Visa Hogar");
+    await focused(() => screen.getByRole("button", { name: `Deshacer la importación de ${FILE}` }));
+    const undo = await button("Deshacer");
+    act(() => undo.focus());
+    start(undo);
+    const d = await dialog("Deshacer importación");
+    await d.findByText("Se eliminan 2 movimientos creados por la importación.");
+    await focused(() => d.getByRole("heading", { name: "Deshacer importación" }));
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await dialogGone();
+    await focused(() => screen.getByRole("button", { name: `Deshacer la importación de ${FILE}` }));
+  });
+
+  it.each([
+    ["the toast", async () => fireEvent.click(await button("Deshacer"))],
+    ["⌘Z", async () => undoKey()],
+    ["⌘Z with the focus nowhere", async () => (act(() => (document.activeElement as HTMLElement).blur()), undoKey())],
+  ])("undone from %s on Importar, focus ends where the row's own button would leave it", async (_, undo) => {
+    load(two);
+    api.import.undoPreview.mockResolvedValue(undoPreview({ batchId: ID, deletedCount: 2 }));
+    await openTable();
+    await press("Importar 2 en Visa Hogar");
+    await focused(() => screen.getByRole("button", { name: `Deshacer la importación de ${FILE}` }));
+    await undo();
+    const d = await dialog("Deshacer importación");
+    await d.findByText("Se eliminan 2 movimientos creados por la importación.");
+    // As Rust: the list comes after the dialog closed.
+    const list = api.import.list.getMockImplementation()!;
+    api.import.list.mockImplementation(async () => (await new Promise((r) => setTimeout(r, 30)), list()));
+    fireEvent.click(d.getByRole("button", { name: "Deshacer importación" }));
+    await dialogGone();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Deshacer la importación/ })).not.toBeInTheDocument());
+    await focused(() => screen.getByRole("button", { name: "Elegir archivo" }));
+  });
+
   it("brings back an archived category once, then does nothing", async () => {
     open("/categories");
     await title("Categorías");
@@ -283,7 +326,7 @@ describe("C25: ⌘Z", () => {
     api.tx.delete.mockResolvedValue(null);
     api.tx.restore.mockResolvedValue(null);
     open("/transactions?entryId=t-1");
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Eliminar" }));
+    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Eliminar" }));
     await alone("Transacción eliminada");
     await dialogGone();
     undoKey();

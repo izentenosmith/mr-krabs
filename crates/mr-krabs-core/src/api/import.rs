@@ -675,6 +675,15 @@ pub struct InstallmentRefDto {
     pub total: u8,
 }
 
+/// Money that changes place and is neither spent nor earned. Shown without a sign (MASTER §2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportTransferKind {
+    OwnAccounts,
+    /// A settlement between members, or what a friend paid back (DEC-242).
+    BetweenPeople,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportRowDto {
@@ -688,6 +697,8 @@ pub struct ImportRowDto {
     pub description: String,
     /// Signed: a charge is negative. A transfer's `display` has no sign (MASTER §2).
     pub amount: Option<MoneyDto>,
+    /// `null` for an expense, an income or a row still to decide.
+    pub transfer: Option<ImportTransferKind>,
     pub account_id: Option<String>,
     pub category_id: Option<String>,
     pub category_source: Option<CategorySource>,
@@ -702,6 +713,8 @@ pub struct ImportRowDto {
     pub needs_first_due_month: bool,
     /// As typed; until then, the installments added up.
     pub cash_price: Option<MoneyDto>,
+    /// What the purchase that the line would create adds up to: what is shared of it.
+    pub purchase_total: Option<MoneyDto>,
     /// The installments add up to more than the cash price.
     pub has_interest: bool,
     pub interest_category_id: Option<String>,

@@ -7,8 +7,9 @@ import i18n from "@/i18n";
 
 import { expectNoAxeViolations } from "@/test/axe";
 
-import { api, bare, candidate, clp, db, doubtful, load, report, resetReview, row, step, unknown, unread, warning, type Row } from "./m5-review-fixtures";
-import { button, checkAll, choose, dialog, dialogGone, filter, openRow, openTable, press, rowOf } from "./m5-review-screen";
+import { api, bare, candidate, clp, corrects, couple, db, doubtful, load, report, resetReview, row, step, unknown, unread, warning, type Row } from "./m5-review-fixtures";
+import { menuItem } from "./m5-import-screen";
+import { button, checkAll, choose, dialog, dialogGone, filter, openRow, openTable, press, rowOf, save, type } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -125,7 +126,7 @@ describe("C26: axe finds nothing on the review", () => {
     ["already recorded", { ...cuota, decision: "pending", options: ["installment_known", "installment_rest", "skip"], restCount: 10, candidates: [candidate({ kind: "installment", entryId: null, installmentId: "i-3", description: "Televisor" })] }, /^Ya registrada: Televisor/, []],
     ["a recurring item", { candidates: [candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", categoryId: null, score: null })] }, /^Registrar y marcar como pagado: Arriendo/, ["Elige una categoría."]],
     ["the card's payment", { decision: "pending", pendingReason: "maybe_payment" }, "Es el pago de la tarjeta", ["Elige una cuenta."]],
-    ["a cell that failed", { ...unread(9, "LINEA") }, null, ["Elige qué hacer."]],
+    ["a cell that failed", { ...unread(9, "LINEA") }, null, ["Escribe una fecha."]],
   ])("in a row's dialog: %s, also with what it is missing, if anything", async (name, over, answer, missing) => {
     load([row(9, "LINEA", { ...over, categoryId: null, categorySource: null })]);
     await openTable("?filter=all");
@@ -137,6 +138,68 @@ describe("C26: axe finds nothing on the review", () => {
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     if (name === "already recorded") await dialogGone(); // nothing to ask
     else await waitFor(() => expect(d.queryAllByText(/^(Elige|Escribe) .*\.$/).map((el) => el.textContent)).toEqual(missing));
+    await expectNoAxeViolations();
+  });
+});
+
+describe("C38: axe finds nothing on correcting, sharing and reading the file again", () => {
+  const amountIssue = { code: "amount_unreadable", field: "amount", cell: "??", isCharge: null, isCorrected: false } as const;
+
+  it("a bad row being corrected, refused and asked again", async () => {
+    load([unread(9, "KIOSCO", { date: "2026-12-02", amount: null, issues: [amountIssue] })]);
+    await openTable();
+    const d = await openRow("KIOSCO");
+    d.getByLabelText("Monto");
+    await expectNoAxeViolations();
+    save(d);
+    await d.findByText("Escribe un monto.");
+    await expectNoAxeViolations();
+    corrects(
+      "r-9",
+      { amount: clp("−$8.500"), installment: { number: 1, total: 6 }, cashPrice: clp("$60.000"), decision: "installment_purchase", options: ["installment_purchase", "skip"], issues: [{ ...amountIssue, isCorrected: true }] },
+      { dropped: ["choice", "split"], checkCashPrice: true },
+    );
+    type(d, "Monto", "8.500");
+    choose(d, "Cargo");
+    save(d);
+    await d.findByText(/^Con este cambio se perdió/);
+    await expectNoAxeViolations();
+  });
+
+  it("sharing one row", async () => {
+    couple();
+    load([row(9, "CINE", { accountId: "a-mine", canShare: true })], { accountId: "a-mine" });
+    await openTable("?filter=all");
+    fireEvent.click(await menuItem("CINE", "Compartir…"));
+    const d = await dialog("Compartir fila");
+    await d.findByText("Cuadra");
+    await expectNoAxeViolations();
+  });
+
+  it("sharing several", async () => {
+    couple();
+    load([row(9, "CINE", { accountId: "a-mine", canShare: true }), row(10, "LUZ", { accountId: "a-partner", canShare: true })], { accountId: "a-mine", arrivedSplit: { mode: "equal", parts: [{ memberId: "m-1" }, { memberId: "m-2" }] } });
+    await openTable("?filter=all");
+    await rowOf("LUZ");
+    await screen.findByText(/llegan compartidas/);
+    await expectNoAxeViolations();
+    await checkAll();
+    await press("Compartir…");
+    await dialog("Compartir 2 filas");
+    await expectNoAxeViolations();
+  });
+
+  it("Volver a leer el archivo, and its refusal", async () => {
+    load([row(9, "CINE")]);
+    await openTable();
+    const trigger = await button("Más acciones");
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Usar otras columnas…" }));
+    const d = await dialog("Volver a leer el archivo");
+    await expectNoAxeViolations();
+    fireEvent.click(d.getByRole("button", { name: "Elegir archivo" })); // the fake says it is no review's
+    await d.findByText("No es el mismo archivo.");
     await expectNoAxeViolations();
   });
 });
