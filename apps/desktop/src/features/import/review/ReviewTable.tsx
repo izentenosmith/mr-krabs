@@ -162,7 +162,7 @@ export function ReviewTable({ rows, missing, need, isBusy, words, selection, onS
     },
   }));
 
-  const widths = useWidths(view.scrollRef, rows);
+  const widths = useWidths(view.scrollRef);
   const total = slots.length;
   const picked = countSelected(selection, total, rows);
   return (
@@ -238,7 +238,7 @@ const linksToRule = (row: ImportRowDto, words: RowWords) => {
 const hasMenu = (row: ImportRowDto) => row.decision !== "skip" || row.canRestore;
 
 /** The amount is never cut: when it grows, Qué se hará gives way and then Categoría, down to 6rem. */
-function useWidths(region: { current: HTMLDivElement | null }, rows: ImportRowDto[]) {
+function useWidths(region: { current: HTMLDivElement | null }) {
   const [amount, setAmount] = useState(104);
   const [room, setRoom] = useState(0);
   useLayoutEffect(() => {
@@ -257,7 +257,7 @@ function useWidths(region: { current: HTMLDivElement | null }, rows: ImportRowDt
     );
     const widest = Math.max(0, ...widths);
     if (widest > amount) setAmount(widest);
-  }, [region, rows, amount]);
+  });
   const left = room === 0 ? 152 + 176 : room - FIXED - amount;
   const decision = Math.min(176, Math.max(96, left - 152));
   return { amount, decision, category: Math.min(152, Math.max(96, left - decision)) };

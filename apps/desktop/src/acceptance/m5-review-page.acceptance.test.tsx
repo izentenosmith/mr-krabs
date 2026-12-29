@@ -676,3 +676,20 @@ it("C4: a row joined with a recorded transfer is drawn as a transfer", async () 
   expect(income).toHaveClass("text-success");
   expect(income.querySelector("svg")).not.toBeInTheDocument();
 });
+
+it("C4: a longer amount scrolled into view widens its column", async () => {
+  const undo = layOut(80);
+  const measured = (el: HTMLElement) => (!el.hasAttribute("data-amount-content") ? 0 : el.textContent!.includes("999") ? 180 : 60);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, measured(this), 0);
+  });
+  load(Array.from({ length: 80 }, (_, i) => row(i + 1, `FILA ${i + 1}`, i === 60 ? { amount: clp("−$999.999.999") } : {})));
+  await openTable();
+  await rowOf("FILA 1");
+  const width = () => document.querySelectorAll<HTMLElement>("col")[5]!.style.width;
+  expect(width()).toBe("104px");
+  await act(async () => scroller().scrollTo({ top: 55 * 52 }));
+  await rowOf("FILA 61");
+  expect(width()).toBe("196px");
+  undo();
+});
