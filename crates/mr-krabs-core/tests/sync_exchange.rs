@@ -1686,7 +1686,6 @@ fn a_row_that_no_command_writes_is_malformed() {
     sync(&a, &b);
     let household = b.text("SELECT id FROM household");
     let answers = [
-        ("account", &account, "deleted = 1"),
         ("household", &household, "base_currency_code = 'USD'"),
         ("category", &category, "kind = 'income'"),
     ]
@@ -1703,8 +1702,29 @@ fn a_row_that_no_command_writes_is_malformed() {
     let malformed = Err(SyncError::Malformed);
     assert_eq!(
         answers,
-        ["account", "household", "category"].map(|w| (w, malformed.clone()))
+        ["household", "category"].map(|w| (w, malformed.clone()))
     );
+}
+
+/// No command deletes an account, and an honest Mac would not send one, so the bytes say it.
+#[test]
+fn a_deleted_account_is_malformed() {
+    let (a, b) = couple("account-deleted");
+    let account = b.account("Corriente", "shared_full");
+    b.spend(&account, &food(), "1000", "uno");
+    sync(&a, &b);
+    b.ok("account_archive", json!({ "id": account }));
+    let good = b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes;
+    let mut batch: Value = serde_json::from_slice(&good).unwrap();
+    let mut rows = batch["catalogue"].as_array_mut().unwrap().iter_mut();
+    let row = rows.find(|r| r["id"] == account).unwrap();
+    // As changed together with the archiving.
+    row["fields"]["deleted"] = row["fields"]["is_archived"].clone();
+    assert_eq!(row["fields"]["deleted"][0], 1);
+    let twin = a.twin("account-deleted-good");
+    assert!(twin.engine.apply(&b.peer(), &good).unwrap().changed > 0);
+    let bytes = serde_json::to_vec(&batch).unwrap();
+    assert_refused(&b, &a, &bytes, &SyncError::Malformed);
 }
 
 /// The shares add up to what was spent, and settling up can't read them.
