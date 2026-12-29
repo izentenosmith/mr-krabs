@@ -13,10 +13,27 @@ export async function keepBatch(qc: QueryClient, batch: ImportBatchDto) {
   await qc.cancelQueries({ queryKey });
   qc.setQueryData(queryKey, batch);
 }
-/** The review as it is now, not as a reading under way found it. */
+const lastRead = new WeakMap<QueryClient, Map<string, Promise<ImportBatchDto>>>();
+
+/**
+ * The review as it is now, not as a reading under way found it. That one is cancelled, and React Query ends it with the
+ * copy it had: when two ask at once, the first takes the last one's answer.
+ */
 export async function readAgain(qc: QueryClient, id: string) {
-  await qc.cancelQueries({ queryKey: importQuery(id).queryKey });
-  return qc.fetchQuery({ ...importQuery(id), staleTime: 0, retry: false });
+  const reads = lastRead.get(qc) ?? new Map<string, Promise<ImportBatchDto>>();
+  lastRead.set(qc, reads);
+  const read = async () => {
+    await qc.cancelQueries({ queryKey: importQuery(id).queryKey });
+    return qc.fetchQuery({ ...importQuery(id), staleTime: 0, retry: false });
+  };
+  let mine = read();
+  reads.set(id, mine);
+  for (;;) {
+    await mine.catch(() => {});
+    const last = reads.get(id) ?? mine;
+    if (last === mine) return mine;
+    mine = last;
+  }
 }
 
 /** After a review was prepared or discarded, or a format changed: the imports, the formats and what they remember. */

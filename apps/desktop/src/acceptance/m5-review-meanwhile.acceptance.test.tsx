@@ -435,3 +435,25 @@ it("C9: a review prepared again elsewhere is read again", async () => {
   expect(await button("Importar 3 en Ahorro casa")).toBeInTheDocument();
   await rowOf("KIOSCO");
 });
+
+it("C9: found gone by two at once, it says so once", async () => {
+  load(two);
+  const { qc } = await openTable();
+  const said = vi.spyOn(toast, "error");
+  db.batches = [];
+  const late = deferred<unknown>();
+  api.import.get.mockReset();
+  api.import.get.mockReturnValueOnce(late.promise);
+  api.import.get.mockRejectedValue(refuse("NOT_FOUND"));
+  api.import.updateRows.mockRejectedValueOnce(refuse("NOT_FOUND"));
+  fireEvent.click(await menuItem("CINE", "Omitir"));
+  await settle();
+  api.import.rows.mockRejectedValue(refuse("NOT_FOUND"));
+  await act(async () => void qc.invalidateQueries({ queryKey: ["import", "rows"] }));
+  await settle();
+  await act(async () => late.reject(refuse("NOT_FOUND")));
+  await isGone();
+  await settle();
+  expect(new Set(said.mock.calls.map(([text]) => text))).toEqual(new Set([GONE]));
+  said.mockRestore();
+});
