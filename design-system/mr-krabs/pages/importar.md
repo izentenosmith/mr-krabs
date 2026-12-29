@@ -598,6 +598,8 @@ movimiento nuevo"; they are drawn here to place them.
 - **Changing what to do with a row never loses a split the user set, nor brings back one they removed.** A correction drops one the user set, and says so *(DEC-551)*. While the row can't use it (for example omitted, merged, a transfer, or a purchase in
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
   comes back, before any split of a recurring item, with a choice that can use it, "No omitir" included.
+- Shared with nobody else: "Agrega a alguien para compartir o cancela." *(DEC-580)*. The transaction form keeps its own text,
+  which names the "Compartir" switch that this dialog doesn't have. With somebody but no member: "Agrega a alguien del hogar."
 - For one row that can't be shared the menu item is `aria-disabled` with "Solo se comparten gastos nuevos de una
   cuenta personal."; a merged row keeps the split it has.
 
@@ -839,7 +841,7 @@ Strings already given in both languages above are not repeated.
 | other columns | Usar otras columnas… | Use other columns… |
 | change account | Cambiar | Change |
 | account in another currency | Elige una cuenta en {moneda}: los montos de esta revisión están en esa moneda. | Choose an account in {currency}: this review's amounts are in that currency. |
-| account under review | No se puede cambiar: la cuenta tiene una importación en revisión. | *(not approved yet)* |
+| account under review | No se puede cambiar: la cuenta tiene una importación en revisión. | Can't change: the account has an import under review. *(DEC-553)* |
 | change account warning | La revisión se prepara de nuevo y se pierde lo que elegiste. | The review is prepared again and your choices are lost. |
 | balance agrees | El saldo final coincide: {saldo}. | The closing balance matches: {balance}. |
 | balance differs | El saldo final no coincide: el archivo dice {archivo} y en Mr Krabs quedaría {app}. | The closing balance doesn't match: the file says {file} and Mr Krabs would have {app}. |
@@ -930,6 +932,7 @@ Strings already given in both languages above are not repeated.
 | fixed disabled | Para varias filas usa partes iguales o porcentaje. | For several rows use equal parts or a percentage. |
 | split each | Cada movimiento se reparte por separado. | Each transaction is split on its own. |
 | shared toast | Compartidos {n}. {m} quedaron igual: solo se comparten gastos nuevos de una cuenta personal. | {n} shared. {m} left as they were: only new expenses from a personal account can be shared. |
+| shared with nobody | Agrega a alguien para compartir o cancela. | Add someone to share with, or cancel. |
 | can't share | Solo se comparten gastos nuevos de una cuenta personal. | Only new expenses from a personal account can be shared. |
 | bad row | Fila {n} del archivo: {motivo} | Row {n} of the file: {reason} |
 | create rule | Crear regla… | Create rule… |

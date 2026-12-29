@@ -49,6 +49,10 @@ export interface SplitEditorProps {
    * only, no amount column and no remainder line — the weights note instead.
    */
   weightsOnly?: boolean;
+  /** For several rows at once (pages/importar.md "Sharing"): each has its own amount, so no fixed ones. */
+  isForSeveral?: boolean;
+  /** A purchase in cuotas is shared between members only. */
+  membersOnly?: boolean;
 }
 
 /**
@@ -69,7 +73,10 @@ export function SplitEditor(props: SplitEditorProps) {
     rowErrors = {},
     focusError,
     weightsOnly = false,
+    isForSeveral = false,
+    membersOnly = false,
   } = props;
+  const fixedReason = useId();
   const { t, i18n } = useTranslation();
   const rows = orderedRows(state.rows, payerId);
   const rowEls = useRef(new Map<string, HTMLDivElement>());
@@ -115,7 +122,7 @@ export function SplitEditor(props: SplitEditorProps) {
   const update = (key: string, patch: Partial<SplitRow>) =>
     onChange({ ...state, rows: state.rows.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
   const setMode = (mode: ShareMode) => {
-    if (!mode || mode === state.mode) return;
+    if (!mode || mode === state.mode || (isForSeveral && mode === "fixed")) return;
     const restored = stored?.mode === mode ? stored.rows : [];
     onChange({
       ...state,
@@ -156,11 +163,22 @@ export function SplitEditor(props: SplitEditorProps) {
         className="w-full"
       >
         {(weightsOnly ? WEIGHT_MODES : MODES).map((m) => (
-          <ToggleGroupItem key={m} value={m} className="flex-1">
+          <ToggleGroupItem
+            key={m}
+            value={m}
+            aria-disabled={(isForSeveral && m === "fixed") || undefined}
+            aria-describedby={isForSeveral && m === "fixed" ? fixedReason : undefined}
+            className="flex-1 aria-disabled:opacity-50"
+          >
             {t(`tx.split.${m}`)}
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
+      {isForSeveral && (
+        <p id={fixedReason} className="text-muted-foreground text-xs">
+          {t("tx.split.fixedForSeveral")}
+        </p>
+      )}
 
       <div className={cn("grid gap-2", rows.length > ROWS_BEFORE_SCROLL && "max-h-64 overflow-y-auto")}>
         {rows.map((r) => (
@@ -273,13 +291,17 @@ export function SplitEditor(props: SplitEditorProps) {
         ))}
       </div>
 
-      <Button ref={addButton} type="button" variant="ghost" size="sm" className="justify-self-start" onClick={add}>
-        <UserPlusIcon aria-hidden />
-        {t("tx.split.add")}
-      </Button>
+      {!membersOnly && (
+        <Button ref={addButton} type="button" variant="ghost" size="sm" className="justify-self-start" onClick={add}>
+          <UserPlusIcon aria-hidden />
+          {t("tx.split.add")}
+        </Button>
+      )}
 
       {weightsOnly ? (
         <p className="text-muted-foreground text-sm">{t("recurring.editor.split.weightsNote")}</p>
+      ) : isForSeveral ? (
+        <p className="text-muted-foreground text-sm">{t("tx.split.eachApart")}</p>
       ) : (
         !noPreview && <RemainderLine {...props} />
       )}

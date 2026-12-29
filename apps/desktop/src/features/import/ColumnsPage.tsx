@@ -203,7 +203,7 @@ function MatchColumns({ matching }: { matching: Matching }) {
             <Button
               type="button"
               variant="outline"
-              onClick={() => void (replaces ? navigate({ to: "/import/$batchId", params: { batchId: replaces.id } }) : navigate({ to: "/import" }))}
+              onClick={() => void (replaces ? navigate({ to: "/import/$batchId", params: { batchId: replaces.id }, search: { filter: replaces.filter } }) : navigate({ to: "/import" }))}
             >
               {t("import.cancel")}
             </Button>

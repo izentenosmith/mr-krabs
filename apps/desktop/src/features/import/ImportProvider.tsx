@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -9,6 +9,7 @@ import {
   ApiError,
   type ImportBatchDto,
   type ImportDetectDto,
+  type ImportFilter,
   type ImportProfileChoice,
   type ImportProgressDto,
   type ImportStageInput,
@@ -38,7 +39,7 @@ export interface Matching {
   path: string;
   found: ImportDetectDto;
   /** The open review it takes the place of ("Usar otras columnas…"). */
-  replaces?: Pick<ImportBatchDto, "id" | "accountId" | "profileId">;
+  replaces?: Pick<ImportBatchDto, "id" | "accountId" | "profileId"> & { filter?: ImportFilter };
   /** What the user had chosen, when the page is opened again with Rust's refusal. */
   form?: ColumnsForm;
   accountId?: string;
@@ -103,11 +104,15 @@ interface RunningImport {
   commit: (batch: ImportBatchDto) => Promise<void>;
   /** Prepares a review again with another account, and says whether it did; or `refused` says why not. */
   setAccount: (batch: ImportBatchDto, accountId: string) => Promise<boolean>;
-  /** Opens Asociar columnas for a file, new or of an open review (U2). A PDF has no columns. */
+  /** Reads the file of an open review again; `null` when the user left it meanwhile, or another import runs. */
+  detectAgain: (batch: ImportBatchDto, path: string) => Promise<ImportDetectDto | null>;
+  /** Opens Asociar columnas for a file, new or of an open review. A PDF has no columns. */
   match: (matching: Matching) => void;
   refuse: (error: ApiError) => void;
   cancel: () => void;
   openUndo: (batch: ImportBatchDto, handlers?: UndoHandlers) => void;
+  /** What the page on screen does about an undo it didn't open: from the toast or with ⌘Z. */
+  pageUndo: RefObject<((batch: ImportBatchDto) => UndoHandlers) | null>;
   /** Does something of a page the user left, once nothing runs, and says if it fails. */
   afterRunning: (work: () => Promise<unknown>) => void;
 }
@@ -402,6 +407,15 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const detectAgain: RunningImport["detectAgain"] = async (batch, path) => {
+    const done = await during({ kind: "read", fileName: batch.fileName, batchId: batch.id }, async () => {
+      const found = await api.import.detect({ path });
+      if (cancelling.current) throw new ApiError("IMPORT_CANCELLED", "too late for Rust");
+      return found;
+    });
+    return done && at.current === `${IMPORT}/${batch.id}` ? done.result : null;
+  };
+
   const undo = async (input: Parameters<typeof api.import.undo>[0]): Promise<ImportUndoDto | null> => {
     const done = await during({ kind: "undo", fileName: undoing?.batch.fileName }, async () => {
       const answer = await api.import.undo(input);
@@ -429,7 +443,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     [step, done, total, cancellable],
   );
 
-  const openUndo: RunningImport["openUndo"] = (batch, handlers = {}) => setUndoing({ batch, opener: document.activeElement, handlers });
+  const pageUndo: RunningImport["pageUndo"] = useRef(null);
+  const openUndo: RunningImport["openUndo"] = (batch, handlers = pageUndo.current?.(batch) ?? {}) => setUndoing({ batch, opener: document.activeElement, handlers });
   const value: RunningImport = {
     isRunning,
     shown: isShown && stable ? { ...stable, fileName } : null,
@@ -451,6 +466,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     stage,
     commit,
     setAccount,
+    detectAgain,
     match: (next) => {
       if (next.found.format === "pdf") return;
       setMatching(next);
@@ -459,6 +475,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     refuse: setRefusal,
     cancel,
     openUndo,
+    pageUndo,
     afterRunning,
   };
 
