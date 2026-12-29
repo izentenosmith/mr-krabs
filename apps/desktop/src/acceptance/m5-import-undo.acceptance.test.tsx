@@ -263,4 +263,16 @@ describe("A file name with marks that turn the reading direction", () => {
     await waitFor(() => expect(dialog).toHaveTextContent(/2 .*cartola\.csv/));
     expect(dialog.textContent).not.toMatch(/\u202e/);
   });
+
+  it.each([
+    ["what blocks it", { blockers: [{ entryId: "t-1", date: "2026-11-12", description: "CENA\u202e", reason: "reimbursed", participantName: "Amiga\u202e" }] }, "CENA, 12 nov 2026: Amiga ya te reembolsó su parte."],
+    ["the items to pay again", { unpaidRecurring: { count: 2, names: ["Luz\u202e", "Agua"] } }, /Luz, Agua/],
+  ] as const)("nor any other text in it: %s", async (_, over, text) => {
+    db.batches = [committed("b-9", "cartola.csv")];
+    api.import.undoPreview.mockResolvedValue(undoPreview(over as never));
+    await openImport();
+    await press(/^Deshacer la importación/);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog).toHaveTextContent(text));
+  });
 });

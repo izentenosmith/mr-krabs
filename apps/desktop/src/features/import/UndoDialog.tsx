@@ -132,7 +132,7 @@ function Effects({ preview: p }: { preview: ImportUndoPreviewDto }) {
     p.deletedCount > 0 && t("import.undoing.created", { count: p.deletedCount }),
     p.editedCount > 0 && t("import.undoing.edited", { count: p.editedCount }),
     p.restoredCount > 0 && t("import.undoing.restored", { count: p.restoredCount }),
-    p.unpaidRecurring.count > 0 && t("import.undoing.recurring", { count: p.unpaidRecurring.count, names: p.unpaidRecurring.names.join(", ") }),
+    p.unpaidRecurring.count > 0 && t("import.undoing.recurring", { count: p.unpaidRecurring.count, names: inLine(p.unpaidRecurring.names.join(", ")) }),
   ].filter((line) => line !== false);
   const isNothing = lines.length === 0 && p.openingBalanceCount === 0 && p.budgetCount === 0;
   return (
@@ -171,13 +171,13 @@ function Blockers({ preview, onLeave }: { preview: ImportUndoPreviewDto; onLeave
       <p>{t("import.undoing.blocked")}</p>
       <ul className="flex list-disc flex-col gap-1 pl-5">
         {preview.blockers.map((b) => {
-          const what = { description: b.description, date: names.dayShortYear(b.date) };
+          const what = { description: inLine(b.description), date: names.dayShortYear(b.date) };
           return (
             <li key={`${b.entryId} ${b.reason}`}>
               <Link to="/transactions" search={{ entryId: b.entryId }} onClick={onLeave} className="underline underline-offset-4">
                 {b.reason === "reconciled"
                   ? t("import.undoing.reconciled", what)
-                  : t("import.undoing.reimbursed", { ...what, participant: b.participantName })}
+                  : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}
               </Link>
             </li>
           );
