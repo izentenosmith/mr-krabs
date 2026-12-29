@@ -1140,18 +1140,22 @@ fn what_is_not_merged_yet_an_account_handed_over_and_what_its_owner_paid_from_it
         let entry = mac.spend(account, &food(), "1000", "pan");
         mac.edit(&entry, json!({ "split": mac.halves() }));
     };
-    let settle: Pay = |mac, from, to| {
+    fn pay_between(mac: &Mac, from: &str, to: &str) {
         mac.ok(
             "settlement_create",
             json!({ "input": { "fromAccountId": from, "toAccountId": to, "date": "2026-11-05",
                                "amount": { "amount": "1000", "currency": "CLP" } } }),
         );
-    };
+    }
+    let settle: Pay = pay_between;
+    let receive: Pay = |mac, to, from| pay_between(mac, from, to);
     let answers = [
         ("household-split", "household", split),
         ("partner-split", "personal", split),
         ("household-settled", "household", settle),
         ("partner-settled", "personal", settle),
+        ("household-received", "household", receive),
+        ("partner-received", "personal", receive),
     ]
     .map(|(what, scope, pay)| {
         let (a, b) = couple(what);
@@ -1176,7 +1180,9 @@ fn what_is_not_merged_yet_an_account_handed_over_and_what_its_owner_paid_from_it
             "household-split",
             "partner-split",
             "household-settled",
-            "partner-settled"
+            "partner-settled",
+            "household-received",
+            "partner-received"
         ]
         .map(|w| (w, refused.clone(), refused.clone()))
     );
@@ -1185,21 +1191,27 @@ fn what_is_not_merged_yet_an_account_handed_over_and_what_its_owner_paid_from_it
 /// The person who paid from it undoes the split, and both Macs go on.
 #[test]
 fn undoing_what_was_paid_releases_an_account_handed_over() {
-    let (a, mut b) = couple("handed-released");
-    let account = a.account("De Ana", "shared_full");
-    sync(&a, &b);
-    a.ok(
-        "account_update",
-        json!({ "id": account, "input": { "name": "De Ana", "kind": "checking",
-            "currency": "CLP", "scope": "household" } }),
-    );
-    let entry = b.spend(&account, &food(), "1000", "pan");
-    b.edit(&entry, json!({ "split": b.halves() }));
-    assert_neither_takes(&a, &b);
-    b.tick();
-    b.delete(&entry);
-    sync(&a, &b);
-    assert_eq!(a.shared(), b.shared());
+    for way_out in ["deleted", "split-undone"] {
+        let (a, mut b) = couple(&format!("handed-{way_out}"));
+        let account = a.account("De Ana", "shared_full");
+        sync(&a, &b);
+        a.ok(
+            "account_update",
+            json!({ "id": account, "input": { "name": "De Ana", "kind": "checking",
+                "currency": "CLP", "scope": "household" } }),
+        );
+        let entry = b.spend(&account, &food(), "1000", "pan");
+        b.edit(&entry, json!({ "split": b.halves() }));
+        assert_neither_takes(&a, &b);
+        b.tick();
+        if way_out == "deleted" {
+            b.delete(&entry);
+        } else {
+            b.edit(&entry, json!({ "split": null }));
+        }
+        sync(&a, &b);
+        assert_eq!(a.shared(), b.shared(), "{way_out}");
+    }
 }
 
 /// One person alone undoes a split and then hands the account over, and a cut comes between the
@@ -1210,8 +1222,10 @@ fn an_account_handed_over_arrives_before_the_split_undone_for_it() {
     let a = a.with_batch_rows(1);
     let account = a.account("De Ana", "shared_full");
     let other = a.account("Otra", "shared_full");
-    let entry = a.spend(&account, &food(), "1000", "pan");
-    a.edit(&entry, json!({ "split": a.halves() }));
+    sync(&a, &b);
+    // Recorded by the other Mac: only what the sender holds says that it knew.
+    let entry = b.spend(&account, &food(), "1000", "pan");
+    b.edit(&entry, json!({ "split": b.halves() }));
     sync(&a, &b);
     for amount in ["2000", "3000"] {
         a.spend(&other, &food(), amount, "antes");
@@ -1230,8 +1244,9 @@ fn an_account_handed_over_arrives_before_the_split_undone_for_it() {
 /// Two people tidy up the same duplicate, each the other way: no category would be left.
 #[test]
 fn what_is_not_merged_yet_two_categories_merged_into_each_other() {
-    let (a, b) = couple("merged-both-ways");
+    let (mut a, b) = couple("merged-both-ways");
     let (one, two) = (a.category("Mascota"), a.category("Mascotas"));
+    let third = a.category("Animales");
     sync(&a, &b);
     let merge = |mac: &Mac, from: &str, into: &str| {
         mac.ok(
@@ -1242,6 +1257,11 @@ fn what_is_not_merged_yet_two_categories_merged_into_each_other() {
     merge(&a, &one, &two);
     merge(&b, &two, &one);
     assert_neither_takes(&a, &b);
+    // The way out: merge the one that is left into another.
+    a.tick();
+    merge(&a, &two, &third);
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
 }
 
 #[test]
@@ -1732,9 +1752,16 @@ fn a_deleted_account_is_malformed() {
 fn a_share_below_zero_and_a_shared_refund_are_malformed() {
     let (a, b) = couple("share-signs");
     let account = b.account("Corriente", "shared_full");
+    // One peso can't be halved, so one of the two owes nothing, and that is right.
+    let peso = b.spend(&account, &food(), "1", "dulce");
+    b.edit(&peso, json!({ "split": b.halves() }));
+    let of_peso =
+        format!("SELECT amount_minor FROM entry_share WHERE entry_id = '{peso}' ORDER BY 1");
+    assert_eq!(b.lines(&of_peso), ["0", "1"]);
     let entry = b.spend(&account, &food(), "1000", "uno");
     b.edit(&entry, json!({ "split": b.halves() }));
     sync(&a, &b);
+    assert_eq!(a.lines(&of_peso), ["0", "1"]);
     let ids = |table: &str| {
         b.lines(&format!(
             "SELECT id FROM {table} WHERE entry_id = '{entry}' ORDER BY id"
@@ -1824,11 +1851,16 @@ fn a_settlement_with_oneself_and_a_transfer_to_the_same_account_are_refused() {
             &format!("UPDATE {table} SET {set} WHERE id = '{id}'"),
         );
         let copy = a.twin(&format!("same-to-{what}"));
-        (what, offer(&twin, &copy).is_err())
+        (what, offer(&twin, &copy).map(|x| x.changed))
     });
+    // An account handed over meanwhile looks like the first one.
     assert_eq!(
         answers,
-        [("settled", true), ("moved", true), ("spent", true)]
+        [
+            ("settled", Err(SyncError::Storage)),
+            ("moved", Err(SyncError::Malformed)),
+            ("spent", Err(SyncError::Malformed))
+        ]
     );
 }
 
