@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { usePeople } from "@/features/shell/bootstrap";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 

@@ -6,7 +6,7 @@ import { ApiError, type AccountDto, type ImportProfileDto, type ImportProfileSav
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { mappingsQuery } from "@/features/rules/queries";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 

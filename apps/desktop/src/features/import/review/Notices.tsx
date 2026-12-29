@@ -6,7 +6,7 @@ import type { ImportBatchDto } from "@mr-krabs/api-client";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { cn } from "@/lib/utils";
 
 import { inLine } from "../inLine";

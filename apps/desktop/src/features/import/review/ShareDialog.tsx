@@ -8,7 +8,7 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { FormError } from "@/components/form/FormError";
 import { MemberDot } from "@/components/MemberDot";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { useBootstrap } from "@/features/shell/bootstrap";
 import { SplitEditor } from "@/features/transactions/SplitEditor";
 import { participantsKey } from "@/features/transactions/settlement";

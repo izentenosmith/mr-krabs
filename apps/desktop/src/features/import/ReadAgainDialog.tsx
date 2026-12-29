@@ -4,7 +4,7 @@ import { api, ApiError, type ImportBatchDto, type ImportFilter } from "@mr-krabs
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { cn } from "@/lib/utils";
 
 import { useRunningImport } from "./ImportProvider";

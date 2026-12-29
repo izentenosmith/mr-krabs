@@ -6,6 +6,7 @@ import { ApiError, type AccountDetailDto, type AccountDto, type AccountInput } f
 
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -17,7 +18,7 @@ import { FormError } from "@/components/form/FormError";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { NotAvailable } from "@/components/NotAvailable";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import type { People } from "@/features/shell/bootstrap";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
@@ -209,7 +210,7 @@ function AccountForm({
 
   return (
     <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
-      <div className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 pb-1">
+      <DialogBody>
       <Field label={t("accounts.name")} error={msg(errors.name?.message)}>
         <input className={controlClass} autoComplete="off" {...register("name")} />
       </Field>
@@ -346,7 +347,7 @@ function AccountForm({
           )}
         </div>
       )}
-      </div>
+      </DialogBody>
       {/* Outside the scrolling fields: a form-level answer is always in view (cards.md Scrolling). */}
       {formCode === "CONFLICT" && moved ? (
         // Scope or owner of an account with shared entries (DEC-203 Q11.4); archiving stays possible.

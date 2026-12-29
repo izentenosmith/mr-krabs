@@ -9,7 +9,7 @@ import { SearchSelect } from "@/components/form/SearchSelect";
 import { isNegative } from "@/components/report/ReportAmount";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { categoryChoices, withCurrent } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 import { failureOf, fieldMessage, type Failure } from "@/lib/api-errors";

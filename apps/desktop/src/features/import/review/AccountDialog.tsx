@@ -5,7 +5,7 @@ import { ApiError, type AccountDto } from "@mr-krabs/api-client";
 import { FormError } from "@/components/form/FormError";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 

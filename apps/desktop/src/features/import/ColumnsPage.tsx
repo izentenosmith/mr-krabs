@@ -9,7 +9,7 @@ import { FormError } from "@/components/form/FormError";
 import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { fieldMessage } from "@/lib/api-errors";
 
 import { AccountField, useFileAccounts } from "./AccountField";

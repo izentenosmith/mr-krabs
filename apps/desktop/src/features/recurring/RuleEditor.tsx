@@ -33,7 +33,7 @@ import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 
-import { LockedButton } from "./LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 const KINDS = ["bill", "subscription", "income", "transfer"] as const satisfies readonly RecurringKind[];
 const FREQS = ["weekly", "monthly", "yearly"] as const satisfies readonly Frequency[];
