@@ -51,7 +51,7 @@ impl Joiner {
     }
 
     fn attempt(&mut self, address: SocketAddr, code: &Code) -> Result<JoinerPairing, PairingError> {
-        let known = |(one, _): &(Code, u8)| one.as_bytes() == code.as_bytes();
+        let known = |(one, _): &(Code, u8)| is_same(one, code);
         let at = self.tried.iter().position(known).unwrap_or_else(|| {
             self.tried.push((code.clone(), 0));
             self.tried.len() - 1
@@ -70,6 +70,13 @@ impl Joiner {
         })
     }
 
+    /// How often this code can still be proved. After [`PairingError::WrongCode`] it is what the
+    /// person has left; an attempt that ended before a proof costs nothing.
+    pub fn tries_left(&self, code: &Code) -> u8 {
+        let known = self.tried.iter().find(|(one, _)| is_same(one, code));
+        TRIES.saturating_sub(known.map_or(0, |(_, proofs)| *proofs))
+    }
+
     /// Lets it dial again after its [`Closer`] was used, as when a person cancels and tries once
     /// more. The attempts stay counted; closers taken before no longer do anything.
     pub fn reopen(&mut self) {
@@ -80,6 +87,10 @@ impl Joiner {
     pub fn closer(&self) -> Closer {
         Closer::of_calls(&self.calls)
     }
+}
+
+fn is_same(one: &Code, other: &Code) -> bool {
+    one.as_bytes() == other.as_bytes()
 }
 
 /// The first Mac, which proved the code too, waiting for this one's person. Nothing counts yet.
