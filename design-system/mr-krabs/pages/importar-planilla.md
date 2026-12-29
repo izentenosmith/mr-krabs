@@ -90,7 +90,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   proposed as the first time, with "La revisión se prepara de nuevo y se pierde lo que elegiste." above them *(DEC-579)*.
 - **Encabezados** *(DEC-576 to DEC-580)*, the dialog's second step. Nothing is saved before it is confirmed, and Rust refuses to prepare a
   review while a heading has no answer.
-  - One line per heading of the year, in the file's order, all from Rust: its name, its select, and under them (`text-xs
+  - One line per heading of the year, in the file's order, all from Rust: its name with its remarks in brackets *(DEC-582)*, its select, and under them (`text-xs
     text-muted-foreground`) its first three names and how many more, its amounts, its months and their total, as the cells say it: no sign is added,
     because its direction is what is being asked, and one that adds up to less than zero keeps its minus. docs/06 says which names are listed.
   - **Choices:** Ingresos, Gastos, Ahorro and "No es un encabezado". It starts with what Rust proposes, or empty, showing "Elige".

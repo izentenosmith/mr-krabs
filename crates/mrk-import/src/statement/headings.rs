@@ -1,11 +1,11 @@
 //! Which names of the household's workbook are headings, seen over its whole year, and the part that
-//! is proposed for each (DEC-576 to DEC-580).
+//! is proposed for each (DEC-576 to DEC-580, DEC-582).
 
 use std::collections::{HashMap, HashSet};
 
 use super::entries::{Entry, Place};
 use super::formulas::Refers;
-use super::words::{is_called_a_sum, part_proposed, part_said};
+use super::words::{has_unknown_words, is_called_a_sum, part_proposed, part_said};
 use super::{HeadingAnswer, HeadingAnswers, SheetPart};
 
 /// What a line has beside its name.
@@ -37,9 +37,17 @@ struct Seen {
     calculated_totals: u32,
 }
 
-/// The names that are headings, by their short key, as the answers so far leave them. Each with what
-/// its words say, if nothing else it has makes it doubtful.
-pub(super) struct Headings(HashMap<String, Option<SheetPart>>);
+/// A name that is a heading.
+struct Heading {
+    /// What its words say, if nothing else it has makes it doubtful.
+    said: Option<SheetPart>,
+    /// Whether it is one only if it has amounts under it: most of its lines have amounts of their own,
+    /// but it says a part (DEC-582).
+    needs_rows: bool,
+}
+
+/// Those of the year, by their short key, as the answers so far leave them.
+pub(super) struct Headings(HashMap<String, Heading>);
 
 impl Headings {
     /// Of every line of the year. `with_rejected` has those that the user said are none.
@@ -67,12 +75,17 @@ impl Headings {
         }
         let headings = names.into_iter().filter_map(|(key, seen)| {
             let answer = answers.get(key);
-            let is_heading = match answer {
-                Some(Some(HeadingAnswer::NotHeading)) => with_rejected && seen.is_heading(key),
-                Some(_) => seen.is_heading(key) || seen.something == 0,
-                None => seen.is_heading(key),
+            let is_rejected = answer == Some(&Some(HeadingAnswer::NotHeading));
+            let is_chosen = answer.is_some() && !is_rejected && seen.something == 0;
+            let is_heading = seen.is_heading(key) || is_chosen;
+            let says_a_part =
+                seen.looks_like_heading && seen.something > 0 && part_said(key).is_some();
+            let heading = Heading {
+                said: seen.said(key).filter(|_| is_heading),
+                needs_rows: !is_heading,
             };
-            is_heading.then(|| (key.to_owned(), seen.proposed(key)))
+            let is_left_out = is_rejected && !with_rejected;
+            (!is_left_out && (is_heading || says_a_part)).then(|| (key.to_owned(), heading))
         });
         Self(headings.collect())
     }
@@ -81,8 +94,24 @@ impl Headings {
         self.0.contains_key(key)
     }
 
+    pub(super) fn need_rows(&self) -> bool {
+        self.0.values().any(|heading| heading.needs_rows)
+    }
+
+    /// Without those that need amounts under them and aren't in `used`.
+    pub(super) fn only_used(mut self, used: &HashSet<&str>) -> Self {
+        let is_kept = |key: &str, heading: &Heading| !heading.needs_rows || used.contains(key);
+        self.0.retain(|key, heading| is_kept(key, heading));
+        self
+    }
+
+    pub(super) fn said(&self, key: &str) -> Option<SheetPart> {
+        self.0.get(key)?.said
+    }
+
+    /// Nothing for a name with a word that isn't known (DEC-582).
     pub(super) fn proposed(&self, key: &str) -> Option<SheetPart> {
-        *self.0.get(key)?
+        self.said(key).filter(|_| !has_unknown_words(key))
     }
 
     /// Whether each of a month's lines begins a heading's section. One that is calculated from others
@@ -136,7 +165,7 @@ impl Seen {
         self.calculated_totals > 0 && others.iter().all(|lines| *lines == 0)
     }
 
-    fn proposed(&self, key: &str) -> Option<SheetPart> {
+    fn said(&self, key: &str) -> Option<SheetPart> {
         if self.totals > 0 || self.is_only_calculated() {
             return None;
         }

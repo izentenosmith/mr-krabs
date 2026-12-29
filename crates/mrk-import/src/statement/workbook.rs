@@ -14,7 +14,8 @@ use super::days::Columns;
 use super::grid::Cell;
 use super::heading_list::heading_list;
 use super::headings::Headings;
-use super::month_sheet::{Month, SheetLines, headings, months, tables};
+use super::missing_headings::ask_where_one_is_missing;
+use super::month_sheet::{Month, SheetLines, headings, months, possible_headings, tables};
 use super::notes::Notes;
 use super::row_names::{RowNames, short_key};
 use super::sections::Section;
@@ -88,7 +89,7 @@ impl FromIterator<(String, Option<HeadingAnswer>)> for HeadingAnswers {
 pub struct WorkbookHeading {
     /// What its answer goes by. Empty for the rows that no heading has.
     pub key: String,
-    /// Without its remarks; `None` for the rows that no heading has.
+    /// As the file has it where it first has amounts under it; `None` for the rows that no heading has.
     pub name: Option<String>,
     /// The first of the names under it that have amounts, up to [`ROWS_SHOWN`].
     pub rows: Vec<String>,
@@ -253,11 +254,11 @@ impl SourceFile {
         let (sheets, notes) = self.month_lines(spent)?;
         let tables = tables(&sheets, year, currency)?;
         let list = heading_list(&tables, answers, currency)?;
-        let known = headings(&tables, &HeadingAnswers::new(), false);
-        if !are_all_answered(&list, &known, answers) {
+        if !are_all_answered(&list, &possible_headings(&tables), answers) {
             return Err(Refusal::HeadingsChanged.into());
         }
-        let months = months(&tables, &headings(&tables, answers, false), answers);
+        let mut months = months(&tables, &headings(&tables, answers, false), answers);
+        ask_where_one_is_missing(&mut months);
         let mut reading = Reading::new(&months, year, currency);
         for ((number, month), notes) in (1..).zip(&months).zip(notes) {
             reading.notes = notes;

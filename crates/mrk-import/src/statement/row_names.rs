@@ -82,15 +82,30 @@ pub(super) fn short_key(name: &str) -> String {
 
 /// Cuts every remark in brackets and every `$ amount` at the end of a name, if anything is left.
 pub(super) fn without_remarks(name: &str) -> &str {
-    let mut short = name.trim();
-    while let Some(shorter) = before_brackets(short).or_else(|| before_amount(short)) {
+    split_remarks(name).0
+}
+
+/// What its remarks in brackets say, to tell them apart.
+pub(super) fn remarks_key(name: &str) -> String {
+    normalize_name(&split_remarks(name).1.concat())
+}
+
+/// A name without its remarks, and those in brackets, from the last to the first.
+fn split_remarks(name: &str) -> (&str, Vec<&str>) {
+    let (mut short, mut remarks) = (name.trim(), Vec::new());
+    loop {
+        let before = before_brackets(short);
+        let remark = before.map(|before| &short[before.len()..]);
+        let Some(shorter) = before.or_else(|| before_amount(short)) else {
+            return (short, remarks);
+        };
         let shorter = shorter.trim_end();
         if shorter.is_empty() {
-            return name.trim();
+            return (name.trim(), Vec::new());
         }
+        remarks.extend(remark);
         short = shorter;
     }
-    short
 }
 
 fn before_brackets(name: &str) -> Option<&str> {

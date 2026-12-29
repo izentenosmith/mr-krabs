@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 
 pub(super) const IN: HeadingAnswer = HeadingAnswer::Part(SheetPart::Income);
 pub(super) const OUT: HeadingAnswer = HeadingAnswer::Part(SheetPart::Expense);
-const SAVED: HeadingAnswer = HeadingAnswer::Part(SheetPart::Savings);
+pub(super) const SAVED: HeadingAnswer = HeadingAnswer::Part(SheetPart::Savings);
 pub(super) const NOT: HeadingAnswer = HeadingAnswer::NotHeading;
 pub(super) const DEPENDS: HeadingAnswer = HeadingAnswer::DependsOnRow;
 /// The key of what no heading has.
@@ -25,23 +25,25 @@ pub(super) fn list_of(bytes: &[u8], year: i16, answers: &HeadingAnswers) -> Work
     list.expect("its headings")
 }
 
-fn list(sheets: &[Sheet]) -> WorkbookHeadings {
+pub(super) fn list(sheets: &[Sheet]) -> WorkbookHeadings {
     list_of(&bytes(sheets), YEAR, &HeadingAnswers::new())
 }
 
 /// Each heading's key and what is proposed.
-fn proposals(sheets: &[Sheet]) -> Vec<(String, Option<HeadingAnswer>)> {
+pub(super) fn proposals(sheets: &[Sheet]) -> Vec<(String, Option<HeadingAnswer>)> {
     let headings = list(sheets).headings.into_iter();
     headings.map(|h| (h.key, h.proposed)).collect()
 }
 
-fn wanted(proposals: &[(&str, Option<HeadingAnswer>)]) -> Vec<(String, Option<HeadingAnswer>)> {
+pub(super) fn wanted(
+    proposals: &[(&str, Option<HeadingAnswer>)],
+) -> Vec<(String, Option<HeadingAnswer>)> {
     let all = proposals.iter();
     all.map(|(key, proposed)| ((*key).to_owned(), *proposed))
         .collect()
 }
 
-fn keys(sheets: &[Sheet]) -> Vec<String> {
+pub(super) fn keys(sheets: &[Sheet]) -> Vec<String> {
     let headings = list(sheets).headings.into_iter();
     headings.map(|heading| heading.key).collect()
 }
@@ -216,7 +218,7 @@ fn workbook_ac07_the_list_has_an_entry_for_each_heading_of_the_year() {
     assert_eq!(
         entries,
         [
-            of("INGRESOS", "Sueldo inventado", 0, 12, 12, 12_000),
+            of("INGRESOS (líquidos)", "Sueldo inventado", 0, 12, 12, 12_000),
             // A cell that can't be read counts, and its amount doesn't.
             of("COMIDA", "Feria ficticia, Pan, Uno", 2, 8, 2, 35),
         ]

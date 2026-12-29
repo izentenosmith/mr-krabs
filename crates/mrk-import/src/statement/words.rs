@@ -312,6 +312,18 @@ pub(super) fn part_proposed(key: &str) -> Option<SheetPart> {
     part_said(key).or_else(|| is_all_spending(key).then_some(SheetPart::Expense))
 }
 
+/// Whether it has a word that no list here has, which can turn round what the others say, as in
+/// "Gastos reembolsados" (DEC-582). A number is none, nor is an "otros" before the rest.
+pub(super) fn has_unknown_words(key: &str) -> bool {
+    let is_other = |word: &str| matches!(word, "otro" | "otros" | "otra" | "otras");
+    let is_number = |word: &str| word.bytes().all(|b| b.is_ascii_digit());
+    let mut words = words(key).enumerate();
+    words.any(|(at, word)| {
+        let is_left_out = is_number(word) || at == 0 && is_other(word);
+        !is_left_out && Word::of(word) == Word::Unknown
+    })
+}
+
 /// Whether it is called as a sum or a balance, such as "Total gastos" (DEC-573).
 pub(super) fn is_called_a_sum(key: &str) -> bool {
     let first = words(key).next();

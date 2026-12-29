@@ -8,7 +8,7 @@ use mrk_money::{Currency, Money};
 use super::entries::minor;
 use super::headings::Headings;
 use super::month_sheet::{Month, Table, headings, months};
-use super::row_names::{short_key, without_remarks};
+use super::row_names::{remarks_key, short_key, without_remarks};
 use super::sections::Section;
 use super::workbook::count;
 use super::{
@@ -22,7 +22,12 @@ type Place = (usize, u32);
 /// What the year has under one heading.
 struct Under<'m> {
     at: Place,
+    /// The first with amounts, as the file has it.
     name: Option<&'m str>,
+    /// Those of that name.
+    remarks: String,
+    /// Whether another has other remarks, which can say the opposite (DEC-582).
+    has_other_remarks: bool,
     /// Without repeating any, and with their keys.
     rows: Vec<&'m str>,
     known: HashSet<String>,
@@ -72,10 +77,11 @@ fn list(
             }
             let under = found
                 .entry(&section.key)
-                .or_insert_with(|| Under::new((number, section.line), section));
+                .or_insert_with(|| Under::new((number, section.line)));
             if is_used {
                 under.is_twice |= !in_month.insert(&section.key);
                 under.months |= 1 << number;
+                under.name_of(section);
                 under.add(section, currency)?;
             }
         }
@@ -94,11 +100,12 @@ fn list(
 }
 
 impl<'m> Under<'m> {
-    fn new(at: Place, section: &'m Section) -> Self {
-        let name = section.heading.as_deref();
+    fn new(at: Place) -> Self {
         Self {
             at,
-            name: name.filter(|_| !section.key.is_empty()),
+            name: None,
+            remarks: String::new(),
+            has_other_remarks: false,
             rows: Vec::new(),
             known: HashSet::new(),
             amounts: 0,
@@ -115,17 +122,32 @@ impl<'m> Under<'m> {
         currency: Currency,
     ) -> WorkbookHeading {
         let rows = self.rows.iter().take(ROWS_SHOWN);
+        let is_clear = !self.is_twice && !self.has_other_remarks;
         WorkbookHeading {
             key: key.to_owned(),
-            name: self.name.map(|name| without_remarks(name).to_owned()),
+            name: self.name.map(str::to_owned),
             rows: rows.map(|name| (*name).to_owned()).collect(),
             more_rows: count(self.rows.len().saturating_sub(ROWS_SHOWN)),
             amounts: count(self.amounts),
             months: self.months.count_ones(),
             total: self.total.map(|minor| Money::new(minor, currency.code)),
             // Twice in a month, it may be of both directions.
-            proposed: proposed.filter(|_| !self.is_twice).map(HeadingAnswer::Part),
+            proposed: proposed.filter(|_| is_clear).map(HeadingAnswer::Part),
             may_depend: self.is_twice || key.is_empty(),
+        }
+    }
+
+    /// The rows that no heading has are called as none.
+    fn name_of(&mut self, section: &'m Section) {
+        let name = section.heading.as_deref();
+        let Some(name) = name.filter(|_| !section.key.is_empty()) else {
+            return;
+        };
+        let remarks = remarks_key(name);
+        if self.name.is_none() {
+            (self.name, self.remarks) = (Some(name), remarks);
+        } else {
+            self.has_other_remarks |= self.remarks != remarks;
         }
     }
 

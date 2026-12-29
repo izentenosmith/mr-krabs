@@ -1,5 +1,5 @@
 //! The months of the household's workbook: which of the lines of each are headings, rows or sums, and
-//! which rows the user must be asked about (DEC-576 to DEC-580).
+//! which rows the user must be asked about (DEC-576 to DEC-580, DEC-582).
 
 use mrk_domain::category::normalize_name;
 use mrk_domain::recurring::Date;
@@ -96,8 +96,7 @@ pub(super) fn tables(
         Ok(Table::new(sheet, columns, &days.lines, (year, currency)))
     });
     let mut tables = tables.collect::<Result<Vec<Table>, Refusal>>()?;
-    let entries = tables.iter().flat_map(|table| &table.entries);
-    let rows = entries.filter(|entry| !entry.is_sum());
+    let rows = entries(&tables).filter(|entry| !entry.is_sum());
     // Before they are compared with each other.
     if rows.map(|row| row.cells.len()).sum::<usize>() > MAX_ROWS as usize {
         return Err(Refusal::TooManyRows);
@@ -115,8 +114,28 @@ pub(super) fn headings(
     answers: &HeadingAnswers,
     with_rejected: bool,
 ) -> Headings {
-    let entries = tables.iter().flat_map(|table| &table.entries);
-    Headings::of(entries, answers, with_rejected)
+    let headings = Headings::of(entries(tables), answers, with_rejected);
+    if !headings.need_rows() {
+        return headings;
+    }
+    let months = months(tables, &headings, answers);
+    let sections = months.iter().flat_map(|month| &month.sections);
+    // Its own line is the first of its rows, if it has amounts.
+    let has_rows = |section: &&Section| {
+        let mut rows = section.rows.iter();
+        rows.any(|row| row.line.number != section.line && !row.cells.is_empty())
+    };
+    let used = sections.filter(has_rows).map(|section| &*section.key);
+    headings.only_used(&used.collect())
+}
+
+/// Every name that can be one, whatever is under it and whatever the user says.
+pub(super) fn possible_headings(tables: &[Table]) -> Headings {
+    Headings::of(entries(tables), &HeadingAnswers::new(), false)
+}
+
+fn entries<'t, 'a>(tables: &'t [Table<'a>]) -> impl Iterator<Item = &'t Entry<'a>> {
+    tables.iter().flat_map(|table| &table.entries)
 }
 
 pub(super) fn months<'a>(
@@ -248,7 +267,7 @@ impl<'a> Table<'a> {
             Some(Some(HeadingAnswer::Part(part))) => Some(*part),
             Some(Some(_)) => None,
             // It has no amounts, or nobody has answered yet.
-            _ => headings.proposed(key),
+            _ => headings.said(key),
         };
         let mut reading = Sections::new(self.days_line, part(""));
         let mut month = Month {

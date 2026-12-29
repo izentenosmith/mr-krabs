@@ -17,6 +17,7 @@ use crate::styles::{original_styles, with_parts};
 use crate::support::*;
 
 mod headings;
+mod rulings;
 mod teardown;
 
 const YEAR: i16 = 2026;
