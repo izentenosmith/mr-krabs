@@ -189,7 +189,8 @@ pub fn fill(theirs: &[Row], mine: &[Row]) -> Option<Filled> {
         rows: theirs.to_vec(),
         parts: Vec::new(),
     };
-    let is_hidden = |r: &&mut Row| text(r, "leg").as_deref() == Some("hidden");
+    let is_hidden =
+        |r: &&mut Row| text(r, "leg").as_deref() == Some("hidden") && !is_only_a_deletion(r);
     for row in filled.rows.iter_mut().filter(is_hidden) {
         let mine = mine.iter().find(|m| is_same(m, row))?;
         text(mine, "account_id")?;
@@ -203,6 +204,12 @@ pub fn fill(theirs: &[Row], mine: &[Row]) -> Option<Filled> {
         filled.parts.push(row.id.clone());
     }
     Some(filled)
+}
+
+/// A part that comes without its amount says only that it is gone (N-718): it is marked so where it
+/// is known, and ignored where it isn't.
+fn is_only_a_deletion(row: &Row) -> bool {
+    row.table == "posting" && int(row, "deleted") == Some(1) && int(row, "amount_minor").is_none()
 }
 
 /// What a hidden part doesn't say.
@@ -276,7 +283,7 @@ fn merge_to<'a>(
     let mut won = Vec::new();
     for row in theirs.rows {
         let Some(mine) = here(row) else {
-            if holder != Holder::Mine {
+            if holder != Holder::Mine && !is_only_a_deletion(row) {
                 won.push((row, row.fields.keys().map(String::as_str).collect()));
             }
             continue;
@@ -774,6 +781,56 @@ mod tests {
         assert_eq!(fill(&theirs, &[]), None);
         let whole = fill(&expense(), &[]).unwrap();
         assert_eq!((whole.rows, whole.parts.len()), (expense(), 0));
+    }
+
+    /// Only that it is gone (N-718).
+    fn gone(id: &str, change: &str) -> Row {
+        let mut rows = expense();
+        let mut part = rows.remove(1);
+        part.id = id.into();
+        part.fields.retain(|name, _| name == "deleted");
+        set(
+            std::slice::from_mut(&mut part),
+            id,
+            "deleted",
+            Value::Int(1),
+            change,
+        );
+        part
+    }
+
+    #[test]
+    fn a_deleted_part_that_comes_without_its_amount_is_marked_or_ignored() {
+        let nothing = Position::default();
+        let mine = expense();
+        let mut theirs = mine.clone();
+        theirs[1] = gone("p1", "b5");
+        theirs.push(gone("p9", "b5"));
+
+        let filled = fill(&theirs, &mine).expect("nothing is missing in it");
+        let mut expected = mine.clone();
+        set(&mut expected, "p1", "deleted", Value::Int(1), "b5");
+        let whole = merge(copy(&mine, &nothing), copy(&theirs, &nothing), false, &[]);
+        assert_eq!(result(&mine, &whole), expected);
+        let since = stamp("a6");
+        let merged = merge_filled(
+            copy(&mine, &nothing),
+            &filled,
+            &nothing,
+            Some(&since),
+            false,
+            &[],
+        );
+        assert_eq!(result(&mine, &merged), expected);
+
+        // The same again changes nothing.
+        let again = merge(
+            copy(&expected, &nothing),
+            copy(&theirs, &nothing),
+            false,
+            &[],
+        );
+        assert_eq!((again.won, again.lost), (vec![], None));
     }
 
     #[test]
