@@ -20,14 +20,14 @@ pub(super) enum Refers {
     Elsewhere,
 }
 
-/// Most runs of lines of one formula that are kept, since many cells can copy it.
-const MOST_RUNS: usize = 100;
+/// Most runs of lines that are kept of one formula, or of a line's, since there can be many.
+pub(super) const MOST_RUNS: usize = 100;
 
 /// The lines of its own sheet that a formula names, in order and without repeating any.
 #[derive(Clone)]
 pub(super) struct Sources {
     /// `None` when it isn't known which.
-    lines: Option<Rc<[(u32, u32)]>>,
+    lines: Option<Rc<[(i64, i64)]>>,
     /// How many lines below the one that was written it was copied.
     moved: i64,
 }
@@ -36,19 +36,9 @@ impl Sources {
     fn of(formula: &str) -> Self {
         let formula: String = formula.chars().filter(|c| !c.is_whitespace()).collect();
         let own = names(&formula).filter(|word| !word.contains('!'));
-        let lines: Option<Vec<(u32, u32)>> = own.map(lines_named).collect();
-        let lines = lines.map(|mut lines| {
-            lines.sort_unstable();
-            lines.dedup_by(|next, last| {
-                let goes_on = next.0 <= last.1.saturating_add(1);
-                if goes_on {
-                    last.1 = last.1.max(next.1);
-                }
-                goes_on
-            });
-            lines
-        });
-        let lines = lines.filter(|lines| lines.len() <= MOST_RUNS);
+        let own = own.map(|word| lines_named(word).map(|(a, b)| (a.into(), b.into())));
+        let lines: Option<Vec<(i64, i64)>> = own.collect();
+        let lines = lines.map(joined).filter(|lines| lines.len() <= MOST_RUNS);
         Self {
             lines: lines.map(Into::into),
             moved: 0,
@@ -57,14 +47,28 @@ impl Sources {
 
     /// The first and the last of each run of them.
     pub(super) fn lines(&self) -> Option<impl Iterator<Item = (i64, i64)>> {
-        let at = |line: u32| i64::from(line) + self.moved;
-        let lines = self.lines.as_deref()?;
-        Some(
-            lines
-                .iter()
-                .map(move |(first, last)| (at(*first), at(*last))),
-        )
+        let lines = self.lines.as_deref()?.iter();
+        Some(lines.map(|(first, last)| (first + self.moved, last + self.moved)))
     }
+
+    /// Whether it is a copy of another one, on the same line.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        let lines = self.lines.as_ref().zip(other.lines.as_ref());
+        self.moved == other.moved && lines.is_some_and(|(one, other)| Rc::ptr_eq(one, other))
+    }
+}
+
+/// Runs of lines in order, with those that touch as one.
+pub(super) fn joined(mut lines: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    lines.sort_unstable();
+    lines.dedup_by(|next, last| {
+        let goes_on = next.0 <= last.1 + 1;
+        if goes_on {
+            last.1 = last.1.max(next.1);
+        }
+        goes_on
+    });
+    lines
 }
 
 /// What the formula that others copy does.

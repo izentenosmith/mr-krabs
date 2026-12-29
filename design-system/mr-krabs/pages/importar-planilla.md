@@ -91,8 +91,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - **Encabezados** *(DEC-576 to DEC-580)*, the dialog's second step. Nothing is saved before it is confirmed, and Rust refuses to prepare a
   review while a heading has no answer.
   - One line per heading of the year, in the file's order, all from Rust: its name, its select, and under them (`text-xs
-    text-muted-foreground`) its first three names and how many more, its amounts, its months and their total. The total has no sign,
-    because its direction is what is being asked. docs/06 says which names are listed.
+    text-muted-foreground`) its first three names and how many more, its amounts, its months and their total, as the cells say it: no sign is added,
+    because its direction is what is being asked, and one that adds up to less than zero keeps its minus. docs/06 says which names are listed.
   - **Choices:** Ingresos, Gastos, Ahorro and "No es un encabezado". It starts with what Rust proposes, or empty, showing "Elige".
     A heading that is twice in one month, and "Sin encabezado", also have "Depende de la fila": each of its rows then
     starts with Tipo empty. "Sin encabezado" has no "No es un encabezado".
@@ -230,6 +230,7 @@ before Commit (DEC-503).
 | headings depends, and a label without a part | Depende de la fila | It depends on the row |
 | headings empty | Elige | Choose |
 | headings counts | {n} montos en {m} meses | {n} amounts in {m} months |
+| headings rows | {nombres} y {n} más | {names} and {n} more |
 | headings none | Sin encabezado | No heading |
 | headings last line | Sin montos en el año: {nombres} · Es un encabezado | No amounts this year: {names} · It's a heading |
 | headings changed | La planilla cambió. Confirma los encabezados de nuevo. | The workbook changed. Confirm the headings again. |
@@ -281,7 +282,7 @@ before Commit (DEC-503).
 
 | Key | es-CL | en |
 |---|---|---|
-| headings counts | {n} monto en {m} meses | {n} amount in {m} months |
+| headings counts, one amount | {n} monto en {m} mes | {n} amount in {m} month |
 | headings counts, one month | {n} montos en {m} mes | {n} amounts in {m} month |
 | month count | {n} movimiento | {n} transaction |
 | month in use | Ya tienes {n} movimiento en este mes | You already have {n} transaction this month |

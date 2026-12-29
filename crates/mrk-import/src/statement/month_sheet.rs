@@ -5,7 +5,8 @@ use mrk_domain::category::normalize_name;
 use mrk_domain::recurring::Date;
 use mrk_money::Currency;
 
-use super::days::{Columns, DayRows, columns_of_all, day_rows, is_number};
+use super::cells::is_dash;
+use super::days::{Columns, DayRows, columns_of_all, day_rows, has_digits, is_number};
 use super::entries::{
     DayCell, Entry, Place, is_amount, minor, says_money, shown, stands_for_amount, sum_of_days,
 };
@@ -33,7 +34,7 @@ pub(super) struct Month<'a> {
     pub(super) numbers_outside: usize,
     /// Lines whose sums are left out.
     pub(super) sums: usize,
-    /// Named lines that only have a total.
+    /// Lines that only have a total.
     pub(super) only_total: usize,
 }
 
@@ -44,8 +45,10 @@ pub(super) struct Unused {
 
 impl<'a> Month<'a> {
     /// What a heading's line has beside its name.
-    fn of_heading(&mut self, entry: &Entry<'a>, reading: &mut Sections<'a>) {
-        if entry.beside == Beside::SumOfBelow {
+    fn of_heading<'e>(&mut self, entry: &'e Entry<'a>, reading: &mut Sections<'e, 'a>) {
+        if entry.has_amounts && entry.refers.is_none() {
+            reading.own_amounts(entry);
+        } else if entry.beside == Beside::SumOfBelow {
             self.sums += 1;
         } else if entry.has_amounts {
             // Its section has it, and nobody says what it is.
@@ -218,7 +221,9 @@ impl<'a> Table<'a> {
                         false => Place::Above,
                     };
                     // Nothing reads the total of a title.
-                    let total = columns.total(line).filter(|(_, cell)| is_number(cell));
+                    let total = columns
+                        .total(line)
+                        .filter(|(_, cell)| is_number(cell) || is_amount(cell, currency));
                     let unread = usize::from(total.is_some() && cells.is_empty());
                     numbers_outside += numbers + left + unread;
                     (place, cells)
@@ -237,7 +242,8 @@ impl<'a> Table<'a> {
     }
 
     fn to_month(&self, headings: &Headings, answers: &HeadingAnswers) -> Month<'a> {
-        let states_totals = self.states_totals(headings);
+        let begins = headings.begin_at(&self.entries);
+        let states_totals = self.states_totals(&begins);
         let part = |key: &str| match answers.get(key) {
             Some(Some(HeadingAnswer::Part(part))) => Some(*part),
             Some(Some(_)) => None,
@@ -254,26 +260,28 @@ impl<'a> Table<'a> {
             sums: 0,
             only_total: 0,
         };
-        for entry in &self.entries {
-            if headings.begin_at(entry) {
+        for (entry, begins) in self.entries.iter().zip(begins) {
+            if begins {
                 reading.heading(entry, part(&entry.short_key));
                 month.of_heading(entry, &mut reading);
             } else {
                 self.other(entry, states_totals, &mut month, &mut reading);
             }
         }
-        month.sections = reading.finish();
+        let (sections, subtotals) = reading.finish();
+        month.sections = sections;
+        month.sums += subtotals;
         month
     }
 
     /// A line that begins no section: a sum, a name that nothing uses, or a row. Any of them can
     /// close the section.
-    fn other(
-        &self,
-        entry: &Entry<'a>,
+    fn other<'e>(
+        &'e self,
+        entry: &'e Entry<'a>,
         states_totals: bool,
         month: &mut Month,
-        reading: &mut Sections<'a>,
+        reading: &mut Sections<'e, 'a>,
     ) {
         let is_subtotal = entry.beside == Beside::SumOfBelow;
         let is_called_so = is_called_a_sum(&entry.key);
@@ -285,14 +293,14 @@ impl<'a> Table<'a> {
         if is_unused && (is_subtotal || !is_left_out) {
             month.unused.push(Unused {
                 line: entry.line.number,
-                name: entry.name.clone(),
+                name: entry.name.to_string(),
             });
         }
         if is_left_out {
             month.sums += usize::from(!entry.only_says_names());
         } else if !entry.only_says_names() && (entry.has_amounts || !is_called_so) {
             self.row(entry, states_totals, reading);
-            month.only_total += usize::from(entry.is_only_a_total() && !entry.name.is_empty());
+            month.only_total += usize::from(entry.is_only_a_total());
         }
         if closes {
             reading.close(entry);
@@ -301,10 +309,11 @@ impl<'a> Table<'a> {
 
     /// Whatever is no heading and no sum. The user must say what it is when it can be a sum of
     /// others, or when the sheet doesn't place it as the rest.
-    fn row(&self, entry: &Entry<'a>, states_totals: bool, reading: &mut Sections<'a>) {
+    fn row(&self, entry: &Entry<'a>, states_totals: bool, reading: &mut Sections<'_, 'a>) {
         let may_be_sum = entry.refers.is_some()
             || is_called_a_sum(&entry.key)
             || entry.adds_up_others
+            || entry.beside == Beside::SumOfBelow
             || reading.adds_up(entry);
         let lacks_total = states_totals && self.columns.total(entry.line).is_none();
         let is_unsure =
@@ -313,12 +322,14 @@ impl<'a> Table<'a> {
     }
 
     /// Whether some row says its total, so that one without it stands out.
-    fn states_totals(&self, headings: &Headings) -> bool {
-        let is_row = |e: &&Entry| {
-            !e.only_says_names() && !e.is_sum() && !headings.begin_at(e) && !is_called_a_sum(&e.key)
-        };
-        let mut rows = self.entries.iter().filter(is_row);
-        rows.any(|e| self.columns.total(e.line).is_some())
+    fn states_totals(&self, begins: &[bool]) -> bool {
+        let is_row = |e: &Entry| !e.only_says_names() && !e.is_sum() && !is_called_a_sum(&e.key);
+        let rows = self.entries.iter().zip(begins);
+        let mut rows = rows.filter(|(entry, begins)| !**begins && is_row(entry));
+        rows.any(|(row, _)| {
+            let total = self.columns.total(row.line);
+            total.is_some_and(|(_, cell)| has_digits(cell) || is_dash(cell))
+        })
     }
 }
 

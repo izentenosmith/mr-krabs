@@ -221,7 +221,7 @@ enum Word {
     Spending,
     /// Nothing by itself.
     More,
-    /// "y", or a sign such as `/` in its place.
+    /// "y" or "menos", or a sign such as `/` in their place.
     And,
     Of,
     Unknown,
@@ -237,7 +237,7 @@ impl Word {
                 Self::Part(SheetPart::Income)
             }
             "ahorro" | "ahorros" | "inversion" | "inversiones" => Self::Part(SheetPart::Savings),
-            "y" | "e" | "o" | "u" => Self::And,
+            "y" | "e" | "o" | "u" | "menos" => Self::And,
             _ if SPENDING.contains(word) => Self::Spending,
             _ if BESIDE_ANOTHER.contains(&word) => Self::More,
             _ if ARTICLES.contains(&word) => Self::More,
@@ -260,7 +260,7 @@ fn words(key: &str) -> impl Iterator<Item = &str> {
 fn said(key: &str) -> Vec<Word> {
     let words = key.split_inclusive(|c: char| !c.is_alphanumeric());
     let words = words.flat_map(|word| {
-        let and = word.ends_with(['/', '+', '&', '-', ',']);
+        let and = word.ends_with(['/', '+', '&', '-', '–', '—', ',']);
         let word = word.trim_end_matches(|c: char| !c.is_alphanumeric());
         let word = (!word.is_empty()).then(|| Word::of(word));
         word.into_iter().chain(and.then_some(Word::And))

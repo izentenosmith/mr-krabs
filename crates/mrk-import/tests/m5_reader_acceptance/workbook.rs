@@ -17,6 +17,7 @@ use crate::styles::{original_styles, with_parts};
 use crate::support::*;
 
 mod headings;
+mod teardown;
 
 const YEAR: i16 = 2026;
 const MONTHS: [&str; 12] = [
@@ -1066,10 +1067,10 @@ fn workbook_ac15_a_long_heading_or_a_repeated_part_is_no_work() {
         .chain(std::iter::repeat_n(spare, 19_000))
         .collect();
     let bytes = bytes(&only(4, &lines));
+    // The file is read once for the list and again for the rows, each with the same limit.
+    let start = std::time::Instant::now();
     let mut spent = Spent::default();
     let file = open_bytes(&bytes, "xlsx", &mut spent).unwrap();
-    // The list and the rows are a reading each, with the same limit.
-    let start = std::time::Instant::now();
     let (_, answers) = answered(&file, YEAR).unwrap();
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     let start = std::time::Instant::now();
@@ -1128,9 +1129,14 @@ fn workbook_ac15_a_spoiled_workbook_gives_rows_or_a_reason() {
 }
 
 /// Workbooks, some of them refused, and what each says that nobody may repeat.
-pub fn with_secrets() -> (Vec<Vec<u8>>, [&'static str; 7]) {
+pub fn with_secrets() -> (Vec<Vec<u8>>, [&'static str; 9]) {
     let mut sheets = ordinary();
     let april = &mut sheets[4].lines;
+    april.extend([
+        heading("ENCABEZADOSECRETO"),
+        light(),
+        heading("Nombresecreto"),
+    ]);
     april[4] = line("Etiquetasecreta", &[(1, "48151623"), (31, "5")])
         .with(2, Cell::Text("celdasecreta"))
         .note(1, "notasecreta");
@@ -1152,6 +1158,8 @@ pub fn with_secrets() -> (Vec<Vec<u8>>, [&'static str; 7]) {
         bytes(&sheets[..5]),
     ];
     let words = [
+        "encabezadosecreto",
+        "nombresecreto",
         "etiquetasecreta",
         "cambiosecreto",
         "celdasecreta",
@@ -1235,6 +1243,7 @@ fn workbook_ac17_the_probe_counts_and_says_nothing() {
         lines with only a total: 0\n\
         sums, not read: 1\n\
         labels to ask about: 0\n\
+        months without a total to compare: 0\n\
         totals: 11 of 12 match\n";
     let file = bytes(&sheets);
     assert_eq!(probe("counts", &file, &["2026"]), (wanted.to_owned(), true));

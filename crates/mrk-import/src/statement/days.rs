@@ -77,11 +77,14 @@ impl Columns {
     }
 
     /// The cells of a line's days, each with its day and its column. After the last day that is
-    /// said, only what may be an amount.
+    /// said, only what may be an amount, or a
+    /// date in its place.
     pub(super) fn days(self, line: &Line) -> impl Iterator<Item = (u8, u32, &Cell)> {
         let is_said = move |column| column <= self.last_day;
         let cells = line.cells();
-        let cells = cells.filter(move |(at, cell)| is_said(*at) || has_digits(cell));
+        let cells = cells.filter(move |(at, cell)| {
+            is_said(*at) || has_digits(cell) || matches!(cell, Cell::Date(_))
+        });
         cells.filter_map(move |(column, cell)| Some((self.day(column)?, column, cell)))
     }
 

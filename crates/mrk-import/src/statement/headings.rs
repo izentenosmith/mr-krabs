@@ -1,7 +1,7 @@
 //! Which names of the household's workbook are headings, seen over its whole year, and the part that
 //! is proposed for each (DEC-576 to DEC-580).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::entries::{Entry, Place};
 use super::formulas::Refers;
@@ -37,15 +37,9 @@ struct Seen {
     calculated_totals: u32,
 }
 
-struct Heading {
-    /// What its words say, if nothing else it has makes it doubtful.
-    proposed: Option<SheetPart>,
-    /// Whether even its calculated totals begin it: it has no other lines.
-    is_only_calculated: bool,
-}
-
-/// The names that are headings, by their short key, as the answers so far leave them.
-pub(super) struct Headings(HashMap<String, Heading>);
+/// The names that are headings, by their short key, as the answers so far leave them. Each with what
+/// its words say, if nothing else it has makes it doubtful.
+pub(super) struct Headings(HashMap<String, Option<SheetPart>>);
 
 impl Headings {
     /// Of every line of the year. `with_rejected` has those that the user said are none.
@@ -78,22 +72,30 @@ impl Headings {
                 Some(_) => seen.is_heading(key) || seen.something == 0,
                 None => seen.is_heading(key),
             };
-            is_heading.then(|| (key.to_owned(), seen.heading(key)))
+            is_heading.then(|| (key.to_owned(), seen.proposed(key)))
         });
         Self(headings.collect())
     }
 
-    pub(super) fn proposed(&self, key: &str) -> Option<SheetPart> {
-        self.0.get(key)?.proposed
+    pub(super) fn has(&self, key: &str) -> bool {
+        self.0.contains_key(key)
     }
 
-    /// Whether a line begins a heading's section.
-    pub(super) fn begin_at(&self, entry: &Entry) -> bool {
-        let Some(heading) = self.0.get(&entry.short_key) else {
-            return false;
+    pub(super) fn proposed(&self, key: &str) -> Option<SheetPart> {
+        *self.0.get(key)?
+    }
+
+    /// Whether each of a month's lines begins a heading's section. One that is calculated from others
+    /// is a summary's, unless the month has no other line for its heading.
+    pub(super) fn begin_at(&self, entries: &[Entry]) -> Vec<bool> {
+        let can_begin =
+            |entry: &Entry| self.has(&entry.short_key) && entry.refers != Some(Refers::SumOfAbove);
+        let written = entries.iter().filter(|e| can_begin(e) && !is_calculated(e));
+        let written: HashSet<&str> = written.map(|entry| entry.short_key.as_str()).collect();
+        let begins = |entry: &Entry| {
+            can_begin(entry) && (!is_calculated(entry) || !written.contains(&*entry.short_key))
         };
-        entry.refers != Some(Refers::SumOfAbove)
-            && (!is_calculated(entry) || heading.is_only_calculated && !entry.has_amounts)
+        entries.iter().map(begins).collect()
     }
 }
 
@@ -127,17 +129,14 @@ impl Seen {
         self.calculated_totals > 0 && others.iter().all(|lines| *lines == 0)
     }
 
-    fn heading(&self, key: &str) -> Heading {
-        let is_only_calculated = self.is_only_calculated();
-        let is_doubtful = self.totals > 0 || is_only_calculated;
-        let proposed = match self.something {
+    fn proposed(&self, key: &str) -> Option<SheetPart> {
+        if self.totals > 0 || self.is_only_calculated() {
+            return None;
+        }
+        match self.something {
             0 => part_proposed(key),
             // Then it may be what the rows are, and not what they are under.
             _ => part_said(key),
-        };
-        Heading {
-            proposed: proposed.filter(|_| !is_doubtful),
-            is_only_calculated,
         }
     }
 }

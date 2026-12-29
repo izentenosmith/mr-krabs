@@ -1,11 +1,13 @@
 //! The lines of a month of the household's workbook, each with what its own cells say.
 
+use std::rc::Rc;
+
 use mrk_domain::category::normalize_name;
 use mrk_money::Currency;
 
 use super::cells;
 use super::days::Columns;
-use super::formulas::{Formulas, Refers};
+use super::formulas::{Formulas, MOST_RUNS, Refers, joined};
 use super::grid::{Cell, Line};
 use super::headings::Beside;
 use super::month_sheet::SheetLines;
@@ -55,7 +57,8 @@ pub(super) struct Entry<'a> {
     /// Its texts before the days, and all of them as its name and its key. Without any, both are
     /// empty.
     pub(super) names: Vec<String>,
-    pub(super) name: String,
+    /// Shared, since a heading's is every one's of its rows without a name.
+    pub(super) name: Rc<str>,
     pub(super) key: String,
     /// The key of its name without remarks, by which it can be a heading.
     pub(super) short_key: String,
@@ -73,7 +76,7 @@ pub(super) struct Entry<'a> {
     /// `None` when it has none that can be read.
     pub(super) total: Option<i64>,
     pub(super) refers: Option<Refers>,
-    /// The lines that its formulas name, from the first to the last of each run. `None` when it
+    /// The lines that its formulas name, from the first to the last of each run, in order. `None` when it
     /// isn't known which.
     pub(super) sources: Option<Vec<(i64, i64)>>,
     pub(super) beside: Beside,
@@ -118,7 +121,7 @@ impl<'a> Entry<'a> {
             is_known_heading: is_known_heading(&name, &short_key),
             short_key,
             names,
-            name,
+            name: name.into(),
             days,
             unread: days_where(&|cell| minor(cell, currency).is_none()),
             rounded: days_where(&|cell| cells::is_rounded(cell, currency)),
@@ -240,17 +243,24 @@ fn refers(
     }
 }
 
-/// The lines that the formulas of a line name, those of its days and of its total.
+/// The lines that the formulas of a line name, those of its days and of its total. `None` when they
+/// aren't known, or are more runs than are kept.
 fn sources(columns: Columns, formulas: &Formulas, line: &Line) -> Option<Vec<(i64, i64)>> {
     let total = columns.total(line).map(|(column, _)| column);
     let cells = columns.days(line).map(|(_, column, _)| column).chain(total);
-    let mut sources = Vec::new();
-    for column in cells {
-        if let Some(of_cell) = formulas.sources(line.number, column) {
-            sources.extend(of_cell.lines()?);
+    let mut sources: Vec<(i64, i64)> = Vec::new();
+    let mut last = None;
+    for of_cell in cells.filter_map(|column| formulas.sources(line.number, column)) {
+        // Most lines copy one formula along their days.
+        if last.is_some_and(|last| of_cell.is_same(last)) {
+            continue;
+        }
+        last = Some(of_cell);
+        sources.extend(of_cell.lines()?);
+        sources = joined(sources);
+        if sources.len() > MOST_RUNS {
+            return None;
         }
     }
-    sources.sort_unstable();
-    sources.dedup();
     Some(sources)
 }

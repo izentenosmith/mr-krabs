@@ -3,22 +3,22 @@
 use super::*;
 use pretty_assertions::assert_eq;
 
-const IN: HeadingAnswer = HeadingAnswer::Part(SheetPart::Income);
-const OUT: HeadingAnswer = HeadingAnswer::Part(SheetPart::Expense);
+pub(super) const IN: HeadingAnswer = HeadingAnswer::Part(SheetPart::Income);
+pub(super) const OUT: HeadingAnswer = HeadingAnswer::Part(SheetPart::Expense);
 const SAVED: HeadingAnswer = HeadingAnswer::Part(SheetPart::Savings);
-const NOT: HeadingAnswer = HeadingAnswer::NotHeading;
-const DEPENDS: HeadingAnswer = HeadingAnswer::DependsOnRow;
+pub(super) const NOT: HeadingAnswer = HeadingAnswer::NotHeading;
+pub(super) const DEPENDS: HeadingAnswer = HeadingAnswer::DependsOnRow;
 /// The key of what no heading has.
-const NONE: &str = "";
+pub(super) const NONE: &str = "";
 
-type Given<'a> = &'a [(&'a str, HeadingAnswer)];
+pub(super) type Given<'a> = &'a [(&'a str, HeadingAnswer)];
 
-fn as_answers(given: Given) -> HeadingAnswers {
+pub(super) fn as_answers(given: Given) -> HeadingAnswers {
     let answers = given.iter();
     answers.map(|(key, a)| ((*key).into(), Some(*a))).collect()
 }
 
-fn list_of(bytes: &[u8], year: i16, answers: &HeadingAnswers) -> WorkbookHeadings {
+pub(super) fn list_of(bytes: &[u8], year: i16, answers: &HeadingAnswers) -> WorkbookHeadings {
     let mut spent = Spent::default();
     let file = open_bytes(bytes, "xlsx", &mut spent).expect("it opens");
     let list = file.workbook_headings(year, Currency::CLP, answers, &mut spent);
@@ -51,7 +51,7 @@ fn unused(sheets: &[Sheet]) -> Vec<String> {
     names.map(|name| name.name).collect()
 }
 
-fn read_exactly(
+pub(super) fn read_exactly(
     bytes: &[u8],
     year: i16,
     answers: &HeadingAnswers,
@@ -69,7 +69,7 @@ fn read_exactly(
 }
 
 /// With these answers, and for the other headings what is proposed: there must be something.
-fn read(sheets: &[Sheet], given: Given) -> Workbook {
+pub(super) fn read(sheets: &[Sheet], given: Given) -> Workbook {
     let bytes = bytes(sheets);
     let mut answers = as_answers(given);
     for heading in list_of(&bytes, YEAR, &answers).headings {
@@ -82,10 +82,10 @@ fn read(sheets: &[Sheet], given: Given) -> Workbook {
     read_exactly(&bytes, YEAR, &answers).expect("a workbook").0
 }
 
-type Label = (String, Option<SheetPart>, bool);
+pub(super) type Label = (String, Option<SheetPart>, bool);
 
 /// Those that have rows.
-fn labels(workbook: &Workbook) -> Vec<Label> {
+pub(super) fn labels(workbook: &Workbook) -> Vec<Label> {
     let has_rows = |at: &usize| workbook.rows.iter().any(|r| r.label == *at);
     let labels = (0..workbook.labels.len()).filter(has_rows);
     let labels = labels.map(|at| &workbook.labels[at]);
@@ -94,16 +94,16 @@ fn labels(workbook: &Workbook) -> Vec<Label> {
         .collect()
 }
 
-fn asking(sheets: &[Sheet], given: Given) -> Vec<String> {
+pub(super) fn asking(sheets: &[Sheet], given: Given) -> Vec<String> {
     let asks = labels(&read(sheets, given)).into_iter().filter(|l| l.2);
     asks.map(|label| label.0).collect()
 }
 
-fn known(name: &str, part: SheetPart) -> Label {
+pub(super) fn known(name: &str, part: SheetPart) -> Label {
     (name.to_owned(), Some(part), false)
 }
 
-fn asks(name: &str, part: Option<SheetPart>) -> Label {
+pub(super) fn asks(name: &str, part: Option<SheetPart>) -> Label {
     (name.to_owned(), part, true)
 }
 
@@ -112,7 +112,7 @@ fn april(workbook: &Workbook) -> Option<i64> {
 }
 
 /// The lines of [`all_year`], with this row of days above them or among them.
-fn with_its_days(lines: &[Line<'static>]) -> Vec<Sheet<'static>> {
+pub(super) fn with_its_days(lines: &[Line<'static>]) -> Vec<Sheet<'static>> {
     let mut sheets = all_year(lines);
     let months = sheets[1..].iter_mut();
     months.for_each(|sheet| sheet.has_days = false);
@@ -375,6 +375,9 @@ fn workbook_ac42_a_part_is_proposed_only_when_the_words_say_it() {
         "REEMBOLSO DE GASTOS",
         "DESCUENTOS DE SUELDOS",
         "HABERES Y DESCUENTOS",
+        "HABERES MENOS DESCUENTOS",
+        "INGRESOS – DESCUENTOS",
+        "INGRESOS — DESCUENTOS",
         "INGRESOS Y GASTOS",
         "GASTOS E INGRESOS",
         "INGRESOS / GASTOS",
@@ -675,7 +678,7 @@ fn workbook_ac46_the_other_names_without_amounts_can_be_made_headings() {
     let names = ["Varios", "Gas", "Compras casa", "Ahorro auto"];
     assert_eq!(unused(&sheets), names);
     // Each of them can be one, and then what is under it is its own.
-    let made = HeadingAnswers::from([("varios".to_owned(), None)]);
+    let made = HeadingAnswers::from_iter([("varios".to_owned(), None)]);
     let after = list_of(&bytes(&sheets), YEAR, &made);
     let found: Vec<_> = after
         .headings
@@ -962,6 +965,7 @@ fn workbook_ac17_the_probe_counts_the_headings_and_what_asks() {
         "headings: 4, starting empty: 2, twice in a month: 1\n",
         "names without amounts: 1\n",
         "labels to ask about: 3\n",
+        "months without a total to compare: 12\n",
         "totals: 0 of 12 match\n",
     ] {
         assert!(said.contains(wanted), "{wanted}{said}");

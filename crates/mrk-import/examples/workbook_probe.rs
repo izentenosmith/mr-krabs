@@ -103,6 +103,8 @@ fn tell(workbook: &Workbook) {
     println!("lines with only a total: {}", counts.only_total);
     println!("sums, not read: {}", counts.sums);
     println!("labels to ask about: {}", counts.unsure);
+    let without = workbook.sheet_totals.iter().filter(|t| t.is_none());
+    println!("months without a total to compare: {}", without.count());
     println!(
         "totals: {} of {} match",
         matching.count(),

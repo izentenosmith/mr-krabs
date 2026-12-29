@@ -1,9 +1,10 @@
 //! The household's yearly workbook: a sheet per month, a column per day and a row per label
 //! (DEC-559). Budgets and planned savings are not read.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Deref, DerefMut};
+use std::rc::Rc;
 
 use mrk_domain::category::normalize_name;
 use mrk_domain::recurring::Date;
@@ -12,6 +13,7 @@ use mrk_money::{Currency, Money};
 use super::days::Columns;
 use super::grid::Cell;
 use super::heading_list::heading_list;
+use super::headings::Headings;
 use super::month_sheet::{Month, SheetLines, headings, months, tables};
 use super::notes::Notes;
 use super::row_names::RowNames;
@@ -50,8 +52,36 @@ pub enum HeadingAnswer {
     DependsOnRow,
 }
 
-/// By [`WorkbookHeading::key`]. `None` says that a name is a heading, and not yet of what.
-pub type HeadingAnswers = BTreeMap<String, Option<HeadingAnswer>>;
+/// By [`WorkbookHeading::key`], which is a text of the file. `None` says that a name is a heading, and
+/// not yet of what.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct HeadingAnswers(BTreeMap<String, Option<HeadingAnswer>>);
+
+impl HeadingAnswers {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Deref for HeadingAnswers {
+    type Target = BTreeMap<String, Option<HeadingAnswer>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for HeadingAnswers {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl FromIterator<(String, Option<HeadingAnswer>)> for HeadingAnswers {
+    fn from_iter<T: IntoIterator<Item = (String, Option<HeadingAnswer>)>>(answers: T) -> Self {
+        Self(answers.into_iter().collect())
+    }
+}
 
 /// A name that looks like a heading and has amounts under it, all year.
 #[derive(Clone, PartialEq, Eq)]
@@ -138,7 +168,7 @@ pub struct WorkbookCounts {
     pub without_name: u32,
     /// Named lines without a total, in every month.
     pub without_total: u32,
-    /// Named lines that only have a total, which is no row.
+    /// Lines that only have a total, which is no row.
     pub only_total: u32,
     /// Lines that add others up, by their formulas, their amounts or their names, headings'
     /// subtotals included. They are not read.
@@ -160,6 +190,7 @@ pub struct Workbook {
 }
 
 redacted!(
+    HeadingAnswers,
     WorkbookHeading,
     UnusedName,
     WorkbookHeadings,
@@ -222,7 +253,8 @@ impl SourceFile {
         let (sheets, notes) = self.month_lines(spent)?;
         let tables = tables(&sheets, year, currency)?;
         let list = heading_list(&tables, answers, currency)?;
-        if !are_all_answered(&list, answers) {
+        let known = headings(&tables, &HeadingAnswers::new(), false);
+        if !are_all_answered(&list, &known, answers) {
             return Err(Refusal::HeadingsChanged.into());
         }
         let months = months(&tables, &headings(&tables, answers, false), answers);
@@ -245,14 +277,22 @@ impl SourceFile {
     }
 }
 
-fn are_all_answered(list: &WorkbookHeadings, answers: &HeadingAnswers) -> bool {
+/// Whether each heading listed has its answer, and no other name has one. Of two names together that
+/// are said to be no headings, one can have all that was under the other, which is `known` as one and
+/// isn't listed then. Without its answer it would be a heading again, so it keeps it.
+fn are_all_answered(list: &WorkbookHeadings, known: &Headings, answers: &HeadingAnswers) -> bool {
     let is_answered = |heading: &WorkbookHeading| match answers.get(&heading.key) {
         // What no heading has can't be told that it is none.
         Some(Some(HeadingAnswer::NotHeading)) => heading.name.is_some(),
         Some(answer) => answer.is_some(),
         None => false,
     };
-    list.headings.len() == answers.len() && list.headings.iter().all(is_answered)
+    let listed: HashSet<&str> = list.headings.iter().map(|h| h.key.as_str()).collect();
+    let is_expected = |(key, answer): (&String, &Option<HeadingAnswer>)| {
+        listed.contains(key.as_str())
+            || *answer == Some(HeadingAnswer::NotHeading) && known.has(key)
+    };
+    list.headings.iter().all(is_answered) && answers.iter().all(is_expected)
 }
 
 /// Where the sheet of each month is, when each has one.
@@ -342,6 +382,7 @@ struct Reading {
     label_months: Vec<u16>,
     /// Those where it has some amount.
     amount_months: Vec<u16>,
+    last_heading: Option<(Rc<str>, Option<SheetPart>, usize)>,
     workbook: Workbook,
 }
 
@@ -362,6 +403,7 @@ impl Reading {
             places: HashMap::new(),
             label_months: Vec::new(),
             amount_months: Vec::new(),
+            last_heading: None,
             workbook: Workbook {
                 labels: Vec::new(),
                 sheet_totals: [None; 12],
@@ -399,8 +441,6 @@ impl Reading {
         month_total: &mut MonthTotal,
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<(), ReadError> {
-        // Of its rows without a name. Found once: a long heading may have many.
-        let mut heading_label = None;
         for row in &section.rows {
             let before = self.workbook.rows.len();
             let part = match &row.name {
@@ -415,11 +455,8 @@ impl Reading {
                     Some(label)
                 }
                 None => {
-                    if heading_label.is_none() {
-                        let heading = section.heading.clone();
-                        heading_label = heading.map(|heading| self.label(heading, part));
-                    }
-                    heading_label
+                    let heading = section.heading.as_ref();
+                    heading.map(|heading| self.heading_label(heading, part))
                 }
             };
             for (day, at, cell) in &row.cells {
@@ -514,6 +551,18 @@ impl Reading {
         Some(Money::new(minor, shown.currency))
     }
 
+    /// That of a row without a name. A long heading may have many, in sections that sums close.
+    fn heading_label(&mut self, heading: &Rc<str>, part: Option<SheetPart>) -> usize {
+        match &self.last_heading {
+            Some((last, of, label)) if Rc::ptr_eq(last, heading) && *of == part => *label,
+            _ => {
+                let label = self.label(heading.to_string(), part);
+                self.last_heading = Some((heading.clone(), part, label));
+                label
+            }
+        }
+    }
+
     /// The place of a label, which is called as it was the first time.
     fn label(&mut self, name: String, part: Option<SheetPart>) -> usize {
         let place = self.places.entry((normalize_name(&name), part));
@@ -543,7 +592,10 @@ impl Reading {
         }
         for ((name, part), place) in &self.places {
             let [income, rest] = names.get(name.as_str()).copied().unwrap_or_default();
-            let is_both = income.1 & !rest.0 != 0 && rest.1 & !income.0 != 0;
+            // One amount is enough, if the name is alone on the other side in some month.
+            let is_apart =
+                |one: (u16, u16), other: (u16, u16)| one.1 & !other.0 != 0 && other.0 & !one.0 != 0;
+            let is_both = is_apart(income, rest) || is_apart(rest, income);
             self.workbook.labels[*place].is_unsure |= part.is_some() && is_both;
         }
     }

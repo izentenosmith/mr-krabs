@@ -127,7 +127,8 @@ impl<'a> Parts<'a> {
 
     fn count_part(&mut self, place: usize, spent: &mut Spent) -> Result<(), Refusal> {
         let part = self.archive.by_index_raw(place);
-        spent.searched_bytes += part.map_err(|_| Refusal::Damaged)?.size();
+        let size = part.map_err(|_| Refusal::Damaged)?.size();
+        spent.searched_bytes = spent.searched_bytes.saturating_add(size);
         match spent.searched_bytes > MAX_SEARCHED_BYTES {
             true => Err(Refusal::NotATable),
             false => Ok(()),
