@@ -42,6 +42,20 @@ pub(super) struct Unused {
     pub(super) name: String,
 }
 
+impl<'a> Month<'a> {
+    /// What a heading's line has beside its name.
+    fn of_heading(&mut self, entry: &Entry<'a>, reading: &mut Sections<'a>) {
+        if entry.beside == Beside::SumOfBelow {
+            self.sums += 1;
+        } else if entry.has_amounts {
+            // Its section has it, and nobody says what it is.
+            reading.row(entry, true, true);
+        } else if entry.is_only_a_total() && !entry.only_says_names() {
+            self.only_total += 1;
+        }
+    }
+}
+
 /// A sheet whose headings aren't known yet.
 pub(super) struct Table<'a> {
     columns: Columns,
@@ -231,49 +245,57 @@ impl<'a> Table<'a> {
             _ => headings.proposed(key),
         };
         let mut reading = Sections::new(self.days_line, part(""));
-        let (mut unused, mut sums, mut only_total) = (Vec::new(), 0, 0);
-        for entry in &self.entries {
-            let is_subtotal = entry.beside == Beside::SumOfBelow;
-            if headings.begin_at(entry) {
-                reading.heading(entry, part(&entry.short_key));
-                sums += usize::from(is_subtotal);
-                if entry.has_amounts && !is_subtotal {
-                    // Its section has it, and nobody says what it is.
-                    reading.row(entry, true, true);
-                } else if entry.is_only_a_total() && !is_subtotal && !entry.only_says_names() {
-                    only_total += 1;
-                }
-                continue;
-            }
-            let is_called_so = is_called_a_sum(&entry.key);
-            let closes = is_called_so || !entry.only_says_names() && reading.is_closed_by(entry);
-            let is_left_out = entry.is_sum()
-                || !entry.has_amounts && (is_subtotal || reading.adds_up_totals(entry));
-            let is_unused = !entry.has_amounts && !is_called_so && !entry.name.is_empty();
-            if is_unused && (is_subtotal || !is_left_out) {
-                unused.push(Unused {
-                    line: entry.line.number,
-                    name: entry.name.clone(),
-                });
-            }
-            if is_left_out {
-                sums += usize::from(!entry.only_says_names());
-            } else if !entry.only_says_names() && (entry.has_amounts || !is_called_so) {
-                self.row(entry, states_totals, &mut reading);
-                only_total += usize::from(entry.is_only_a_total() && !entry.name.is_empty());
-            }
-            if closes {
-                reading.close(entry);
-            }
-        }
-        Month {
+        let mut month = Month {
             columns: self.columns,
             has_days: self.has_days,
+            sections: Vec::new(),
+            unused: Vec::new(),
             numbers_outside: self.numbers_outside,
-            sections: reading.finish(),
-            unused,
-            sums,
-            only_total,
+            sums: 0,
+            only_total: 0,
+        };
+        for entry in &self.entries {
+            if headings.begin_at(entry) {
+                reading.heading(entry, part(&entry.short_key));
+                month.of_heading(entry, &mut reading);
+            } else {
+                self.other(entry, states_totals, &mut month, &mut reading);
+            }
+        }
+        month.sections = reading.finish();
+        month
+    }
+
+    /// A line that begins no section: a sum, a name that nothing uses, or a row. Any of them can
+    /// close the section.
+    fn other(
+        &self,
+        entry: &Entry<'a>,
+        states_totals: bool,
+        month: &mut Month,
+        reading: &mut Sections<'a>,
+    ) {
+        let is_subtotal = entry.beside == Beside::SumOfBelow;
+        let is_called_so = is_called_a_sum(&entry.key);
+        // Before the line is one of its rows.
+        let closes = is_called_so || !entry.only_says_names() && reading.is_closed_by(entry);
+        let is_left_out =
+            entry.is_sum() || !entry.has_amounts && (is_subtotal || reading.adds_up_totals(entry));
+        let is_unused = !entry.has_amounts && !is_called_so && !entry.name.is_empty();
+        if is_unused && (is_subtotal || !is_left_out) {
+            month.unused.push(Unused {
+                line: entry.line.number,
+                name: entry.name.clone(),
+            });
+        }
+        if is_left_out {
+            month.sums += usize::from(!entry.only_says_names());
+        } else if !entry.only_says_names() && (entry.has_amounts || !is_called_so) {
+            self.row(entry, states_totals, reading);
+            month.only_total += usize::from(entry.is_only_a_total() && !entry.name.is_empty());
+        }
+        if closes {
+            reading.close(entry);
         }
     }
 
