@@ -309,7 +309,7 @@ impl App {
                 interest_category_id: row.interest_category_id.clone(),
                 interest_rate: None,
                 budget_mode: None,
-                first_due_month: row.first_due_month.clone(),
+                first_due_month: shown.first_due_month.map(str::to_owned),
                 date,
                 description,
                 memo,

@@ -45,6 +45,8 @@ pub(crate) struct Shown<'a> {
     pub decision: ImportDecision,
     pub pending_reason: Option<ImportPendingReason>,
     needs_first_due_month: bool,
+    /// The one typed, while the card has no days to work it out from.
+    pub first_due_month: Option<&'a str>,
     issues: Vec<ImportIssueDto>,
     pub is_unread: bool,
     /// What it would create on a card.
@@ -134,6 +136,9 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
     let is_purchase = matches!(stored, D::InstallmentPurchase | D::InstallmentRest);
     let is_new = is_purchase || stored == D::Create;
     let needs_first_due_month = open.is_some() && purchase.is_some() && !context.has_card_days;
+    let is_worked_out = open.is_some() && context.has_card_days;
+    let first_due_month = row.first_due_month.as_deref();
+    let first_due_month = first_due_month.filter(|_| !is_worked_out);
     let has_interest = has_interest(row, purchase);
     let interest = row.interest_category_id.as_deref().filter(is_usable);
     let missing = |reason| (D::Pending, Some(reason));
@@ -177,6 +182,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         decision,
         pending_reason,
         needs_first_due_month,
+        first_due_month,
         issues,
         is_unread,
         purchase,
@@ -927,7 +933,7 @@ fn row_dto(
         memo: row.memo.clone().unwrap_or_default(),
         status: status.unwrap_or(LegStatus::Cleared),
         installment,
-        first_due_month: row.first_due_month.clone(),
+        first_due_month: shown.first_due_month.map(str::to_owned),
         needs_first_due_month: shown.needs_first_due_month,
         cash_price: cash_price.transpose()?,
         has_interest: has_interest(row, shown.purchase),

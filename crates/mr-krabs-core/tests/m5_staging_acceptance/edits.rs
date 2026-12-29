@@ -2002,3 +2002,26 @@ fn the_names_of_a_deleted_format_serve_only_for_this_import() {
     env.ok("import_profile_delete", json!({ "id": batch["profileId"] }));
     assert_eq!(env.unknown(&batch)[0]["isRemembered"], false);
 }
+
+/// F80: once the card has its days, the month typed before no longer counts.
+#[test]
+fn a_month_typed_before_the_card_had_its_days_is_not_used() {
+    let mut env = Env::new("month-before-days");
+    let card = env.account("plain", json!({ "kind": "credit_card" }));
+    let csv = "Fecha;Detalle;Monto;Cuota\n20/11/2026;SOFA;-10.000;01/03\n";
+    let batch = env.stage_csv("tarjeta.csv", "plain", csv);
+    let typed = json!({ "categoryId": food(), "firstDueMonth": "2027-03" });
+    env.change(&batch, &[2], typed);
+    assert_eq!(env.row(&batch, 2)["firstDueMonth"], "2027-03");
+    let days = json!({ "name": "plain", "kind": "credit_card", "currency": "CLP",
+        "statementDay": 10, "dueDay": 25 });
+    env.ok("account_update", json!({ "id": card, "input": days }));
+    let row = env.row(&batch, 2);
+    assert_eq!(
+        json!([row["needsFirstDueMonth"], row["firstDueMonth"]]),
+        json!([false, null])
+    );
+    env.record(&batch);
+    let tx = env.tx_at(&batch, 2);
+    assert_eq!(tx["installment"]["firstDueMonth"], "2026-12");
+}
