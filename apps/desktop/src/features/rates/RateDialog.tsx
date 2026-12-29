@@ -3,14 +3,13 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useTranslation } from "react-i18next";
-import { CircleAlertIcon } from "lucide-react";
 import type { FxRateInput } from "@mr-krabs/api-client";
 
-import { Field, controlClass } from "@/components/form/Field";
+import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
@@ -72,6 +71,8 @@ export function RateDialog({
   // `disabled`) and a second Enter or click does nothing.
   const submit = (e: FormEvent) => (busy ? e.preventDefault() : void send(e));
   const rateError = err("rate");
+  const hintId = `${rateId}-hint`;
+  const errorId = `${rateId}-error`;
   return (
     // A write in flight cannot be closed (MASTER §7.3 R4).
     <Dialog open onOpenChange={(open) => busy || onOpenChange(open)}>
@@ -83,42 +84,43 @@ export function RateDialog({
               : t("rates.newTitle", { currency: currencyLabel })}
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="grid gap-4">
-          {edit ? (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium">{t("rates.fieldDate")}</span>
-              <span className="text-sm tabular-nums">{names.dayShortYear(edit.date)}</span>
-            </div>
-          ) : (
-            <Field label={t("rates.fieldDate")} error={err("date")}>
-              <input type="date" className={controlClass} {...register("date")} />
-            </Field>
-          )}
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={rateId} className="text-sm font-medium">
-              {t("rates.fieldValue")}
-            </label>
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground shrink-0 text-sm">{`1 ${currencyLabel} =`}</span>
-              <input
-                id={rateId}
-                inputMode="decimal"
-                autoComplete="off"
-                aria-invalid={rateError ? true : undefined}
-                aria-describedby={rateError ? `${rateId}-error` : undefined}
-                className={cn(controlClass, "text-right tabular-nums")}
-                {...register("rate")}
-              />
-              <span className="text-muted-foreground shrink-0 text-sm">{baseLabel}</span>
-            </div>
-            {rateError && (
-              <p id={`${rateId}-error`} className="text-destructive flex items-center gap-1 text-xs">
-                <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
-                {rateError}
-              </p>
+        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
+            {edit ? (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm font-medium">{t("rates.fieldDate")}</span>
+                <span className="text-sm tabular-nums">{names.dayShortYear(edit.date)}</span>
+              </div>
+            ) : (
+              <Field label={t("rates.fieldDate")} error={err("date")}>
+                <input type="date" className={controlClass} {...register("date")} />
+              </Field>
             )}
-            {!edit && <p className="text-muted-foreground text-xs">{t("rates.replaceHint")}</p>}
-          </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={rateId} className="text-sm font-medium">
+                {t("rates.fieldValue")}
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground shrink-0 text-sm">{`1 ${currencyLabel} =`}</span>
+                <input
+                  id={rateId}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={rateError ? true : undefined}
+                  aria-describedby={[!edit && hintId, rateError && errorId].filter(Boolean).join(" ") || undefined}
+                  className={cn(controlClass, "text-right tabular-nums")}
+                  {...register("rate")}
+                />
+                <span className="text-muted-foreground shrink-0 text-sm">{baseLabel}</span>
+              </div>
+              {!edit && (
+                <p id={hintId} className="text-muted-foreground text-xs">
+                  {t("rates.replaceHint")}
+                </p>
+              )}
+              {rateError && <FieldError id={errorId}>{rateError}</FieldError>}
+            </div>
+          </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <DialogFooter>
             <Button

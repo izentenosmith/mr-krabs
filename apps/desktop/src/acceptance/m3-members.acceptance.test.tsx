@@ -222,7 +222,6 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     const line = within(dialog).getByText("Revisa este campo");
     expect(line).toHaveClass("text-destructive", "text-xs");
     expect(line.querySelector("svg")).not.toBeNull();
-    // Focus moves once saving ends and the radios are enabled again: a render after the error.
     await waitFor(() => expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toHaveFocus());
   });
 
@@ -233,6 +232,10 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     const mine = within(dialog).getByRole("radio", { name: /Magenta/ });
     expect(mine).toHaveAttribute("aria-disabled", "true");
     expect(mine).toHaveAccessibleDescription("Persona Prueba ya usa este color.");
+    // Dimmed as one: radio, dot and label; its reason stays at full contrast (Design/DEC-1011).
+    expect(mine.closest("label")).toHaveClass("opacity-50");
+    expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ }).closest("label")).not.toHaveClass("opacity-50");
+    expect(within(dialog).getByText("Persona Prueba ya usa este color.").closest(".opacity-50")).toBeNull();
     fireEvent.click(mine);
     expect(within(dialog).getByRole("radio", { name: /Azul pizarra/ })).toBeChecked();
     expect(mine).not.toBeChecked();
@@ -292,6 +295,41 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Pareja Prueba" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     expect(await within(dialog).findByText("Aún no disponible")).toBeInTheDocument();
+  });
+
+  it("P3 (DEC-1005): while saving, the chosen colour keeps focus and clicks and arrow keys change nothing", async () => {
+    const answer = deferred<MemberDto>();
+    api.app.bootstrap.mockResolvedValue(twoMembers);
+    api.member.update.mockReturnValueOnce(answer.promise);
+    renderApp("/settings");
+    fireEvent.click(within(await memberRow(partner.displayName)).getByRole("button", { name: /^Editar/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar miembro" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Nombre" }), { target: { value: "Otro nombre" } });
+    const [a, b] = within(dialog).getAllByRole<HTMLInputElement>("radio");
+    const [chosen, other] = a!.checked ? [a!, b!] : [b!, a!];
+    act(() => chosen.focus());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.member.update).toHaveBeenCalledTimes(1));
+    expect(chosen).toBeEnabled(); // native disabled would drop focus
+    expect(other).toBeEnabled();
+    expect(chosen).toHaveFocus();
+    // Cancelled: an arrow key would move the choice, a press would take focus to the other radio.
+    expect(fireEvent.keyDown(chosen, { key: "ArrowRight" })).toBe(false);
+    expect(fireEvent.keyDown(chosen, { key: "Tab" })).toBe(true);
+    expect(fireEvent.mouseDown(other)).toBe(false);
+    fireEvent.click(other.closest("label")!);
+    expect(chosen).toBeChecked();
+    // jsdom unchecks every radio when a click on one is cancelled; browsers keep the chosen one.
+    expect(fireEvent.click(other)).toBe(false);
+    expect(other).not.toBeChecked();
+    expect(within(dialog).queryByText(/pasará a usar/)).not.toBeInTheDocument();
+    await act(async () => answer.reject(new ApiError("INTERNAL", "x")));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(chosen).toHaveFocus();
+    // The value never moved: a retry sends the same colour.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(api.member.update).toHaveBeenCalledTimes(2));
+    expect(api.member.update.mock.calls[1]).toEqual(api.member.update.mock.calls[0]);
   });
 
   it("H4 edge: while saving Guardar is aria-disabled + aria-busy, Esc does not close, a second Guardar sends nothing", async () => {
