@@ -282,7 +282,8 @@ come first in reading and tab order.
   «{nombre}»" (preset) or "Guardar como otro".
 - **Vista previa**: "Archivo" shows the lines as they come, from the first to 20 after the titles *(DEC-534)*, in `font-mono`, with their line numbers;
   the title row is `font-medium`, with "Títulos" under its number, and a chosen column carries its use under its title ("Fecha", "Cargo").
-  "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs),
+  "Resultado" shows the same lines as Mr Krabs reads them: date, description, amount (MASTER §2 signs;
+  always `foreground`, because nothing says yet that money in is income *(design/DEC-1002)*),
   category; a line that fails shows its reason (as Bad rows, below), and one that will arrive omitted says "Se omitirá" *(DEC-553)*. While Fecha, its Formato, Descripción or Montos is not chosen, "Archivo" still
   follows Hoja, Fila de títulos, Separador and Texto, the column lists come from it, and "Resultado" reads "Elige las columnas de fecha,
   descripción y monto, y el formato de la fecha." *(DEC-541)*; a column that no longer exists goes back to not chosen. Cells never wrap; the region scrolls on
@@ -322,7 +323,7 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 ```
 
 - **Header row:** the title, an actions menu `MoreHorizontal` ("Más acciones": "Usar otras columnas…",
-  "Descartar…"), and the primary "Importar {n} en {cuenta}" with Rust's Commit count (DEC-505 Q14): the rows that
+  which a PDF's review doesn't have (DEC-559), and "Descartar…"), and the primary "Importar {n} en {cuenta}" with Rust's Commit count (DEC-505 Q14): the rows that
   create or change a transaction, merges and conversions included. The toast after Commit says the same number. It names the
   account because the app may have picked it (DEC-508). The button is at most 20rem wide: a longer account name truncates with
   DEC-247's tooltip, never the count, and the button's accessible name is always the whole text. Before the review has loaded it reads "Importar",
@@ -330,7 +331,7 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **Commit is always in view** and is `aria-disabled` while any row is unresolved, described by the visible
   line "Faltan {n} por resolver." A press on it then sends nothing and moves focus to the first
   unresolved row (under "Todas" if the filter hides it). When only an archived account stops it, the press focuses that notice's
-  way out: "Cambiar", or "Ver planilla" in a workbook's review, and "Por resolver" reads "Todo resuelto." alone. With nothing unresolved
+  way out: "Cambiar", "Ver" when it is a transfer's (DEC-571), or "Ver planilla" in a workbook's review, and "Por resolver" reads "Todo resuelto." alone. With nothing unresolved
   and nothing to write (every row omitted or already recorded) it reads "Terminar sin movimientos"
   *(DEC-513)*; the toast is then "Importación terminada sin movimientos." and its undo preview
   says "No creó ni cambió movimientos."
@@ -348,13 +349,16 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **A PDF's own sums** (DEC-548, DEC-551): Rust's `checks`. Each kind that doesn't match has its line, "El archivo no cuadra en
   {qué}: dice {archivo} y leímos {leído}. Revisa si falta o sobra algún movimiento." (`TriangleAlert`, `warning`), and of the days'
   balances only the first. `null` reads "No encontramos los totales del archivo, así que no pudimos comprobar los movimientos."
+  (`TriangleAlert`, `warning`, DEC-559).
   When every one matches, and for a file that isn't a PDF (an empty list), none of these lines shows. It never blocks. They compare the file with what was read
   from it, so they don't change when the user changes a row.
 - **A card's PDF** (DEC-553): always, whatever `checks` says, "Los totales del archivo no incluyen los pagos. Revisa que estén todos." /
-  "The file's totals don't include payments. Check that they're all here." It never blocks. It is a card's when `checks` has the kind
-  `billed`, or is `null` and the import's account is a credit card.
-- **Workbook warning** (DEC-503 Q8): "{mes} ya vino de la planilla. Revisa los duplicados antes de importar."
-  (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. …". It never blocks.
+  "The file's totals don't include payments. Check that they're all here." (`Info`,
+  `muted-foreground`). It never blocks. Rust says which review it is with `totalsExcludePayments`: its sums have the kind `billed`,
+  its format is a card's, or no sums were found and the account is a credit card *(DEC-559)*.
+- **Workbook warning** (DEC-503 Q8, DEC-565): "{mes} ya vino de la planilla. Si la importas en otra cuenta, sus movimientos
+  se contarán dos veces." (`TriangleAlert`, `warning`); with several, "{meses} ya vinieron de la planilla. Si los importas …".
+  It never blocks.
 - **Rows before the opening balance:** "{n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya
   los incluía, omítelos." (`TriangleAlert`, `warning`), with the button "Ver", which shows "Todas"
   with those rows selected and focus on the first. "Omitir" in the selection bar then skips them together. It never
@@ -364,17 +368,22 @@ cartola-dic.csv · Cuenta corriente [Cambiar] · 1 – 31 dic 2026      Faltan 3
 - **Account archived meanwhile:** "La cuenta {cuenta} está archivada. Reactívala o elige otra con «Cambiar»." (`role="alert"`);
   the primary is `aria-disabled`, described by it. In a workbook's review it ends "Reactívala o elige otra en «Ver planilla».",
   one per account. A reactivated account clears it on the next read, every choice intact.
+- **Transfers to an archived account** (DEC-571): "Hay transferencias a {cuenta}, que está archivada. Reactívala o elige otra cuenta
+  en esas filas." (`TriangleAlert`, `warning`, `role="alert"`), with "Ver", which selects those rows as above. One per account; it
+  blocks Commit like the review's own, and both show when both apply.
 - The last three and the workbook's opening balances are Rust's `warnings`, with the rows, accounts, months or date each is about;
   the closing balance is its own field.
 - Each notice is one line, wrapping to two when narrow. All that apply always show; none is folded.
 
 ## Unknown categories
 
-DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scrolling inside beyond four.
+DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scrolling inside beyond four. Over 50 names it is virtualized
+(MASTER §7); each says its place in the list (`aria-setsize`, `aria-posinset`).
 
 - A disclosure button heads it ("Categorías del archivo que no reconocemos ({n})", `aria-expanded`, open at
   first). Each row: the name as the file has it, how many rows use it, a searchable category `Select`
-  (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…".
+  (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…". A name with charges only offers
+  expense categories alone, and its "Nueva categoría" says "Gasto" with no "Ingreso" to choose (DEC-571).
 - Choosing one calls `import_category_resolve`: every row with that name takes it, for the
   sides (charges, credits or both) the name still has in the panel, except those whose category the user chose ("Elegida por ti").
 - **The format remembers the names at Commit**, not before, judged by the account the import has then. A review that is discarded, or
@@ -406,6 +415,8 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
   can't take the category (an income one on money going out, transfers, merged, omitted) are left as they were, and the toast
   counts them: "Categoría puesta en {n} filas. {m} quedaron igual." None changed: "Ninguna fila puede llevar esa categoría."
   *(DEC-513)*
+- **Omitir** in the bar says how many rows it omitted and, when some couldn't be, how many: "Omitidas {n} filas. {m} quedaron igual."
+  *(DEC-569)*
 - After any bar action, and with "Quitar selección", the selection clears and the filters come back. A selection is always
   within one filter, because the filters are not there while it lasts.
 
@@ -426,7 +437,8 @@ truncating with the tooltip of DEC-247.
   categoría" with `CircleAlert` in `warning`, is unresolved ("Elige qué hacer", "Falta la categoría") and blocks Commit
   (FR-IM-07), also after "No sugerir más esta categoría".
 - **Qué se hará:** the choice; the second line says with what.
-- **Monto:** MASTER §2, refunds included (DEC-501 Q1).
+- **Monto:** MASTER §2, refunds included (DEC-501 Q1). Money in always has its leading "+": `success` with an income category,
+  `foreground` as a refund or while it has no category *(design/DEC-1002)*.
 - **Suggested categories** count as resolved and the summary line adds "{n} categorías sugeridas"
   (DEC-508).
 
@@ -441,7 +453,7 @@ truncating with the tooltip of DEC-247.
 | `installment_rest` | Cuotas que faltan | "{n} cuotas" |
 | `in_opening_balance` | Ya está en el saldo inicial | — |
 | `skip` | Omitir | "Ya importada" when that is why; "No parece un movimiento." on a closing line (DEC-519) or one of $0, which has no "No omitir" (DEC-553) |
-| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota", "¿Compra o pago?", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
+| `pending` | Elige qué hacer (`CircleAlert`, `warning`) | "Falta la categoría", "{n} parecidos", "Falta la cuenta", "Falta la primera cuota" ("Falta el mes de la cuota {n}" from cuota 2 on, DEC-575), "¿Compra o pago?", or "Cuota {n} de {total}" when the user must say what to do with a cuota. Which one is Rust's `pendingReason`, never worked out on the page. With no candidate left ("No omitir" on an "Ya importada" line) there is no second line |
 | a cell failed | Con error (`CircleAlert`, `destructive`) | the reason (Bad rows) |
 
 Rows to omit or already recorded are `text-muted-foreground`, words included, so they read as "nothing will
@@ -483,7 +495,7 @@ movimiento nuevo"; they are drawn here to place them.
   it is not shown when no other row is unresolved. "Guardar" is the dialog's primary.
 - **Guardar with something missing** sends nothing, shows the text under the control and focuses it: no option, "Elige qué
   hacer."; "Unir" with no candidate, "Elige con cuál unir."; an empty account, "Elige una cuenta."; no category, "Elige una
-  categoría."; no first month, "Elige el mes de la primera cuota."; no date, "Escribe una fecha."; no amount, "Escribe un monto."; no
+  categoría."; no first month, "Elige el mes de la primera cuota." ("Elige el mes de la cuota {n}." from cuota 2 on); no date, "Escribe una fecha."; no amount, "Escribe un monto."; no
   direction, "Elige si es cargo o abono."
 
 ### Duplicates (DEC-501 Q3)
@@ -540,12 +552,15 @@ movimiento nuevo"; they are drawn here to place them.
 | A later cuota of an unknown purchase | **none chosen:** "Crear las {n} cuotas que faltan" · "Ya está en el saldo inicial" ("No se escribe nada.") |
 | A card payment already recorded | "Unir" with the transfer |
 | A card payment not recorded | "Es el pago de la tarjeta", with "Cuenta que pagó" empty: unresolved until chosen |
-| A charge that reads like the card's payment | **none chosen:** "Es una compra" · "Es el pago de la tarjeta", under "Puede ser el pago de la tarjeta: el archivo lo trae como un cargo." The table says "¿Compra o pago?" *(DEC-548, DEC-549, DEC-551)* |
+| A charge that reads like the card's payment | **none chosen:** "Es una compra" · "Es el pago de la tarjeta", under "Puede ser el pago de la tarjeta: el archivo lo trae como un cargo." The table says "¿Compra o pago?" Once saved it keeps these two names, without the line above them. *(DEC-548, DEC-549, DEC-551)* |
 | Fits an unpaid recurring item | "Registrar y marcar como pagado: {recurrente}, {fecha}" · "Crear un movimiento nuevo" |
 
 - Creating a purchase shows Categoría, "Precio al contado" (optional, preset to cuotas × valor) and, when Rust
   finds interest, "Categoría de intereses", because a purchase in cuotas cannot be edited later (M4/DEC-109).
-- On a card with no statement or due day, both add "Primera cuota" (month, required): Rust can't work it out (M4/DEC-102 Q4).
+- On a card with no statement or due day, both add "Primera cuota" (required), called "Mes de la cuota {n}" from cuota 2 on, since the month is that cuota's (DEC-575): Rust can't work it out (M4/DEC-102 Q4). It is a native select (DEC-573) with
+  "Elige…" and, by name ("Enero 2027"), twelve months plus the cuota's number, from the purchase's on: 13 for cuota 1,
+  32 for cuota 20, which the bank also dates on the day of the purchase (DEC-574). The one already chosen is there too; never
+  `<input type="month">`, which the Mac's web view draws as plain text.
 - "Crear las cuotas que faltan" adds "En Mr Krabs se cuentan desde la 1: «1 de {n}»."
 
 ## Sharing (DEC-502 Q5)
@@ -578,6 +593,7 @@ movimiento nuevo"; they are drawn here to place them.
   before. It is sent only when the user changed the tick, or changed the split with it on. It can't be on with "Montos fijos",
   with somebody typed by name, or for "Dejar de compartir": Rust refuses it on `isUsual`. No other open review changes.
 - When the batch has an `arrivedSplit`, the review says "Las compras de {cuenta} llegan compartidas. Revisa las que no lo son."
+  (`Info`, `muted-foreground`, DEC-559)
   Each row is changed like any other.
 - **Changing what to do with a row never loses a split the user set, nor brings back one they removed.** A correction drops one the user set, and says so *(DEC-551)*. While the row can't use it (for example omitted, merged, a transfer, or a purchase in
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
@@ -608,7 +624,7 @@ movimiento nuevo"; they are drawn here to place them.
     - "Con este cambio hay que decidir de nuevo. Revisa qué hacer." for the first two;
     - "Con este cambio se perdió: {lista}." when something was lost, after the other text if both apply. {lista} is Rust's `dropped`, in its
       order and without `choice`, which the first text covers, joined by commas and a last "y": "cómo se compartía", "la categoría", "el precio al contado", "la categoría de intereses",
-      "la primera cuota", "la cuenta".
+      "la primera cuota" ("el mes de la cuota" from cuota 2 on, DEC-575), "la cuenta".
 
     - **Check the cash price:** When a correction changes the amount or the number of cuotas, the user is asked to check a cash price they had typed (DEC-513). It stays if it still fits, `checkCashPrice` is true
       and the dialog stays open even with nothing lost. A price typed in that same save is not asked about. The text "Cambió el monto o
@@ -809,7 +825,7 @@ Strings already given in both languages above are not repeated.
 | asked again after a correction | Con este cambio hay que decidir de nuevo. Revisa qué hacer. | With this change you need to decide again. Check what to do. |
 | check cash price | Cambió el monto o el número de cuotas. Revisa el precio al contado. | The amount or number of installments changed. Check the cash price. |
 | lost in a correction | Con este cambio se perdió: {lista}. | With this change you lost: {list}. |
-| what was lost | cómo se compartía / la categoría / el precio al contado / la categoría de intereses / la primera cuota / la cuenta | how it was shared / the category / the cash price / the interest category / the first installment / the account |
+| what was lost | cómo se compartía / la categoría / el precio al contado / la categoría de intereses / la primera cuota, o el mes de la cuota desde la 2 / la cuenta | how it was shared / the category / the cash price / the interest category / the first installment, or the installment's month from the 2nd on / the account |
 | signed amount | Escribe el monto sin signo. | Enter the amount without a sign. |
 | private account, format | Este formato se usa con una cuenta privada ({cuenta}). Con «Hogar», tu pareja podrá ver su nombre y sus columnas. | This format is used with a private account ({account}). With “Household”, your partner will be able to see its name and columns. |
 | format remembers names | Este formato recuerda {n} nombres de tus archivos. Con «Hogar», tu pareja podrá verlos, junto con su nombre y sus columnas. | This format remembers {n} names from your files. With “Household”, your partner will be able to see them, along with its name and columns. |
@@ -834,8 +850,8 @@ Strings already given in both languages above are not repeated.
 | {qué}, `closing` | el saldo final | the closing balance |
 | {qué}, `day_balance` | el saldo del {fecha} | the balance on {date} |
 | no sums | No encontramos los totales del archivo, así que no pudimos comprobar los movimientos. | We couldn't find the file's totals, so we couldn't check the transactions. |
-| workbook months | {meses} ya vinieron de la planilla. Revisa los duplicados antes de importar. | {months} already came from the workbook. Check the duplicates before importing. |
-| workbook month | {mes} ya vino de la planilla. Revisa los duplicados antes de importar. | {month} already came from the workbook. Check the duplicates before importing. |
+| workbook months | {meses} ya vinieron de la planilla. Si los importas en otra cuenta, sus movimientos se contarán dos veces. | {months} already came from the workbook. If you import them into another account, their transactions will be counted twice. |
+| workbook month | {mes} ya vino de la planilla. Si la importas en otra cuenta, sus movimientos se contarán dos veces. | {month} already came from the workbook. If you import it into another account, its transactions will be counted twice. |
 | suggested count | {n} categorías sugeridas | {n} suggested categories |
 | unknown title | Categorías del archivo que no reconocemos ({n}) | Categories in the file we don't recognise ({n}) |
 | unknown rows | {n} filas | {n} rows |
@@ -954,19 +970,25 @@ Strings already given in both languages above are not repeated.
 | before opening | {n} movimientos son anteriores al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya los incluía, omítelos. | {n} transactions are from before the opening balance of {account} ({date}). If that balance already included them, skip them. |
 | see | Ver | See |
 | account archived | La cuenta {cuenta} está archivada. Reactívala o elige otra con «Cambiar». | The account {account} is archived. Reactivate it or choose another with “Change”. |
+| archived, transfers | Hay transferencias a {cuenta}, que está archivada. Reactívala o elige otra cuenta en esas filas. | There are transfers to {account}, which is archived. Reactivate it or choose another account on those rows. |
 | archived, workbook | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Ver planilla». | The account {account} is archived. Reactivate it or choose another in “See workbook”. |
 | both signs | {n} cargos y {m} abonos | {n} charges and {m} credits |
 | set category title | Poner categoría a {n} filas | Set the category of {n} rows |
+| rows omitted | Omitidas {n} filas. | {n} rows skipped. |
+| rows omitted partly | Omitidas {n} filas. {m} quedaron igual. | {n} rows skipped. {m} left as they were. |
 | category set | Categoría puesta en {n} filas. | Category set on {n} rows. |
 | category set partly | Categoría puesta en {n} filas. {m} quedaron igual. | Category set on {n} rows. {m} left as they were. |
 | category set none | Ninguna fila puede llevar esa categoría. | No row can take that category. |
 | category missing | Falta la categoría | Category missing |
 | first cuota missing | Falta la primera cuota | First installment missing |
+| later cuota's month missing | Falta el mes de la cuota {n} | Month of installment {n} missing |
 | first cuota | Primera cuota | First installment |
+| later cuota's month | Mes de la cuota {n} | Month of installment {n} |
 | pick option | Elige qué hacer. | Choose what to do. |
 | pick candidate | Elige con cuál unir. | Choose which one to merge with. |
 | pick category | Elige una categoría. | Choose a category. |
 | pick first month | Elige el mes de la primera cuota. | Choose the month of the first installment. |
+| pick a later cuota's month | Elige el mes de la cuota {n}. | Choose the month of installment {n}. |
 | payer by row | Según la cuenta de cada fila | By each row's account |
 | shared all | Compartidos {n}. | {n} shared. |
 | shared none | No se compartió ninguna: solo se comparten gastos nuevos de una cuenta personal. | None was shared: only new expenses from a personal account can be. |
@@ -1005,6 +1027,7 @@ Strings already given in both languages above are not repeated.
 | before opening | {n} movimiento es anterior al saldo inicial de {cuenta} ({fecha}). Si ese saldo ya lo incluía, omítelo. | {n} transaction is from before the opening balance of {account} ({date}). If that balance already included it, skip it. |
 | both signs, each part | {n} cargo / {m} abono | {n} charge / {m} credit |
 | set category title | Poner categoría a {n} fila | Set the category of {n} row |
+| rows omitted | Omitida {n} fila. | {n} row skipped. |
 | category set | Categoría puesta en {n} fila. | Category set on {n} row. |
 | undo created | Se elimina {n} movimiento creado por la importación. | {n} transaction created by the import is deleted. |
 | undo edited | {n} de ellos lo editaste después; también se elimina. | You edited {n} of them later; it is deleted too. |
@@ -1064,7 +1087,7 @@ arrows, "Guardar y ver la siguiente" until none is left → focus is on the prim
 - **Sharing:** cancelled, its opener; if the menu opened it, the row. Saved: the same row (R6).
 - **Commit:** the primary keeps focus, `aria-disabled` + `aria-busy` (R4). `committed`: the new row's "Deshacer…"
   in Importar, once the list shows it (R6; overrides R13, because the row is the result). `needs_review`: the first row that went back;
-  when only budgets changed, the alert's "Ver planilla"; when only the account was archived, "Cambiar", or "Ver planilla" in a workbook's.
+  when only budgets changed, the alert's "Ver planilla"; when only an account was archived, that notice's way out.
   Any other error: the primary.
 - "Regla" and the links of a blocked undo navigate: R13, or `transactions.md`'s override for `entryId`.
 - "Cambiar" (account): cancelled, its button; done, the review's title.

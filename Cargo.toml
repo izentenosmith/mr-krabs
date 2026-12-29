@@ -7,6 +7,7 @@ members = [
     "crates/mrk-import",
     "crates/mrk-ai",
     "crates/mrk-sync",
+    "crates/mrk-net",
     "crates/mr-krabs-core",
     "apps/devserver",
     "apps/desktop/src-tauri",
@@ -20,6 +21,7 @@ default-members = [
     "crates/mrk-import",
     "crates/mrk-ai",
     "crates/mrk-sync",
+    "crates/mrk-net",
     "crates/mr-krabs-core",
     "apps/devserver",
     "tools/fixtures",
@@ -75,6 +77,14 @@ uuid = { version = "1", features = ["v5", "v7", "serde"] }
 jiff = { version = "0.2", features = ["serde"] }
 # Backup file format v1 (DEC-902 Q4): age with a scrypt passphrase recipient, read forever.
 age = { version = "0.11", default-features = false }
+# Noise sessions between two paired Macs (ADR-0004): only the one suite they use.
+snow = { version = "0.10.3", default-features = false, features = [
+    "use-curve25519",
+    "use-chacha20poly1305",
+    "use-blake2",
+    "use-getrandom",
+] }
+zeroize = "1"
 # Wire contract: DTOs derive specta::Type; a core test exports packages/api-client/src/bindings.ts
 # (docs/04, design Q4). Pre-1.0, so pinned exactly; bump all three together.
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
@@ -86,6 +96,8 @@ proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
 log = "0.4"
+# mrk-net's tests only: they reset connections, which the standard library can't.
+socket2 = "0.6"
 # mrk-fixtures only: they write XLSX files.
 miniz_oxide = "0.9.1"
 crc32fast = "1.5"

@@ -4,11 +4,10 @@ import { toast } from "sonner";
 import { api, ApiError, type TxDetailDto } from "@mr-krabs/api-client";
 
 import { errorCopyKey } from "@/lib/api-errors";
+import { UNDO_MS, undoToast } from "@/lib/undoToast";
 
 import { hasHiddenAccount } from "./hiddenEntry";
 import { refreshAfterTxWrite } from "./refresh";
-
-const UNDO_MS = 8000; // MASTER §7.2 undo toast
 
 /**
  * M1's undoable transaction delete, wherever a transaction is deleted (Transacciones, the
@@ -43,10 +42,8 @@ export function useTxDelete() {
     // A payment with a hidden account is recorded again, never restored (MASTER §5.5). It is the only
     // such entry deleted here, and its account may have been hidden since the dialog opened.
     const noUndo = isSettlement && (await api.tx.get(id).then(hasHiddenAccount, () => true));
-    toast(t("tx.deleted"), {
-      duration: UNDO_MS,
-      action: noUndo ? undefined : { label: t("tx.undo"), onClick: () => void restore(id) },
-    });
+    if (noUndo) toast(t("tx.deleted"), { duration: UNDO_MS });
+    else undoToast(t("tx.deleted"), t("tx.undo"), () => void restore(id));
   };
 
   return { remove, toastError };

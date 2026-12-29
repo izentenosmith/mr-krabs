@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -26,17 +27,21 @@ export interface CreateCategoryDialogProps {
   parents: ParentOption[];
   /** Preset parent (a row's Plus); `null` for the top level. */
   parentId: string | null;
+  /** Filled in at first. */
+  name?: string;
+  /** Lets the user choose the kind; without it, a line says which it is. */
+  kindField?: ReactNode;
   onOpenChange: (open: boolean) => void;
   /** Rejects with the core's error; the form shows it. */
   onSubmit: (input: CategoryInput) => Promise<unknown>;
 }
 
 /** "Nueva categoría" (pages/categories.md, Create). Presentational. */
-export function CreateCategoryDialog({ kind, parents, parentId, onOpenChange, onSubmit }: CreateCategoryDialogProps) {
+export function CreateCategoryDialog({ kind, parents, parentId, name = "", kindField, onOpenChange, onSubmit }: CreateCategoryDialogProps) {
   const { t } = useTranslation();
   const { register, handleSubmit, setError, setValue, watch, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { name: "", parentId: parentId ?? "" },
+    defaultValues: { name, parentId: parentId ?? "" },
   });
   const live = (id: string) => shownChoice(parents, id);
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
@@ -67,9 +72,11 @@ export function CreateCategoryDialog({ kind, parents, parentId, onOpenChange, on
               emptyText={t("categories.form.noResults")}
             />
           </Field>
-          <p className="text-muted-foreground text-sm">
-            {t(kind === "income" ? "categories.form.typeIncome" : "categories.form.typeExpense")}
-          </p>
+          {kindField ?? (
+            <p className="text-muted-foreground text-sm">
+              {t(kind === "income" ? "categories.form.typeIncome" : "categories.form.typeExpense")}
+            </p>
+          )}
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <FormDialogFooter
             submitLabel={t("categories.form.create")}
