@@ -1289,6 +1289,24 @@ fn a_bank_line_confirms_my_side_of_a_settlement_and_leaves_the_hidden_one() {
 }
 
 #[test]
+fn a_bank_line_confirms_an_expense_whose_friends_part_alone_is_hidden_and_nothing_else() {
+    let mut home = Home::new("bank-line-receivable");
+    let entry = home.shared("30.000", "2026-11-11", true);
+    let mine = home.mine.clone();
+    let mut partner = home.hidden_receivable();
+    partner.sql("UPDATE posting SET status = 'pending' WHERE leg = 'account'");
+    let before = partner.get(&entry);
+    assert_eq!(before["status"], "pending");
+    let batch = partner.stage(&mine, "Fecha;Detalle;Monto\n11/11/2026;COMPRA;-30.000\n");
+    let choice = json!({ "type": "merge", "entryId": entry });
+    partner.commit(&batch, json!({ "choice": choice }));
+    let mut wanted = before;
+    wanted["status"] = json!("cleared");
+    assert_eq!(partner.get(&entry), wanted);
+    assert_eq!(partner.list(json!({ "view": "combined" })).len(), 1);
+}
+
+#[test]
 fn an_import_whose_entry_has_a_hidden_part_now_is_not_undone() {
     for is_hidden in [true, false] {
         let home = Home::new(&format!("undo-{is_hidden}"));

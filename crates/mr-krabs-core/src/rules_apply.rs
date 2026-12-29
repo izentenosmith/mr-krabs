@@ -322,7 +322,7 @@ impl App {
 
         let mut changes = Changes::default();
         for tx in self.categorized(&self.accounts_by_id()?)? {
-            // Its status is the other Mac's to change (REQ-705).
+            // Only a bank's line may confirm its visible side (REQ-705, DEC-727).
             if tx.has_hidden_part {
                 continue;
             }
