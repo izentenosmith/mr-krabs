@@ -19,7 +19,7 @@ pub const T0: u64 = 1_800_000_000_000;
 const PASSPHRASE: &str = "frase de prueba larga";
 
 /// The tables this slice sends, the columns it never sends, and which rows may be sent.
-const SHARED: [(&str, &[&str], &str); 9] = [
+const SHARED: [(&str, &[&str], &str); 10] = [
     ("household", &[], "1"),
     ("member", &[], "1"),
     ("category", &[], "1"),
@@ -53,6 +53,7 @@ const SHARED: [(&str, &[&str], &str); 9] = [
     ),
     ("budget_line", &[], "scope = 'household'"),
     ("fx_rate", &[], "1"),
+    ("sync_conflict", &[], "1"),
 ];
 
 /// Postings on an account that is not fully shared or not here, and the entries that stay home:

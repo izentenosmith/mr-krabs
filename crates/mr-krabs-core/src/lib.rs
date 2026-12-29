@@ -11,6 +11,7 @@ mod budgets;
 mod cards;
 mod categories;
 pub mod commands;
+pub mod conflicts;
 mod export;
 mod fx;
 mod household;
