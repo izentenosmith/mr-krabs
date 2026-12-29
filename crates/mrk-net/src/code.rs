@@ -90,6 +90,15 @@ impl Moment {
         let wall = self.wall.duration_since(earlier.wall).unwrap_or_default();
         steady.max(wall)
     }
+
+    #[cfg(test)]
+    pub(crate) fn later(self, seconds: u64) -> Self {
+        let by = Duration::from_secs(seconds);
+        Self {
+            steady: self.steady + by,
+            wall: self.wall + by,
+        }
+    }
 }
 
 /// Whether a code can start an attempt. It never can again once it couldn't.

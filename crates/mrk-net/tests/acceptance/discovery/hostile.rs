@@ -15,7 +15,7 @@ use crate::support::*;
 fn ac13_an_announcement_can_not_point_at_another_device() {
     let air = Air::new();
     let mac = air.mac(calm());
-    let _searching = mac.search().unwrap();
+    let _searching = air.search(&mac);
     air.say(&Said::paired(&id(1), 80).packet());
     air.say(&Said::paired(&id(2), 1_023).packet());
     let elsewhere = Said {
@@ -32,7 +32,7 @@ fn ac13_an_announcement_can_not_point_at_another_device() {
 fn ac14_an_endless_flood_changes_nothing_and_does_not_hold_the_closing() {
     let air = Air::new();
     let mac = air.mac(Limits::default());
-    let _searching = mac.search().unwrap();
+    let _searching = air.search(&mac);
     let _announcing = mac.announce(Announcement::paired(40_019)).unwrap();
     air.say(&Said::showing(&id(1), 40_020, "0000000a", b"Mac mini").packet());
     until("the real one", &mac, |n| names(n) == ["Mac mini"]);
@@ -90,7 +90,7 @@ fn ac15_a_thousand_questions_get_one_answer() {
 fn ac16_packets_that_make_no_sense_are_ignored() {
     let air = Air::new();
     let mac = air.mac(calm());
-    let _searching = mac.search().unwrap();
+    let _searching = air.search(&mac);
     let good = Said::showing(&id(1), 40_024, "0000000a", b"Mac mini").packet();
     let to_itself = [&good[..12], &[192, 12, 0, 12, 0, 1]].concat();
     let many = [&[0, 0, 132, 0, 0, 0, 255, 255, 0, 0, 0, 0][..], &good[12..]].concat();
@@ -118,7 +118,7 @@ fn ac16_packets_that_make_no_sense_are_ignored() {
 fn ac17_a_name_arrives_clean_on_one_line_and_not_too_long() {
     let air = Air::new();
     let mac = air.mac(calm());
-    let _searching = mac.search().unwrap();
+    let _searching = air.search(&mac);
     let dirty = "  Mac\u{202e}\u{200b} de\r\n\tAna\u{7}\u{2028}\u{feff}  ";
     air.say(&Said::showing(&id(1), 40_025, "0000000a", "\u{202e}\n ".as_bytes()).packet());
     air.say(&Said::showing(&id(2), 40_025, "0000000a", &[255, 254]).packet());
@@ -145,7 +145,7 @@ fn ac18_nothing_found_or_said_is_logged_or_printed() {
     let announcement = Announcement::showing_code(40_026, named(mark));
     printed += &format!("{announcement:?}");
     let showing = mac.announce(announcement).unwrap();
-    let searching = mac.search().unwrap();
+    let searching = air.search(&mac);
     air.say(&Said::showing(&id(usize::MAX), 40_027, "0000000a", b"Notebook de Renca").packet());
     let found = until("the other", &mac, |n| n.macs.len() == 1);
     printed += &format!("{showing:?} {searching:?} {found:?} {:?}", found.macs[0]);

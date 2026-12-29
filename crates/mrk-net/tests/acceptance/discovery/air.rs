@@ -123,6 +123,14 @@ impl Air {
         Discovery::on(self.port, Arc::new(|| vec![loopback()]), limits).unwrap()
     }
 
+    /// Starts a search and waits for its first question: from then on the Mac hears.
+    pub fn search(&self, mac: &Discovery) -> Searching {
+        let before = self.count(&question());
+        let searching = mac.search().unwrap();
+        soon("a question", || self.count(&question()) > before);
+        searching
+    }
+
     /// Says these bytes as a device that isn't ours would.
     pub fn say(&self, bytes: &[u8]) {
         self.raw.send_to(bytes, (GROUP, self.port)).unwrap();

@@ -132,10 +132,15 @@ fn ac05_the_readable_name_is_said_only_while_a_code_shows() {
     let mut marks = Vec::new();
     for _ in 0..3 {
         let name = named("MacBook Air de Ana");
+        // After the last round's goodbye.
         let before = air.announced().len();
         let _showing = mac.announce(Announcement::showing_code(40_006, name));
-        soon("the code", || air.announced().len() > before);
-        let packet = air.announced().swap_remove(before);
+        let code = || {
+            let mut new = air.announced().into_iter().skip(before);
+            new.find(|p| find(p, b"code="))
+        };
+        soon("the code", || code().is_some());
+        let packet = code().unwrap();
         assert!(find(&packet, b"MacBook Air de Ana"));
         let mark = mark_in(&packet);
         assert!(!marks.contains(&mark), "a new code has the same mark");
@@ -152,34 +157,30 @@ fn ac05_the_readable_name_is_said_only_while_a_code_shows() {
 #[test]
 fn ac06_the_random_name_is_new_for_each_launch_and_kept_during_it() {
     let air = Air::new();
-    let mut launches = Vec::new();
-    for _ in 0..3 {
+    for launch in 0..3 {
         let mac = air.mac(quick());
-        let before = air.announced().len();
-        for port in [40_007, 40_008] {
+        for port in [40_100 + launch, 40_200 + launch] {
             let name = named("Mac mini");
             let _showing = mac.announce(Announcement::showing_code(port, name));
             let is_there = |p: &Vec<u8>| find(p, &port.to_be_bytes());
-            soon("the code", || {
-                air.announced()[before..].iter().any(is_there)
-            });
+            soon("the code", || air.announced().iter().any(is_there));
         }
-        mac.close();
-        let mut ids: Vec<_> = air.announced()[before..].iter().map(|p| id_in(p)).collect();
-        ids.dedup();
-        assert_eq!(ids.len(), 1, "it changed during a launch");
-        launches.extend(ids);
     }
-    assert_ne!(launches[0], launches[1]);
-    assert_ne!(launches[1], launches[2]);
-    assert_ne!(launches[0], launches[2]);
+    let mut ids: Vec<_> = air.announced().iter().map(|p| id_in(p)).collect();
+    ids.dedup();
+    assert_eq!(
+        ids.len(),
+        3,
+        "it changed during a launch, or didn't between two"
+    );
+    assert_ne!(ids[0], ids[2]);
 }
 
 #[test]
 fn ac07_the_list_keeps_its_order_and_tells_a_new_code() {
     let air = Air::new();
     let mac = air.mac(calm());
-    let _searching = mac.search().unwrap();
+    let _searching = air.search(&mac);
     // Two from the raw device, the most one address may have, so a third comes only once one goes.
     let ana = Said::showing(&id(9), 40_009, "0000000a", b"Mac de Ana");
     let paired = Said::paired(&id(1), 40_010);
@@ -210,7 +211,7 @@ fn ac07_the_list_keeps_its_order_and_tells_a_new_code() {
 fn ac08_a_mac_that_vanishes_leaves_however_long_it_claimed() {
     let air = Air::new();
     let mac = air.mac(quick());
-    let _searching = mac.search().unwrap();
+    let _searching = air.search(&mac);
     let a_year = Said {
         ttl: 31_536_000,
         ..Said::showing(&id(1), 40_012, "0000000a", b"Mac mini")
@@ -227,7 +228,7 @@ fn ac08_a_mac_that_vanishes_leaves_however_long_it_claimed() {
 fn ac09_a_mac_never_finds_itself() {
     let air = Air::new();
     let mac = air.mac(quick());
-    let _searching = mac.search().unwrap();
+    let _searching = air.search(&mac);
     let name = named("Este Mac");
     let _showing = mac.announce(Announcement::showing_code(40_013, name));
     let own = air.first_announced();
@@ -267,7 +268,8 @@ fn ac19_closing_ends_it_all_within_a_second_and_another_can_start() {
         if announces {
             let last = air.heard().pop().unwrap();
             let said = Said::paired(&id_in(&last), 40_015);
-            assert_eq!(last, Said { ttl: 0, ..said }.packet(), "no goodbye");
+            let goodbye = Said { ttl: 0, ..said }.packet();
+            soon("two goodbyes", || air.count(&goodbye) == 2);
         }
         drop((announcing, searching));
         assert_eq!(air.said_in(ms(500)), Vec::<Vec<u8>>::new());

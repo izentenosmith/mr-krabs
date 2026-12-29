@@ -1,60 +1,38 @@
-//! Declared only: nothing is announced or found yet.
+//! How the two Macs of a household find each other on the home network: Bonjour, or multicast DNS,
+//! reduced to what they need (docs/05). Whatever is heard is a hint: anyone on the network can say
+//! anything, so only the pairing code or the paired key decides who a Mac is.
+//!
+//! A [`Discovery`] says nothing by itself. While [`Announcing`] it can be found; while
+//! [`Searching`] it asks, and [`Discovery::next`] tells what it finds.
+
+mod found;
+mod interfaces;
+mod link;
+mod name;
+mod packet;
+mod worker;
 
 use std::fmt;
-use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::net::SocketAddr;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
 use std::time::Duration;
 
-use crate::{Limits, NetError};
+pub use interfaces::{Interface, Interfaces, choose};
+pub use name::ReadableName;
 
+use crate::{Limits, NetError, lock, wait_while};
+use packet::Said;
+use worker::Worker;
+
+/// Of multicast DNS.
+const PORT: u16 = 5_353;
+/// The goodbyes and the thread's last turn fit in it.
+const CLOSING: Duration = Duration::from_secs(1);
+
+/// A Mac's name for the others: random, and new each time the app opens.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MacId([u8; 16]);
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CodeMark([u8; 4]);
-#[derive(Clone, PartialEq, Eq)]
-pub struct ReadableName(String);
-#[derive(Clone, PartialEq, Eq)]
-pub struct ShownCode {
-    pub name: ReadableName,
-    pub mark: CodeMark,
-}
-#[derive(Clone, PartialEq, Eq)]
-pub struct FoundMac {
-    pub id: MacId,
-    pub addresses: Vec<SocketAddr>,
-    pub code: Option<ShownCode>,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Network {
-    Unknown,
-    Working,
-    Blocked,
-    NoNetwork,
-}
-#[derive(Clone, PartialEq, Eq)]
-pub struct Nearby {
-    pub macs: Vec<FoundMac>,
-    pub network: Network,
-}
-#[derive(Clone)]
-pub struct Announcement;
-pub struct Announcing;
-pub struct Searching;
-pub struct Discovery;
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct Interface {
-    pub name: String,
-    pub address: Ipv4Addr,
-    pub mask: Ipv4Addr,
-    pub is_up: bool,
-    pub is_point_to_point: bool,
-}
-pub type Interfaces = Arc<dyn Fn() -> Vec<Interface> + Send + Sync>;
-
-pub fn choose(_all: Vec<Interface>) -> Vec<Interface> {
-    Vec::new()
-}
 
 impl MacId {
     pub fn as_bytes(&self) -> &[u8; 16] {
@@ -62,44 +40,267 @@ impl MacId {
     }
 }
 
-impl ReadableName {
-    pub fn new(_text: &str) -> Option<Self> {
-        None
-    }
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+/// Changes with each code shown. Random: it says nothing of the code.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CodeMark([u8; 4]);
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ShownCode {
+    pub name: ReadableName,
+    pub mark: CodeMark,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct FoundMac {
+    pub id: MacId,
+    /// Where to dial, the first heard first; there is always one.
+    pub addresses: Vec<SocketAddr>,
+    /// `None` for a Mac that is paired already, with whomever.
+    pub code: Option<ShownCode>,
+}
+
+/// Whether this Mac can use the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Network {
+    /// Not known yet.
+    Unknown,
+    Working,
+    /// There is one, but it takes nothing: macOS hasn't allowed it, or a VPN prevents it.
+    Blocked,
+    /// No Wi-Fi or cable of a private network.
+    NoNetwork,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Nearby {
+    /// In the order found. Always empty unless searching.
+    pub macs: Vec<FoundMac>,
+    pub network: Network,
+}
+
+impl Nearby {
+    const NOTHING: Self = Self {
+        macs: Vec::new(),
+        network: Network::Unknown,
+    };
+}
+
+/// What to say of this Mac.
+#[derive(Clone)]
+pub struct Announcement {
+    port: u16,
+    name: Option<ReadableName>,
 }
 
 impl Announcement {
-    pub fn paired(_port: u16) -> Self {
-        Self
+    /// `port` is where its [`Listener`](crate::Listener) listens.
+    pub fn paired(port: u16) -> Self {
+        Self { port, name: None }
     }
-    pub fn showing_code(_port: u16, _name: ReadableName) -> Self {
-        Self
+
+    /// `port` is where its [`PairingHost`](crate::PairingHost) listens. Everybody on the network
+    /// can read the name. Announce again for each new code, so that the others can tell.
+    pub fn showing_code(port: u16, name: ReadableName) -> Self {
+        Self {
+            port,
+            name: Some(name),
+        }
+    }
+}
+
+/// Announces this Mac and searches for others, on every home network it is in. Follows the network
+/// as it changes, and goes on trying when it fails. It has a thread while it does either.
+pub struct Discovery {
+    id: MacId,
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    port: u16,
+    interfaces: Interfaces,
+    limits: Limits,
+    state: Mutex<State>,
+    /// What to do changed.
+    ordered: Condvar,
+    /// What is known changed, or the thread ended.
+    told: Condvar,
+}
+
+struct State {
+    announcing: Option<(Ticket, Said)>,
+    searching: Option<Ticket>,
+    last_ticket: Ticket,
+    is_closed: bool,
+    has_thread: bool,
+    nearby: Nearby,
+    /// What the caller knows.
+    given: Nearby,
+}
+
+/// Which call of `announce` or `search` it is: a guard ends its own and no later one.
+type Ticket = u64;
+
+impl State {
+    fn is_idle(&self) -> bool {
+        self.announcing.is_none() && self.searching.is_none()
+    }
+
+    fn ticket(&mut self) -> Ticket {
+        self.last_ticket += 1;
+        self.last_ticket
     }
 }
 
 impl Discovery {
-    pub fn new(_limits: Limits) -> Result<Self, NetError> {
-        Ok(Self)
+    /// Keep one while the app is open: the others know this Mac by a name that is new in each.
+    pub fn new(limits: Limits) -> Result<Self, NetError> {
+        Self::on(PORT, Arc::new(interfaces::of_this_mac), limits)
     }
-    pub fn on(_port: u16, _interfaces: Interfaces, _limits: Limits) -> Result<Self, NetError> {
-        Ok(Self)
+
+    /// For the tests: another port, and the interfaces that `interfaces` gives, unchecked.
+    #[doc(hidden)]
+    pub fn on(port: u16, interfaces: Interfaces, limits: Limits) -> Result<Self, NetError> {
+        let state = State {
+            announcing: None,
+            searching: None,
+            last_ticket: 0,
+            is_closed: false,
+            has_thread: false,
+            nearby: Nearby::NOTHING,
+            given: Nearby::NOTHING,
+        };
+        let shared = Shared {
+            port,
+            interfaces,
+            limits,
+            state: Mutex::new(state),
+            ordered: Condvar::new(),
+            told: Condvar::new(),
+        };
+        Ok(Self {
+            id: MacId(random()?),
+            shared: Arc::new(shared),
+        })
     }
-    pub fn announce(&self, _announcement: Announcement) -> Result<Announcing, NetError> {
-        Ok(Announcing)
+
+    /// Says it until what this gives is dropped, and then says goodbye. Another call replaces it.
+    pub fn announce(&self, announcement: Announcement) -> Result<Announcing, NetError> {
+        let mark = CodeMark(random()?);
+        let code = announcement.name.map(|name| ShownCode { name, mark });
+        let (id, port) = (self.id, announcement.port);
+        let ticket = self.order(|state, ticket| {
+            state.announcing = Some((ticket, Said { id, port, code }));
+        })?;
+        let shared = self.shared.clone();
+        Ok(Announcing { ticket, shared })
     }
+
+    /// Searches until what this gives is dropped, and then forgets what it found. Another call
+    /// replaces it.
     pub fn search(&self) -> Result<Searching, NetError> {
-        Ok(Searching)
+        let ticket = self.order(|state, ticket| state.searching = Some(ticket))?;
+        let shared = self.shared.clone();
+        Ok(Searching { ticket, shared })
     }
+
+    fn order(&self, order: impl FnOnce(&mut State, Ticket)) -> Result<Ticket, NetError> {
+        let mut state = lock(&self.shared.state);
+        if state.is_closed {
+            return Err(NetError::Closed);
+        }
+        if !state.has_thread {
+            // It waits for this lock before it looks at anything.
+            let mut worker = Worker::new(self.id, self.shared.clone());
+            let started = thread::Builder::new().spawn(move || worker.run());
+            started.map_err(NetError::no_thread)?;
+            state.has_thread = true;
+        }
+        let ticket = state.ticket();
+        order(&mut state, ticket);
+        self.shared.ordered.notify_all();
+        Ok(ticket)
+    }
+
+    /// What is known now, once it isn't what the last call gave, or `None` if `wait` ends first.
+    /// Changes come four times a second at most; what changed meanwhile comes together. After
+    /// closing, [`NetError::Closed`].
     pub fn next(&self, wait: Duration) -> Result<Option<Nearby>, NetError> {
-        std::thread::sleep(wait);
-        Ok(None)
+        let shared = &self.shared;
+        let is_same = |state: &mut State| !state.is_closed && state.nearby == state.given;
+        let mut state = wait_while(&shared.told, &shared.state, wait, is_same);
+        if state.is_closed {
+            return Err(NetError::Closed);
+        }
+        if state.nearby == state.given {
+            return Ok(None);
+        }
+        state.given = state.nearby.clone();
+        Ok(Some(state.given.clone()))
     }
-    pub fn close(&self) {}
+
+    /// Says goodbye and ends everything, for good. Waits for that, a second at most.
+    pub fn close(&self) {
+        let shared = &self.shared;
+        let mut state = lock(&shared.state);
+        state.is_closed = true;
+        state.announcing = None;
+        state.searching = None;
+        drop(state);
+        shared.ordered.notify_all();
+        shared.told.notify_all();
+        drop(wait_while(&shared.told, &shared.state, CLOSING, |state| {
+            state.has_thread
+        }));
+    }
 }
 
+impl Drop for Discovery {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// This Mac can be found. Ends when dropped.
+#[must_use = "dropping it ends the announcement"]
+pub struct Announcing {
+    ticket: Ticket,
+    shared: Arc<Shared>,
+}
+
+impl Drop for Announcing {
+    fn drop(&mut self) {
+        let mut state = lock(&self.shared.state);
+        if matches!(&state.announcing, Some((ticket, _)) if *ticket == self.ticket) {
+            state.announcing = None;
+            self.shared.ordered.notify_all();
+        }
+    }
+}
+
+/// This Mac looks for others. Ends when dropped.
+#[must_use = "dropping it ends the search"]
+pub struct Searching {
+    ticket: Ticket,
+    shared: Arc<Shared>,
+}
+
+impl Drop for Searching {
+    fn drop(&mut self) {
+        let mut state = lock(&self.shared.state);
+        if state.searching == Some(self.ticket) {
+            state.searching = None;
+            self.shared.ordered.notify_all();
+        }
+    }
+}
+
+fn random<const N: usize>() -> Result<[u8; N], NetError> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).map_err(|_| NetError::Io(std::io::ErrorKind::Other))?;
+    Ok(bytes)
+}
+
+/// Names, addresses and random names say who is at home.
 macro_rules! hides {
     ($($name:ident),*) => {$(
         impl fmt::Debug for $name {
