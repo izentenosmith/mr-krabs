@@ -664,7 +664,7 @@ impl Write<'_> {
         let values = std::iter::once(Sql::Text(id.clone())).chain(values.into_iter().map(|v| v.1));
         conn.prepare_cached(&sql)
             .and_then(|mut s| s.execute(params_from_iter(values)))
-            .map_err(|e| refusal(e, c))?;
+            .map_err(|e| refusal(conn, e, c))?;
         if let Some(last) = last {
             // A row carries the last stamp of its fields (docs/05).
             let sql = format!(
@@ -949,8 +949,9 @@ fn column_value(value: &Value) -> Sql {
 }
 
 /// A rule of the schema that the row breaks as it was sent is the sender's fault. One that only the
-/// two Macs' changes together break, or a name or key both use, is a case not merged yet.
-fn refusal(e: rusqlite::Error, c: &Change<'_>) -> SyncError {
+/// two Macs' changes together break, or a name or key both use, is a case not merged yet. So is one
+/// that a column of this Mac may break, which the sender can't know of.
+fn refusal(conn: &Connection, e: rusqlite::Error, c: &Change<'_>) -> SyncError {
     let is_check = matches!(&e, rusqlite::Error::SqliteFailure(f, _)
         if f.code == ErrorCode::ConstraintViolation
             && f.extended_code == ffi::SQLITE_CONSTRAINT_CHECK);
@@ -963,9 +964,22 @@ fn refusal(e: rusqlite::Error, c: &Change<'_>) -> SyncError {
                     .is_some_and(|m| m.value == theirs.value)
         })
     });
-    if is_check && is_as_sent {
+    if is_check && is_as_sent && !holds_withheld(conn, c).unwrap_or(true) {
         SyncError::Malformed
     } else {
         StoreError::from(e).into()
     }
+}
+
+/// This Mac's row has a value in a column that is never sent.
+fn holds_withheld(conn: &Connection, c: &Change<'_>) -> Result<bool> {
+    if c.table.withheld.is_empty() {
+        return Ok(false);
+    }
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM {} WHERE id = ?1 AND ({} IS NOT NULL))",
+        c.table.name,
+        c.table.withheld.join(" IS NOT NULL OR ")
+    );
+    Ok(conn.query_row(&sql, [&c.theirs.id], |r| r.get(0))?)
 }
