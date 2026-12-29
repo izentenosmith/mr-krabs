@@ -67,7 +67,14 @@ export function AppLayout() {
         {/* The menu and the accounts scroll as one block (Design/DEC-1036). `relative`: the hidden
             (`sr-only`, absolute) texts scroll with it instead of making the window taller. The
             padding keeps focus rings whole and the rest spacing at 24px. */}
-        <div className="relative -mx-3 flex min-h-0 flex-1 scroll-py-2 flex-col gap-6 overflow-y-auto px-3 py-6">
+        <div
+          className="relative -mx-3 flex min-h-0 flex-1 scroll-py-2 flex-col gap-6 overflow-y-auto px-3 py-6"
+          // The browser leaves a control with no width at rest (a row's edit button) half under the
+          // footer. Keyboard focus only: on a press the control would move from under the pointer.
+          onFocus={(e) => {
+            if (e.target.matches(":focus-visible")) e.target.scrollIntoView({ block: "nearest" });
+          }}
+        >
           <nav aria-label={t("shell.nav")}>
             <ul className="flex flex-col gap-0.5">
               {navItems.map((item) => (

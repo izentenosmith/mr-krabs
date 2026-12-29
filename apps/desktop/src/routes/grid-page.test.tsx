@@ -3,7 +3,7 @@
 // (route flag → classes); the sizes are measured in a browser (the PR's log).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRoute, createRouter } from "@tanstack/react-router";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 
 import { GridPage, GridRegion } from "@/components/treegrid/GridRegion";
 import { appLayoutRoute, rootRoute } from "@/routes/tree";
@@ -104,6 +104,24 @@ it("a grid page bounds the shell to the window; its region fills the rest and sc
   // The keyboard's horizontal-scroll guard key can't be removed by a caller (F8).
   expect(region).toHaveAttribute("data-treegrid-scroll");
   expectFixedSidebar();
+});
+
+it("keyboard focus brings a sidebar control fully into the scrolling block; a press scrolls nothing", async () => {
+  // An edit button has no width at rest, so the browser leaves it half under the footer (measured
+  // in Chromium). A press must not scroll: the control would move from under the pointer.
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+  renderAt("/plain");
+  await screen.findByRole("heading", { name: "Página" });
+  const plus = screen.getByRole("button", { name: "Nueva cuenta" });
+  const keyboard = vi.spyOn(plus, "matches").mockReturnValue(false);
+  act(() => plus.focus());
+  expect(scroll).not.toHaveBeenCalled();
+  act(() => plus.blur());
+  keyboard.mockImplementation((selector) => selector === ":focus-visible");
+  act(() => plus.focus());
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+  expect(scroll.mock.contexts[0]).toBe(plus);
+  scroll.mockRestore();
 });
 
 it("a non-grid child of a grid route keeps window scroll: the leaf route decides (F1)", async () => {
