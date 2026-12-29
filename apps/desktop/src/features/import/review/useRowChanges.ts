@@ -28,7 +28,9 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
       return answer;
     } catch (raw) {
       if (await isGone(raw)) return null;
-      void refreshReview(qc, batchId); // what it was refused for may have changed, or only its answer failed
+      // What it was refused for may have changed, or only its answer failed.
+      void refreshReview(qc, batchId);
+      void qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
       throw raw;
     } finally {
       setSaving(false);

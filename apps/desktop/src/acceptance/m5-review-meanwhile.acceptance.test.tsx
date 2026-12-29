@@ -563,3 +563,15 @@ it("C24: after an account change that wasn't answered, the rows are read again t
   await button("Importar 1 en Ahorro casa");
   await waitFor(() => expect(line("CINE")).toHaveTextContent("Omitir"));
 });
+
+it("C3: a change whose answer is lost brings the counts with the rows", async () => {
+  load([bare(9, "CINE"), row(10, "FERIA")]);
+  await openTable();
+  api.import.updateRows.mockImplementationOnce(() => {
+    change("r-9", { decision: "skip", pendingReason: null });
+    return Promise.reject(refuse("INTERNAL"));
+  });
+  fireEvent.click(await menuItem("CINE", "Omitir"));
+  const el = await button("Importar 1 en Visa Hogar");
+  await waitFor(() => expect(el).not.toHaveAttribute("aria-disabled", "true"));
+});
