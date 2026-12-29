@@ -100,6 +100,26 @@ describe("B1 — Ajustes → Respaldo", () => {
     await expectNoAxeViolations();
   });
 
+  it("the card says what a backup keeps of an import under review, under its description, in both languages (DEC-936)", async () => {
+    const { default: i18n } = await import("@/i18n");
+    const line = async (card: string, desc: RegExp) => {
+      const c = (await screen.findByRole("heading", { level: 3, name: card })).closest("section")!;
+      return within(c).getByText(desc).nextElementSibling?.textContent;
+    };
+    renderApp("/settings");
+    expect(await line("Respaldo", /^Guarda una copia cifrada/)).toBe(
+      "Si creas un respaldo con una importación en revisión, el archivo conserva su texto del banco, aunque después termines o descartes la revisión.",
+    );
+    await act(async () => void (await i18n.changeLanguage("en")));
+    try {
+      expect(await line("Backup", /^Save an encrypted copy/)).toBe(
+        "If you create a backup while an import is under review, the file keeps its bank text, even if you later finish or discard the review.",
+      );
+    } finally {
+      await act(async () => void (await i18n.changeLanguage("es-CL")));
+    }
+  });
+
   it("REQ-903: folder pick → passphrase twice with the unrecoverable warning → backup_create; the file name shows and focus returns", async () => {
     const qc = testQueryClient();
     renderApp("/settings", qc);

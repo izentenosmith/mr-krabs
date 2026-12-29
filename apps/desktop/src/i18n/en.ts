@@ -177,6 +177,9 @@ export const en: Messages<typeof esCL> = {
   backup: {
     card: "Backup",
     desc: "Save an encrypted copy of all your data to a folder you choose (for example, iCloud Drive).",
+    /** What a backup made during an import's review keeps (DEC-936). */
+    reviewText:
+      "If you create a backup while an import is under review, the file keeps its bank text, even if you later finish or discard the review.",
     create: "Create backup…",
     restore: "Restore…",
     createTitle: "Create backup",
