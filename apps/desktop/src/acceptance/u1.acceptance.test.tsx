@@ -1303,7 +1303,11 @@ describe("U1 Categories page — iteration 2 remediation", () => {
     fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Frutas" } });
     fireEvent.click(d.getByRole("button", { name: "Crear" }));
     await waitFor(() => expect(api.category.create).toHaveBeenCalled());
-    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    const cancel = d.getByRole("button", { name: "Cancelar" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true"); // R4, DEC-1005: it keeps focus, so never native `disabled`
+    act(() => cancel.focus());
+    fireEvent.click(cancel);
+    expect(cancel).toHaveFocus();
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.getByRole("dialog", { name: "Nueva categoría" })).toBeInTheDocument();
     await act(async () => c.reject(new ApiError("CONFLICT", "x")));
@@ -1644,7 +1648,11 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     if (command === "create") fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Frutas" } });
     fireEvent.click(d.getByRole("button", { name: submit }));
     await waitFor(() => expect(api.category[command]).toHaveBeenCalled());
-    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    const cancel = d.getByRole("button", { name: "Cancelar" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true"); // R4, DEC-1005: it keeps focus, so never native `disabled`
+    act(() => cancel.focus());
+    fireEvent.click(cancel);
+    expect(cancel).toHaveFocus();
     fireEvent.keyDown(dialog, { key: "Escape" });
     fireEvent.pointerDown(document.body);
     expect(screen.getByRole("dialog", { name: title })).toBe(dialog);

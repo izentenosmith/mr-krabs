@@ -986,7 +986,7 @@ describe("U1 card page — iteration 2 remediation", () => {
     expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
   });
 
-  it("F30: after a navigation to a page whose title takes no focus, the layout keeps no observer on the page", async () => {
+  it("F30: after a navigation the page's title has focus and the layout keeps no observer on the page", async () => {
     const observe = MutationObserver.prototype.observe;
     const disconnect = MutationObserver.prototype.disconnect;
     const live = new Set<MutationObserver>();
@@ -1002,9 +1002,9 @@ describe("U1 card page — iteration 2 remediation", () => {
     await title();
     (document.activeElement as HTMLElement | null)?.blur();
     history.push("/categories");
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    const arrived = await screen.findByRole("heading", { level: 2, name: "Categorías" });
     await pause(50);
-    expect(document.activeElement).toBe(document.body);
+    expect(arrived).toHaveFocus(); // every page's title takes it now (R13)
     expect(live.size).toBe(0);
   });
 
