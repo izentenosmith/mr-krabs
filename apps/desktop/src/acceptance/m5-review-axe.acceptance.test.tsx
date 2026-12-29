@@ -17,7 +17,7 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  resetReview((code) => new ApiError(code as "NOT_FOUND", "x"));
+  resetReview((code, fields) => new ApiError(code as "NOT_FOUND", "x", fields));
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -126,7 +126,7 @@ describe("C26: axe finds nothing on the review", () => {
     ["a recurring item", { candidates: [candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", categoryId: null, score: null })] }, /^Registrar y marcar como pagado: Arriendo/],
     ["the card's payment", { decision: "pending", pendingReason: "maybe_payment" }, "Es el pago de la tarjeta"],
     ["a cell that failed", { ...unread(9, "LINEA") }, null],
-  ])("in a row's dialog: %s, also with something missing", async (_, over, answer) => {
+  ])("in a row's dialog: %s, also with what it is missing, if anything", async (name, over, answer) => {
     load([row(9, "LINEA", { ...over, categoryId: null, categorySource: null })]);
     await openTable("?filter=all");
     await rowOf("LINEA");
@@ -134,8 +134,9 @@ describe("C26: axe finds nothing on the review", () => {
     await expectNoAxeViolations();
     if (answer) choose(d, answer);
     await expectNoAxeViolations();
+    if (name === "already recorded") return; // nothing to ask: "Guardar" closes it
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    if (answer && !String(answer).includes("registrada")) await d.findAllByText(/^Elige /);
+    await d.findAllByText(/^Elige /);
     await expectNoAxeViolations();
   });
 });

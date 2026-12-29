@@ -199,16 +199,27 @@ function patched(r: Row, { choice, ...patch }: ImportRowsUpdateInput["patch"]): 
   const next = { ...r };
   if (patch.categoryId) Object.assign(next, { categoryId: patch.categoryId, categorySource: "user" });
   if (patch.description !== undefined) next.description = patch.description || r.fileDescription;
-  if (patch.memo !== undefined) next.memo = patch.memo;
-  if (choice?.type === "restore") Object.assign(next, { decision: next.categoryId ? "create" : "pending", canRestore: false });
-  else if (choice)
+  for (const field of ["memo", "firstDueMonth", "interestCategoryId"] as const) if (patch[field] != null) Object.assign(next, { [field]: patch[field] });
+  if (patch.status) next.status = patch.status;
+  if (patch.cashPrice != null) next.cashPrice = patch.cashPrice === "" ? null : clp(`$${patch.cashPrice}`);
+  if (choice?.type === "restore") Object.assign(next, { decision: "create", canRestore: false });
+  else if (choice) {
+    const recurringRuleId = ("recurringRuleId" in choice && choice.recurringRuleId) || null;
     Object.assign(next, {
       decision: choice.type,
       pendingReason: null,
       canRestore: choice.type === "skip",
       matchedEntryId: "entryId" in choice ? choice.entryId : null,
       transferAccountId: "accountId" in choice ? choice.accountId : null,
+      installmentId: "installmentId" in choice ? choice.installmentId : null,
+      recurringRuleId,
     });
+    const item = recurringRuleId && r.candidates.find((c) => c.recurringRuleId === recurringRuleId);
+    // The item's category wins, unless the user chose one.
+    if (item && next.categorySource !== "user") Object.assign(next, { categoryId: item.categoryId, categorySource: null });
+  }
+  const isNew = ["create", "installment_purchase", "installment_rest"].includes(next.decision);
+  if (isNew && !next.categoryId) Object.assign(next, { decision: "pending", pendingReason: "category_missing" });
   if (next.categoryId && next.pendingReason === "category_missing") Object.assign(next, { decision: "create", pendingReason: null });
   return next;
 }
@@ -222,28 +233,29 @@ export function record(over: Partial<ImportBatchDto> = {}) {
   return { type: "committed" as const, batch: done };
 }
 
-export function resetReview(reject: (code: string) => Error) {
+export function resetReview(reject: (code: string, fields?: Record<string, string>) => Error) {
   resetImports(reject);
   load([]);
   api.import.rows.mockImplementation(({ filter, cursor, limit }: ImportRowsQuery) => {
-    const from = Number(cursor ?? 0);
     const size = limit ?? 100;
     if (size > 500) return Promise.reject(reject("VALIDATION"));
-    const all = review.rows.filter(FITS[filter]);
-    return Promise.resolve({ items: all.slice(from, from + size).map(shown), nextCursor: from + size < all.length ? String(from + size) : null });
+    // The last line of the page before, as in Rust: rows that leave the filter meanwhile shift nothing.
+    const left = review.rows.filter((r) => FITS[filter](r) && r.line > Number(cursor ?? 0));
+    const items = left.slice(0, size);
+    return Promise.resolve({ items: items.map(shown), nextCursor: items.length < left.length ? String(items.at(-1)!.line) : null });
   });
   api.import.updateRows.mockImplementation((input: ImportRowsUpdateInput) => {
     const asked = chosen(input);
     const can = asked.filter((r) => !refusedBy(r, input.patch));
     // One alone says why it can't; of several, those are left and counted.
-    if (can.length === 0 && input.rows.type === "ids" && input.rows.ids.length === 1) return Promise.reject(reject("VALIDATION"));
+    if (can.length === 0 && input.rows.type === "ids" && input.rows.ids.length === 1) return Promise.reject(reject("VALIDATION", refusedBy(asked[0]!, input.patch) ?? undefined));
     const ids = new Set(can.map((r) => r.id));
     review.rows = review.rows.map((r) => (ids.has(r.id) ? patched(r, input.patch) : r));
     return Promise.resolve(answer(ids.size, asked.length - ids.size));
   });
   api.import.unknownCategories.mockImplementation(() => Promise.resolve([...review.unknown]));
   api.import.resolveCategory.mockImplementation(({ name, appliesTo, target }: ImportCategoryResolveInput) => {
-    if (appliesTo === "charges" && target.type === "category" && target.categoryId === "c-salary") return Promise.reject(reject("VALIDATION"));
+    if (appliesTo === "charges" && target.type === "category" && target.categoryId === "c-salary") return Promise.reject(reject("VALIDATION", { "target.categoryId": "errors.field.wrongKind" }));
     review.unknown = review.unknown.filter((u) => u.name !== name);
     return Promise.resolve(answer(1));
   });

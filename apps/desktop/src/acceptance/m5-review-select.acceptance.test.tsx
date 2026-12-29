@@ -15,7 +15,7 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  resetReview((code) => new ApiError(code as "NOT_FOUND", "x"));
+  resetReview((code, fields) => new ApiError(code as "NOT_FOUND", "x", fields));
   localStorage.clear();
   sessionStorage.clear();
 });

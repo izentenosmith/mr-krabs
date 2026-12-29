@@ -17,7 +17,7 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  resetReview((code) => new ApiError(code as "NOT_FOUND", "x"));
+  resetReview((code, fields) => new ApiError(code as "NOT_FOUND", "x", fields));
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -174,6 +174,17 @@ describe("Focus: a user who moved on isn't pulled back", () => {
     expect(el).toHaveFocus();
   });
 
+  it("from a Commit that needs the user again", async () => {
+    const { late: commit } = await saving();
+    const el = await moveOn();
+    change("r-9", { decision: "pending", pendingReason: "category_missing", categoryId: null });
+    await act(async () => commit.resolve({ type: "needs_review", rowIds: ["r-9"], budgetsChanged: false }));
+    await act(async () => report(null));
+    await rowOf("CINE");
+    await settle();
+    expect(el).toHaveFocus();
+  });
+
   it("another filter forgets the row that was waited for", async () => {
     load([...two, transfer]);
     await openTable();
@@ -182,12 +193,12 @@ describe("Focus: a user who moved on isn't pulled back", () => {
     fireEvent.click(await filter("Transferencias"));
     await rowOf("AHORRO");
     await answered();
-    const all = await filter("Todas");
-    act(() => all.focus());
-    fireEvent.click(all);
+    // Focus rests on nothing, so only the other filter keeps the row from taking it.
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.click(await filter("Todas"));
     await rowOf("CINE");
     await settle();
-    expect(line("FERIA")).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
   });
 });
 
@@ -317,7 +328,9 @@ describe("Another import starts with the review open", () => {
     expect(screen.getByRole("combobox", { name: "Categoría para Taxi" })).toHaveAttribute("aria-disabled", "true");
     expect(await filter("Todas")).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(await button("Ver"));
+    await settle();
     expect(await filter("Por resolver")).toBeChecked();
+    expect(screen.queryByRole("group", { name: /seleccionada/ })).not.toBeInTheDocument();
     expect(await primary()).toHaveAttribute("aria-disabled", "true");
     await ends();
     await rowOf("CINE");

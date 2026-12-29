@@ -16,7 +16,7 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  resetReview((code) => new ApiError(code as "NOT_FOUND", "x"));
+  resetReview((code, fields) => new ApiError(code as "NOT_FOUND", "x", fields));
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -354,6 +354,8 @@ describe("C23: what it holds, and an end nobody can tell", () => {
     api.import.get.mockRejectedValue(refuse("INTERNAL"));
     await press("Importar 2 en Visa Hogar");
     await waitFor(() => expect(screen.getAllByRole("alert").length).toBeGreaterThan(0));
+    for (const alert of screen.getAllByRole("alert")) expect(alert).toHaveTextContent(/^Algo salió mal\. Intenta de nuevo\.$/);
+    await title("Revisar importación");
     expect(screen.queryByText(/No se importó nada/)).not.toBeInTheDocument();
     expect(screen.queryByText("developer message")).not.toBeInTheDocument();
   });

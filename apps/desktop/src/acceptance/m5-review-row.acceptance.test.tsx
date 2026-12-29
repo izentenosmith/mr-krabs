@@ -16,7 +16,7 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  resetReview((code) => new ApiError(code as "NOT_FOUND", "x"));
+  resetReview((code, fields) => new ApiError(code as "NOT_FOUND", "x", fields));
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -701,7 +701,7 @@ describe("C14, C15: what was archived or taken meanwhile, and what each answer s
     expect(await d.findByText("Elige una categoría.")).toBeInTheDocument();
     await pickCategory(d, "Ropa");
     fireEvent.click(d.getByRole("button", { name: "Guardar y ver la siguiente" }));
-    expect(await screen.findByRole("dialog", { name: "MAS LEJOS" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "LEJOS" })).toBeInTheDocument();
   });
 
   it("«Guardar» returns to the same row when it stays", async () => {
@@ -762,4 +762,15 @@ it("C17, C18: no name turns the line it is in", async () => {
   api.category.tree.mockResolvedValue(nodes.map((n: { id: string; name: string }) => (n.id === "c-health" ? { ...n, name: marked("Salud") } : n)));
   const d = await opened({ decision: "merge", matchedEntryId: "e-1", options: ["create", "merge", "skip"], candidates: [candidate()] });
   await waitFor(() => expect(option(d, /Farmacia · Salud · −\$8\.500/)).toBeChecked());
+});
+
+it("C20: a row that pays an item says so once saved, with the item's category", async () => {
+  const rent = candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", categoryId: "c-health", score: null });
+  const d = await opened({ candidates: [rent] });
+  choose(d, /^Registrar y marcar como pagado: Arriendo/);
+  save(d);
+  await dialogGone();
+  const el = await rowOf("LINEA");
+  await waitFor(() => expect(el).toHaveTextContent("Paga Arriendo"));
+  expect(el).toHaveTextContent("Salud");
 });
