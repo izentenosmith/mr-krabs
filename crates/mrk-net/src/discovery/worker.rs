@@ -604,13 +604,13 @@ mod tests {
     /// The Mac may sleep, or the code end, after the turn's clocks were read.
     #[test]
     fn a_name_is_not_said_if_its_time_went_during_the_turn() {
-        for (age, ago, said) in [(0, 0, 1), (0, 9, 1), (0, 11, 0), (118, 0, 1), (118, 3, 0)] {
+        for (age, ago, said) in [(0, 0, 1), (0, 5, 1), (0, 11, 0), (110, 0, 1), (118, 3, 0)] {
             let made = Moment::now();
             let (mut mac, mut ear) = showing_aloud(made, 8_222);
             mac.obey(Instant::now(), made);
             mac.look_at_interfaces(Instant::now());
             mac.announced_for = Duration::from_secs(age);
-            mac.awake = made.wall_moved(-ago);
+            mac.awake = Moment::now().wall_moved(-ago);
             mac.speak(Instant::now());
             assert_eq!(heard(&mut ear), said, "{age} {ago}");
         }

@@ -103,10 +103,10 @@ impl Announcement {
     }
 
     /// While `host` shows its code. Everybody on the network can read the name, so it ends by
-    /// itself with the code's time, [`Limits::code_life`] after the code was made, however late or
-    /// often it is announced. The time asleep counts, except that a clock set back meanwhile may
-    /// add as much as it was set back. Stop once the code is used: nothing here knows it. Announce
-    /// again for each new code, so that the others can tell.
+    /// itself [`Limits::code_life`] after the code was made, however late or often it is announced:
+    /// give the host and the [`Discovery`] the same one. The time asleep counts, except that a
+    /// clock set back may add as much as it was set back. Stop once the code is used: nothing here
+    /// knows it. Announce again for each new code, so that the others can tell.
     pub fn showing_code(host: &PairingHost, name: ReadableName) -> Self {
         Self {
             port: host.local_address().port(),

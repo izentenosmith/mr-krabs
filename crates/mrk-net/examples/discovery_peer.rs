@@ -1,6 +1,6 @@
 //! Another Mac, as its own process, for the acceptance tests: it shows a code on loopback, on the
 //! multicast port it is given, and searches too. It prints the port it listens on, and then what
-//! it knows of the first Mac that it finds. It ends when its input does.
+//! it knows of the first Mac that it finds. Then it waits for its input to end.
 
 use std::io::Read;
 use std::net::Ipv4Addr;
