@@ -267,6 +267,24 @@ describe("C25: ⌘Z", () => {
     expect(api.import.undo).not.toHaveBeenCalled();
   });
 
+  // The toast gives focus back to where it was as soon as it loses it, which was behind the dialog.
+  it("from the toast's own button the preview takes focus, and gives it back", async () => {
+    load(two);
+    api.import.undoPreview.mockResolvedValue(undoPreview({ batchId: ID, deletedCount: 2 }));
+    await openTable();
+    await press("Importar 2 en Visa Hogar");
+    await focused(() => screen.getByRole("button", { name: `Deshacer la importación de ${FILE}` }));
+    const undo = await button("Deshacer");
+    act(() => undo.focus());
+    fireEvent.click(undo);
+    const d = await dialog("Deshacer importación");
+    await d.findByText("Se eliminan 2 movimientos creados por la importación.");
+    await focused(() => d.getByRole("heading", { name: "Deshacer importación" }));
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await dialogGone();
+    await focused(() => screen.getByRole("button", { name: `Deshacer la importación de ${FILE}` }));
+  });
+
   it("brings back an archived category once, then does nothing", async () => {
     open("/categories");
     await title("Categorías");

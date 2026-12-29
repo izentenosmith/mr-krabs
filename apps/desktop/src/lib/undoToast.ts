@@ -12,7 +12,12 @@ export function undoToast(text: string, label: string, undo: () => void) {
     undos.delete(id);
     undo();
   };
-  const id = toast(text, { duration: UNDO_MS, action: { label, onClick: run } });
+  const onClick = () => {
+    // Sonner gives focus back when it leaves the toast: now, not from under a dialog this opens.
+    if (document.activeElement?.closest("[data-sonner-toaster]")) (document.activeElement as HTMLElement).blur();
+    run();
+  };
+  const id = toast(text, { duration: UNDO_MS, action: { label, onClick } });
   undos.set(id, run);
 }
 
