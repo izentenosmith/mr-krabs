@@ -19,7 +19,8 @@ export const isTransfer = (row: ImportRowDto) =>
   row.decision === "convert" ||
   (row.decision === "merge" && row.candidates.some((c) => c.kind === "recorded_transfer" && c.entryId === row.matchedEntryId));
 
-const joined = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(" · ");
+/** One line of texts, whoever wrote them. */
+const joined = (...parts: (string | null | undefined | false)[]) => inLine(parts.filter(Boolean).join(" · "));
 
 /** What the table says of a row (pages/importar.md "Rows"): Rust's decision in the user's words. */
 export function useRowWords(names: RuleNames) {
@@ -27,7 +28,7 @@ export function useRowWords(names: RuleNames) {
   const dates = usePeriodNames();
   const cuota = (row: ImportRowDto) => row.installment && t("import.review.installment", { n: row.installment.number, total: row.installment.total });
   const cuotas = (count: number | null | undefined) => (count == null ? undefined : t("import.review.installments", { count }));
-  const recorded = (c?: ImportCandidateDto) => c && joined(inLine(c.description), c.date && dates.dayShort(c.date));
+  const recorded = (c?: ImportCandidateDto) => c && joined(c.description, c.date && dates.dayShort(c.date));
   const candidateOf = (row: ImportRowDto, ok: (c: ImportCandidateDto) => boolean) => row.candidates.find(ok);
   const matched = (row: ImportRowDto) => recorded(candidateOf(row, (c) => c.entryId !== null && c.entryId === row.matchedEntryId));
 
@@ -63,7 +64,7 @@ export function useRowWords(names: RuleNames) {
         return { is: "decided", text, under: matched(row) };
       case "transfer": {
         const side = row.pairedRowId && candidateOf(row, (c) => c.rowId === row.pairedRowId);
-        return { is: "decided", text, under: joined(row.transferAccountId && inLine(names.account(row.transferAccountId).name), side && side.fileName && inLine(side.fileName)) };
+        return { is: "decided", text, under: joined(row.transferAccountId && names.account(row.transferAccountId).name, side && side.fileName) };
       }
       case "installment_known":
         return { is: "decided", text, under: cuota(row) ?? undefined };
@@ -125,7 +126,7 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
     }
   };
   const describe = (c: ImportCandidateDto) =>
-    joined(c.date && dates.dayShort(c.date), inLine(c.description), c.categoryId && inLine(names.category(c.categoryId).name), c.amount?.display);
+    joined(c.date && dates.dayShort(c.date), c.description, c.categoryId && names.category(c.categoryId).name, c.amount?.display);
   const takenBy = (c: ImportCandidateDto) =>
     c.takenByDate
       ? t("import.review.row.takenByRow", { date: dates.dayShort(c.takenByDate) })
@@ -136,7 +137,7 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
           : undefined;
   /** The other side of a transfer, in a review. */
   const sideOf = (c: ImportCandidateDto) =>
-    joined(t("import.review.row.side", { account: inLine(names.account(c.accountId ?? "").name), date: c.date ? dates.dayShort(c.date) : "" }), c.fileName && inLine(c.fileName));
+    joined(t("import.review.row.side", { account: names.account(c.accountId ?? "").name, date: c.date ? dates.dayShort(c.date) : "" }), c.fileName);
   return { labelOf, describe, takenBy, sideOf };
 }
 export type AnswerWords = ReturnType<typeof useAnswerWords>;
