@@ -140,6 +140,11 @@ impl Link {
         self.retry_at = Some(now + self.retry);
     }
 
+    #[cfg(test)]
+    pub(super) fn is_open(&self) -> bool {
+        self.sockets.is_some()
+    }
+
     pub(super) fn is_to_retry(&self, now: Instant) -> bool {
         self.retry_at.is_some_and(|at| now >= at)
     }

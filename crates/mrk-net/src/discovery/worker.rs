@@ -36,6 +36,8 @@ pub(super) struct Worker {
     found: Found,
     budget: Budget,
     announcing: Option<Order>,
+    /// Since it was ordered, added up turn by turn: a clock set back takes nothing off.
+    announced_for: Duration,
     searching: Option<Ticket>,
     /// The goodbye to say once more, and when.
     farewell: Option<(Said, Instant)>,
@@ -77,6 +79,7 @@ impl Worker {
             found: Found::default(),
             budget: Budget::new(now),
             announcing: None,
+            announced_for: Duration::ZERO,
             searching: None,
             farewell: None,
             announce: timer(limits.announce_again),
@@ -92,16 +95,22 @@ impl Worker {
     pub(super) fn run(&mut self) {
         let mut buffer = [0; LARGEST + 1];
         while !self.is_over() {
-            let (now, moment) = (Instant::now(), Moment::now());
-            self.notice_sleep(now, moment);
-            self.obey(now, moment);
-            self.look_at_interfaces(now);
-            self.speak(now);
-            self.tell(now);
+            let now = Instant::now();
+            self.act(now, Moment::now());
             if !self.listen(&mut buffer, now) {
                 self.rest();
             }
         }
+    }
+
+    /// All but listening. The order matters: whoever wakes in another place first forgets the last
+    /// one, then the orders that ended meanwhile, and only then opens a socket and says something.
+    fn act(&mut self, now: Instant, moment: Moment) {
+        self.notice_sleep(now, moment);
+        self.obey(now, moment);
+        self.look_at_interfaces(now);
+        self.speak(now);
+        self.tell(now);
     }
 
     /// Nothing is ordered and nothing is left to say. Then it leaves all as if it had never been,
@@ -121,8 +130,10 @@ impl Worker {
     /// The timers stop while the Mac sleeps, and it may wake in another place. So it begins again,
     /// with new sockets.
     fn notice_sleep(&mut self, now: Instant, moment: Moment) {
-        let has_slept = moment.since(self.awake) >= ASLEEP;
+        let passed = moment.since(self.awake);
+        let has_slept = passed >= ASLEEP;
         self.awake = moment;
+        self.announced_for += passed;
         if has_slept {
             self.links.clear();
             self.found = Found::default();
@@ -136,12 +147,17 @@ impl Worker {
     fn obey(&mut self, now: Instant, moment: Moment) {
         let code_life = self.shared.limits.code_life;
         let mut state = lock(&self.shared.state);
+        let ticket = |order: &Option<Order>| order.as_ref().map(|order| order.ticket);
+        let is_new = ticket(&state.announcing) != ticket(&self.announcing);
+        if let Some(order) = state.announcing.as_ref().filter(|_| is_new) {
+            self.announced_for = moment.since(order.made);
+        }
+        let is_over = self.announced_for >= code_life;
         state
             .announcing
-            .take_if(|order| order.said.code.is_some() && moment.since(order.made) >= code_life);
+            .take_if(|order| order.said.code.is_some() && is_over);
         let (announcing, searching) = (state.announcing.clone(), state.searching);
         drop(state);
-        let ticket = |order: &Option<Order>| order.as_ref().map(|order| order.ticket);
         if ticket(&announcing) != ticket(&self.announcing) {
             let before = std::mem::replace(&mut self.announcing, announcing);
             if self.announcing.is_some() {
@@ -187,6 +203,9 @@ impl Worker {
         there.retain(|one| !self.links.iter().any(|link| link.interface == *one));
         if self.links.len() == before && there.is_empty() {
             return;
+        }
+        if self.links.is_empty() {
+            self.network = Network::Unknown; // All new: nothing is proved.
         }
         let (port, limits) = (self.shared.port, &self.shared.limits);
         self.links
@@ -278,8 +297,6 @@ impl Worker {
             Network::Working
         } else if links.all(|link| link.has_failed_for(blocked_after)) {
             Network::Blocked
-        } else if self.network == Network::NoNetwork {
-            Network::Unknown
         } else {
             self.network
         }
@@ -525,13 +542,160 @@ mod tests {
         mac
     }
 
+    /// The same on loopback, and a link that hears all that is said there.
+    fn showing_aloud(made: Moment, port: u16) -> (Worker, Link) {
+        let mut mac = showing(made);
+        let loopback = || link(Ipv4Addr::LOCALHOST).interface;
+        let there = Discovery::on(port, Arc::new(move || vec![loopback()]), Limits::default());
+        let shared = there.unwrap().shared.clone();
+        lock(&shared.state).announcing = lock(&mac.shared.state).announcing.clone();
+        mac = Worker::new(mac.id, shared);
+        mac.awake = made;
+        let mut ear = Link::new(loopback(), port, &Limits::default());
+        ear.say(b"hola", Instant::now());
+        assert_eq!(heard(&mut ear), 1);
+        (mac, ear)
+    }
+
+    /// How many packets came since the last time.
+    fn heard(ear: &mut Link) -> usize {
+        std::thread::sleep(REST);
+        let mut buffer = [0; LARGEST + 1];
+        std::iter::from_fn(|| ear.hear(&mut buffer, Instant::now())).count()
+    }
+
+    #[test]
+    fn on_waking_after_the_code_nothing_at_all_is_said() {
+        let made = Moment::now();
+        let (mut mac, mut ear) = showing_aloud(made, 8_226);
+        mac.act(Instant::now(), made);
+        assert_eq!(heard(&mut ear), 1, "awake, it is announced");
+        mac.act(Instant::now(), made.later(300));
+        assert_eq!(heard(&mut ear), 0);
+        assert!(!mac.links[0].has_announced);
+    }
+
+    #[test]
+    fn a_goodbye_is_not_said_where_it_was_not_announced() {
+        let made = Moment::now();
+        for (has_announced, goodbyes) in [(false, 0), (true, 1)] {
+            let (mut mac, mut ear) = showing_aloud(made, 8_225);
+            mac.obey(Instant::now(), made);
+            mac.look_at_interfaces(Instant::now());
+            mac.links[0].has_announced = has_announced;
+            lock(&mac.shared.state).announcing = None;
+            mac.obey(Instant::now(), made);
+            assert_eq!(heard(&mut ear), goodbyes);
+        }
+    }
+
+    /// It says something at 3 s only to learn whether it works, and once it knows, no more.
+    #[test]
+    fn one_that_only_announces_learns_in_three_seconds_that_it_works() {
+        let made = Moment::now();
+        let (mut mac, mut ear) = showing_aloud(made, 8_224);
+        let start = Instant::now();
+        let mut said = Vec::new();
+        for ms in [0, 1_000, 2_999, 3_000, 4_000, 40_000, 41_000] {
+            mac.act(start + Duration::from_millis(ms), made);
+            let works = mac.network() == Network::Working;
+            said.push((ms, heard(&mut ear), works));
+        }
+        let expected = [
+            (0, 1, false),
+            (1_000, 1, false),
+            (2_999, 0, false),
+            (3_000, 1, true),
+            (4_000, 0, true),
+            (40_000, 0, true),
+            (41_000, 1, true),
+        ];
+        assert_eq!(said, expected);
+    }
+
+    #[test]
+    fn a_search_that_fails_tries_again_before_its_next_question() {
+        let (mut mac, start) = (searching(), Instant::now());
+        mac.links = vec![link(ABSENT)];
+        mac.look = start + Duration::from_secs(1_000);
+        mac.restart_asking(start);
+        for second in [0, 1, 3] {
+            mac.speak(start + Duration::from_secs(second));
+        }
+        assert!(mac.network() == Network::Blocked);
+        // The next question is at 7 s.
+        let goes_out = |mac: &mut Worker, second| {
+            mac.links[0].interface.address = Ipv4Addr::LOCALHOST;
+            mac.speak(start + Duration::from_secs(second));
+            mac.links[0].is_open()
+        };
+        assert!(!goes_out(&mut mac, 4));
+        assert!(goes_out(&mut mac, 5));
+    }
+
+    #[test]
+    fn new_sockets_have_to_prove_again_that_the_network_works() {
+        let (mut mac, now, awake) = (searching(), Instant::now(), Moment::now());
+        mac.awake = awake;
+        let works = |mac: &mut Worker| {
+            mac.links[0].works = true;
+            mac.network = mac.network();
+            mac.links[0].works = false;
+            mac.network() == Network::Working
+        };
+        assert!(works(&mut mac), "one failure says nothing yet");
+        mac.notice_sleep(now, awake.later(10));
+        mac.look_at_interfaces(now);
+        assert!(mac.network() == Network::Unknown);
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_give_a_name_more_time() {
+        let (now, made) = (Instant::now(), Moment::now());
+        let mut mac = showing(made);
+        mac.awake = made;
+        let mut passes = |moment| {
+            mac.notice_sleep(now, moment);
+            mac.obey(now, moment);
+            mac.announcing.is_some()
+        };
+        // An hour back, and then 40 minutes asleep.
+        let set_back = made.later(5).wall_moved(-3_600);
+        assert!(passes(set_back));
+        assert!(!passes(set_back.wall_moved(2_400)));
+
+        // The next one has all its time.
+        let made = Moment::now();
+        let order = |ticket| {
+            let (id, port) = (MacId([1; 16]), 5_000);
+            let code = Some(ShownCode {
+                name: ReadableName::new("Mac de Ana").unwrap(),
+                mark: CodeMark([1; 4]),
+            });
+            let said = Said { id, port, code };
+            Order { ticket, said, made }
+        };
+        mac.awake = made;
+        for (ticket, second) in [(2, 0), (2, 119), (3, 119)] {
+            lock(&mac.shared.state).announcing = Some(order(ticket));
+            mac.notice_sleep(now, made.later(second));
+            mac.obey(now, made.later(second));
+            assert!(mac.announcing.is_some(), "{ticket}, {second}");
+        }
+    }
+
     #[test]
     fn a_shown_name_ends_with_its_code_whoever_forgets_it() {
         let (now, made) = (Instant::now(), Moment::now());
         let mut mac = showing(made);
-        mac.obey(now, made.later(119));
-        assert!(mac.announcing.is_some() && mac.farewell.is_none());
-        mac.obey(now, made.later(120));
+        mac.awake = made;
+        let mut second = |n| {
+            mac.notice_sleep(now, made.later(n));
+            mac.obey(now, made.later(n));
+            mac.announcing.is_some() && mac.farewell.is_none()
+        };
+        assert!((0..120).all(&mut second));
+        assert!(!second(120));
         assert!(mac.announcing.is_none() && mac.farewell.is_some());
         assert!(lock(&mac.shared.state).announcing.is_none());
     }
@@ -684,6 +848,9 @@ mod tests {
         let read = now_there.clone();
         let mut mac = with(Arc::new(move || lock(&read).clone()));
         let every = mac.shared.limits.look_every;
+        mac.searching = Some(1);
+        mac.hears(at(1, 6), &said(MacId([1; 16])), Instant::now());
+        assert_eq!(mac.found.macs().len(), 1);
         mac.links[0].works = true;
         mac.look_at_interfaces(mac.look);
         assert!(mac.links[0].works, "it is the same");
@@ -694,6 +861,7 @@ mod tests {
         assert!(mac.links[0].works, "too soon to look");
         mac.look_at_interfaces(look);
         assert!(!mac.links[0].works && mac.links[0].interface.address == at(1, 6));
+        assert_eq!(mac.found.macs().len(), 0, "that address is this Mac's now");
         assert!(
             mac.ask.at == look && mac.announce.at == look,
             "it begins again"
@@ -732,6 +900,24 @@ mod tests {
         assert_eq!(
             (1..=250).map(|n| allowed(n, 100, start)).sum::<usize>(),
             180
+        );
+        let mut budget = Budget::new(start);
+        let listed = (0..100).filter(|_| budget.allows(at(1, 0), start, true));
+        assert_eq!(listed.count(), 20);
+        let mut others = 0;
+        for n in 1..=250 {
+            others += u32::from(budget.allows(at(1, n), start, false));
+        }
+        assert_eq!(others, 200 - 18, "the first two are besides the 200");
+        let mut budget = Budget::new(start);
+        let mut allowed = |from: u8, tries: u32, now| {
+            (0..tries)
+                .filter(|_| budget.allows(at(1, from), now, false))
+                .count()
+        };
+        assert_eq!(
+            (0..=250).map(|n| allowed(n, 100, start)).sum::<usize>(),
+            200
         );
         let later = start + Duration::from_secs(1);
         assert_eq!(allowed(0, 100, later - Duration::from_millis(1)), 0);

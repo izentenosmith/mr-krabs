@@ -91,6 +91,18 @@ impl Moment {
         steady.max(wall)
     }
 
+    /// The clock on the wall alone goes on, as while the Mac sleeps, or is set back.
+    #[cfg(test)]
+    pub(crate) fn wall_moved(self, seconds: i64) -> Self {
+        let by = Duration::from_secs(seconds.unsigned_abs());
+        let wall = if seconds < 0 {
+            self.wall - by
+        } else {
+            self.wall + by
+        };
+        Self { wall, ..self }
+    }
+
     #[cfg(test)]
     pub(crate) fn later(self, seconds: u64) -> Self {
         let by = Duration::from_secs(seconds);

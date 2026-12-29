@@ -102,7 +102,8 @@ impl Announcement {
     }
 
     /// `port` is where its [`PairingHost`](crate::PairingHost) listens. Everybody on the network
-    /// can read the name, so it ends by itself after [`Limits::code_life`], the time asleep included.
+    /// can read the name, so it ends by itself [`Limits::code_life`] after it is announced, the
+    /// time asleep included. Announce as soon as there is a code, and stop once it is used.
     /// Announce again for each new code, so that the others can tell.
     pub fn showing_code(port: u16, name: ReadableName) -> Self {
         Self {
@@ -195,8 +196,8 @@ impl Discovery {
         })
     }
 
-    /// Says it until what this gives is dropped, or its code ends, and then says goodbye, with no
-    /// name. Another call replaces it.
+    /// Says it until what this gives is dropped, or the name has had its time, and then says
+    /// goodbye, with no name. Another call replaces it.
     pub fn announce(&self, announcement: Announcement) -> Result<Announcing, NetError> {
         let (mark, made) = (CodeMark(random()?), Moment::now());
         let code = announcement.name.map(|name| ShownCode { name, mark });
@@ -281,7 +282,7 @@ impl Drop for Discovery {
     }
 }
 
-/// This Mac can be found. Ends when dropped, or with the code it shows.
+/// This Mac can be found. Ends when dropped, or by itself if it shows a code.
 #[must_use = "dropping it ends the announcement"]
 pub struct Announcing {
     ticket: Ticket,

@@ -41,7 +41,7 @@ flowchart TB
 
 ## Discovery (mDNS / Bonjour)
 - Service type `_mrkrabs._tcp.local`, random high TCP port.
-- The announcement is anonymous (M8/DEC-811): it says only that a Mr Krabs is here, under a random name for each launch. The key check decides who the peer is. A readable name is said only with a code: it ends by itself when the code does (120 s), the time asleep included, and the goodbye doesn't repeat it.
+- The announcement is anonymous (M8/DEC-811): it says only that a Mr Krabs is here, under a random name for each launch. The key check decides who the peer is. A readable name is said only with a code: it ends by itself 120 s after it began, a code's life, the time asleep included; if the code is used before, the caller ends it, and the goodbye doesn't repeat it.
 - `mrk-net` speaks the little of multicast DNS that this needs itself, on `socket2` and `if-addrs` (M8/DEC-832): `mdns-sd` can't say that nothing goes out, nor bound what strangers make it hold.
 - A Mac announces itself only while paired with the app open, or while it shows a code; one that searches asks and says nothing of itself. `mrk-net` doesn't know whether a Mac is paired: announcing one that isn't is for the caller to avoid. An announcement lasts 120 s, and a goodbye ends it.
 - Only Wi-Fi and cable with a private or link-local IPv4 address, never the default route, which with a VPN is the tunnel. The caller learns whether the network works, is blocked (macOS or a VPN) or isn't there.
