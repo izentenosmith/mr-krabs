@@ -1,15 +1,17 @@
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import type { HouseholdInput } from "@mr-krabs/api-client";
 
-import { Button } from "@/components/ui/button";
+import { LockedButton } from "@/components/LockedButton";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
+import { focusPageTitle } from "@/lib/page-focus";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
 
 // Shape only; the core validates the values (CLAUDE.md rule 5).
@@ -50,8 +52,17 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
     }
   });
 
+  // Once the household exists the app takes this screen's place, and Comenzar goes with its focus:
+  // the page's title takes it (MASTER §7.3 R11 d).
+  useEffect(
+    () => () => {
+      if (document.activeElement === document.body) focusPageTitle();
+    },
+    [],
+  );
+
   return (
-    <div className="bg-background flex min-h-screen items-center justify-center p-8">
+    <main className="bg-background flex min-h-screen items-center justify-center p-8">
       <LanguageToggle className="fixed top-4 right-4" />
       <div className="bg-card text-card-foreground w-full max-w-md rounded-lg border p-6">
         <img src="/favicon.png" alt="" className="mb-4 size-10" />
@@ -77,11 +88,22 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
             </select>
           </Field>
           <FormError code={errors.root?.server?.type?.toString()} />
-          <Button type="submit" className="w-full" disabled={isSubmitting}>
-            {t("onboarding.submit")}
-          </Button>
+          {/* The locked button takes no pointer events, so a second press lands here: it must not
+              take focus away (R4). */}
+          <div onMouseDown={(e) => isSubmitting && e.preventDefault()}>
+            <LockedButton
+              type="submit"
+              className="w-full"
+              locked={isSubmitting}
+              aria-busy={isSubmitting || undefined}
+              // WebKit gives a pressed button no focus. `detail` is 0 for Enter in a field, which keeps it.
+              onClick={(e) => e.detail > 0 && e.currentTarget.focus()}
+            >
+              {t("onboarding.submit")}
+            </LockedButton>
+          </div>
         </form>
       </div>
-    </div>
+    </main>
   );
 }
