@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type SubmitEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { api, ApiError, type AccountDto, type ImportBatchDto, type ImportRowDto, type InstallmentPreviewInput, type MemberDto, type ParticipantDto, type SplitInput, type SplitPreviewInput } from "@mr-krabs/api-client";
+import { api, type AccountDto, type ImportBatchDto, type ImportRowDto, type InstallmentPreviewInput, type MemberDto, type ParticipantDto, type SplitInput, type SplitPreviewInput } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { FormError } from "@/components/form/FormError";
@@ -17,7 +17,7 @@ import { sentRows, sentSplit, splitText, toSplitInput, wholeSplitMessage } from 
 import { askSplitPreview } from "@/features/transactions/TxDialog";
 import { useLivePreview } from "@/features/transactions/useLivePreview";
 import { useSplitField } from "@/features/transactions/useSplitField";
-import { answerCopyKey } from "@/lib/api-errors";
+import { answerCopyKey, failureOf, type Failure } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
 import { inLine } from "../inLine";
@@ -119,7 +119,7 @@ function ShareForm({
 
   const [saving, setSaving] = useState<"split" | "none" | null>(null);
   const isSaving = saving !== null;
-  const [formError, setFormError] = useState<{ code: string; messageKey: string }>();
+  const [formError, setFormError] = useState<Failure>();
   const save = async (next: SplitInput | null) => {
     if (isSaving || lock.locked) return;
     field.clearRefusal();
@@ -134,7 +134,7 @@ function ShareForm({
           : reason === "notWithInstallments"
             ? "errors.field.notWithInstallments"
             : wholeSplitMessage(reason);
-      if (!field.refused(raw, split, payerId, { message })) setFormError({ code: ApiError.from(raw).code, messageKey: answerCopyKey(raw) });
+      if (!field.refused(raw, split, payerId, { message })) setFormError(failureOf(raw));
     } finally {
       setSaving(null);
     }

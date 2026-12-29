@@ -12,7 +12,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { categoryChoices, withCurrent } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
-import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+import { failureOf, fieldMessage, type Failure } from "@/lib/api-errors";
 import { addMonths, currentMonth, monthOf } from "@/lib/period";
 import { cn } from "@/lib/utils";
 
@@ -88,7 +88,7 @@ function RowFields({
   const { names, accounts, categories } = useRuleData();
   const [form, setForm] = useState(() => formOf(row));
   const [problems, setProblems] = useState<Problems>({});
-  const [formError, setFormError] = useState<{ code: string; messageKey: string }>();
+  const [formError, setFormError] = useState<Failure>();
   const [refusals, setRefusals] = useState(0);
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -155,11 +155,10 @@ function RowFields({
     try {
       await onSave(row, patchOf(row, form), goesOn);
     } catch (raw) {
-      const error = ApiError.from(raw);
       const shown = fieldsOf(row, form);
-      const named = Object.entries(error.fields ?? {}).map(([path, key]) => [FIELD_OF[path], fieldMessage(t, key)] as const);
+      const named = Object.entries(ApiError.from(raw).fields ?? {}).map(([path, key]) => [FIELD_OF[path], fieldMessage(t, key)] as const);
       const under = named.filter(([field]) => field && shown.includes(field));
-      if (under.length === 0 || under.length < named.length) setFormError({ code: error.code, messageKey: answerCopyKey(error) });
+      if (under.length === 0 || under.length < named.length) setFormError(failureOf(raw));
       if (under.length > 0) refuse(Object.fromEntries(under));
     } finally {
       setSaving(null);

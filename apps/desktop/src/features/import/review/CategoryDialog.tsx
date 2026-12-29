@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { categoryChoices } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
-import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+import { failureOf, fieldMessage, type Failure } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
@@ -35,7 +35,7 @@ export function CategoryDialog({
   const choices = useMemo(() => categoryChoices(t, categories, ["expense", "income"]), [t, categories]);
   const [categoryId, setCategoryId] = useState("");
   const [error, setError] = useState<string>();
-  const [formError, setFormError] = useState<{ code: string; messageKey: string }>();
+  const [formError, setFormError] = useState<Failure>();
   const [isSaving, setSaving] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const refuse = (text: string) => {
@@ -51,10 +51,9 @@ export function CategoryDialog({
     try {
       await onSave(categoryId);
     } catch (raw) {
-      const refusal = ApiError.from(raw);
-      const text = fieldMessage(t, refusal.fields?.categoryId);
+      const text = fieldMessage(t, ApiError.from(raw).fields?.categoryId);
       if (text) refuse(text);
-      else setFormError({ code: refusal.code, messageKey: answerCopyKey(refusal) });
+      else setFormError(failureOf(raw));
     } finally {
       setSaving(false);
     }
