@@ -12,7 +12,7 @@ import { me } from "./m3-fixtures";
 import { detected, mapping, PATH, profile } from "./m5-import-fixtures";
 import { chosen, menuItem, prepare, select, staged } from "./m5-import-screen";
 import { api, bare, clp, corrects, couple, db, deferred, FILE, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
-import { button, dialog, dialogGone, focused, openRow, openTable, patch, press, primary, rowOf, save, saved, shows, title } from "./m5-review-screen";
+import { button, dialog, dialogGone, filter, focused, openRow, openTable, patch, pickCategory, press, primary, rowOf, save, saved, shows, title } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -248,6 +248,53 @@ describe("C36: Usar otras columnas…", () => {
     expect(api.import.cancel).toHaveBeenCalledTimes(1);
     expect(app.at()).toBe(`/import/${ID}`);
     await focused(() => screen.getByRole("button", { name: "Más acciones" }));
+  });
+
+  it("Cancelar as it finishes, too late for Rust, leaves the review as it was too", async () => {
+    formats();
+    load([row(9, "CINE")]);
+    const app = await openTable();
+    const d = await readAgain();
+    const reading = deferred<Awaited<ReturnType<typeof api.import.detect>>>();
+    const found = detected({ openBatchId: ID, profiles: db.profiles });
+    api.import.detect.mockReturnValueOnce(reading.promise);
+    api.import.cancel.mockResolvedValue(false);
+    fireEvent.click(d.getByRole("button", { name: "Elegir archivo" }));
+    await waitFor(() => expect(api.import.detect).toHaveBeenCalled());
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    reading.resolve(found);
+    await dialogGone();
+    expect(app.at()).toBe(`/import/${ID}`);
+  });
+
+  it("can't be cancelled from it while the file is being chosen", async () => {
+    formats();
+    load([row(9, "CINE")]);
+    await openTable();
+    const d = await readAgain();
+    api.dialog.openFile.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(d.getByRole("button", { name: "Elegir archivo" }));
+    await waitFor(() => expect(d.getByRole("button", { name: "Cancelar" })).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    expect(api.import.cancel).not.toHaveBeenCalled();
+    expect(d.getByRole("button", { name: "Elegir archivo" })).toBeInTheDocument();
+  });
+
+  it("Cancelar on Asociar columnas returns to the filter it opened on by itself, with nothing left there", async () => {
+    formats();
+    load([bare(9, "KIOSCO")]);
+    await openTable();
+    const d = await openRow("KIOSCO");
+    corrects("r-9", { decision: "create", pendingReason: null });
+    await pickCategory(d, "Supermercado");
+    save(d);
+    await dialogGone();
+    expect(await filter("Por resolver")).toBeChecked();
+    fireEvent.click((await readAgain()).getByRole("button", { name: "Elegir archivo" }));
+    await title("Asociar columnas");
+    await press("Cancelar");
+    await title("Revisar importación");
+    expect(await filter("Por resolver")).toBeChecked();
   });
 
   it("another file, or a damaged one, is refused in the dialog, which stays open", async () => {

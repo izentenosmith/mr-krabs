@@ -64,6 +64,11 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
     void navigate({ to: "/import", replace: true });
   };
 
+  // It opens on what is left to do, and stays there until the user chooses another.
+  const [opensOn, setOpensOn] = useState<ImportFilter>();
+  if (batch && !opensOn) setOpensOn(batch.counts.unresolved > 0 ? "unresolved" : "all");
+  const shown = filter ?? opensOn;
+
   // Only a PDF has sums of its own, or none found.
   const hasColumns = batch?.kind === "statement" && batch.checks?.length === 0;
   const isOpen = batch !== undefined && !isGone;
@@ -119,7 +124,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
         </div>
       )}
       {isOpen && batch.kind === "statement" ? (
-        primarySlot && <Review batch={batch} review={review} filter={filter} primarySlot={primarySlot} />
+        primarySlot && shown && <Review batch={batch} review={review} filter={shown} primarySlot={primarySlot} isCovered={isReadingAgain || isDiscarding} />
       ) : (
         <>
           {isOpen && <p className="text-muted-foreground text-sm break-words">{batch.fileName}</p>}
@@ -140,7 +145,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
           </div>
         </>
       )}
-      {isReadingAgain && batch && <ReadAgainDialog batch={batch} filter={filter} onClose={() => setReadingAgain(false)} focusOpener={() => menu.current?.focus()} />}
+      {isReadingAgain && batch && <ReadAgainDialog batch={batch} filter={shown} onClose={() => setReadingAgain(false)} focusOpener={() => menu.current?.focus()} />}
       {isDiscarding && (
         <ConfirmDialog
           title={t("import.discard.title")}

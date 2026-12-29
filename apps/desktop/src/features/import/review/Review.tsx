@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
@@ -31,7 +31,7 @@ import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview, unknownQuery } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type RowAction, type Target } from "./ReviewTable";
 import { RowDialog } from "./RowDialog";
-import { countSelected, everything, isSelected, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
+import { countSelected, everything, hasAll, isSelected, lessSent, picked, sent, toggle, without, type Selection } from "./selection";
 import { ShareDialog } from "./ShareDialog";
 import { StaleNote } from "./StaleNote";
 import { SummaryLine } from "./SummaryLine";
@@ -49,7 +49,7 @@ type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: Imp
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
  * primary goes in the page's header, which is there before the review is: `primarySlot`. `review` read it.
  */
-export function Review({ batch, review, filter: asked, primarySlot }: { batch: ImportBatchDto; review: UseQueryResult<ImportBatchDto>; filter?: ImportFilter; primarySlot: HTMLElement }) {
+export function Review({ batch, review, filter, primarySlot, isCovered }: { batch: ImportBatchDto; review: UseQueryResult<ImportBatchDto>; filter: ImportFilter; primarySlot: HTMLElement; /** A dialog of the page is open over it. */ isCovered: boolean }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -61,11 +61,8 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   const words = useRowWords(names);
   const account = accounts.find((a) => a.id === batch.accountId);
 
-  // It opens on what is left to do, and stays there until the user chooses another.
-  const [opensOn] = useState<ImportFilter>(() => (batch.counts.unresolved > 0 ? "unresolved" : "all"));
-  const filter = asked ?? opensOn;
   const total = batch.counts[filter];
-  const { query, rows, missing, need, readAll } = useReviewRows(batchId, filter, total);
+  const { query, rows, missing, need, readUntil } = useReviewRows(batchId, filter, total);
   const isGone = useIsGone(batchId);
   useLeaveWhenGone(batchId, query.error);
 
@@ -73,6 +70,8 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   // One made in another filter is of rows that aren't here.
   const selection = ticked.filter === filter ? ticked : picked(filter);
   const selected = countSelected(selection, total, rows);
+  const selectionNow = useRef(selection);
+  selectionNow.current = selection;
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [refusal, setRefusal] = useState<CommitRefusal | null>(null);
 
@@ -153,7 +152,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     return { ids: [...order.slice(at), ...order.slice(0, at).reverse()] };
   };
   const isDialogOpen = useRef(false);
-  isDialogOpen.current = dialog !== null;
+  isDialogOpen.current = dialog !== null || isCovered;
   /** What an answer opens, unless the user opened something else meanwhile: that one keeps its focus. */
   const openLate = (back: Target, next: OpenDialog) => {
     if (isDialogOpen.current) return;
@@ -236,15 +235,18 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
 
   /** Who paid, who can take part and what can be stopped depend on every row picked, loaded or not. */
   const openShare = async () => {
+    const hasMovedOn = () => isDialogOpen.current || selectionNow.current !== selection;
     try {
-      const all = selection.type === "filter" ? await readAll() : rows;
-      const chosen = all.filter((r) => isSelected(selection, r.id));
-      // What it shows is what it shares, whatever is ticked by then.
-      if (!isDialogOpen.current) setDialog({ type: "share", rows: chosen, selected: chosen.length === 1 ? only(chosen[0]!) : sent(selection) });
+      const read = await readUntil((soFar) => hasMovedOn() || hasAll(selection, soFar));
+      if (hasMovedOn()) return;
+      const chosen = read.filter((r) => isSelected(selection, r.id));
+      setDialog({ type: "share", rows: chosen, selected: chosen.length === 1 ? only(chosen[0]!) : sent(selection) });
     } catch (raw) {
-      await failedToRead(raw);
+      if (!hasMovedOn()) await failedToRead(raw);
     }
   };
+  /** Read again, a row may have been shared or stopped since the dialog opened. */
+  const loaded = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
   const share = async ({ selected, isFromMenu }: Extract<OpenDialog, { type: "share" }>, split: SplitInput | null, isUsual?: boolean) => {
     const answer = await changes.share(selected, split, isUsual);
     if (!answer) return;
@@ -452,7 +454,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
             setCategory={setCategory}
             onSetCategory={() => setDialog({ type: "category" })}
             share={shareButton}
-            onShare={() => void openShare()}
+            onShare={openShare}
             onOmit={omitSelected}
             onClear={() => {
               setSelection(picked(filter));
@@ -484,7 +486,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
       )}
       {dialog?.type === "share" && (
         <ShareDialog
-          rows={dialog.rows}
+          rows={dialog.rows.map((r) => loaded.get(r.id) ?? r)}
           batch={batch}
           accounts={accounts}
           lock={lock}

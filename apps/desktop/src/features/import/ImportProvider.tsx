@@ -406,7 +406,11 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   };
 
   const detectAgain: RunningImport["detectAgain"] = async (batch, path) => {
-    const done = await during({ kind: "read", fileName: batch.fileName, batchId: batch.id }, () => api.import.detect({ path }));
+    const done = await during({ kind: "read", fileName: batch.fileName, batchId: batch.id }, async () => {
+      const found = await api.import.detect({ path });
+      if (cancelling.current) throw new ApiError("IMPORT_CANCELLED", "too late for Rust");
+      return found;
+    });
     return done && at.current === `${IMPORT}/${batch.id}` ? done.result : null;
   };
 

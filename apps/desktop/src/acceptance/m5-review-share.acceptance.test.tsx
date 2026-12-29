@@ -5,8 +5,8 @@ import { ApiError, type ImportRowsShareInput, type SplitInput } from "@mr-krabs/
 
 import i18n from "@/i18n";
 
-import { answer, api, change, clp, couple, deferred, load, resetReview, row, type Row } from "./m5-review-fixtures";
-import { check, checkAll, dialog, dialogGone, focused, openTable, press, rowOf, save, shows, type Dialog } from "./m5-review-screen";
+import { answer, api, change, clp, couple, deferred, load, resetReview, row, warning, type Row } from "./m5-review-fixtures";
+import { button, check, checkAll, dialog, dialogGone, filter, focused, openTable, press, rowOf, save, shows, type Dialog } from "./m5-review-screen";
 import { menuItem } from "./m5-import-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -146,6 +146,15 @@ describe("C30: sharing one row", () => {
     review([mine(9, "CINE", { split: { mode: "percent", parts: [{ memberId: "m-1", value: "60" }, { participantId: "f-1", value: "40" }] } })]);
     const d = await shareOne();
     expect(d.getByLabelText("Porcentaje de Pareja Prueba")).toHaveValue("0");
+    save(d);
+    await shared();
+    expect(sent().split).toEqual({ mode: "percent", parts: [{ memberId: "m-1", value: "60" }, { memberId: "m-2", value: "0" }, { participantId: "f-1", value: "40" }] });
+  });
+
+  it("the same with fixed amounts", async () => {
+    review([mine(9, "CINE", { split: { mode: "fixed", parts: [{ memberId: "m-1", value: "$8.500" }] } })]);
+    const d = await shareOne();
+    expect(d.getByLabelText("Monto de Pareja Prueba")).toHaveValue("0");
   });
 
   it("opens without waiting for the friends' names when the split has none", async () => {
@@ -238,24 +247,92 @@ describe("C31: sharing several rows", () => {
     expect(d.queryByRole("button", { name: "Agregar a alguien" })).not.toBeInTheDocument();
   });
 
-  it("shares the rows it shows, even when one was unticked while the rest were read", async () => {
+  /** 501 rows picked with "Compartir…" pressed, and its second page on the way. */
+  const reading = async () => {
     review(Array.from({ length: 501 }, (_, n) => mine(n + 1, `COMPRA ${n + 1}`)));
     await openTable("?filter=all");
     await rowOf("COMPRA 1");
-    await checkAll();
     const answer = api.import.rows.getMockImplementation()!;
     const wait = deferred<void>();
     api.import.rows.mockImplementation(async (...args) => {
       await wait.promise;
       return answer(...args);
     });
+    await checkAll();
     await press("Compartir…");
-    await check("COMPRA 1");
-    wait.resolve();
-    const d = await dialog("Compartir 501 filas");
+    return async () => {
+      await act(async () => {
+        wait.resolve();
+        await new Promise((done) => setTimeout(done, 50));
+      });
+    };
+  };
+  it("while it reads them the button says so, and pressing again does nothing", async () => {
+    const answer = await reading();
+    expect(await button("Compartir…")).toHaveAttribute("aria-busy", "true");
+    const asked = api.import.rows.mock.calls.length;
+    await press("Compartir…");
+    expect(api.import.rows).toHaveBeenCalledTimes(asked);
+    await answer();
+    expect(await dialog("Compartir 501 filas")).toBeDefined();
+  });
+  it.each<[string, () => Promise<unknown>]>([
+    ["a row was unticked", () => check("COMPRA 1")],
+    ["the selection was cleared", () => press("Quitar selección")],
+    ["another filter is shown", async () => {
+      await press("Quitar selección");
+      fireEvent.click(await filter("Por resolver"));
+    }],
+    ["another dialog was opened", async () => {
+      fireEvent.keyDown(await button("Más acciones"), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Descartar…" }));
+      await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
+    }],
+  ])("opens nothing if meanwhile %s", async (_, meanwhile) => {
+    const answer = await reading();
+    await meanwhile();
+    await answer();
+    expect(screen.queryByRole("dialog", { name: /^Compartir/ })).not.toBeInTheDocument();
+  });
+
+  it("the rows a notice picked are all shared, also those not loaded yet", async () => {
+    const rows = Array.from({ length: 1100 }, (_, n) => mine(n + 1, `COMPRA ${n + 1}`));
+    rows[1099] = mine(1100, "TELE", { split: both });
+    review(rows, { warnings: [warning("before_opening_balance", { rowCount: 2, rowIds: ["r-10", "r-1100"], accountIds: ["a-mine"], date: "2026-12-05" })] });
+    await openTable("?filter=all");
+    await press("Ver");
+    await press("Compartir…");
+    const d = await dialog("Compartir 2 filas");
+    expect(d.getByRole("button", { name: "Dejar de compartir" })).toBeInTheDocument();
     save(d);
     await shared();
-    expect(sent().rows).toEqual({ type: "filter", filter: "all", exceptIds: [] });
+    expect(sent().rows).toEqual({ type: "ids", ids: ["r-10", "r-1100"] });
+  });
+
+  it("opened with rows that change underneath, it follows them", async () => {
+    review([mine(9, "CINE"), mine(10, "LUZ")]);
+    const d = await shareAll("CINE", "LUZ");
+    const rows = api.import.rows.getMockImplementation()!;
+    const wait = deferred<void>();
+    api.import.rows.mockImplementation(async (...args) => {
+      await wait.promise;
+      return rows(...args);
+    });
+    save(d);
+    await dialogGone();
+    await check("CINE");
+    await check("LUZ");
+    await press("Compartir…");
+    const again = await dialog("Compartir 2 filas");
+    expect(again.queryByRole("button", { name: "Dejar de compartir" })).not.toBeInTheDocument();
+    wait.resolve();
+    expect(await again.findByRole("button", { name: "Dejar de compartir" })).toBeInTheDocument();
+  });
+
+  it("a purchase in cuotas that can't be shared doesn't keep friends out", async () => {
+    review([mine(9, "CINE"), mine(10, "TELE", { canShare: false, decision: "installment_purchase", options: ["installment_purchase", "skip"], installment: { number: 1, total: 6 }, cashPrice: clp("$51.000") })]);
+    const d = await shareAll("CINE", "TELE");
+    expect(d.getByRole("button", { name: "Agregar a alguien" })).toBeInTheDocument();
   });
 
   it("when some of the rows can't be read it says so and opens nothing", async () => {

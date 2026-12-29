@@ -65,7 +65,8 @@ export function SelectionBar({
   setCategory: Ref<HTMLButtonElement>;
   onSetCategory: () => void;
   share: Ref<HTMLButtonElement>;
-  onShare: () => void;
+  /** Never rejects. It may have rows to read before its dialog opens. */
+  onShare: () => Promise<void>;
   /** Never rejects: it says itself what failed. */
   onOmit: () => Promise<void>;
   onClear: () => void;
@@ -77,6 +78,13 @@ export function SelectionBar({
     await onOmit();
     setOmitting(false);
   };
+  const [isOpening, setOpening] = useState(false);
+  const openShare = async () => {
+    if (isOpening) return;
+    setOpening(true);
+    await onShare();
+    setOpening(false);
+  };
   const text = t("import.review.selected", { count: selected });
   return (
     <div role="group" aria-label={text} data-selection-bar="" className="flex items-center gap-2 text-sm">
@@ -86,7 +94,7 @@ export function SelectionBar({
       <LockedButton {...lock} ref={setCategory} variant="outline" size="sm" onClick={onSetCategory}>
         {t("import.review.setCategory")}
       </LockedButton>
-      <LockedButton {...lock} ref={share} variant="outline" size="sm" onClick={onShare}>
+      <LockedButton {...lock} ref={share} variant="outline" size="sm" aria-busy={isOpening || undefined} onClick={() => void openShare()}>
         {t("import.review.share")}
       </LockedButton>
       <LockedButton {...lock} variant="outline" size="sm" aria-busy={isOmitting || undefined} onClick={() => void omit()}>
