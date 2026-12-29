@@ -1,4 +1,6 @@
-import type { ImportCandidateDto, ImportDecision, ImportRowChoice, ImportRowDto, ImportRowPatch } from "@mr-krabs/api-client";
+import type { ImportCandidateDto, ImportDecision, ImportDirection, ImportRowChoice, ImportRowDto, ImportRowPatch } from "@mr-krabs/api-client";
+
+import { isNegative } from "@/components/report/ReportAmount";
 
 /** Rows that record a transaction of their own, so they carry a category. */
 export const WITH_CATEGORY: readonly ImportDecision[] = ["create", "installment_purchase", "installment_rest"];
@@ -25,6 +27,12 @@ export interface RowForm {
   cashPrice: string;
   interestCategoryId: string;
   firstDueMonth: string;
+  // The cells that couldn't be read.
+  date: string;
+  /** Without a sign: `direction` says which. */
+  amount: string;
+  direction: ImportDirection | null;
+  installment: string;
 }
 
 export type FormField = keyof RowForm;
@@ -57,6 +65,23 @@ export function answersOf(row: ImportRowDto): Answer[] {
     if (is === "installment_known") return named("installment", (c) => c.installmentId);
     return [plain];
   });
+}
+
+const CELLS = ["date", "amount", "installment"] as const;
+/** The row's own cells the user can write: those that couldn't be read, corrected or not. */
+export const cellsOf = (row: ImportRowDto) => CELLS.filter((cell) => row.issues.some((i) => i.field === cell));
+/** A cell still to be read; a category without one is only a category to choose. */
+const isUnread = (row: ImportRowDto, cell?: string) => row.issues.some((i) => !i.isCorrected && i.field !== "category" && (!cell || i.field === cell));
+/** A description that couldn't be read is asked for with the cells, whatever is done with the row. */
+export const asksDescription = (row: ImportRowDto) => isUnread(row, "description");
+
+export const withoutSign = (display: string) => display.replace(/^[+−-]/, "");
+const cuotaIn = (row: ImportRowDto) => (row.installment ? `${row.installment.number}/${row.installment.total}` : "");
+/** What the row is, or what the only column with something in it says. */
+function directionIn(row: ImportRowDto): ImportDirection | null {
+  if (row.amount) return isNegative(row.amount) ? "charge" : "credit";
+  const [issue, other] = row.issues.filter((i) => i.field === "amount");
+  return !issue || other || issue.isCharge === null ? null : issue.isCharge ? "charge" : "credit";
 }
 
 const priceIn = (row: ImportRowDto) => row.cashPrice?.display ?? "";
@@ -92,6 +117,10 @@ export function formOf(row: ImportRowDto): RowForm {
     cashPrice: priceIn(row),
     interestCategoryId: row.interestCategoryId ?? "",
     firstDueMonth: row.firstDueMonth ?? "",
+    date: row.date ?? "",
+    amount: row.amount ? withoutSign(row.amount.display) : "",
+    direction: directionIn(row),
+    installment: cuotaIn(row),
   };
 }
 
@@ -117,8 +146,23 @@ export function categoryAfter(row: ImportRowDto, form: RowForm, next: Answer): s
   return form.categoryId === shownWith(answerIn(row, form)) ? shownWith(next) : form.categoryId;
 }
 
-/** The fields the chosen answer shows. */
+/** The cells whose value the save has to carry: the first one a cell gets always counts, an empty Cuota included. */
+function correctedIn(row: ImportRowDto, form: RowForm) {
+  if (answerIn(row, form)?.is === "skip") return [];
+  const before = formOf(row);
+  return cellsOf(row).filter((cell) => isUnread(row, cell) || form[cell] !== before[cell] || (cell === "amount" && form.direction !== before.direction));
+}
+
+/** The fields on show: the cells to write, and what the chosen answer asks. */
 export function fieldsOf(row: ImportRowDto, form: RowForm): FormField[] {
+  const cells: FormField[] = cellsOf(row).flatMap((cell): FormField[] => (cell === "amount" ? ["amount", "direction"] : [cell]));
+  if (asksDescription(row)) cells.push("description");
+  // Which categories it can have depends on what the amount is.
+  if (isUnread(row, "amount") && form.direction) cells.push("categoryId");
+  return [...new Set([...cells, ...answerFields(row, form)])];
+}
+
+function answerFields(row: ImportRowDto, form: RowForm): FormField[] {
   const is = answerIn(row, form)?.is;
   switch (is) {
     case "create":
@@ -145,6 +189,11 @@ export function fieldsOf(row: ImportRowDto, form: RowForm): FormField[] {
 export const laterCuota = (row: ImportRowDto) => (row.installment && row.installment.number > 1 ? row.installment.number : null);
 
 const MISSING = {
+  date: "import.review.row.enterDate",
+  amount: "import.review.row.enterAmount",
+  direction: "import.review.row.pickDirection",
+  description: "rules.error.text",
+
   answer: "import.review.row.pickOption",
   entryId: "import.review.row.pickCandidate",
   accountId: "import.review.row.pickAccount",
@@ -152,11 +201,20 @@ const MISSING = {
   interestCategoryId: "import.review.row.pickCategory",
   firstDueMonth: "import.review.row.pickFirstDue",
 } as const;
+const ANSWERED = ["answer", "entryId", "accountId", "categoryId", "interestCategoryId", "firstDueMonth"] as const;
+const SIGNED = "import.review.row.withoutSign";
 
 /** `isUnusable`: what the form holds and can't be saved any more, like one archived since. */
 export function missingIn(row: ImportRowDto, form: RowForm, isUnusable: (field: FormField) => boolean) {
-  const isEmpty = (f: keyof typeof MISSING) => form[f] === null || form[f] === "" || isUnusable(f);
-  return (Object.keys(MISSING) as (keyof typeof MISSING)[]).filter((f) => fieldsOf(row, form).includes(f) && isEmpty(f)).map((f) => [f, MISSING[f]] as const);
+  const isEmpty = (f: keyof typeof MISSING) => form[f] === null || form[f].trim() === "" || isUnusable(f);
+  const shown = fieldsOf(row, form);
+  // A corrected row starts again: what to do with it is asked afterwards, by what it turns out to be.
+  const corrected = correctedIn(row, form);
+  const isStartingAgain = corrected.length > 0 || (asksDescription(row) && form.answer === null);
+  const asked = isStartingAgain ? (["date", "amount", "direction", "description"] as const).filter((f) => f !== "description" || asksDescription(row)) : ANSWERED;
+  const missing: [FormField, (typeof MISSING)[keyof typeof MISSING] | typeof SIGNED][] = asked.filter((f) => shown.includes(f) && isEmpty(f)).map((f) => [f, MISSING[f]]);
+  if (corrected.includes("amount") && /^\s*[+−-]/.test(form.amount)) missing.push(["amount", SIGNED]);
+  return missing;
 }
 
 function choiceOf(row: ImportRowDto, form: RowForm): ImportRowChoice | null {
@@ -189,6 +247,7 @@ export function patchOf(row: ImportRowDto, form: RowForm): ImportRowPatch {
   if (shown.includes("categoryId") && (isWorkedOut || form.categoryId !== categoryGiven(row, answerIn(row, form)))) patch.categoryId = form.categoryId;
   for (const field of ["description", "memo", "cashPrice", "interestCategoryId", "firstDueMonth"] as const)
     if (shown.includes(field) && form[field] !== before[field]) patch[field] = form[field];
+  for (const cell of correctedIn(row, form)) patch[cell] = cell === "amount" && form.direction === "charge" ? `-${form.amount.trim()}` : form[cell].trim();
   if (shown.includes("status") && form.status !== before.status) patch.status = form.status;
   return patch;
 }
@@ -209,4 +268,7 @@ export const FIELD_OF: Partial<Record<string, FormField>> = {
   cashPrice: "cashPrice",
   interestCategoryId: "interestCategoryId",
   firstDueMonth: "firstDueMonth",
+  date: "date",
+  amount: "amount",
+  installment: "installment",
 };

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, type ImportCandidateDto, type ImportRowDto, type ImportRowPatch } from "@mr-krabs/api-client";
+import { ApiError, type ImportAskedAgainDto, type ImportCandidateDto, type ImportRowDto, type ImportRowPatch } from "@mr-krabs/api-client";
 
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
@@ -20,7 +20,7 @@ import type { Lock } from "../ImportProvider";
 import { inLine } from "../inLine";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
-import { answerIn, answersOf, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, laterCuota, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
+import { answerIn, answersOf, asksDescription, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, laterCuota, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
 import { TransferFields } from "./TransferFields";
 import { failed, useAnswerWords } from "./words";
 
@@ -28,6 +28,8 @@ export interface RowDialogProps {
   row: ImportRowDto;
   /** Opened by "Guardar y ver la siguiente": the title takes focus, so the new row is read. */
   isNext: boolean;
+  /** What to look at again after the correction just saved. */
+  asked?: ImportAskedAgainDto;
   /** Another row is unresolved. */
   hasNext: boolean;
   lock: Lock;
@@ -45,6 +47,7 @@ function firstDueMonths(row: ImportRowDto) {
   return row.firstDueMonth && !months.includes(row.firstDueMonth) ? [...months, row.firstDueMonth].sort() : months;
 }
 
+const DIRECTIONS = ["charge", "credit"] as const;
 const STATUSES = ["cleared", "pending"] as const;
 
 /** Which of its two buttons is saving. */
@@ -70,6 +73,7 @@ export function RowDialog({ onCloseAutoFocus, ...props }: RowDialogProps) {
 function RowFields({
   row,
   isNext,
+  asked,
   hasNext,
   lock,
   saving,
@@ -77,7 +81,7 @@ function RowFields({
   onCancel,
   onSave,
 }: Omit<RowDialogProps, "onCloseAutoFocus"> & { saving: Saving; setSaving: (saving: Saving) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isSaving = saving !== null;
   const dates = usePeriodNames();
   const id = useId();
@@ -89,10 +93,23 @@ function RowFields({
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
 
+  // The same row, corrected: it starts from what Rust made of it.
+  const [shownRow, setShownRow] = useState(row);
+  if (row !== shownRow) {
+    setShownRow(row);
+    setForm(formOf(row));
+    setProblems({});
+  }
+
+  const issues = failed(row);
+  const has = Object.fromEntries(fieldsOf(row, form).map((field) => [field, true])) as Partial<Record<FormField, true>>;
+  const isOnlyPrice = asked?.checkCashPrice === true && asked.dropped.length === 0 && row.decision !== "pending" && has.cashPrice === true;
   useEffect(() => {
     const options = [...(body.current?.querySelectorAll<HTMLInputElement>("[data-answer]") ?? [])];
-    (isNext ? title.current : (options.find((o) => o.checked) ?? options[0] ?? title.current))?.focus();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- as it opens
+    const price = isOnlyPrice ? body.current?.querySelector<HTMLElement>("[data-cash-price]") : null;
+    const cell = issues.length > 0 ? body.current?.querySelector<HTMLElement>("[data-cells] input") : null;
+    (isNext ? title.current : (price ?? cell ?? options.find((o) => o.checked) ?? options[0] ?? title.current))?.focus();
+  }, [row]); // eslint-disable-line react-hooks/exhaustive-deps -- as it opens, and corrected
   useEffect(() => {
     if (refusals === 0) return;
     const refused = body.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
@@ -111,7 +128,7 @@ function RowFields({
     setRefusals((n) => n + 1);
   };
 
-  const isIncoming = row.amount !== null && !isNegative(row.amount);
+  const isIncoming = has.direction ? form.direction === "credit" : row.amount !== null && !isNegative(row.amount);
   // Money in with an expense category is a refund, which pays no recurring item.
   const paysItem = answerIn(row, form)?.candidate?.kind === "recurring";
   const choices = useMemo(() => {
@@ -150,7 +167,6 @@ function RowFields({
   };
 
   const answers = answersOf(row);
-  const has = Object.fromEntries(fieldsOf(row, form).map((field) => [field, true])) as Partial<Record<FormField, true>>;
   const account = accounts.find((a) => a.id === row.accountId);
   const isPayment = row.mayBePayment || (account?.kind === "credit_card" && isIncoming);
   const cuota = row.installment;
@@ -241,8 +257,17 @@ function RowFields({
   );
   const category = categorySelect("categoryId", choices);
   const interest = categorySelect("interestCategoryId", spending);
+  const description = (
+    <Field label={t("import.review.row.description")} error={problems.description}>
+      <input value={form.description} onChange={(e) => set({ description: e.target.value })} autoComplete="off" className={controlClass} />
+    </Field>
+  );
+  /** What it writes is for a row that is recorded: omitting it is no longer what the user is doing. */
+  const correct = (patch: Partial<RowForm>) => set(answerIn(row, form)?.is === "skip" ? { ...patch, answer: null } : patch);
+  const checkPrice = asked?.checkCashPrice ? t("import.review.row.checkPrice") : undefined;
+  const lost = asked?.dropped.filter((d) => d !== "choice").map((d) => t(d === "first_due_month" && later ? "import.review.row.lost.later_due_month" : `import.review.row.lost.${d}`)) ?? [];
   const takenName = (c: ImportCandidateDto) => (c.kind === "installment" ? labelOf({ key: "", is: "installment_known", candidate: c }) : describe(c));
-  const issues = failed(row);
+  const currency = row.amount?.currency ?? account?.currency ?? "";
   const isLocked = isSaving || lock.locked;
   return (
     <>
@@ -267,6 +292,49 @@ function RowFields({
               {issues.map((i, at) => i.cell !== null && <p key={at} className="bg-muted rounded-md px-2 py-1 font-mono text-xs break-all">{i.cell}</p>)}
             </div>
           )}
+          {(has.date || has.amount || has.installment || asksDescription(row)) && (
+            <div data-cells className="flex flex-col gap-4">
+              {has.date && (
+                <Field label={t("import.review.row.date")} error={problems.date}>
+                  <input type="date" value={form.date} onChange={(e) => correct({ date: e.target.value })} className={controlClass} />
+                </Field>
+              )}
+              {has.amount && (
+                <div className="flex items-start gap-4">
+                  <div className="min-w-0 flex-1">
+                    <Field label={t("import.review.row.amount")} error={problems.amount}>
+                      <MoneyInput currency={currency} value={form.amount} onChange={(e) => correct({ amount: e.target.value })} />
+                    </Field>
+                  </div>
+                  <Group label={DIRECTIONS.map((d) => t(`import.review.row.${d}`)).join(" / ")} error={problems.direction}>
+                    {DIRECTIONS.map((direction) => (
+                      <Option
+                        key={direction}
+                        group={`${id}-direction`}
+                        isChosen={form.direction === direction}
+                        // A charge has no income category.
+                        onChoose={() => correct({ direction, ...(direction === "charge" && !spending.some((o) => o.value === form.categoryId) && { categoryId: "" }) })}
+                      >
+                        {t(`import.review.row.${direction}`)}
+                      </Option>
+                    ))}
+                  </Group>
+                </div>
+              )}
+              {has.installment && (
+                <Field label={t("import.review.row.installment")} error={problems.installment}>
+                  <input value={form.installment} onChange={(e) => correct({ installment: e.target.value })} autoComplete="off" className={controlClass} />
+                </Field>
+              )}
+              {asksDescription(row) && description}
+            </div>
+          )}
+          {/* There before it has something to say, so it is read; empty, it takes no space. */}
+          <div role="status" className="flex flex-col gap-1 text-sm empty:-mb-4">
+            {asked && (row.decision === "pending" || asked.dropped.includes("choice")) && <p>{t("import.review.row.decideAgain")}</p>}
+            {lost.length > 0 && <p>{t("import.review.row.lostIn", { list: new Intl.ListFormat(i18n.language).format(lost) })}</p>}
+            {checkPrice && !has.cashPrice && <p>{checkPrice}</p>}
+          </div>
           {row.pendingReason === "maybe_payment" && <p className="text-muted-foreground text-sm">{t("import.review.row.maybePayment")}</p>}
           {row.candidates
             .filter((c) => c.kind === "whole_purchase")
@@ -312,11 +380,7 @@ function RowFields({
               </Option>
             ))}
           </Group>
-          {has.description && (
-            <Field label={t("import.review.row.description")} error={problems.description}>
-              <input value={form.description} onChange={(e) => set({ description: e.target.value })} autoComplete="off" className={controlClass} />
-            </Field>
-          )}
+          {has.description && !asksDescription(row) && description}
           {has.categoryId && (
             <Field label={t("import.review.row.category")} error={problems.categoryId} hint={isRefund ? t("import.review.row.refundHint") : undefined}>
               {category}
@@ -339,9 +403,23 @@ function RowFields({
             </Field>
           )}
           {has.cashPrice && (
-            <Field label={t("import.review.row.cashPrice")} error={problems.cashPrice}>
-              <MoneyInput currency={row.amount?.currency ?? account?.currency ?? ""} value={form.cashPrice} onChange={(e) => set({ cashPrice: e.target.value })} />
-            </Field>
+            <div className="flex flex-col gap-1.5">
+              <Field label={t("import.review.row.cashPrice")} error={problems.cashPrice}>
+                <MoneyInput
+                  data-cash-price
+                  currency={currency}
+                  value={form.cashPrice}
+                  onChange={(e) => set({ cashPrice: e.target.value })}
+                  // A refusal is its description while there is one.
+                  {...(checkPrice && !problems.cashPrice && { "aria-describedby": `${id}-check` })}
+                />
+              </Field>
+              {checkPrice && (
+                <p id={`${id}-check`} role="status" className="text-sm">
+                  {checkPrice}
+                </p>
+              )}
+            </div>
           )}
           {has.interestCategoryId && (
             <Field label={t("import.review.row.interest")} error={problems.interestCategoryId}>

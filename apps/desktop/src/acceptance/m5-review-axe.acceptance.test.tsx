@@ -126,7 +126,7 @@ describe("C26: axe finds nothing on the review", () => {
     ["already recorded", { ...cuota, decision: "pending", options: ["installment_known", "installment_rest", "skip"], restCount: 10, candidates: [candidate({ kind: "installment", entryId: null, installmentId: "i-3", description: "Televisor" })] }, /^Ya registrada: Televisor/, []],
     ["a recurring item", { candidates: [candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", categoryId: null, score: null })] }, /^Registrar y marcar como pagado: Arriendo/, ["Elige una categoría."]],
     ["the card's payment", { decision: "pending", pendingReason: "maybe_payment" }, "Es el pago de la tarjeta", ["Elige una cuenta."]],
-    ["a cell that failed", { ...unread(9, "LINEA") }, null, ["Elige qué hacer."]],
+    ["a cell that failed", { ...unread(9, "LINEA") }, null, ["Escribe una fecha."]],
   ])("in a row's dialog: %s, also with what it is missing, if anything", async (name, over, answer, missing) => {
     load([row(9, "LINEA", { ...over, categoryId: null, categorySource: null })]);
     await openTable("?filter=all");

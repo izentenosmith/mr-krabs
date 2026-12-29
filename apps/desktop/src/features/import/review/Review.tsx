@@ -5,7 +5,7 @@ import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-q
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportAskedAgainDto, type ImportBatchDto, type ImportFilter, type ImportRowDto, type ImportRowPatch, type ImportRowsChangeDto } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LoadError } from "@/components/LoadError";
@@ -37,7 +37,7 @@ import { useReviewRows } from "./useReviewRows";
 import { useRowChanges } from "./useRowChanges";
 import { useRowWords } from "./words";
 
-type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
+type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
 /**
  * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
@@ -150,8 +150,11 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   };
   const saveRow = async (row: ImportRowDto, patch: ImportRowPatch, goesOn: boolean) => {
     const back = near(row.id);
-    if (Object.keys(patch).length > 0 && !(await update({ type: "ids", ids: [row.id] }, patch))) return;
+    const answer = Object.keys(patch).length > 0 ? await update({ type: "ids", ids: [row.id] }, patch) : undefined;
+    if (answer === null) return;
     returnTo.current = back;
+    const asked = answer?.askedAgain.find((a) => a.row.id === row.id);
+    if (asked) return setDialog({ type: "row", row: asked.row, isNext: false, asked });
     const next = goesOn ? await nextUnresolved(batchId, row.line).catch(failedToRead) : undefined;
     if (next && typeof next === "object" && next.id !== row.id) {
       returnTo.current = near(next.id);
@@ -403,6 +406,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
         <RowDialog
           row={dialog.row}
           isNext={dialog.isNext}
+          asked={dialog.asked}
           hasNext={unresolved > (dialog.row.decision === "pending" ? 1 : 0)}
           lock={lock}
           onCancel={() => setDialog(null)}
