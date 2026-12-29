@@ -30,6 +30,18 @@ pub struct Limits {
     pub longest_wait: Duration,
     /// The waits start over once the last session is this old.
     pub steady_after: Duration,
+    /// How long a pairing code can start an attempt, the time asleep included.
+    pub code_life: Duration,
+    /// The host's wait for a connection's first message; until it comes, no attempt has started.
+    pub first_message: Duration,
+    /// The rest of an attempt, at the host.
+    pub attempt: Duration,
+    /// The whole attempt at the joiner, once connected: it may have to wait for another's to end.
+    pub join: Duration,
+    /// For the host to answer the joiner's confirmation.
+    pub answer: Duration,
+    /// For the other Mac to take the last word before the connection closes.
+    pub farewell: Duration,
 }
 
 impl Default for Limits {
@@ -48,6 +60,12 @@ impl Default for Limits {
             first_wait: Duration::from_secs(1),
             longest_wait: Duration::from_secs(60),
             steady_after: Duration::from_secs(60),
+            code_life: Duration::from_secs(120),
+            first_message: Duration::from_secs(2),
+            attempt: Duration::from_secs(5),
+            join: Duration::from_secs(10),
+            answer: Duration::from_secs(10),
+            farewell: Duration::from_secs(1),
         }
     }
 }

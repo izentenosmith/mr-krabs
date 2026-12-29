@@ -2,6 +2,7 @@ use std::fmt;
 
 use snow::params::DHChoice;
 use snow::resolvers::{CryptoResolver, DefaultResolver};
+use snow::types::Dh;
 use zeroize::Zeroizing;
 
 use crate::NetError;
@@ -22,9 +23,17 @@ impl PublicKey {
 impl TryFrom<&[u8]> for PublicKey {
     type Error = NetError;
 
-    /// Exactly 32 bytes; otherwise [`NetError::Malformed`].
+    /// Exactly 32 bytes that are not a point of low order, with which anyone could agree without
+    /// a private key (X-805), and whose last bit, which the algorithm ignores, isn't set, or one Mac
+    /// could look like two; otherwise [`NetError::Malformed`].
     fn try_from(bytes: &[u8]) -> Result<Self, NetError> {
-        let bytes = bytes.try_into().map_err(|_| NetError::Malformed)?;
+        let bytes: [u8; 32] = bytes.try_into().map_err(|_| NetError::Malformed)?;
+        // RFC 7748, section 6.1: with one of those, and only then, any private key gives zeros.
+        let mut agreed = [0; 32];
+        x25519(&[1; 32])?.dh(&bytes, &mut agreed)?;
+        if agreed == [0; 32] || bytes[31] & 128 != 0 {
+            return Err(NetError::Malformed);
+        }
         Ok(Self(bytes))
     }
 }
@@ -58,11 +67,7 @@ impl StaticKey {
 
     /// The public half comes from `snow` too, by its own X25519.
     fn from_private(private: Zeroizing<[u8; 32]>) -> Result<Self, NetError> {
-        let mut dh = DefaultResolver
-            .resolve_dh(&DHChoice::Curve25519)
-            .ok_or(NetError::BadCrypto)?;
-        dh.set(&private[..]);
-        let public = PublicKey::try_from(dh.pubkey())?;
+        let public = PublicKey::try_from(x25519(&private)?.pubkey())?;
         Ok(Self { private, public })
     }
 
@@ -80,6 +85,14 @@ impl fmt::Debug for StaticKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("StaticKey { .. }")
     }
+}
+
+/// `snow`'s own X25519, with this private key.
+fn x25519(private: &[u8; 32]) -> Result<Box<dyn Dh>, NetError> {
+    let dh = DefaultResolver.resolve_dh(&DHChoice::Curve25519);
+    let mut dh = dh.ok_or(NetError::BadCrypto)?;
+    dh.set(private);
+    Ok(dh)
 }
 
 #[cfg(test)]
@@ -110,6 +123,15 @@ mod tests {
         assert_ne!(one.public(), other.public());
         let again = StaticKey::from_bytes(*one.to_bytes()).unwrap();
         assert_eq!(again.public(), one.public());
+    }
+
+    /// The algorithm ignores the last bit, so with it set the same Mac would look like another.
+    #[test]
+    fn a_key_with_its_ignored_bit_set_is_refused() {
+        let key = StaticKey::generate().unwrap().public();
+        let mut other = *key.as_bytes();
+        other[31] ^= 128;
+        assert_eq!(PublicKey::try_from(&other[..]), Err(NetError::Malformed));
     }
 
     #[test]
