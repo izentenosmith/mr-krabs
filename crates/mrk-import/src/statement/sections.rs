@@ -10,7 +10,7 @@ use super::entries::{Days, Entry};
 use super::formulas::Refers;
 use super::grid::Line;
 use super::headings::{Beside, is_called_a_sum, parts_of, says_a_part, says_nothing_of_days};
-use super::sums::{SumOfRows, is_sum_of};
+use super::sums::{SumOfRows, Tally};
 
 /// A heading and the rows under it.
 pub(super) struct Section<'a> {
@@ -36,11 +36,13 @@ pub(super) struct Sections<'a> {
     parts: Vec<SheetPart>,
     /// Whether the last heading that says a part is of income.
     is_in_income: bool,
-    of_section: SumOfRows,
-    of_sheet: SumOfRows,
-    of_parts: HashMap<SheetPart, SumOfRows>,
-    /// Of the sections before, by their days: whether some had more than one row.
-    earlier: HashMap<Days, bool>,
+    of_section: Tally,
+    of_sheet: Tally,
+    of_parts: HashMap<SheetPart, Tally>,
+    /// Of the sections before, by their days: one with more than one row, if there is.
+    earlier: HashMap<Days, SumOfRows>,
+    /// Those with something that was lost, which their days alone don't tell.
+    earlier_inexact: Vec<SumOfRows>,
     /// The totals of those with more than one.
     earlier_totals: HashSet<i64>,
     /// Lines left out because they add others up.
@@ -60,10 +62,11 @@ impl<'a> Sections<'a> {
             },
             parts: PARTS.to_vec(),
             is_in_income: false,
-            of_section: SumOfRows::default(),
-            of_sheet: SumOfRows::default(),
+            of_section: Tally::default(),
+            of_sheet: Tally::default(),
             of_parts: HashMap::new(),
             earlier: HashMap::new(),
+            earlier_inexact: Vec::new(),
             earlier_totals: HashSet::new(),
             sums: 0,
         }
@@ -84,11 +87,16 @@ impl<'a> Sections<'a> {
         };
         self.done.push(std::mem::replace(&mut self.open, next));
         let section = std::mem::take(&mut self.of_section);
-        if section.rows > 0 {
-            *self.earlier.entry(section.days).or_default() |= section.rows > 1;
+        if section.rows.rows > 1 {
+            self.earlier_totals.insert(section.rows.total);
         }
-        if section.rows > 1 {
-            self.earlier_totals.insert(section.total);
+        for sum in [section.rows, section.all] {
+            if !sum.is_exact() {
+                self.earlier_inexact.push(sum);
+            } else if sum.rows > 0 {
+                let known = self.earlier.entry(sum.days).or_insert_with(|| sum.clone());
+                known.rows = known.rows.max(sum.rows);
+            }
         }
     }
 
@@ -152,9 +160,11 @@ impl<'a> Sections<'a> {
 
     /// Whether these days are the sum of rows before them: of a section, of all those of a part or
     /// of the sheet.
-    pub(super) fn adds_up(&self, days: &Days) -> bool {
-        let is_earlier = |has_rows: &bool| is_sum_of(days, *has_rows);
-        self.sums_so_far().any(|sum| sum.is(days)) || self.earlier.get(days).is_some_and(is_earlier)
+    pub(super) fn adds_up(&self, entry: &Entry) -> bool {
+        let is_sum = |sum: &SumOfRows| sum.is(entry);
+        self.tallies().any(|tally| tally.is(entry))
+            || self.earlier.get(&entry.days).is_some_and(is_sum)
+            || self.earlier_inexact.iter().any(is_sum)
     }
 
     /// The same of a line that only has its total.
@@ -168,16 +178,19 @@ impl<'a> Sections<'a> {
     }
 
     /// Of the open section, of each part and of the sheet.
-    fn sums_so_far(&self) -> impl Iterator<Item = &SumOfRows> {
+    fn tallies(&self) -> impl Iterator<Item = &Tally> {
         let parts = self.of_parts.values();
         parts.chain([&self.of_section, &self.of_sheet])
     }
 
+    fn sums_so_far(&self) -> impl Iterator<Item = &SumOfRows> {
+        self.tallies().map(|tally| &tally.rows)
+    }
+
     pub(super) fn row(&mut self, entry: &Entry<'a>, is_unsure: bool, is_sum: bool) {
-        if !is_sum {
-            self.of_section.add(entry);
-            self.of_sheet.add(entry);
-            self.of_parts.entry(self.open.part).or_default().add(entry);
+        let of_part = self.of_parts.entry(self.open.part).or_default();
+        for tally in [&mut self.of_section, &mut self.of_sheet, of_part] {
+            tally.add(entry, is_sum);
         }
         self.open.rows.push(SheetRow {
             line: entry.line,

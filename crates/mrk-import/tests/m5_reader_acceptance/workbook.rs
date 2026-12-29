@@ -4318,7 +4318,13 @@ fn workbook_ac04_a_row_of_days_with_any_slip_is_refused() {
             }
         }
     }
-    // Six in a row are amounts, as before.
+    // More than the days of a month are amounts, however many there are in a row.
+    let many = (1..=31).fold(heading("Pan"), |line, day| {
+        let amount: &'static str = Box::leak((day + 99).to_string().into_boxed_str());
+        line.with(day, Cell::Number(amount))
+    });
+    assert_eq!(rows(&only(1, &[heading("GASTOS"), many])), 31);
+    // Six in a row are, too.
     let few = (1..=6).fold(heading("Pan"), |line, day| {
         let day_s: &'static str = Box::leak((day + 10).to_string().into_boxed_str());
         line.with(day, Cell::Number(day_s))
@@ -4355,6 +4361,16 @@ fn workbook_ac04_a_short_month_may_have_a_number_after_its_last_day() {
     let read = read_bytes(&february(vec![light()]), YEAR).unwrap();
     assert_eq!(rows_of(&read), [row(2, 2, "Luz inventada", -20)]);
     assert_eq!(read.sheet_totals[1].map(|t| t.minor), Some(-20));
+    // Its own dates after a slip are not the next month's.
+    let january = (1..=30).fold(heading(""), |line, day| {
+        let day_s = if day > 28 { day + 1 } else { day };
+        line.with(day, Cell::Date(46_022 + day_s))
+    });
+    let mut sheets = only(1, &[]);
+    sheets[1].has_days = false;
+    sheets[1].lines = vec![january, heading("GASTOS"), light()];
+    let slipped = refused(&bytes(&sheets));
+    assert_eq!(slipped, Some(Refusal::DaysUnreadable));
     // An amount there is of no day of the month.
     for day in 29..=31 {
         let light = line("Luz inventada", &[(day, "20")]);
@@ -4472,4 +4488,217 @@ fn workbook_ac04_marks_on_the_days_are_no_weekdays() {
         }
         assert_eq!(bad(&[week, heading("GASTOS"), light()]), 0);
     }
+}
+
+/// F122: a row that matches others by chance is still one of the rows of a sum.
+#[test]
+fn workbook_ac13_a_typed_sum_asks_though_one_of_its_rows_matches_by_chance() {
+    let first = |name, amount| line(name, &[(1, amount)]);
+    let bills = || {
+        vec![
+            heading("GASTOS"),
+            first("Colegio", "50000"),
+            first("Luz", "10000"),
+            first("Agua", "20000"),
+            first("Internet", "30000"),
+            first("Arriendo", "400000"),
+        ]
+    };
+    let mut lines = bills();
+    lines.push(first("Gastado", "510000"));
+    assert_eq!(asked(&all_year(&lines)), ["Internet", "Gastado"]);
+    // Above them, too.
+    let mut lines = bills();
+    lines.insert(1, first("Gastado", "510000"));
+    assert_eq!(asked(&all_year(&lines)), ["Gastado", "Internet"]);
+    // With a sum that is one, besides the one by chance.
+    let mut lines = bills();
+    lines.push(first("Cuentas", "510000"));
+    lines.push(first("Feria", "7000"));
+    lines.push(first("Pan", "800"));
+    lines.push(first("Gastado", "517800"));
+    let asks = asked(&all_year(&lines));
+    let wanted = ["Internet", "Cuentas", "Gastado"];
+    assert!(
+        wanted.iter().all(|name| asks.iter().any(|a| a == name)),
+        "{asks:?}"
+    );
+    // Of an earlier section, with others between.
+    let mut lines = bills();
+    lines.extend([heading("COMIDA"), line("Pan", &[(3, "800")]), light()]);
+    lines.push(first("Las cuentas", "510000"));
+    assert_eq!(asked(&all_year(&lines)), ["Internet", "Las cuentas"]);
+    // Of all the expenses, with income between.
+    let mut lines = bills();
+    lines.extend([heading("INGRESOS"), pay(), heading("OTROS GASTOS"), light()]);
+    lines.push(line("Lo gastado", &[(1, "510000"), (2, "20")]));
+    assert_eq!(asked(&all_year(&lines)), ["Internet", "Lo gastado"]);
+}
+
+/// F123: a section of one row has a subtotal that is like any other price.
+#[test]
+fn workbook_ac13_a_typed_sum_asks_over_the_subtotal_of_one_row() {
+    let on = |name, day, amount| line(name, &[(day, amount)]);
+    let all = |name| line(name, &[(1, "3000"), (5, "300000"), (7, "30000")]);
+    let rows = [
+        heading("COMIDA"),
+        on("Pan", 1, "1000"),
+        on("Feria", 1, "2000"),
+        on("Suma comida", 1, "3000"),
+        heading("CUENTAS"),
+        on("Luz", 7, "10000"),
+        on("Agua", 7, "20000"),
+        on("Suma cuentas", 7, "30000"),
+        heading("CASA"),
+        on("Arriendo", 5, "300000"),
+        on("Suma casa", 5, "300000"),
+    ];
+    let last = [rows.to_vec(), vec![all("Gastado")]].concat();
+    let wanted = ["Suma comida", "Suma cuentas", "Gastado"];
+    assert_eq!(asked(&all_year(&last)), wanted);
+    let first = [vec![heading("GASTOS"), all("Gastado")], rows.to_vec()].concat();
+    let asks = asked(&all_year(&first));
+    assert!(asks.iter().any(|name| name == "Gastado"), "{asks:?}");
+    // Two purchases of one price are still two purchases.
+    let lines = [
+        heading("CASA"),
+        on("Pan", 5, "700"),
+        on("Té", 5, "700"),
+        light(),
+    ];
+    assert!(asked(&all_year(&lines)).is_empty());
+}
+
+/// F124: a sum is one though a cell of its rows can't be read, or their parts of a peso are lost.
+#[test]
+fn workbook_ac13_a_typed_sum_asks_though_a_cell_is_unread_or_rounded() {
+    let on = |name, day, amount| line(name, &[(day, amount)]);
+    let of = |lines: &[Line<'static>]| {
+        let lines = [vec![heading("GASTOS")], lines.to_vec()].concat();
+        asked(&all_year(&lines))
+    };
+    for cell in [Cell::Text("5OO"), Cell::Formula(None)] {
+        let spoiled = || heading("Agua").with(2, cell).with(TOTAL, Cell::Number("0"));
+        let rows = [on("Pan", 1, "1000"), on("Luz", 1, "2000"), spoiled()];
+        let spent = line("Gastado", &[(1, "3000"), (2, "500")]);
+        let asks = of(&[rows.to_vec(), vec![spent.clone()]].concat());
+        assert!(asks.iter().any(|name| name == "Gastado"), "{asks:?}");
+        let asks = of(&[vec![spent.clone()], rows.to_vec()].concat());
+        assert!(asks.iter().any(|name| name == "Gastado"), "{asks:?}");
+        // Of an earlier section.
+        let later = [heading("OTROS"), on("Tag", 9, "7"), on("Té", 9, "5"), spent];
+        let asks = of(&[rows.to_vec(), later.to_vec()].concat());
+        assert!(asks.iter().any(|name| name == "Gastado"), "{asks:?}");
+        // A row on the same day as the unread cell is no sum for that.
+        let rent = on("Arriendo", 2, "90000");
+        let asks = of(&[rows.to_vec(), vec![rent]].concat());
+        assert!(asks.iter().all(|name| name != "Arriendo"), "{asks:?}");
+    }
+    let half = |name, amount| {
+        let number = Cell::Number(amount);
+        heading(name).with(1, number).with(TOTAL, number)
+    };
+    let halves = [half("Pan", "1000.5"), half("Luz", "1000.5")];
+    let with = |amount| of(&[halves.to_vec(), vec![on("Gastado", 1, amount)]].concat());
+    // As the cells have it, or as they show it.
+    assert_eq!(with("2001"), ["Gastado"]);
+    assert_eq!(with("2002"), ["Gastado"]);
+    assert!(with("2004").is_empty());
+    assert!(with("2000").is_empty());
+    // Whole pesos are never near enough.
+    let whole = [
+        on("Pan", 1, "1000"),
+        on("Luz", 1, "2000"),
+        on("Té", 1, "3001"),
+    ];
+    assert!(of(&whole).is_empty());
+}
+
+/// However many ways there are of adding up some rows, few are tried.
+#[test]
+fn workbook_ac15_rows_that_add_up_in_many_ways_take_no_time() {
+    let text = |n: usize| &*Box::leak(n.to_string().into_boxed_str());
+    // Pairs of one price, and something negative that lets any sum go on.
+    let pair = |n: usize| line("Pan", &[(1, text(1_000 + n / 2)), (2, "-1")]);
+    let pairs: Vec<Line<'static>> = (0..9_999).map(pair).collect();
+    let equal = vec![line("Pan", &[(1, "1")]); 19_999];
+    for lines in [pairs, equal] {
+        let bytes = bytes(&only(4, &lines));
+        let started = std::time::Instant::now();
+        assert_eq!(refused(&bytes), None);
+        let took = started.elapsed().as_secs();
+        assert!(took < 60, "{took} s");
+    }
+    // More amounts than rows are allowed aren't even compared.
+    let many = vec![line("Pan", &[(1, "1"), (2, "-1")]); 10_001];
+    assert_eq!(refused(&bytes(&only(4, &many))), Some(Refusal::TooManyRows));
+}
+
+/// What tells a sum from a price, each by itself.
+#[test]
+fn workbook_ac13_each_thing_that_proves_a_typed_sum_counts() {
+    let on = |name, day, amount| line(name, &[(day, amount)]);
+    let of = |lines: &[Line<'static>]| {
+        let lines = [vec![heading("GASTOS")], lines.to_vec()].concat();
+        asked(&all_year(&lines))
+    };
+    let bus = || on("Bus", 6, "3");
+    // Its own cell can't be read on one day.
+    let spent = on("Gastado", 1, "3000").with(2, Cell::Text("5OO"));
+    let pan = line("Pan", &[(1, "1000"), (2, "5")]);
+    let rows = [bus(), pan, on("Feria", 1, "2000"), spent, light()];
+    assert_eq!(of(&rows), ["Gastado"]);
+    // It was rounded itself.
+    let part = |name, amount| {
+        let number = Cell::Number(amount);
+        heading(name).with(1, number).with(TOTAL, number)
+    };
+    let feria = || on("Feria", 1, "2000");
+    let rows = [
+        bus(),
+        part("Pan", "1000.4"),
+        feria(),
+        part("Gastado", "3000.5"),
+        light(),
+    ];
+    assert_eq!(of(&rows), ["Gastado"]);
+    // A refund takes back what another row had over it.
+    let rows = [
+        bus(),
+        on("Reembolso", 1, "-300"),
+        on("Pan", 1, "1000"),
+        on("Gastado", 1, "700"),
+        light(),
+    ];
+    assert_eq!(of(&rows), ["Gastado"]);
+    // One of its two rows only has a cell that can't be read.
+    let pan = line("Pan", &[(1, "1000"), (3, "500")]);
+    let water = heading("Agua")
+        .with(2, Cell::Text("5OO"))
+        .with(TOTAL, Cell::Number("0"));
+    let spent = line("Gastado", &[(1, "1000"), (2, "500"), (3, "500")]);
+    // Either of the two that match could be the sum.
+    let rows = [bus(), pan, water, spent, light()];
+    assert_eq!(of(&rows), ["Pan", "Gastado"]);
+    // Of an earlier section, whose amounts were rounded.
+    let later = || [heading("OTROS"), bus(), light()];
+    let halves = [part("Pan", "1000.5"), part("Feria", "1000.5")];
+    let rows = [
+        halves.to_vec(),
+        later().to_vec(),
+        vec![on("Gastado", 1, "2001")],
+    ]
+    .concat();
+    assert_eq!(of(&rows), ["Gastado"]);
+    // Or that has two rows, though one before it has the same days in one.
+    let trip = [heading("VIAJE"), on("Tren", 8, "4"), heading("COMIDA")];
+    let food = [&trip[..], &[on("Pan", 1, "1000"), feria()]].concat();
+    let rows = [
+        vec![on("Arriendo", 1, "3000")],
+        food.to_vec(),
+        later().to_vec(),
+    ]
+    .concat();
+    let rows = [rows, vec![on("Gastado", 1, "3000")]].concat();
+    assert_eq!(of(&rows), ["Gastado"]);
 }

@@ -51,7 +51,11 @@ pub(super) struct Entry<'a> {
     pub(super) name: String,
     pub(super) key: String,
     pub(super) days: Days,
-    /// Whether some day has more than a 0 or a dash, even if it can't be read.
+    /// The days whose cell can't be read, and those whose amount was rounded: a bit for each.
+    pub(super) unread: u32,
+    pub(super) rounded: u32,
+    /// How many days have more than a 0 or a dash, even if it can't be read.
+    pub(super) amounts: usize,
     pub(super) has_amounts: bool,
     /// `None` when it has none that can be read.
     pub(super) total: Option<i64>,
@@ -70,7 +74,11 @@ impl<'a> Entry<'a> {
     ) -> Self {
         let names = columns.names(line);
         let name = names.join(" ");
-        let mut days = columns.days(line);
+        let days_where = |is_so: &dyn Fn(&Cell) -> bool| {
+            let days = columns.days(line).filter(|(_, _, cell)| is_so(cell));
+            days.fold(0_u32, |bits, (day, ..)| bits | 1 << day)
+        };
+        let amounts = days_where(&|cell| !is_nothing(cell, currency));
         let (own_days, refers) = match place {
             Place::OfDays => ([0; 32], None),
             Place::Above | Place::Below => (
@@ -85,7 +93,10 @@ impl<'a> Entry<'a> {
             names,
             name,
             days: own_days,
-            has_amounts: days.any(|(_, _, cell)| !is_nothing(cell, currency)),
+            unread: amounts & days_where(&|cell| minor(cell, currency).is_none()),
+            rounded: days_where(&|cell| cells::is_rounded(cell, currency)),
+            amounts: amounts.count_ones() as usize,
+            has_amounts: amounts != 0,
             total: columns.total(line).and_then(|(_, c)| minor(c, currency)),
             refers,
             beside: Beside::Nothing,

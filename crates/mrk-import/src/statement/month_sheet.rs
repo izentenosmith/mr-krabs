@@ -18,10 +18,7 @@ use super::headings::{
 };
 use super::sections::{Section, Sections};
 use super::sums::compare;
-use super::{MAX_NAME_BYTES, Refusal, SheetPart};
-
-/// More than the digits of any amount.
-const LONGEST_NUMBER: usize = 100;
+use super::{MAX_NAME_BYTES, MAX_ROWS, Refusal, SheetPart};
 
 /// The lines of a sheet, and what its formulas refer to.
 pub(super) struct SheetLines {
@@ -75,7 +72,16 @@ pub(super) fn months(
         }
         Ok(Table::new(sheet, columns, &days.lines, (year, currency)))
     });
-    let tables = tables.collect::<Result<Vec<Table>, Refusal>>()?;
+    let mut tables = tables.collect::<Result<Vec<Table>, Refusal>>()?;
+    let entries = tables.iter().flat_map(|table| &table.entries);
+    let rows = entries.filter(|entry| !entry.is_of_days() && !entry.is_sum());
+    // Before they are compared with each other.
+    if rows.map(|row| row.amounts).sum::<usize>() > MAX_ROWS as usize {
+        return Err(Refusal::TooManyRows);
+    }
+    for table in &mut tables {
+        compare(&mut table.entries, table.columns, currency);
+    }
     let entries = tables.iter().flat_map(|table| &table.entries);
     let named = entries.filter(|e| !e.is_of_days() && !e.name.is_empty() && !e.is_sum());
     let headings = Headings::of(named.map(|entry| Named {
@@ -90,11 +96,10 @@ pub(super) fn months(
         .collect())
 }
 
-/// The bytes of a sheet's texts. A number has few, unless it is none.
+/// The bytes of a sheet's texts. A number never has many: the library writes its digits.
 fn texts_size(grid: &Grid) -> usize {
     let size = |cell: &Cell| match cell {
         Cell::Text(text) => text.len(),
-        Cell::Number(digits) if digits.len() > LONGEST_NUMBER => digits.len(),
         Cell::Number(_) | Cell::Date(_) | Cell::NoResult => 0,
     };
     let cells = grid.lines.iter().flat_map(|line| line.cells());
@@ -206,13 +211,12 @@ impl<'a> Table<'a> {
             let first_row = lines.iter().take_while(is_title).count();
             titles.extend(lines.drain(..first_row));
         }
-        let mut entries: Vec<Entry> = rows_above
+        let entries: Vec<Entry> = rows_above
             .into_iter()
             .chain(lines)
             .map(|line| (line, Place::of(line, columns, day_rows, currency)))
             .map(|line| Entry::new(sheet, columns, line, currency))
             .collect();
-        compare(&mut entries, columns, currency);
         let of_titles = titles.iter().flat_map(|line| line.cells());
         let of_titles = of_titles.filter(|(_, cell)| is_number(cell)).count();
         let rows = entries.iter().filter(|entry| !entry.is_of_days());
@@ -295,7 +299,7 @@ impl<'a> Table<'a> {
             reading.may_begin_at(entry);
         }
         let is_sum =
-            entry.refers.is_some() || is_called_a_sum(&entry.key) || reading.adds_up(&entry.days);
+            entry.refers.is_some() || is_called_a_sum(&entry.key) || reading.adds_up(entry);
         let is_unsure = is_sum
             || entry.adds_up_others
             || entry.place == Place::Above
