@@ -134,7 +134,11 @@ export function ImportPage() {
   };
   const { pageUndo } = running;
   useEffect(() => {
-    pageUndo.current = (batch) => undoSteps(batch, document.activeElement);
+    pageUndo.current = (batch) => {
+      // With focus nowhere, the page title has it once the dialog closes (R11 d).
+      if (document.activeElement === document.body) focusPageTitle();
+      return undoSteps(batch, document.activeElement);
+    };
     return () => {
       pageUndo.current = null;
     };
