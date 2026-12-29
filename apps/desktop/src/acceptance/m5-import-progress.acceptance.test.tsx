@@ -205,6 +205,18 @@ describe("C10: leaving an import running", () => {
     expect(api.import.detect).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["ready", detected({ fileName: "cartola\u202e.csv", profiles: [profile("p-1", "Banco Prueba")] }), "Revisión lista: cartola.csv"],
+    ["with a step missing", detected({ fileName: "cartola\u202e.csv" }), "Falta un paso para importar cartola.csv."],
+  ])("no file name turns the toast that says it is %s", async (_, found, text) => {
+    api.import.stage.mockImplementation(() => Promise.resolve(batch("b-new", "cartola\u202e.csv")));
+    const { late } = await reading();
+    go("Categorías");
+    await title("Categorías");
+    await act(async () => late.resolve(found));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
   it("ended elsewhere with a step missing, Abrir opens it", async () => {
     const { late } = await reading();
     go("Categorías");

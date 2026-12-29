@@ -8,7 +8,7 @@ import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 
 import { api, bare, candidate, clp, db, doubtful, load, report, resetReview, row, step, unknown, unread, warning, type Row } from "./m5-review-fixtures";
-import { button, checkAll, choose, dialog, filter, openRow, openTable, press, rowOf } from "./m5-review-screen";
+import { button, checkAll, choose, dialog, dialogGone, filter, openRow, openTable, press, rowOf } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -115,18 +115,18 @@ describe("C26: axe finds nothing on the review", () => {
   });
 
   const cuota = { installment: { number: 3, total: 12 }, cashPrice: clp("$85.000") };
-  it.each<[string, Partial<Row>, string | RegExp | null]>([
-    ["new", {}, "Crear un movimiento nuevo"],
-    ["join", { ...doubtful(9, "LINEA") }, "Unir con uno que ya existe"],
-    ["transfer", {}, "Es una transferencia"],
-    ["convert", { decision: "pending", options: ["create", "convert", "transfer", "skip"], candidates: [candidate({ kind: "convertible" }), candidate({ kind: "convertible", entryId: "e-2" })] }, "Convertir en transferencia"],
-    ["first cuota", { ...cuota, cashPrice: clp("$60.000"), installment: { number: 1, total: 12 }, needsFirstDueMonth: true, hasInterest: true, decision: "pending", options: ["installment_purchase", "skip"] }, "Crear la compra en 12 cuotas"],
-    ["later cuota", { ...cuota, restCount: 10, decision: "pending", options: ["installment_rest", "in_opening_balance", "skip"] }, "Crear las 10 cuotas que faltan"],
-    ["already recorded", { ...cuota, decision: "pending", options: ["installment_known", "installment_rest", "skip"], restCount: 10, candidates: [candidate({ kind: "installment", entryId: null, installmentId: "i-3", description: "Televisor" })] }, /^Ya registrada: Televisor/],
-    ["a recurring item", { candidates: [candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", categoryId: null, score: null })] }, /^Registrar y marcar como pagado: Arriendo/],
-    ["the card's payment", { decision: "pending", pendingReason: "maybe_payment" }, "Es el pago de la tarjeta"],
-    ["a cell that failed", { ...unread(9, "LINEA") }, null],
-  ])("in a row's dialog: %s, also with what it is missing, if anything", async (name, over, answer) => {
+  it.each<[string, Partial<Row>, string | RegExp | null, string[]]>([
+    ["new", {}, "Crear un movimiento nuevo", ["Elige una categoría."]],
+    ["join", { ...doubtful(9, "LINEA") }, "Unir con uno que ya existe", ["Elige con cuál unir."]],
+    ["transfer", {}, "Es una transferencia", ["Elige una cuenta."]],
+    ["convert", { decision: "pending", options: ["create", "convert", "transfer", "skip"], candidates: [candidate({ kind: "convertible" }), candidate({ kind: "convertible", entryId: "e-2" })] }, "Convertir en transferencia", ["Elige con cuál unir."]],
+    ["first cuota", { ...cuota, cashPrice: clp("$60.000"), installment: { number: 1, total: 12 }, needsFirstDueMonth: true, hasInterest: true, decision: "pending", options: ["installment_purchase", "skip"] }, "Crear la compra en 12 cuotas", ["Elige una categoría.", "Elige una categoría.", "Elige el mes de la primera cuota."]],
+    ["later cuota", { ...cuota, restCount: 10, decision: "pending", options: ["installment_rest", "in_opening_balance", "skip"] }, "Crear las 10 cuotas que faltan", ["Elige una categoría."]],
+    ["already recorded", { ...cuota, decision: "pending", options: ["installment_known", "installment_rest", "skip"], restCount: 10, candidates: [candidate({ kind: "installment", entryId: null, installmentId: "i-3", description: "Televisor" })] }, /^Ya registrada: Televisor/, []],
+    ["a recurring item", { candidates: [candidate({ kind: "recurring", entryId: null, recurringRuleId: "rec-1", description: "Arriendo", categoryId: null, score: null })] }, /^Registrar y marcar como pagado: Arriendo/, ["Elige una categoría."]],
+    ["the card's payment", { decision: "pending", pendingReason: "maybe_payment" }, "Es el pago de la tarjeta", ["Elige una cuenta."]],
+    ["a cell that failed", { ...unread(9, "LINEA") }, null, ["Elige qué hacer."]],
+  ])("in a row's dialog: %s, also with what it is missing, if anything", async (name, over, answer, missing) => {
     load([row(9, "LINEA", { ...over, categoryId: null, categorySource: null })]);
     await openTable("?filter=all");
     await rowOf("LINEA");
@@ -134,9 +134,9 @@ describe("C26: axe finds nothing on the review", () => {
     await expectNoAxeViolations();
     if (answer) choose(d, answer);
     await expectNoAxeViolations();
-    if (name === "already recorded") return; // nothing to ask: "Guardar" closes it
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    await d.findAllByText(/^Elige /);
+    if (name === "already recorded") await dialogGone(); // nothing to ask
+    else await waitFor(() => expect(d.queryAllByText(/^(Elige|Escribe) .*\.$/).map((el) => el.textContent)).toEqual(missing));
     await expectNoAxeViolations();
   });
 });

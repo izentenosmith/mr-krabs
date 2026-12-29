@@ -737,7 +737,8 @@ it("C14: the category on screen goes with the choice of a row that had none to r
 });
 
 it("C16: a next one opened from another filter gives focus back to the row it came from", async () => {
-  load([bare(12, "KIOSCO"), row(11, "AHORRO", { decision: "transfer", transferAccountId: "a-save" })]);
+  const transfer = { decision: "transfer", transferAccountId: "a-save" } as const;
+  load([row(9, "PRIMERA", transfer), row(10, "SEGUNDA", transfer), row(11, "AHORRO", transfer), bare(12, "KIOSCO")]);
   await openTable("?filter=transfers");
   let d = await openRow("AHORRO");
   fireEvent.click(d.getByRole("button", { name: "Guardar y ver la siguiente" }));
@@ -783,4 +784,18 @@ it("C20: a row that pays an item says so once saved, with the item's category", 
   const el = await rowOf("LINEA");
   await waitFor(() => expect(el).toHaveTextContent("Paga Arriendo"));
   expect(el).toHaveTextContent("Salud");
+});
+
+it("C16: giving focus back looks at each loaded row a few times at most", async () => {
+  let looks = 0;
+  const items = Array.from({ length: 500 }, (_, i) => Object.defineProperty(row(i + 1, `FILA ${i + 1}`), "id", { enumerable: true, get: () => (looks++, `r-${i + 1}`) }));
+  load([row(1, "FILA 1")]);
+  api.import.rows.mockResolvedValue({ items, nextCursor: null });
+  await openTable("?filter=all");
+  const d = await openRow("FILA 1");
+  looks = 0;
+  fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+  await dialogGone();
+  await waitFor(() => expect(screen.getByText("FILA 1").closest('[role="row"]')).toHaveFocus());
+  expect(looks).toBeLessThan(500 * 100);
 });

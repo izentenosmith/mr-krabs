@@ -452,3 +452,26 @@ describe("C10: many names, and the panel scrolled", () => {
     expect(before + parseFloat(near.closest("li")!.style.marginTop || "0")).toBe(62 * 40);
   });
 });
+
+it("C13: with the whole filter selected, «Omitir» ends the selection", async () => {
+  load([row(9, "CINE"), row(10, "FERIA")]);
+  await openTable();
+  await checkAll();
+  await press("Omitir");
+  await waitFor(() => expect(screen.queryByText(/seleccionada/)).not.toBeInTheDocument());
+  expect(await filter("Todas")).toBeInTheDocument();
+});
+
+it("C13: all selected while the bar saves one row keeps the others", async () => {
+  load([row(9, "CINE"), row(10, "FERIA"), row(11, "BAZAR")]);
+  await openTable();
+  await check("CINE");
+  const late = deferred<unknown>();
+  api.import.updateRows.mockReturnValueOnce(late.promise);
+  await press("Omitir");
+  await checkAll();
+  expect(await screen.findByText("3 seleccionadas")).toBeInTheDocument();
+  await act(async () => late.resolve(answer(1)));
+  expect(await screen.findByText("2 seleccionadas")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Seleccionar CINE" })).not.toBeChecked();
+});

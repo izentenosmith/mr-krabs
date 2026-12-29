@@ -413,6 +413,14 @@ describe("C23: refused after coming back", () => {
     await act(async () => report(null));
     await focused(() => line("CINE"));
   });
+
+  it("failed after coming back, and on the title, it goes to the primary", async () => {
+    const { late, ...app } = await saving();
+    await leaveAndComeBack(app);
+    await act(async () => late.reject(refuse("INTERNAL")));
+    await act(async () => report(null));
+    await focused(() => screen.getByRole("button", { name: "Importar 2 en Visa Hogar" }));
+  });
 });
 
 it("Focus: from «Ver», a user who moved on isn't pulled back", async () => {
@@ -467,7 +475,7 @@ it("C9: found gone by two at once, it says so once", async () => {
   await act(async () => late.reject(refuse("NOT_FOUND")));
   await isGone();
   await settle();
-  expect(new Set(said.mock.calls.map(([text]) => text))).toEqual(new Set([GONE]));
+  expect(said.mock.calls.map(([text]) => text)).toEqual([GONE]);
   said.mockRestore();
 });
 

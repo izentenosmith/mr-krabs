@@ -5,7 +5,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, bare, candidate, clp, db, FILE, ID, load, resetReview, review, row, unread, warning } from "./m5-review-fixtures";
+import { api, bare, candidate, clp, db, FILE, ID, load, resetReview, review, row, unread, warning, type Row } from "./m5-review-fixtures";
 import { button, check, filter, focused, grid, layOut, openReview, openTable, press, primary, rowOf, scroller, shows, title } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -630,6 +630,29 @@ it("C4: Enter on «Regla» is the link's own", async () => {
   expect(fireEvent.keyDown(link, { key: "Enter", metaKey: true })).toBe(false);
 });
 
+it("C5, C4: no account name turns the line it is in", async () => {
+  const real = api.account.list.getMockImplementation()!;
+  api.account.list.mockImplementation(async (q: unknown) => ((await real(q)) as { account: { id: string; name: string } }[]).map((a) => (["a-old", "a-save"].includes(a.account.id) ? { ...a, account: { ...a.account, name: `${a.account.name}\u202e` } } : a)));
+  load([row(9, "CINE", { decision: "transfer", transferAccountId: "a-save" })], { accountId: "a-old", warnings: [warning("account_archived", { accountIds: ["a-old"] })] });
+  await openTable();
+  expect(await alone(/^La cuenta Cuenta antigua está archivada/)).toBeInTheDocument();
+  await waitFor(async () => expect((await rowOf("CINE")).textContent).toContain("Ahorro casa"));
+  expect((await rowOf("CINE")).textContent).not.toContain("\u202e");
+});
+
+it.each(["PageUp", "End"])("C12: from a menu, %s to a line of zero goes to the line", async (key) => {
+  const undo = layOut(600);
+  const nothing = { decision: "skip", isNotMovement: true, options: ["skip"] as Row["options"] } as const;
+  load(Array.from({ length: 600 }, (_, i) => row(i + 1, `FILA ${i + 1}`, [0, 1, 599].includes(i) ? nothing : {})));
+  await openTable();
+  const menu = within(await rowOf("FILA 3")).getByRole("button");
+  act(() => menu.focus());
+  fireEvent.keyDown(menu, key === "End" ? { key: "ArrowDown", metaKey: true } : { key });
+  await waitFor(() => expect(document.activeElement).toHaveTextContent(key === "End" ? /FILA 600/ : /FILA [12]\D/));
+  expect(document.querySelectorAll('[role="treegrid"] [tabindex="0"]')).toHaveLength(1);
+  undo();
+});
+
 describe("C8: a jump to the end that was left", () => {
   let undo: () => void;
   afterEach(() => undo());
@@ -648,7 +671,7 @@ describe("C8: a jump to the end that was left", () => {
     await jump();
     fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
     await settle();
-    expect(api.import.rows.mock.calls.length).toBeLessThanOrEqual(2);
+    expect([1, 2]).toContain(api.import.rows.mock.calls.length);
   });
 
   it("a jump that was left for another filter isn't taken up again on coming back", async () => {

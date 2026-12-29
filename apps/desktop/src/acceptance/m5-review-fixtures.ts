@@ -220,7 +220,11 @@ function patched(r: Row, { choice, ...patch }: ImportRowsUpdateInput["patch"]): 
   }
   const isNew = ["create", "installment_purchase", "installment_rest"].includes(next.decision);
   if (isNew && !next.categoryId) Object.assign(next, { decision: "pending", pendingReason: "category_missing" });
-  if (next.categoryId && next.pendingReason === "category_missing") Object.assign(next, { decision: "create", pendingReason: null });
+  // What Rust had decided shows again once nothing is missing.
+  const kept = choice && choice.type !== "restore" ? choice.type : (next.options.find((o) => o === "installment_purchase" || o === "installment_rest") ?? "create");
+  if (next.categoryId && next.pendingReason === "category_missing") Object.assign(next, { decision: kept, pendingReason: null });
+  if (next.firstDueMonth && next.pendingReason === "first_due_missing") Object.assign(next, { decision: kept, pendingReason: null });
+  if (/^installment_(purchase|rest)$/.test(next.decision) && next.needsFirstDueMonth && !next.firstDueMonth) Object.assign(next, { decision: "pending", pendingReason: "first_due_missing" });
   return next;
 }
 export const answer = (changed: number, skipped = 0, askedAgain: ImportAskedAgainDto[] = []) => ({ batch: sync(), changed, skipped, askedAgain });
