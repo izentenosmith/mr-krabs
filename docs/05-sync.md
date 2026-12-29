@@ -203,8 +203,8 @@ Each stops that direction until the data changes, and both copies stay as they w
 **Only with a third Mac:**
 - What the Mac in the middle keeps to itself never reaches the third one from its author either, because the batch claims it (before a third Mac is allowed, DEC-730).
 - A Mac passes on what its author has made private since (before a third Mac is allowed, DEC-730).
-- A deleted `hidden` part is ignored by a Mac that never had it, so that Mac doesn't pass the deletion on: the third one keeps the part, and refuses the entry until it hears from its author (before a third Mac is allowed, DEC-730).
-- Two Macs of one person don't know they are one person's: when the type or currency of one of that person's accounts changes on one of them, each keeps its own value and the exchange never ends (before a third Mac is allowed, DEC-730).
+- A deleted `hidden` part is ignored by a Mac that never had it, so that Mac doesn't pass the deletion on: the third one keeps the part, and refuses the entry until it hears from its author (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
+- Two Macs of one person don't know they are one person's: when the type or currency of one of that person's accounts changes on one of them, each keeps its own value and the exchange never ends (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
 - Two changes made in turn can look like changes made at once (slice 6).
 - A database put back is not noticed when a change relayed by another Mac hides the gap (slice 11).
 

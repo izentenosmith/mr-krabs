@@ -21,10 +21,11 @@
 //!
 //! It also can't produce these, so its passing says nothing about them:
 //! - with three copies, before a third Mac is allowed (DEC-730): one in the middle that keeps back
-//!   an entry it got, or passes on one that its author has hidden since; a friend's part deleted
-//!   after a batch had it, which a copy that never had it doesn't pass on; and the type or
-//!   currency of an account changed on the second or the third, which are one person's and don't
-//!   know it, so each would keep its own;
+//!   an entry it got, or passes on one that its author has hidden since;
+//! - with three copies, by the owner's ruling and only until then (DEC-754): a friend's part deleted,
+//!   by itself or with its entry, after a batch had it, which a copy that never had it doesn't
+//!   pass on; and the type or currency of an account changed on the second or the third, which are
+//!   one person's and don't know it, so each would keep its own. Two copies do both;
 //! - with three copies, changes of money made in turn by two that reach the third from the last
 //!   one (6);
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
