@@ -1,7 +1,7 @@
 # Page: Importar planilla (the household workbook)
 
 > **Status:** approved by the owner (DEC-513), without budgets since DEC-559 and without savings transfers since DEC-565, and with
-> unsure rows since DEC-571. The user confirms each heading since DEC-576; its step and texts are DEC-577 and DEC-579. The
+> unsure rows since DEC-571. The user confirms each heading since DEC-576; its step and texts are DEC-577, DEC-579 and DEC-581. The
 > behaviour is ruled by DEC-503 Q8 as those changed it, and FR-IM-06; a detail no earlier ruling settled is marked *(DEC-513)*. Builder: U4.
 
 Overrides and extends [MASTER.md](../MASTER.md) and [importar.md](importar.md): choosing the file, refusals,
@@ -119,8 +119,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 
 - One row per label of the workbook, unmatched ones first, then the file's order. A label is its name and the part of the sheet it is
   in (DEC-511), so "Otros" can be there twice, each row with its own Tipo, Va a and Cuenta. Every row says its part under the name:
-  "Ingresos", "Gastos" or "Ahorro" (`text-xs text-muted-foreground`). The part is the one confirmed for its heading, and a row under
-  "Depende de la fila" may have none. It never changes here, also when
+  "Ingresos", "Gastos" or "Ahorro" (`text-xs text-muted-foreground`). The part is the one confirmed for its heading. A label
+  without one, under "Depende de la fila", shows "Depende de la fila" in its place *(DEC-581)*. It never changes here, also when
   the user picks another Tipo. Wherever else a label is named (control names, "¿Cambiar «{nombre}»?", Reglas), the
   part follows in parentheses when the name is in more than one: "Otros (Ingresos)". **Tipo** (Gasto, Ingreso,
   No importar) is preset by Rust and can be changed (FR-IM-06). A row of Ahorro starts as "No importar": there are no savings transfers
@@ -227,7 +227,7 @@ before Commit (DEC-503).
 | change account / year | Cambiar cuenta… / Cambiar año… | Change account… / Change year… |
 | headings lead | Confirma qué hay bajo cada encabezado. | Confirm what is under each heading. |
 | headings choices | Ingresos / Gastos / Ahorro / No es un encabezado | Income / Expenses / Savings / Not a heading |
-| headings depends | Depende de la fila | It depends on the row |
+| headings depends, and a label without a part | Depende de la fila | It depends on the row |
 | headings empty | Elige | Choose |
 | headings counts | {n} montos en {m} meses | {n} amounts in {m} months |
 | headings none | Sin encabezado | No heading |
