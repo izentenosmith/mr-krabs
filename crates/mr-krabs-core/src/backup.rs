@@ -238,7 +238,7 @@ impl App {
         decrypt_into(reader, candidate.path(), &passphrase)?;
 
         // 2. Check and migrate the copy; the live database is not touched.
-        let backup_schema_version = check_and_migrate(candidate.path(), &header)?;
+        let backup_schema_version = check_and_migrate(candidate.path(), &header, &self.store)?;
 
         // 3. Swap: pre-restore copy, close, atomic rename, reopen.
         let pre_restore = self.pre_restore_copy(&data_dir)?;
@@ -442,7 +442,7 @@ fn decrypt_into(reader: impl Read, dest: &Path, passphrase: &Passphrase) -> Resu
 
 /// Checks the decrypted copy and migrates it to the latest schema; returns its schema version
 /// as it was in the backup.
-fn check_and_migrate(candidate: &Path, header: &Header) -> Result<u32, ApiError> {
+fn check_and_migrate(candidate: &Path, header: &Header, live: &Store) -> Result<u32, ApiError> {
     let mut magic = [0u8; SQLITE_MAGIC.len()];
     let is_sqlite = File::open(candidate)
         .and_then(|mut f| f.read_exact(&mut magic))
@@ -493,6 +493,7 @@ fn check_and_migrate(candidate: &Path, header: &Header) -> Result<u32, ApiError>
     store
         .migrate()
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;
+    store.stamp_after(live)?;
     store
         .close()
         .map_err(|_| invalid("the backup database cannot be closed"))?;

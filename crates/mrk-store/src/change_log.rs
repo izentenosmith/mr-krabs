@@ -1,10 +1,11 @@
 //! The change-log writer (docs/05, ADR-0010): the only code that writes `change_log` and
 //! `field_clock`, called inside the mutation's transaction.
 //!
-//! `fields_json` holds the changed fields only, `{"<field>": {"old": v|null, "new": v}}`, with
-//! each value as the column's SQLite value (design Q5). The local device's HLC stamps every
-//! change; the clock is restored from the log at open, so stamps keep increasing across
-//! restarts. Seeded rows (ADR-0008) and the local-only `device` table are never logged.
+//! `fields_json` holds the changed fields only,
+//! `{"<field>": {"old": v|null, "new": v}}`, with each value as the column's SQLite value (design
+//! Q5). The local device's HLC stamps every change; the clock is restored at open from the log, and
+//! from what a restore kept, so stamps keep increasing across restarts and restores. Seeded rows
+//! (ADR-0008) and the local-only `device` table are never logged.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -40,6 +41,9 @@ impl Visibility {
 
 /// Columns that identify or stamp a row; never logged as fields.
 pub(crate) const NOT_FIELDS: [&str; 3] = ["id", "hlc", "hlc_device"];
+
+/// The local setting that keeps the last stamp this Mac gave, for a log that lacks it.
+const LAST_STAMP: &str = "sync.last_stamp";
 
 /// One row's change, as [`Store::log`] writes it.
 pub(crate) struct LoggedChange<'a> {
@@ -92,7 +96,7 @@ impl Store {
         let device: String =
             self.conn
                 .query_row("SELECT id FROM device WHERE is_local = 1", [], |r| r.get(0))?;
-        let last = max_logged_hlc(&self.conn)?;
+        let last = max_logged_hlc(&self.conn)?.max(self.kept_stamp()?);
         self.local = Some(LocalClock {
             device: device.clone(),
             last: Cell::new(last),
@@ -126,6 +130,23 @@ impl Store {
         self.position = old.position.clone();
         self.fixed_now_ms = old.fixed_now_ms;
         self.position.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Keeps the last stamp `old` gave in this store, which will take its place with an older log:
+    /// the other Mac may hold changes with the stamps in between.
+    pub fn stamp_after(&self, old: &Store) -> Result<()> {
+        let given = old.local.as_ref().map_or(Hlc::default(), |l| l.last.get());
+        let last = given
+            .max(max_logged_hlc(&old.conn)?)
+            .max(self.kept_stamp()?);
+        self.write(|w| w.set_local_setting(LAST_STAMP, &last.as_u64().to_string()))
+    }
+
+    fn kept_stamp(&self) -> Result<Hlc> {
+        let kept = self.local_setting(LAST_STAMP)?;
+        Ok(kept
+            .and_then(|s| s.parse().ok())
+            .map_or(Hlc::default(), Hlc::from_u64))
     }
 
     /// The local device id, once [`Store::ensure_local_device`] ran.
