@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 /// The time every test starts at, on every Mac.
 pub const T0: u64 = 1_800_000_000_000;
 
+const PASSPHRASE: &str = "frase de prueba larga";
+
 /// The tables this slice sends, the columns it never sends, and which rows may be sent.
 const SHARED: [(&str, &[&str], &str); 9] = [
     ("household", &[], "1"),
@@ -256,6 +258,22 @@ impl Mac {
             "budget_set",
             json!({ "input": { "period": period, "categoryId": category, "scope": scope,
                                "amount": amount } }),
+        );
+    }
+    /// Writes a backup file, which [`Mac::restore`] takes.
+    pub fn backup(&self) -> PathBuf {
+        let folder = self.dir.join("respaldos");
+        std::fs::create_dir_all(&folder).unwrap();
+        let made = self.ok(
+            "backup_create",
+            json!({ "input": { "folder": folder, "passphrase": PASSPHRASE } }),
+        );
+        folder.join(made["fileName"].as_str().unwrap())
+    }
+    pub fn restore(&self, file: &std::path::Path) {
+        self.ok(
+            "backup_restore",
+            json!({ "input": { "path": file, "passphrase": PASSPHRASE } }),
         );
     }
     pub fn rate(&self, date: &str, rate: &str) -> String {

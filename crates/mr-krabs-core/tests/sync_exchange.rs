@@ -789,6 +789,49 @@ fn a_restore_never_gives_a_stamp_twice() {
     );
 }
 
+/// The log of the backup is all that is read when the app opens again.
+#[test]
+fn a_restore_gives_no_stamp_twice_when_the_app_closes_before_the_next_change() {
+    let (mut a, mut b) = couple("stamps-closed");
+    let account = a.account("Corriente", "shared_full");
+    sync(&a, &b);
+    b.set_now(b.now() + 600_000);
+    b.category("Con el reloj adelantado");
+    sync(&a, &b);
+    let file = a.backup();
+    a.spend(&account, &food(), "2000", "se pierde");
+    push(&a, &b);
+    a.restore(&file);
+    a = a.reopened(|_| {});
+    a.spend(&account, &food(), "3000", "nuevo");
+    assert_eq!(
+        a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err(),
+        Some(SyncError::IdentityReset)
+    );
+}
+
+#[test]
+fn an_open_engine_goes_on_after_the_app_restores_a_backup() {
+    let (a, b) = couple("restore-open");
+    let account = a.account("Corriente", "shared_full");
+    sync(&a, &b);
+    let file = a.backup();
+    let before = a.engine.position();
+    a.restore(&file);
+    assert_ne!(a.engine.position(), before, "the restore itself");
+    // Nothing was lost, so the exchange goes on.
+    a.spend(&account, &food(), "1000", "pan");
+    b.spend(&account, &food(), "2000", "queso");
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+    // The two entries are not in the backup.
+    a.restore(&file);
+    assert_eq!(
+        a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err(),
+        Some(SyncError::IdentityReset)
+    );
+}
+
 #[test]
 fn a_poisoned_app_answers_storage_and_position_still_works() {
     let (a, b) = couple("poison");
@@ -925,6 +968,60 @@ fn what_is_not_merged_yet_two_opening_balances_of_one_account() {
     assert_neither_takes(&a, &b);
 }
 
+/// The way out (docs/05): one of the two removes its opening balance.
+#[test]
+fn removing_one_of_two_opening_balances_releases_both_macs() {
+    let (mut a, b) = couple("openings-out");
+    let id = a.account("Corriente", "shared_full");
+    sync(&a, &b);
+    let checking = json!({ "name": "Corriente", "kind": "checking", "currency": "CLP",
+                           "scope": "personal", "visibility": "shared_full" });
+    for (mac, amount) in [(&a, "500000"), (&b, "400000")] {
+        let mut input = checking.clone();
+        input["openingBalance"] = json!({ "amount": { "amount": amount, "currency": "CLP" },
+                                          "date": "2026-11-01" });
+        mac.ok("account_update", json!({ "id": id, "input": input }));
+    }
+    // Transactions on the Mac that keeps its own don't matter.
+    b.spend(&id, &food(), "1000", "pan");
+    assert_neither_takes(&a, &b);
+    a.tick();
+    a.ok("account_update", json!({ "id": id, "input": checking }));
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+    let openings = "SELECT count(*) FROM journal_entry \
+                    WHERE kind = 'opening_balance' AND deleted = 0";
+    assert_eq!((a.int(openings), b.int(openings)), (1, 1));
+}
+
+/// A limit is an amount in the card's currency.
+#[test]
+fn what_is_not_merged_yet_the_currency_of_a_card_and_its_limit() {
+    let (a, mut b) = couple("limit");
+    let card = |currency: &str, limit: &str| {
+        json!({ "name": "Tarjeta", "kind": "credit_card", "currency": currency,
+                "scope": "personal", "visibility": "shared_full",
+                "creditLimit": { "amount": limit, "currency": currency } })
+    };
+    let made = a.ok("account_create", json!({ "input": card("CLP", "500000") }));
+    let id = made["id"].as_str().unwrap();
+    sync(&a, &b);
+    let change = |mac: &Mac, input: Value| {
+        mac.ok("account_update", json!({ "id": id, "input": input }));
+    };
+    // One after the other is no conflict.
+    change(&a, card("USD", "5000"));
+    sync(&a, &b);
+    change(&b, card("USD", "900"));
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+    // 900,00 and 90.000 are one stored number, so here only the currency changes.
+    change(&a, card("CLP", "90000"));
+    b.tick();
+    change(&b, card("USD", "700"));
+    assert_neither_takes(&a, &b);
+}
+
 /// The second Mac moved an entry to its own private account, and the third one gets everything
 /// else from it. The third then never asks the first for that entry.
 #[test]
@@ -998,6 +1095,28 @@ fn a_name_and_the_key_it_is_found_by_win_together() {
     sync(&a, &b);
     let names = format!("SELECT name, name_key FROM category WHERE id = '{id}'");
     assert_eq!(a.lines(&names), ["COMIDA RARA|comida rara"]);
+    assert_eq!(a.shared(), b.shared());
+}
+
+/// The later change sets the same source, so only the rate looks changed.
+#[test]
+fn a_rate_and_its_source_win_together() {
+    let (mut a, mut b) = couple("rate-source");
+    a.rate("2026-11-05", "950,12");
+    sync(&a, &b);
+    let file = b.dir.join("tasas.csv");
+    std::fs::write(&file, "fecha;valor\n05-11-2026;960,5\n").unwrap();
+    b.tick();
+    b.ok(
+        "fx_rate_import_csv",
+        json!({ "input": { "path": file, "base": "USD", "quote": "CLP", "overwrite": true } }),
+    );
+    a.tick();
+    a.tick();
+    a.rate("2026-11-05", "970");
+    sync(&a, &b);
+    let rate = "SELECT rate, source FROM fx_rate";
+    assert_eq!(a.lines(rate), ["970|manual"]);
     assert_eq!(a.shared(), b.shared());
 }
 
@@ -1278,6 +1397,90 @@ fn an_entry_or_a_rate_that_no_command_writes_is_malformed() {
         answers,
         ["kind", "legs", "rate"].map(|w| (w, malformed.clone()))
     );
+}
+
+/// What settling up reads without asking again: who paid, and that there are two members.
+#[test]
+fn what_settling_up_cannot_read_is_malformed() {
+    let (a, b) = couple("settling");
+    let account = b.account("Corriente", "shared_full");
+    let shared = b.spend(&account, &food(), "1000", "uno");
+    b.edit(&shared, json!({ "split": b.halves() }));
+    let moved = b.ok(
+        "tx_create",
+        json!({ "input": { "type": "transfer", "fromAccountId": account,
+            "toAccountId": seed_id("account.savings"),
+            "amount": { "amount": "5000", "currency": "CLP" }, "date": "2026-11-05" } }),
+    );
+    let moved = moved["id"].as_str().unwrap().to_owned();
+    sync(&a, &b);
+    let third = "0190d000-0000-7000-8000-0000000000cc".to_owned();
+    let entry = |id: &str, set: &str| format!("UPDATE journal_entry SET {set} WHERE id = '{id}'");
+    let cases = [
+        (
+            "payer",
+            "journal_entry",
+            &shared,
+            entry(&shared, "payer_member_id = NULL"),
+        ),
+        (
+            "settlement",
+            "journal_entry",
+            &moved,
+            entry(&moved, "kind = 'settlement'"),
+        ),
+        (
+            "opening",
+            "journal_entry",
+            &moved,
+            entry(&moved, "kind = 'opening_balance'"),
+        ),
+        (
+            "member",
+            "member",
+            &third,
+            format!(
+                "INSERT INTO member (id, household_id, display_name, hlc, hlc_device) \
+                 SELECT '{third}', id, 'Tercera', 0, '' FROM household"
+            ),
+        ),
+    ];
+    let answers = cases.map(|(what, table, id, sql)| {
+        let twin = b.twin(&format!("settling-{what}"));
+        twin.forge(table, id, &sql);
+        let copy = a.twin(&format!("settling-to-{what}"));
+        (what, offer(&twin, &copy).map(|x| x.changed))
+    });
+    let malformed = Err(SyncError::Malformed);
+    assert_eq!(
+        answers,
+        ["payer", "settlement", "opening", "member"].map(|w| (w, malformed.clone()))
+    );
+}
+
+/// The other Mac can't know of the link, which is never sent, so it did nothing wrong.
+#[test]
+fn a_card_with_a_section_that_the_other_mac_makes_another_account_is_not_its_fault() {
+    let (a, b) = couple("section");
+    let card = |name: &str, currency: &str| {
+        json!({ "name": name, "kind": "credit_card", "currency": currency,
+                "scope": "personal", "visibility": "shared_full" })
+    };
+    let section = a.ok(
+        "account_create",
+        json!({ "input": card("Tarjeta USD", "USD") }),
+    );
+    let mut input = card("Tarjeta", "CLP");
+    input["linkedAccountId"] = section["id"].clone();
+    let made = a.ok("account_create", json!({ "input": input }));
+    sync(&a, &b);
+    let mut input = card("Tarjeta", "CLP");
+    input["kind"] = json!("checking");
+    b.ok(
+        "account_update",
+        json!({ "id": made["id"], "input": input }),
+    );
+    assert_offer_refused(&b, &a, &SyncError::Storage);
 }
 
 /// "Por cobrar" is the app's own and never fully shared: one that comes from the other Mac would
