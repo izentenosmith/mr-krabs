@@ -251,3 +251,16 @@ describe("C36: a review that isn't open any more", () => {
     expect(await button("Elegir archivo")).toBeInTheDocument();
   });
 });
+
+describe("A file name with marks that turn the reading direction", () => {
+  const NAME = "cartola\u202e.csv";
+  it("no file name turns the undo dialog", async () => {
+    db.batches = [committed("b-9", NAME)];
+    api.import.undoPreview.mockResolvedValue(undoPreview({ laterMerges: [{ count: 2, fileName: NAME }] }));
+    await openImport();
+    await press(/^Deshacer la importación/);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog).toHaveTextContent(/2 .*cartola\.csv/));
+    expect(dialog.textContent).not.toMatch(/\u202e/);
+  });
+});

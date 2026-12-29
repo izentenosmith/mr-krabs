@@ -15,6 +15,7 @@ import { LockedButton } from "@/features/recurring/LockedButton";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 
+import { inLine } from "./inLine";
 import { importsKey } from "./queries";
 
 export interface UndoDialogProps {
@@ -91,7 +92,7 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onLateError }: Un
           <DialogTitle ref={title} tabIndex={-1} className="outline-none">
             {t("import.undoing.title")}
           </DialogTitle>
-          <p className="text-muted-foreground text-sm break-words">{[batch.fileName, day].filter(Boolean).join(" · ")}</p>
+          <p className="text-muted-foreground text-sm break-words">{[inLine(batch.fileName), day].filter(Boolean).join(" · ")}</p>
         </DialogHeader>
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto text-sm" aria-busy={loaded.isPending || undefined}>
           {loaded.isPending && <p className="text-muted-foreground">{t("shell.loading")}</p>}
@@ -145,7 +146,7 @@ function Effects({ preview: p }: { preview: ImportUndoPreviewDto }) {
         </ul>
       )}
       {p.laterMerges.map((m, i) => (
-        <Warning key={i}>{t("import.undoing.laterMerge", { count: m.count, file: m.fileName })}</Warning>
+        <Warning key={i}>{t("import.undoing.laterMerge", { count: m.count, file: inLine(m.fileName) })}</Warning>
       ))}
       {p.changesSettlement && <Warning>{t("import.undoing.settlement")}</Warning>}
       <p className="text-muted-foreground">{t("import.undoing.keeps")}</p>

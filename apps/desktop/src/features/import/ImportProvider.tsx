@@ -22,6 +22,7 @@ import { undoToast } from "@/lib/undoToast";
 
 import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
+import { inLine } from "./inLine";
 import { importsKey, importQuery, keepBatch, readAgain, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
@@ -225,7 +226,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const isWaiting = () => at.current === IMPORT || at.current === COLUMNS;
   const showReview = (batch: Pick<ImportBatchDto, "id" | "fileName">) => {
     if (isWaiting()) openReview(batch.id);
-    else toast(t("import.ready", { file: batch.fileName }), { action: { label: t("import.open"), onClick: () => openReview(batch.id) } });
+    else toast(t("import.ready", { file: inLine(batch.fileName) }), { action: { label: t("import.open"), onClick: () => openReview(batch.id) } });
   };
   /** A step the user has to take: Importar opens it, now or when they go back. */
   const askStep = (next: Matching) => {
@@ -233,7 +234,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     if (!isWaiting()) sayStepMissing(next.found.fileName);
   };
   const sayStepMissing = (file: string) =>
-    toast(t("import.stepMissing", { file }), { action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) } });
+    toast(t("import.stepMissing", { file: inLine(file) }), { action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) } });
   const askPdf = (next: PdfStep) => {
     const isHere = at.current === IMPORT;
     pdf.ask(next, { isHere, keepsPassword: isHere && !hasLeft.current });
