@@ -286,6 +286,8 @@ fn is_valid(row: &Row) -> bool {
             "account" => is_placed(),
             "category" => is_placed() && text("name_key") == normalize_name(text("name")),
             "journal_entry" => validate_civil_date(text("entry_date")).is_ok(),
+            // No Mac sends one before slice 5, not even deleted (docs/05).
+            "posting" => text("leg") != "hidden",
             "budget_line" => validate_period(text("period")).is_ok(),
             "fx_rate" => {
                 validate_civil_date(text("rate_date")).is_ok()

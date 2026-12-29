@@ -27,6 +27,8 @@
 //! - currency exchanges, an entry moved between two shared accounts, another copy's change of a
 //!   transfer or an income, a change of a member or of the household's name, and a budget line
 //!   deleted;
+//! - an entry that uses an account this copy doesn't have, and `tx_edit_details`, which changes
+//!   only those: nothing makes one yet (5);
 //! - a backup restored or a database put back (11).
 
 use std::cell::RefCell;

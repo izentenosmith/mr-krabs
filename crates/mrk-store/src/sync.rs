@@ -419,7 +419,8 @@ fn shared_rows(conn: &Connection, table: &Table, id: &str) -> Result<Option<Vec<
 
 /// Whether both members see this row, on its own terms: an entry also depends on its parts. An
 /// account the app keeps for itself is never one of these, whatever its visibility, and nothing
-/// deletes a household, a member or an account.
+/// deletes a household, a member or an account. A posting whose account this Mac doesn't have stays
+/// here with its entry: whoever has the account would lose it (docs/05, slice 5).
 fn is_shared(conn: &Connection, row: &Row) -> Result<bool> {
     Ok(match row.table.as_str() {
         "household" | "member" => !is_dead(row),
@@ -442,7 +443,9 @@ fn is_shared(conn: &Connection, row: &Row) -> Result<bool> {
                     .unwrap_or(false),
                 None => true,
             };
-            is_on_shared_account && text(row, "status") != Some("reconciled")
+            is_on_shared_account
+                && text(row, "leg") != Some("hidden")
+                && text(row, "status") != Some("reconciled")
         }
         _ => true,
     })

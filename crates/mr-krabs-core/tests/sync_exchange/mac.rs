@@ -55,11 +55,13 @@ const SHARED: [(&str, &[&str], &str); 9] = [
     ("fx_rate", &[], "1"),
 ];
 
-/// Postings on an account that is not fully shared, and the entries that stay home: those with one
-/// of them or a friend's share, live or deleted with the entry. One deleted before leaves no mark.
+/// Postings on an account that is not fully shared or not here, and the entries that stay home:
+/// those with one of them or a friend's share, live or deleted with the entry. One deleted before
+/// leaves no mark.
 const HIDDEN: &str = "
     CREATE TEMP TABLE hidden_posting AS SELECT p.id, p.entry_id, p.deleted FROM posting p
-        JOIN account a ON a.id = p.account_id WHERE a.visibility <> 'shared_full';
+        LEFT JOIN account a ON a.id = p.account_id
+        WHERE a.visibility <> 'shared_full' OR p.leg = 'hidden';
     CREATE TEMP TABLE hidden_entry AS
         SELECT entry_id FROM hidden_posting WHERE deleted = 0
         UNION SELECT entry_id FROM entry_share WHERE participant_id IS NOT NULL AND deleted = 0
