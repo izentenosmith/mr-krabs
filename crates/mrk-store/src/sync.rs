@@ -247,20 +247,25 @@ impl Store {
         }
         pending.sort_by(|a, b| (&a.lacks, &a.id).cmp(&(&b.lacks, &b.id)));
 
-        let mut filling = Filling::new(payload, &lacks, max_rows)?;
-        let mut is_open = true;
-        for p in &pending {
-            if is_open {
-                let rows = shared_rows(conn, p.table, &p.id)?.ok_or(SyncError::Storage)?;
-                let seen = seen(conn, &rows)?;
-                is_open = filling.add(&p.id, Group { seen, rows }, &p.lacks)?;
-            }
-            if !is_open {
-                filling.leave(p.rows, &p.lacks);
-            }
-        }
-        filling.finish()
+        fill(conn, Filling::new(payload, &lacks, max_rows)?, &pending)
     }
+}
+
+/// Adds the groups in order until one doesn't fit; the rest is only counted. Each is read again:
+/// only the ones that go are held in memory.
+fn fill(conn: &Connection, mut filling: Filling, pending: &[Pending]) -> SyncResult<Option<Batch>> {
+    let mut is_open = true;
+    for p in pending {
+        if is_open {
+            let rows = shared_rows(conn, p.table, &p.id)?.ok_or(SyncError::Storage)?;
+            let seen = seen(conn, &rows)?;
+            is_open = filling.add(&p.id, Group { seen, rows }, &p.lacks)?;
+        }
+        if !is_open {
+            filling.leave(p.rows, &p.lacks);
+        }
+    }
+    filling.finish()
 }
 
 /// The catalogue rows and groups with a change past `held`, of any device but `peer`: each with
