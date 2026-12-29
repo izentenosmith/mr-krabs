@@ -9,7 +9,7 @@
 | [0005](0005-hlc-per-field-lww.md) | HLC + per-field LWW change log | Accepted; amended (2026-12-27) |
 | [0006](0006-ai-optional-extractor-only.md) | AI is optional and only proposes | Accepted; amended (2026-12-28) |
 | [0007](0007-devserver-http-shell.md) | Dev-only HTTP shell for Docker development | Accepted; amended (2026-12-28) |
-| [0008](0008-deterministic-ids-for-seeded-rows.md) | Deterministic ids for seeded rows | Accepted; amended (2026-12-28) |
+| [0008](0008-deterministic-ids-for-seeded-rows.md) | Deterministic ids for seeded rows | Accepted; amended (2026-12-28; M7/DEC-725: a Mac that joins seeds none) |
 | [0009](0009-posting-legs-and-per-leg-status.md) | Posting legs and per-leg status | Accepted; amended (M5/DEC-501, 2026-12-28) |
 | [0010](0010-change-log-from-m1.md) | Change log written from M1 | Accepted; amended (2026-12-28) |
 | [0011](0011-opening-balance-fx-leg.md) | Opening balances balance against an FX-trading leg | Accepted; amended (2026-12-28) |
@@ -22,5 +22,6 @@
 | [0018](0018-release-signing.md) | Releases are ad-hoc signed until Developer ID secrets exist; tagged from `main`; no updater | Accepted (DEC-901, DEC-902, DEC-904, DEC-916, DEC-944) |
 | [0019](0019-own-pdf-reader.md) | Bank PDFs are read by a small reader of our own | Accepted (DEC-548, DEC-549, DEC-550); amended (DEC-559) |
 | [0020](0020-por-cobrar-system-account.md) | What friends owe sits in a system account, "Por cobrar" | Accepted (M3/DEC-201, DEC-210, DEC-211; Design/DEC-1014, DEC-1022) |
+| [0021](0021-what-the-exchange-sends.md) | The exchange sends current values with their stamps; a Mac that joins seeds nothing (amends 0008) | Accepted (M7/DEC-703, DEC-718, DEC-724, DEC-725) |
 
 Template: Context → Decision → Consequences.
