@@ -23,7 +23,7 @@ The design did not weigh this; it is written here for whoever reopens it:
 - **Compare whole tables.** It needs no positions, but a deletion can't be told from a row that was never sent, and every exchange costs as much as the first.
 
 ## Consequences
-- ✅ A batch can be repeated, late, lost or out of order, and the copies still end the same. A third copy can get a change from either.
+- ✅ A batch can be repeated, late, lost or out of order, and the copies still end the same. A third copy can get a change from either, once the cases listed in docs/05 under "Only with a third Mac" are closed. Until then at most two Macs may be paired.
 - ✅ Nothing is sent because of what the log once said about it.
 - ❌ **M8 must not use the exchange for real before slices 5 and 6 of M7** (DEC-724). Until then a refused batch stops that direction until the data changes.
 - ❌ The partner can tell that a default account is missing, and so guess that it was made private before they joined (DEC-725).

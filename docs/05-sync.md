@@ -140,18 +140,36 @@ A deleted entry is sent unless a posting on an account that isn't shared died wi
 ### What is refused for now
 Each stops that direction until the data changes, and both copies stay as they were. M8 must not use the exchange for real before slices 5 and 6 (DEC-724).
 
+**At most two Macs may be paired.** With a third one, an entry can go missing without a word, or a right change be refused. The cases are under "Only with a third Mac" below, and all of them must be closed first.
+
 - An entry whose money, or its deletion, changed on both Macs with neither knowing (slice 6).
 - An entry whose type changed on one Mac and its category on the other (slice 6).
+- A change of an entry's status, such as a statement that confirms a charge, against a change of its money on the other Mac; and an entry of which an earlier change arrived and lost to a later one, which counts as unknown (slice 6).
 - Two live rows with one name or one natural key, and category loops (slice 8: rules 8, 9 and 12).
+- An opening balance entered for the same account on both Macs (slice 8). It stops both directions. **The way out:** one of the two people removes theirs from the account, and both Macs go on with the other one. The app only allows that where the account has no other transaction. When it has some on both Macs, nothing releases them until slice 8. Afterwards the account's opening balance can't be changed on either Mac, because the removed one still counts as a transaction.
 - An edit of an entry that has stopped being shared, by the Mac that still has the copy (slice 5).
 - A change that rows or columns the other Mac was never sent don't allow, such as an account's currency when it has unsent entries (slices 5 and 6).
-- Two right changes that together break a rule of one account, such as its currency against its first entry (slice 6).
+- Two right changes that together break a rule of one account, such as its currency against its first entry, or a card's currency against its limit (slice 6).
 
-Not refused, and not merged either: a category deleted on one Mac while an entry of the other uses it (slice 8: rule 10).
+### Not refused, and not handled either
+- A category deleted on one Mac while an entry of the other uses it, or while the other undoes an import that converted that entry (slice 8: rule 10).
+- An account's scope, owner or kind changed although entries that were never sent forbid it on the other Mac (slice 5).
+- An entry that pays a recurring item here and is turned into something else on the other Mac: it still counts as the payment (slice 5).
+- A card with a section in another currency: the other Mac gets two cards that know nothing of each other (slice 5).
+- An entry deleted after it moved to an account that isn't shared: the other Mac keeps the copy it had (slice 5).
+- The same payment between the two people recorded on both Macs (slice 10).
+- Undoing an import says nothing about lines of the other Mac's imports that were joined to it, and its preview can miss an edit made with a slower clock (slice 10).
+- A backup from before a Mac was revoked brings that Mac back (slice 11).
+
+**Only with a third Mac:**
+- What the Mac in the middle keeps to itself never reaches the third one from its author either, because the batch claims it (slice 5).
+- A Mac passes on what its author has made private since (slice 5).
+- Two changes made in turn can look like changes made at once (slice 6).
+- A database put back is not noticed when a change relayed by another Mac hides the gap (slice 11).
 
 ## Merge rules (deterministic, in Rust)
 
-1. **Per-field last-writer-wins**: incoming field wins iff `(hlc, device_id) > field_clock` for that field. Edits to different fields of the same row both survive. In an entry only the date, description, note and category go field by field. The rest, its money side, belongs together: when it changed on both Macs with neither knowing, the batch is refused until slice 6 of M7.
+1. **Per-field last-writer-wins**: incoming field wins iff `(hlc, device_id) > field_clock` for that field. Edits to different fields of the same row both survive, except fields that mean nothing apart, which are logged as one change: a category's name and its key, a rate and its source, an account's scope and owner. In an entry only the date, description, note and category go field by field. The rest, its money side, belongs together: when it changed on both Macs with neither knowing, the batch is refused until slice 6 of M7.
 2. **Tombstones win over older edits**; an edit with higher HLC than the delete **does not resurrect** silently — it creates a `sync_conflict(kind = edit_vs_delete)` for the user.
 3. **Entries are atomic for invariants**: a journal entry and its postings are sent in the same batch, as one group (ADR-0021); after applying, core re-validates the entry (balanced per currency). If merging produced an unbalanced entry (concurrent edits of different legs), core keeps the LWW result **and** raises `sync_conflict(kind = unbalanced_entry)`; reports exclude it until resolved.
 4. **Reconciled entries are protected**: a remote edit of an entry that is `reconciled` locally produces a conflict instead of applying silently.
@@ -170,7 +188,7 @@ Not refused, and not merged either: a category deleted on one Mac while an entry
     - **Open for M7:** two budget lines can also meet when rule 10 re-points one to a merged category. Merging categories on one device sums such lines; whether sync does too is not decided. This rule does not cover it.
 
 ## Open for M7
-- **Restoring a backup on a paired Mac** takes that Mac's clock and change log back to the backup's. Changes made afterwards could reuse stamps the other Mac already has, and be lost. M7 decides the rule ([ADR-0017](adr/0017-backup-file-format.md#consequences)).
+- **Restoring a backup on a paired Mac** takes that Mac's clock and change log back to the backup's. The restored database keeps the last stamp that Mac gave, so none is given twice. When the other Mac holds a change that the backup lacks, the exchange stops with `IdentityReset`; what the user does then is still to decide (slice 11, [ADR-0017](adr/0017-backup-file-format.md#consequences)). Copying a database file back by hand, with the app closed, keeps nothing: a stamp may be given twice, and that goes unnoticed.
 - **Two "Por cobrar" for one owner and currency**, when each Mac made one before they synced. Their ids are random and rule 12 doesn't cover them ([ADR-0020](adr/0020-por-cobrar-system-account.md#consequences)).
 - The points marked M7 above: snapshots, `tree_cycle`, and budget lines that meet through rule 10.
 

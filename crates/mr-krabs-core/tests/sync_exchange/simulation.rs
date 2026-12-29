@@ -16,6 +16,15 @@
 //!   or the other;
 //! - the currency of an account changed while another copy posts to it: only an account that
 //!   nothing else posts to changes it.
+//!
+//! It also can't produce these, so its passing says nothing about them:
+//! - with three copies, one in the middle that keeps back an entry it got, or passes on one that
+//!   its author has hidden since (5), and changes of money made in turn by two copies that reach
+//!   the third from the last one (6). Each has a test that pins what happens today;
+//! - an account's scope or owner, a card's limit or section, and an opening balance for an account
+//!   that another copy made (5, 6, 8);
+//! - imports, recurring items and settling up (5, 10);
+//! - a backup restored or a database put back (11).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
