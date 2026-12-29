@@ -1895,8 +1895,13 @@ fn a_device_id_written_another_way_is_malformed() {
     a.category("Mascotas");
     let good = a.batch_for(&b, &b.hello_for(&a)).unwrap().bytes;
     let capitals = replaced(&good, &a.device, &a.device.to_uppercase());
-    assert_ne!(capitals, good);
-    assert_refused(&a, &b, &capitals, &SyncError::Malformed);
+    // What this Mac held stays as it was: a position it doesn't know would be a gap.
+    let from = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap()["from"].clone();
+    let mut batch: Value = serde_json::from_slice(&capitals).unwrap();
+    assert_ne!(batch["from"], from(&good));
+    batch["from"] = from(&good);
+    let batch = serde_json::to_vec(&batch).unwrap();
+    assert_refused(&a, &b, &batch, &SyncError::Malformed);
 }
 
 /// What came is right, and this Mac can't read one of its own entries to add up the balances.
