@@ -1726,6 +1726,34 @@ fn an_entry_with_a_hidden_part_stays_on_its_mac() {
     assert_offer_refused(&a, &b, &SyncError::Malformed);
 }
 
+/// Its hidden part is deleted with it, and is no less hidden.
+#[test]
+fn a_payment_deleted_where_it_has_a_hidden_part_stays_on_its_mac() {
+    let (a, b) = couple("hidden-deleted");
+    let (theirs, mine) = (
+        a.account("De Ana", "shared_full"),
+        b.account("De Beto", "shared_full"),
+    );
+    sync(&a, &b);
+    let paid = b.ok(
+        "settlement_create",
+        json!({ "input": { "fromAccountId": mine, "toAccountId": theirs, "date": "2026-11-05",
+                           "amount": { "amount": "1000", "currency": "CLP" } } }),
+    );
+    let paid = paid["id"].as_str().unwrap();
+    sync(&a, &b);
+    let is_compared = |mac: &Mac| mac.shared().iter().any(|line| line.contains(paid));
+    assert!(is_compared(&a) && is_compared(&b));
+    b.exec(&format!(
+        "UPDATE posting SET leg = 'hidden', account_id = NULL, status = NULL \
+         WHERE account_id = '{theirs}'"
+    ));
+    assert!(!is_compared(&b));
+    b.delete(paid);
+    assert!(b.batch_for(&a, &a.hello_for(&b)).is_none());
+    assert!(!is_compared(&b));
+}
+
 #[test]
 fn a_hidden_part_that_arrives_is_malformed() {
     let (a, b) = couple("hidden-arrives");
