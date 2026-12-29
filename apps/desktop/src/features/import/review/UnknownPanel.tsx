@@ -34,7 +34,7 @@ const sidesOf = (u: UnknownCategoryDto): ImportSides => (u.chargeCount === 0 ? "
 /** Rust takes no income category for them. */
 const hasOnlyCharges = (u: UnknownCategoryDto) => sidesOf(u) === "charges";
 
-/** The names to draw, with the space each leaves before it: all of them, or those in view of `box` when they are many. */
+/** The names to draw, with the space each leaves before it: all of them, or those in view of `box` when they are many; and focus on them. */
 function useNamesInView(names: UnknownCategoryDto[], isOpen: boolean) {
   const list = useRef<HTMLUListElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -50,10 +50,23 @@ function useNamesInView(names: UnknownCategoryDto[], isOpen: boolean) {
     // The name that holds focus stays drawn (MASTER §7.3 R3).
     rangeExtractor: (range) => withFocusedRow(range, list.current),
   });
-  const show = (index: number) => isLong && virtualizer.scrollToIndex(index);
-  if (!isLong) return { list, box, show, drawn: names.map((unknown, index) => ({ unknown, index, padBefore: 0 })), padBottom: 0 };
+  const control = (name: string, role: "choose" | "create") =>
+    [...(list.current?.querySelectorAll<HTMLElement>(`[data-${role}]`) ?? [])].find((el) => el.dataset[role] === name);
+  /** Once it is drawn, which after a scroll takes some frames, and unless the user went elsewhere. */
+  const focusDrawn = (name: string, frames = 10) => {
+    const el = control(name, "choose");
+    if (el) el.focus();
+    else if (frames > 0) requestAnimationFrame(() => document.activeElement === document.body && focusDrawn(name, frames - 1));
+  };
+  /** To a name's select, scrolled to when it isn't in view. */
+  const focusName = (name: string) => {
+    if (isLong && !control(name, "choose")) virtualizer.scrollToIndex(names.findIndex((u) => u.name === name));
+    focusDrawn(name);
+  };
+  const of = { list, box, control, focusName };
+  if (!isLong) return { ...of, drawn: names.map((unknown, index) => ({ unknown, index, padBefore: 0 })), padBottom: 0 };
   const { items, padBottom } = placedRows(virtualizer.getVirtualItems(), virtualizer.getTotalSize(), 0);
-  return { list, box, show, drawn: items.map((item) => ({ ...item, unknown: names[item.index]! })), padBottom };
+  return { ...of, drawn: items.map((item) => ({ ...item, unknown: names[item.index]! })), padBottom };
 }
 
 /** The file's category names the app doesn't know (pages/importar.md "Unknown categories"). */
@@ -81,17 +94,7 @@ export function UnknownPanel({
   const [isOpen, setOpen] = useState(true);
   const [creating, setCreating] = useState<UnknownCategoryDto | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
-  const { list, box, show, drawn, padBottom } = useNamesInView(names, isOpen);
-  const control = (name: string, role: "choose" | "create") =>
-    [...(list.current?.querySelectorAll<HTMLElement>(`[data-${role}]`) ?? [])].find((el) => el.dataset[role] === name);
-
-  /** Once it is drawn, which after a scroll takes some frames, and unless the user went elsewhere. */
-  const focusDrawn = (name: string, frames = 10) => {
-    const el = control(name, "choose");
-    if (el) el.focus();
-    else if (frames > 0) requestAnimationFrame(() => document.activeElement === document.body && focusDrawn(name, frames - 1));
-  };
-
+  const { list, box, control, focusName, drawn, padBottom } = useNamesInView(names, isOpen);
   // The name just resolved goes with its row: the next one takes focus, else the one before.
   const resolved = useRef<{ name: string; order: string[] } | null>(null);
   const [isDone, setDone] = useState(false);
@@ -107,8 +110,7 @@ export function UnknownPanel({
     setTimeout(() => {
       if (document.activeElement !== document.body) return;
       if (near === undefined) return focusFilters();
-      if (!control(near, "choose")) show(names.findIndex((u) => u.name === near));
-      focusDrawn(near);
+      focusName(near);
     }, 0);
   });
 
