@@ -133,6 +133,26 @@ describe("SearchSelect list (SB-3, SB-19)", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Sin resultados");
   });
 
+  it.each(["cafeteria", "cafetería", "CAFETERIA", "Cafeteri\u0301a"])("%s finds Cafetería, shown with its accents (DEC-1033)", (typed) => {
+    const { search } = openWith([
+      { value: "id-1", label: "Transporte" },
+      { value: "id-2", label: "Cafetería" },
+    ]);
+    fireEvent.change(search, { target: { value: typed } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Cafetería"]);
+  });
+
+  it("ñ and n find each other (DEC-1033)", () => {
+    const { search } = openWith([
+      { value: "id-1", label: "Niños" },
+      { value: "id-2", label: "Panaderia" },
+    ]);
+    fireEvent.change(search, { target: { value: "ninos" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Niños"]);
+    fireEvent.change(search, { target: { value: "pañ" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Panaderia"]);
+  });
+
   it("two options with the same label stay apart: one highlighted, and the chosen one returned (DEC-1032)", () => {
     const { onChange, search } = openWith([
       { value: "id-1", label: "Otros", group: "Casa" },

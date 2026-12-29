@@ -5,6 +5,7 @@ import { CheckIcon, ChevronsUpDownIcon } from "lucide-react";
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { fold } from "@/lib/fold";
 import { cn } from "@/lib/utils";
 
 import { controlClass, fieldLabelId } from "./Field";
@@ -27,8 +28,9 @@ export interface SearchSelectProps
   emptyText: string;
 }
 
-/** Matches the visible label only, never the hidden id (DEC-1032). */
-const byLabel = (_id: string, search: string, [label = ""]: string[] = []) => defaultFilter(label, search);
+/** Matches the visible label only, never the hidden id (DEC-1032), without accents (DEC-1033). */
+const byLabel = (_id: string, search: string, [label = ""]: string[] = []) =>
+  defaultFilter(fold(label), fold(search));
 
 /**
  * Searchable select for long lists (MASTER §7.1): shadcn's combobox, a Popover + Command.
