@@ -85,7 +85,7 @@ fn logged() -> String {
 fn base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
-    for three in bytes.chunks_exact(3) {
+    for three in bytes.as_chunks::<3>().0 {
         let all = u32::from_be_bytes([0, three[0], three[1], three[2]]);
         for shift in [18, 12, 6, 0] {
             out.push(char::from(LETTERS[(all >> shift & 63) as usize]));
