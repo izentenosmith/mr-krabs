@@ -13,13 +13,14 @@ const NO_ROWS: ImportRowDto[] = [];
 export function useReviewRows(batchId: string, filter: ImportFilter, total: number) {
   const query = useInfiniteQuery(rowsQuery(batchId, filter));
   const rows = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? NO_ROWS, [query.data]);
-  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = query;
+  const { hasNextPage, isFetching, isError, fetchNextPage } = query;
   const [needed, setNeeded] = useState<{ filter: ImportFilter; index: number }>({ filter, index: 0 });
   if (needed.filter !== filter) setNeeded({ filter, index: 0 });
   const upTo = needed.index;
+  // After an error the user says when to go on: another page would end it, with the old rows still there.
   useEffect(() => {
-    if (upTo >= rows.length && hasNextPage && !isFetching && !isFetchNextPageError) void fetchNextPage();
-  }, [upTo, rows.length, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
+    if (upTo >= rows.length && hasNextPage && !isFetching && !isError) void fetchNextPage();
+  }, [upTo, rows.length, hasNextPage, isFetching, isError, fetchNextPage]);
   return {
     query,
     rows,

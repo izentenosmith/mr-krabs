@@ -7,7 +7,7 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { api, bare, change, db, deferred, ID, load, record, report, resetReview, review, row, step, unknown, warning } from "./m5-review-fixtures";
-import { button, check, dialog, dialogGone, expectLocked, filter, focused, openRow, openTable, pickCategory, pickNative, press, primary, rowOf, save, title } from "./m5-review-screen";
+import { button, check, dialog, dialogGone, expectLocked, filter, focused, layOut, openRow, openTable, pickCategory, pickNative, press, primary, rowOf, save, title } from "./m5-review-screen";
 import { go, menuItem, open } from "./m5-import-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -574,4 +574,21 @@ it("C3: a change whose answer is lost brings the counts with the rows", async ()
   fireEvent.click(await menuItem("CINE", "Omitir"));
   const el = await button("Importar 1 en Visa Hogar");
   await waitFor(() => expect(el).not.toHaveAttribute("aria-disabled", "true"));
+});
+
+it("C9: old rows that couldn't be read again stay marked as such while the user goes on", async () => {
+  const undo = layOut(1_200);
+  load(Array.from({ length: 1_200 }, (_, i) => row(i + 1, `FILA ${i + 1}`)));
+  await openTable();
+  await rowOf("FILA 1");
+  api.import.rows.mockRejectedValueOnce(refuse("INTERNAL"));
+  fireEvent.click(await menuItem("FILA 1", "Omitir"));
+  await button("Reintentar");
+  const el = line("FILA 1");
+  act(() => el.focus());
+  fireEvent.keyDown(el, { key: "ArrowDown", metaKey: true });
+  await settle();
+  await settle();
+  expect(screen.getByRole("button", { name: "Reintentar" })).toBeInTheDocument();
+  undo();
 });
