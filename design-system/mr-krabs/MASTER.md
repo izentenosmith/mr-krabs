@@ -967,6 +967,8 @@ value changes.
 - Spanish (es-CL) first, sentence case, verb-first buttons ("Nuevo", "Importar cartola").
 - Errors say what happened and what to do; no raw error codes (UI maps `ApiError.code`).
 - Empty states invite an action ("Importa tu primera cartola").
+- Every text a person reads or hears, `aria-label` and the like included, comes from the i18n catalogues, in es-CL and en. Lint rejects hard-coded text.
+- Counts are grouped for the active language (1.234 in es-CL, 1,234 in en): write `{{count, number}}`, never a bare `{{count}}`. Money arrives formatted from Rust.
 
 ---
 
