@@ -3039,6 +3039,20 @@ fn workbook_ac07_an_unused_name_may_be_a_heading_however_it_is_written() {
             assert_eq!(asked(&sheets), wanted, "{income}, {name}");
         }
     }
+    // One that says only its part is likelier a heading, and its rows show that part.
+    for name in ["GASTOS", "Gastos"] {
+        let unused = zero(name, Cell::Number("0"));
+        let told = told(&all_year(&[heading("INGRESOS"), pay(), unused, light()]));
+        assert!(told.contains(&unsure("Luz inventada", SheetPart::Expense)));
+    }
+    // Two words of one part say only a part.
+    let savings = [
+        heading("Ingresos"),
+        pay(),
+        heading("Ahorro e inversiones"),
+        light(),
+    ];
+    assert!(asked(&all_year(&savings)).is_empty());
     // Where it changes nothing, nobody is asked.
     for expenses in ["GASTOS", "COMIDA"] {
         for unused in [heading("Comida"), zero("Bencina", Cell::Number("0"))] {
@@ -3249,6 +3263,18 @@ fn workbook_ac13_a_sum_without_days_is_not_added() {
     assert_eq!(with(of("Todo junto", "50")), (Some(50), 12, 0));
     let copied = heading("Todo junto").with(TOTAL, Cell::Of("AG4", "30"));
     assert_eq!(with(copied), (Some(50), 12, 0));
+    // The same total as one row's is no sum.
+    assert_eq!(with(of("Arriendo ficticio", "30")), (Some(80), 0, 0));
+    let earlier = [
+        heading("FIJOS"),
+        light(),
+        line("Feria ficticia", &[(3, "30")]),
+        heading("VARIABLES"),
+        line("Pan ficticio", &[(4, "7")]),
+        of("Lo de siempre", "50"),
+    ];
+    let read = read_bytes(&bytes(&all_year(&earlier)), YEAR).unwrap();
+    assert_eq!(read.sheet_totals[3].map(|t| -t.minor), Some(57));
     // One that adds nothing up is money without its day: the month's total shows it.
     assert_eq!(with(of("Arriendo ficticio", "7")), (Some(57), 0, 0));
     let elsewhere = heading("Arriendo ficticio").with(TOTAL, Cell::Of("Detalle!B3", "7"));
@@ -3275,6 +3301,7 @@ fn workbook_ac07_a_row_of_days_without_one_part_makes_it_uncertain() {
             "GASTOS E INGRESOS",
             "Ingresos / Gastos",
             "MI CASA",
+            "Gastos de casa e ingresos",
             "Mi planilla de gastos",
         ] {
             assert_eq!(titled(title, on_the_days), 2, "{title}");
@@ -3283,6 +3310,12 @@ fn workbook_ac07_a_row_of_days_without_one_part_makes_it_uncertain() {
             assert_eq!(titled(title, on_the_days), 0, "{title}");
         }
     }
+    let mut both = only(4, &[]);
+    both[4].has_days = false;
+    both[4].lines = vec![days_line("Ingresos y gastos", 31, false), pay()];
+    let wanted = [unsure("Sueldo inventado", SheetPart::Expense)];
+    assert_eq!(told(&both), wanted);
+    assert_eq!(read_bytes(&bytes(&both), YEAR).unwrap().counts.headings, 0);
     // Lower down, a row of days that says nothing.
     let below = |days: &'static str, first: Option<Line<'static>>| {
         let mut lines = vec![heading("INGRESOS"), pay()];
@@ -3404,6 +3437,10 @@ fn workbook_ac04_a_month_without_days_must_fit_the_others() {
     for line in [last, light(&[(2, "20")]), light(&[(31, "77")])] {
         assert_eq!(june(2, &[heading("GASTOS"), line]), unreadable);
     }
+    // A 0 where the total would be proves nothing.
+    let zero = line("Pan ficticio", &[(31, "0")]);
+    let lines = [heading("GASTOS"), light(&[(2, "20")]), zero];
+    assert_eq!(june(2, &lines), unreadable);
     // One wrong total among others is not another place.
     let wrong = heading("Agua imaginaria")
         .with(3, Cell::Number("5"))

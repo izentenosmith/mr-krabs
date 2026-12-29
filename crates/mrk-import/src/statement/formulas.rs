@@ -243,6 +243,8 @@ mod tests {
             ("AVERAGE(B3:B9)", Some(Refers::Otherwise)),
             ("SUBTOTAL(1,B3:B9)", Some(Refers::Otherwise)),
             ("SUM(Hoja!B3:B9)", Some(Refers::Elsewhere)),
+            ("SUM(B:B)", Some(Refers::Otherwise)),
+            ("SUM(3:4)", Some(Refers::Otherwise)),
             ("SUM()", None),
             ("", None),
             ("+", None),
@@ -280,5 +282,16 @@ mod tests {
                 Some(Refers::Otherwise)
             ]
         );
+        // With a fixed column, only the first one adds up its own.
+        let fixed = XlsxFormulaMetadata::Shared {
+            shared_index: 6,
+            range: None,
+            formula: "SUM($B3:$B9)".into(),
+        };
+        formulas.add(10, 1, &fixed);
+        let copy = XlsxFormulaMetadata::SharedDerived { shared_index: 6 };
+        formulas.add(10, 2, &copy);
+        let found = [1, 2].map(|column| formulas.get(10, column));
+        assert_eq!(found, [Some(Refers::SumOfAbove), Some(Refers::Otherwise)]);
     }
 }
