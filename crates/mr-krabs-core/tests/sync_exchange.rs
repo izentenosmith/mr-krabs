@@ -762,20 +762,10 @@ fn a_restore_never_gives_a_stamp_twice() {
     b.set_now(b.now() + 600_000);
     b.category("Con el reloj adelantado");
     sync(&a, &b);
-    let folder = a.dir.join("respaldos");
-    std::fs::create_dir_all(&folder).unwrap();
-    let pass = "frase de prueba larga";
-    let made = a.ok(
-        "backup_create",
-        json!({ "input": { "folder": folder, "passphrase": pass } }),
-    );
+    let file = a.backup();
     let lost = a.spend(&account, &food(), "2000", "se pierde");
     push(&a, &b);
-    a.ok(
-        "backup_restore",
-        json!({ "input": { "path": folder.join(made["fileName"].as_str().unwrap()),
-                           "passphrase": pass } }),
-    );
+    a.restore(&file);
     a.spend(&account, &food(), "3000", "nuevo");
     assert_eq!(
         b.lines(&format!(
