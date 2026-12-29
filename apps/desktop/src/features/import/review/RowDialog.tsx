@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
 import { inLine } from "../inLine";
+import { CellFields } from "./CellFields";
 import { DIALOG, DIALOG_BODY, DIALOG_FORM, DIALOG_TITLE } from "./dialogStyle";
 import { Group, Hint, Option } from "./RadioList";
 import { answerIn, answersOf, asksDescription, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, laterCuota, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
@@ -47,7 +48,6 @@ function firstDueMonths(row: ImportRowDto) {
   return row.firstDueMonth && !months.includes(row.firstDueMonth) ? [...months, row.firstDueMonth].sort() : months;
 }
 
-const DIRECTIONS = ["charge", "credit"] as const;
 const STATUSES = ["cleared", "pending"] as const;
 
 /** Which of its two buttons is saving. */
@@ -292,41 +292,17 @@ function RowFields({
             </div>
           )}
           {(has.date || has.amount || has.installment || asksDescription(row)) && (
-            <div data-cells className="flex flex-col gap-4">
-              {has.date && (
-                <Field label={t("import.review.row.date")} error={problems.date}>
-                  <input type="date" value={form.date} onChange={(e) => correct({ date: e.target.value })} className={controlClass} />
-                </Field>
-              )}
-              {has.amount && (
-                <div className="flex items-start gap-4">
-                  <div className="min-w-0 flex-1">
-                    <Field label={t("import.review.row.amount")} error={problems.amount}>
-                      <MoneyInput currency={currency} value={form.amount} onChange={(e) => correct({ amount: e.target.value })} />
-                    </Field>
-                  </div>
-                  <Group label={DIRECTIONS.map((d) => t(`import.review.row.${d}`)).join(" / ")} error={problems.direction}>
-                    {DIRECTIONS.map((direction) => (
-                      <Option
-                        key={direction}
-                        group={`${id}-direction`}
-                        isChosen={form.direction === direction}
-                        // A charge has no income category.
-                        onChoose={() => correct({ direction, ...(direction === "charge" && !spending.some((o) => o.value === form.categoryId) && { categoryId: "" }) })}
-                      >
-                        {t(`import.review.row.${direction}`)}
-                      </Option>
-                    ))}
-                  </Group>
-                </div>
-              )}
-              {has.installment && (
-                <Field label={t("import.review.row.installment")} error={problems.installment}>
-                  <input value={form.installment} onChange={(e) => correct({ installment: e.target.value })} autoComplete="off" className={controlClass} />
-                </Field>
-              )}
+            <CellFields
+              has={has}
+              form={form}
+              problems={problems}
+              currency={currency}
+              group={`${id}-direction`}
+              // A charge has no income category.
+              onChange={(patch) => correct(patch.direction === "charge" && !spending.some((o) => o.value === form.categoryId) ? { ...patch, categoryId: "" } : patch)}
+            >
               {asksDescription(row) && description}
-            </div>
+            </CellFields>
           )}
           {/* There before it has something to say, so it is read; empty, it takes no space. */}
           <div role="status" className="flex flex-col gap-1 text-sm empty:-mb-4">
