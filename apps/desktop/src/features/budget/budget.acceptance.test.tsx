@@ -15,6 +15,7 @@ import {
 import { renderApp, withHousehold } from "@/acceptance/harness";
 import i18n from "@/i18n";
 import { setShownMonth } from "@/features/period/usePeriod";
+import { expectNoAxeViolations } from "@/test/axe";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -641,6 +642,18 @@ describe("U2 budget matrix", () => {
     fireEvent.change(input, { target: { value: "abcd" } });
     expect(screen.queryByText("Monto no válido")).not.toBeInTheDocument();
     expect(input).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("a group's open edit, with its hint and an error, has no axe violations", async () => {
+    await openBudget();
+    api.budget.set.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { amount: "errors.field.invalidAmount" }));
+    fireEvent.doubleClick(plannedButton("Comida"));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "abc" } });
+    await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(/^Monto propio del grupo; .+ \S+/);
+    await expectNoAxeViolations();
   });
 
   it("AC17 edge: NOT_IMPLEMENTED from an edit or a copy is the not-available toast, never an error", async () => {
