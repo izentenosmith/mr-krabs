@@ -73,8 +73,9 @@ describe("⌘N in Transacciones", () => {
     await closed();
     await waitFor(() => expect(row).toHaveFocus());
 
-    // Nothing, or the page's title, had it. The list may be scrolled: it keeps its place.
-    for (const from of [document.body, await title("Transacciones")]) {
+    // Nothing, the page's title, or Nuevo itself (where a first cancel leaves it) had it. The list
+    // may be scrolled: it keeps its place.
+    for (const from of [document.body, await title("Transacciones"), nuevo_]) {
       act(() => (document.activeElement as HTMLElement).blur());
       act(() => from.focus());
       cmdN(from);
