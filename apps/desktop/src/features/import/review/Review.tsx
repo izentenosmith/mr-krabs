@@ -92,6 +92,11 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
   };
   /** A row to focus once the table that shows it is there, if focus is still free to go (`mayMove`). */
   const [awaited, setAwaited] = useState<{ target: Target; filter: ImportFilter; mayMove?: () => boolean } | null>(null);
+  /** Shows a filter and goes to the first of these rows there, loaded or not. */
+  const goTo = (rowIds: string[], next: ImportFilter, mayMove: () => boolean) => {
+    show(next);
+    setAwaited({ target: { ids: rowIds, isAwaited: true }, filter: next, mayMove });
+  };
   // The table comes with its rows, on a render of its own.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -205,9 +210,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     // Of a filter that has them all, the first loaded is the first there is.
     const first = here ?? (await nextUnresolved(batchId).catch(failedToRead));
     if (!first || typeof first !== "object") return;
-    const shows = here || filter === "unresolved" ? filter : "all";
-    show(shows);
-    setAwaited({ target: { ids: [first.id], isAwaited: true }, filter: shows, mayMove });
+    goTo([first.id], here || filter === "unresolved" ? filter : "all", mayMove);
   };
   const commitFocus = useRef<(() => boolean) | null>(null);
   const commit = () => {
@@ -238,8 +241,7 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
     void refreshReview(qc, batchId);
     if (why.type === "needs_review" && why.rowIds.length > 0) {
       setSelection(picked(filter));
-      show("unresolved");
-      setAwaited({ target: { ids: why.rowIds, isAwaited: true }, filter: "unresolved", mayMove });
+      goTo(why.rowIds, "unresolved", mayMove);
     } else if (!mayMove()) return;
     else if (isArchived) focusArchived();
     else primary.current?.focus();
@@ -362,10 +364,8 @@ export function Review({ batch, review, filter: asked, primarySlot }: { batch: I
         lock={whileRunning}
         seeArchived={seeArchived}
         onSee={(rowIds) => {
-          const mayMove = focusGuard();
-          show("all");
+          goTo(rowIds, "all", focusGuard());
           setSelection(picked("all", rowIds));
-          setAwaited({ target: { ids: rowIds, isAwaited: true }, filter: "all", mayMove });
         }}
       />
       <UnknownPanel
