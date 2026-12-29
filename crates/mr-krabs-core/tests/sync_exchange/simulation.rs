@@ -5,22 +5,19 @@
 //! from then on; stamps and device ids are fixed, so it fails the same way again.
 //!
 //! Left out by name, each with the slice that adds it:
-//! - the money side of one entry changed on two copies, and a delete against it (6): only the
-//!   copy that made an entry changes its money, deletes it or restores it;
 //! - equal names and keys, moved and deleted categories (8): names, budget months and rate dates
 //!   are each copy's own;
 //! - a change of an account's visibility, and an entry moved to an account that is not fully
 //!   shared (5). A split with a friend has the same effect, so only an entry that was never in a
 //!   batch gets one;
-//! - the type of an entry changed on one copy and its category on another (6): an entry gets one
-//!   or the other;
+//! - with three copies, the type of an entry changed on one and its category on another: an entry
+//!   gets one or the other;
 //! - the currency of an account changed while another copy posts to it: only an account that
 //!   nothing else posts to changes it.
 //!
 //! It also can't produce these, so its passing says nothing about them:
 //! - with three copies, one in the middle that keeps back an entry it got, or passes on one that
-//!   its author has hidden since (5), and changes of money made in turn by two copies that reach
-//!   the third from the last one (6). Each has a test that pins what happens today;
+//!   its author has hidden since (5). Each has a test that pins what happens today;
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
 //!   that another copy made (5, 6, 8);
 //! - imports, recurring items and settling up (5, 10);
@@ -41,6 +38,8 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
 
+use mr_krabs_core::ErrorCode;
+use mr_krabs_core::conflicts::ConflictAnswer;
 use mr_krabs_core::seed::seed_id;
 
 use super::mac::{Mac, couple, food, pair, push};
@@ -108,6 +107,11 @@ enum Edit {
     },
     Delete(Index),
     Restore(Index),
+    /// Of an open conflict, any of the two versions.
+    Answer {
+        conflict: Index,
+        other: bool,
+    },
     Budget {
         month: u8,
         amount: u32,
@@ -187,7 +191,9 @@ fn edits() -> impl Strategy<Value = Edit> {
         2 => (at(), 1..29_u8).prop_map(|(entry, day)| Edit::Redate { entry, day }),
         2 => (at(), at()).prop_map(|(entry, category)| Edit::Recategorize { entry, category }),
         2 => at().prop_map(Edit::Delete),
-        1 => at().prop_map(Edit::Restore),
+        2 => at().prop_map(Edit::Restore),
+        3 => (at(), any::<bool>())
+            .prop_map(|(conflict, other)| Edit::Answer { conflict, other }),
         1 => (1..13_u8, amount()).prop_map(|(month, amount)| Edit::Budget { month, amount }),
         1 => (at(), amount()).prop_map(|(line, amount)| Edit::ChangeBudget { line, amount }),
         1 => (1..29_u8, 1..2_000_u16).prop_map(|(day, value)| Edit::Rate { day, value }),
@@ -301,6 +307,16 @@ impl World {
             }
             world.edit(on, &Edit::SpendWithFriend { amount: 900 });
         }
+        // An open conflict on the first two.
+        let entry = world.expenses(0, true).remove(0);
+        let all = [Delivery::Applied; 50];
+        world.exchange(0, 1, &all);
+        for (on, amount) in [(0, "901"), (1, "902")] {
+            let amount = json!({ "amount": { "amount": amount, "currency": "CLP" } });
+            world.macs[on].edit(&entry, amount);
+        }
+        world.exchange(0, 1, &all);
+        world.exchange(1, 0, &all);
         world
     }
 
@@ -485,16 +501,13 @@ impl World {
                 }
             }
             Edit::Retype { entry, amount, to } => {
-                // The entries this copy made: another's transfer may also touch its account.
                 let mut ids = mac.lines(&format!(
                     "SELECT DISTINCT p.entry_id FROM posting p JOIN journal_entry e \
                          ON e.id = p.entry_id AND e.deleted = 0 \
-                     JOIN field_clock c ON c.entity = 'posting' AND c.entity_id = p.id \
-                         AND c.field = 'entry_id' AND c.device_id = '{}' \
-                     WHERE p.deleted = 0 AND p.account_id = '{open}' ORDER BY p.entry_id",
-                    mac.device
+                     WHERE p.deleted = 0 AND p.account_id IN ({}) ORDER BY p.entry_id",
+                    self.open_accounts()
                 ));
-                ids.retain(|id| !self.recategorized.contains(id));
+                ids.retain(|id| self.macs.len() == 2 || !self.recategorized.contains(id));
                 let Some(id) = pick(ids, entry) else { return };
                 let mut input = json!({ "type": to.get(&["expense", "income", "transfer"]),
                     "amount": clp(*amount), "date": "2026-11-05", "description": "otro tipo" });
@@ -530,7 +543,7 @@ impl World {
                 amount,
                 split,
             } => {
-                if let Some(id) = pick(self.expenses(on, true), entry) {
+                if let Some(id) = pick(self.expenses(on, false), entry) {
                     let split = if *split { mac.halves() } else { Value::Null };
                     mac.edit(&id, json!({ "amount": clp(*amount), "split": split }));
                 }
@@ -553,24 +566,40 @@ impl World {
                 ids.push(food());
                 let to = category.get(&ids).clone();
                 let mut entries = self.expenses(on, false);
-                entries.retain(|id| !self.retyped.contains(id));
+                entries.retain(|id| self.macs.len() == 2 || !self.retyped.contains(id));
                 if let Some(id) = pick(entries, entry) {
                     mac.edit(&id, json!({ "categoryId": to }));
                     self.recategorized.insert(id);
                 }
             }
             Edit::Delete(at) => {
-                if let Some(id) = pick(self.expenses(on, true), at) {
+                if let Some(id) = pick(self.expenses(on, false), at) {
                     mac.delete(&id);
                 }
             }
             Edit::Restore(at) => {
                 let sql = format!(
                     "SELECT e.id FROM journal_entry e JOIN posting p ON p.entry_id = e.id \
-                     WHERE e.deleted = 1 AND p.account_id = '{open}' ORDER BY e.id"
+                     WHERE e.deleted = 1 AND p.account_id IN ({}) ORDER BY e.id",
+                    self.open_accounts()
                 );
                 if let Some(id) = pick(mac.lines(&sql), at) {
                     mac.ok("tx_restore", json!({ "id": id }));
+                }
+            }
+            Edit::Answer { conflict, other } => {
+                let mut app = mac.app.lock().unwrap();
+                let open = app.open_conflicts().unwrap().into_iter().map(|c| c.id);
+                if let Some(id) = pick(open.collect(), conflict) {
+                    let answer = if *other {
+                        ConflictAnswer::UseOther
+                    } else {
+                        ConflictAnswer::Keep
+                    };
+                    // The other version may use an account or a category archived since.
+                    if let Err(e) = app.answer_conflict(&id, answer) {
+                        assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
+                    }
                 }
             }
             Edit::Budget { month, amount } => {
@@ -639,6 +668,16 @@ impl World {
         batches.any(|b| b.bytes.windows(id.len()).any(|w| w == id.as_bytes()))
     }
 
+    /// The open accounts of every copy, for a query.
+    fn open_accounts(&self) -> String {
+        let open: Vec<String> = self
+            .accounts
+            .iter()
+            .map(|(o, _)| format!("'{o}'"))
+            .collect();
+        open.join(", ")
+    }
+
     /// Live expenses this copy holds; `own`: only the ones it made.
     fn expenses(&self, on: usize, own: bool) -> Vec<String> {
         let accounts: Vec<String> = self
@@ -700,6 +739,10 @@ pub fn every_kind_of_edit_counts() {
     world.settle();
     let mut idle = Vec::new();
     for (kind, drawn) in kinds {
+        if kind == "DropFriend" {
+            // The deletions drawn before may have taken the only one with a friend.
+            world.edit(0, &Edit::SpendWithFriend { amount: 900 });
+        }
         let stays_home = ["AddFriend", "Private", "SpendWithFriend"].contains(&kind.as_str());
         let counts = drawn.iter().any(|edit| {
             let has_changed = world.has_changed(0, edit);
@@ -733,8 +776,13 @@ pub fn run(copies: usize, cases: u32) {
             world.settle();
             let (first, others) = world.macs.split_first().unwrap();
             let expected = first.shared();
+            let open = |mac: &Mac| mac.app.lock().unwrap().open_conflicts().unwrap();
+            let expected_open = open(first);
+            let of: BTreeSet<&String> = expected_open.iter().map(|c| &c.entry_id).collect();
+            prop_assert_eq!(of.len(), expected_open.len());
             for other in others {
                 prop_assert_eq!(&other.shared(), &expected);
+                prop_assert_eq!(&open(other), &expected_open);
             }
             for (i, mac) in world.macs.iter().enumerate() {
                 prop_assert_eq!(mac.broken(), Vec::<String>::new());
@@ -752,7 +800,7 @@ pub fn run(copies: usize, cases: u32) {
                 let others = format!(
                     "SELECT count(*) FROM change_log WHERE device_id <> '{}' AND entity NOT IN \
                      ('household', 'member', 'category', 'account', 'journal_entry', 'posting', \
-                     'entry_share', 'budget_line', 'fx_rate')",
+                     'entry_share', 'sync_conflict', 'budget_line', 'fx_rate')",
                     mac.device
                 );
                 prop_assert_eq!(mac.int(&others), 0);
