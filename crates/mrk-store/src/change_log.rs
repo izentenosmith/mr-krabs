@@ -1,7 +1,7 @@
 //! The change-log writer (docs/05, ADR-0010): the only code that writes `change_log` and
 //! `field_clock`, called inside the mutation's transaction.
 //!
-//! `fields_json` holds the changed fields only,
+//! `fields_json` holds the changed fields and those that go with one ([`TOGETHER`]),
 //! `{"<field>": {"old": v|null, "new": v}}`, with each value as the column's SQLite value (design
 //! Q5). The local device's HLC stamps every change; the clock is restored at open from the log, and
 //! from what a restore kept, so stamps keep increasing across restarts and restores. Seeded rows
@@ -41,6 +41,14 @@ impl Visibility {
 
 /// Columns that identify or stamp a row; never logged as fields.
 pub(crate) const NOT_FIELDS: [&str; 3] = ["id", "hlc", "hlc_device"];
+
+/// Columns that mean nothing apart (docs/05): a change of one is a change of both, so that no merge
+/// takes one from each Mac.
+const TOGETHER: [(&str, [&str; 2]); 3] = [
+    ("account", ["scope", "owner_member_id"]),
+    ("category", ["name", "name_key"]),
+    ("fx_rate", ["rate", "source"]),
+];
 
 /// The local setting that keeps the last stamp this Mac gave, for a log that lacks it.
 const LAST_STAMP: &str = "sync.last_stamp";
@@ -171,8 +179,8 @@ impl Store {
     }
 
     /// Logs the change from `before` to `after` of one row: one `change_log` row with the
-    /// changed fields only, one `field_clock` upsert per changed field, and the row stamped.
-    /// Returns the stamp, or `None` when nothing changed.
+    /// changed fields and those that go with one ([`TOGETHER`]), one `field_clock` upsert per
+    /// field logged, and the row stamped. Returns the stamp, or `None` when nothing changed.
     pub fn record_change(
         &self,
         tx: &Transaction<'_>,
@@ -192,17 +200,26 @@ impl Store {
             }
         };
         check_entity(entity, id)?;
+        let old = |field: &str| before.and_then(|b| b.get(field)).unwrap_or(&Value::Null);
+        let has_changed = |field: &str| after.get(field).is_some_and(|new| new != old(field));
+        let goes_with_a_change = |field: &str| {
+            before.is_some()
+                && TOGETHER.iter().any(|(table, columns)| {
+                    *table == entity
+                        && columns.contains(&field)
+                        && columns.iter().any(|c| has_changed(c))
+                })
+        };
         let mut fields = Map::new();
         for (field, new) in after {
             if NOT_FIELDS.contains(&field.as_str()) {
                 continue;
             }
-            let old = before.and_then(|b| b.get(field)).unwrap_or(&Value::Null);
-            if old != new {
+            if has_changed(field) || goes_with_a_change(field) {
                 let value = |v| to_json(v, entity, field);
                 fields.insert(
                     field.clone(),
-                    json!({"old": value(old)?, "new": value(new)?}),
+                    json!({"old": value(old(field))?, "new": value(new)?}),
                 );
             }
         }

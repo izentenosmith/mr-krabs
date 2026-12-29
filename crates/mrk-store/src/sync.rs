@@ -586,6 +586,9 @@ impl Write<'_> {
                 return Err(SyncError::Malformed);
             }
         }
+        if changes.iter().any(mixes_currencies) {
+            return Err(SyncError::Storage);
+        }
         for group in &payload.groups {
             if money_side_met(conn, payload, group)? {
                 return Err(SyncError::Storage);
@@ -785,6 +788,21 @@ fn sent_columns(conn: &Connection, table: &Table) -> Result<BTreeMap<String, Col
         .into_iter()
         .filter(|(name, _)| table.sends(name))
         .collect())
+}
+
+/// An account's currency from one Mac and its credit limit from the other: the limit would become
+/// another amount.
+fn mixes_currencies(c: &Change<'_>) -> bool {
+    let Some(mine) = c.mine.as_ref().filter(|_| c.table.name == "account") else {
+        return false;
+    };
+    // Whether the other Mac's value is taken, where the two differ.
+    let taken = |name: &str| {
+        let differs = mine.fields[name].value != c.theirs.fields[name].value;
+        differs.then(|| c.won.contains(&name))
+    };
+    let both = taken("currency_code").zip(taken("credit_limit_minor"));
+    both.is_some_and(|(currency, limit)| currency != limit)
 }
 
 /// The money side of this entry changed on both Macs, neither knowing the other's change. Its
