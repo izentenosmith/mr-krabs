@@ -1132,6 +1132,140 @@ fn the_scope_of_an_account_and_its_owner_win_together() {
     assert_eq!(a.shared(), b.shared());
 }
 
+/// The app keeps who owns an account that paid something shared: the payer is its owner (DEC-203).
+#[test]
+fn what_is_not_merged_yet_an_account_handed_over_and_what_its_owner_paid_from_it() {
+    type Pay = fn(&Mac, &str, &str);
+    let split: Pay = |mac, account, _| {
+        let entry = mac.spend(account, &food(), "1000", "pan");
+        mac.edit(&entry, json!({ "split": mac.halves() }));
+    };
+    let settle: Pay = |mac, from, to| {
+        mac.ok(
+            "settlement_create",
+            json!({ "input": { "fromAccountId": from, "toAccountId": to, "date": "2026-11-05",
+                               "amount": { "amount": "1000", "currency": "CLP" } } }),
+        );
+    };
+    let answers = [
+        ("household-split", "household", split),
+        ("partner-split", "personal", split),
+        ("household-settled", "household", settle),
+        ("partner-settled", "personal", settle),
+    ]
+    .map(|(what, scope, pay)| {
+        let (a, b) = couple(what);
+        let id = a.account("De Ana", "shared_full");
+        let theirs = b.account("De Beto", "shared_full");
+        sync(&a, &b);
+        let mut input = json!({ "name": "De Ana", "kind": "checking", "currency": "CLP",
+                                "scope": scope });
+        if scope == "personal" {
+            input["visibility"] = json!("shared_full");
+            input["ownerMemberId"] = json!(b.me());
+        }
+        a.ok("account_update", json!({ "id": id, "input": input }));
+        pay(&b, &id, &theirs);
+        let changed = |from: &Mac, to: &Mac| offer(from, to).map(|x| x.changed);
+        (what, changed(&a, &b), changed(&b, &a))
+    });
+    let refused = Err(SyncError::Storage);
+    assert_eq!(
+        answers,
+        [
+            "household-split",
+            "partner-split",
+            "household-settled",
+            "partner-settled"
+        ]
+        .map(|w| (w, refused.clone(), refused.clone()))
+    );
+}
+
+/// Two people tidy up the same duplicate, each the other way: no category would be left.
+#[test]
+fn what_is_not_merged_yet_two_categories_merged_into_each_other() {
+    let (a, b) = couple("merged-both-ways");
+    let (one, two) = (a.category("Mascota"), a.category("Mascotas"));
+    sync(&a, &b);
+    let merge = |mac: &Mac, from: &str, into: &str| {
+        mac.ok(
+            "category_delete",
+            json!({ "input": { "id": from, "mergeIntoId": into } }),
+        );
+    };
+    merge(&a, &one, &two);
+    merge(&b, &two, &one);
+    assert_neither_takes(&a, &b);
+}
+
+#[test]
+fn an_entry_deleted_on_both_macs_stops_nothing() {
+    let (a, mut b) = couple("deleted-twice");
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "repetido");
+    sync(&a, &b);
+    a.delete(&entry);
+    b.tick();
+    b.delete(&entry);
+    let answers = [offer(&a, &b), offer(&b, &a)].map(|x| x.err());
+    assert_eq!(answers, [None, None]);
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+}
+
+/// Each Mac adds one partner, as it may: only both together make three members.
+#[test]
+fn what_is_not_merged_yet_a_partner_added_on_both_macs() {
+    let (a, b) = new_household("two-partners");
+    push(&a, &b);
+    b.exec("UPDATE device SET member_id = (SELECT id FROM member) WHERE is_local = 1");
+    for mac in [&a, &b] {
+        mac.ok(
+            "member_add",
+            json!({ "input": { "displayName": "Beto", "color": "member_b" } }),
+        );
+    }
+    assert_neither_takes(&a, &b);
+}
+
+/// Between two people, and between two currencies: entries with rules of their own.
+#[test]
+fn a_settlement_and_a_currency_exchange_arrive() {
+    let (a, b) = couple("settled-exchanged");
+    let (mine, theirs) = (
+        a.account("De Ana", "shared_full"),
+        b.account("De Beto", "shared_full"),
+    );
+    let dollars = a.ok(
+        "account_create",
+        json!({ "input": { "name": "Dólares", "kind": "checking", "currency": "USD",
+                           "scope": "personal", "visibility": "shared_full" } }),
+    );
+    sync(&a, &b);
+    let clp = |amount: &str| json!({ "amount": amount, "currency": "CLP" });
+    let settled = b.ok(
+        "settlement_create",
+        json!({ "input": { "fromAccountId": theirs, "toAccountId": mine,
+                           "amount": clp("1000"), "date": "2026-11-05" } }),
+    );
+    let exchanged = a.ok(
+        "tx_create",
+        json!({ "input": { "type": "fx_exchange", "fromAccountId": mine, "fromAmount": clp("95000"),
+                           "toAccountId": dollars["id"],
+                           "toAmount": { "amount": "100,00", "currency": "USD" },
+                           "date": "2026-11-05" } }),
+    );
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+    for made in [settled, exchanged] {
+        let read = |mac: &Mac| mac.ok("tx_get", json!({ "id": made["id"] }));
+        assert_eq!(read(&a), read(&b));
+    }
+    let summary = |mac: &Mac| mac.ok("settle_up_summary", json!({}))["balances"].clone();
+    assert_eq!(summary(&a), summary(&b));
+}
+
 // ── Privacy and trust ──
 
 #[test]
@@ -1470,6 +1604,179 @@ fn what_settling_up_cannot_read_is_malformed() {
     );
 }
 
+/// Rows that no command writes, each valid by itself: every one would change what this Mac's
+/// screens say, with no command to put it right.
+#[test]
+fn a_row_that_no_command_writes_is_malformed() {
+    let (a, b) = couple("no-command");
+    let account = b.account("Corriente", "shared_full");
+    let category = b.category("Mascotas");
+    b.spend(&account, &category, "1000", "uno");
+    sync(&a, &b);
+    let household = b.text("SELECT id FROM household");
+    let answers = [
+        ("account", &account, "deleted = 1"),
+        ("household", &household, "base_currency_code = 'USD'"),
+        ("category", &category, "kind = 'income'"),
+    ]
+    .map(|(table, id, set)| {
+        let twin = b.twin(&format!("no-command-{table}"));
+        twin.forge(
+            table,
+            id,
+            &format!("UPDATE {table} SET {set} WHERE id = '{id}'"),
+        );
+        let copy = a.twin(&format!("no-command-to-{table}"));
+        (table, offer(&twin, &copy).map(|x| x.changed))
+    });
+    let malformed = Err(SyncError::Malformed);
+    assert_eq!(
+        answers,
+        ["account", "household", "category"].map(|w| (w, malformed.clone()))
+    );
+}
+
+/// The shares add up to what was spent, and settling up can't read them.
+#[test]
+fn a_share_below_zero_and_a_shared_refund_are_malformed() {
+    let (a, b) = couple("share-signs");
+    let account = b.account("Corriente", "shared_full");
+    let entry = b.spend(&account, &food(), "1000", "uno");
+    b.edit(&entry, json!({ "split": b.halves() }));
+    sync(&a, &b);
+    let ids = |table: &str| {
+        b.lines(&format!(
+            "SELECT id FROM {table} WHERE entry_id = '{entry}' ORDER BY id"
+        ))
+    };
+    let (postings, shares) = (ids("posting"), ids("entry_share"));
+    let set = |table: &'static str, id: &str, amount: &str| {
+        let sql = format!("UPDATE {table} SET amount_minor = {amount} WHERE id = '{id}'");
+        (table, id.to_owned(), sql)
+    };
+    let below = vec![
+        set("entry_share", &shares[0], "-1000"),
+        set("entry_share", &shares[1], "2000"),
+    ];
+    let refund = postings
+        .iter()
+        .map(|id| set("posting", id, "-amount_minor"))
+        .chain(
+            shares
+                .iter()
+                .map(|id| set("entry_share", id, "-amount_minor")),
+        )
+        .collect();
+    let answers = [("below-zero", below), ("refund", refund)].map(|(what, writes)| {
+        let twin = b.twin(&format!("signs-{what}"));
+        for (table, id, sql) in writes {
+            twin.forge(table, &id, &sql);
+        }
+        let copy = a.twin(&format!("signs-to-{what}"));
+        (what, offer(&twin, &copy).map(|x| x.changed))
+    });
+    let malformed = Err(SyncError::Malformed);
+    assert_eq!(
+        answers,
+        ["below-zero", "refund"].map(|w| (w, malformed.clone()))
+    );
+}
+
+/// A settlement is between two people and a transfer between two accounts. An account handed over
+/// meanwhile gives the first too, so which refusal it is doesn't matter here.
+#[test]
+fn a_settlement_with_oneself_and_a_transfer_to_the_same_account_are_refused() {
+    let (a, b) = couple("same-account");
+    let (mine, other) = (
+        b.account("De Beto", "shared_full"),
+        b.account("Vista de Beto", "shared_full"),
+    );
+    let theirs = a.account("De Ana", "shared_full");
+    let food = food();
+    let spent = b.spend(&mine, &food, "1000", "uno");
+    sync(&a, &b);
+    let money = json!({ "amount": "5000", "currency": "CLP" });
+    let settled = b.ok(
+        "settlement_create",
+        json!({ "input": { "fromAccountId": mine, "toAccountId": theirs, "amount": money,
+                           "date": "2026-11-05" } }),
+    );
+    let moved = b.ok(
+        "tx_create",
+        json!({ "input": { "type": "transfer", "fromAccountId": mine, "toAccountId": other,
+                           "amount": money, "date": "2026-11-05" } }),
+    );
+    sync(&a, &b);
+    let arriving = |entry: &Value| {
+        b.text(&format!(
+            "SELECT id FROM posting WHERE entry_id = {} AND amount_minor > 0",
+            entry["id"].to_string().replace('"', "'")
+        ))
+    };
+    let to = |account: &str| format!("account_id = '{account}'");
+    let answers = [
+        ("settled", "posting", arriving(&settled), to(&other)),
+        ("moved", "posting", arriving(&moved), to(&mine)),
+        // Paid by somebody, but to a category.
+        (
+            "spent",
+            "journal_entry",
+            spent,
+            format!("kind = 'settlement', payer_member_id = '{}'", b.me()),
+        ),
+    ]
+    .map(|(what, table, id, set)| {
+        let twin = b.twin(&format!("same-{what}"));
+        twin.forge(
+            table,
+            &id,
+            &format!("UPDATE {table} SET {set} WHERE id = '{id}'"),
+        );
+        let copy = a.twin(&format!("same-to-{what}"));
+        (what, offer(&twin, &copy).is_err())
+    });
+    assert_eq!(
+        answers,
+        [("settled", true), ("moved", true), ("spent", true)]
+    );
+}
+
+/// The other Mac held the account once, and asks with one stamp after another.
+#[test]
+fn when_a_private_account_changed_is_not_told() {
+    let (mut a, mut b) = couple("private-when");
+    let account = a.account("Corriente", "shared_full");
+    sync(&a, &b);
+    a.tick();
+    a.ok(
+        "account_update",
+        json!({ "id": account, "input": { "name": "Corriente", "kind": "checking",
+            "currency": "CLP", "scope": "personal", "visibility": "private" } }),
+    );
+    let made_private = a.int(&format!(
+        "SELECT hlc FROM field_clock WHERE entity = 'account' AND entity_id = '{account}' \
+         AND field = 'visibility'"
+    ));
+    b.tick();
+    b.ok("account_archive", json!({ "id": account }));
+    let sent = b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes;
+    let ask = |hlc: i64| {
+        let mut batch: Value = serde_json::from_slice(&sent).unwrap();
+        batch["from"] = json!({});
+        batch["to"] = json!({});
+        let rows = batch["catalogue"].as_array_mut().unwrap();
+        rows.retain(|r| r["id"] == account);
+        for field in rows[0]["fields"].as_object_mut().unwrap().values_mut() {
+            field.as_array_mut().unwrap().truncate(1);
+        }
+        let field = rows[0]["fields"]["visibility"].as_array_mut().unwrap();
+        field.extend([json!(hlc), json!(a.device)]);
+        let bytes = serde_json::to_vec(&batch).unwrap();
+        a.engine.apply(&b.peer(), &bytes).map(|x| x.changed)
+    };
+    assert_eq!(ask(made_private + 1), ask(made_private - 1));
+}
+
 /// The other Mac can't know of the link, which is never sent, so it did nothing wrong.
 #[test]
 fn a_card_with_a_section_that_the_other_mac_makes_another_account_is_not_its_fault() {
@@ -1579,6 +1886,32 @@ fn a_wrong_batch_is_refused_whole() {
         assert_offer_refused(&twin, &b, &SyncError::Malformed);
     }
     b.engine.apply(&a.peer(), &good).unwrap();
+}
+
+/// Ids are compared as they are written, so the same one in capitals would name another Mac.
+#[test]
+fn a_device_id_written_another_way_is_malformed() {
+    let (a, b) = couple("device-capitals");
+    a.category("Mascotas");
+    let good = a.batch_for(&b, &b.hello_for(&a)).unwrap().bytes;
+    let capitals = replaced(&good, &a.device, &a.device.to_uppercase());
+    assert_ne!(capitals, good);
+    assert_refused(&a, &b, &capitals, &SyncError::Malformed);
+}
+
+/// What came is right, and this Mac can't read one of its own entries to add up the balances.
+#[test]
+fn a_database_that_cannot_be_read_is_not_the_senders_fault() {
+    let (a, b) = couple("unreadable");
+    let account = b.account("Corriente", "shared_full");
+    let old = b.spend(&account, &food(), "1000", "uno");
+    sync(&a, &b);
+    b.spend(&account, &food(), "2000", "dos");
+    a.exec(&format!(
+        "PRAGMA ignore_check_constraints = ON; \
+         UPDATE journal_entry SET entry_date = CAST(X'FF' AS TEXT) WHERE id = '{old}'"
+    ));
+    assert_eq!(offer(&b, &a).map(|x| x.changed), Err(SyncError::Storage));
 }
 
 /// Whoever a stamp or a position names is kept and sent back in every hello.
@@ -1708,8 +2041,9 @@ fn only_a_paired_mac_is_answered() {
     a.engine.apply(&b.peer(), &batch).unwrap();
 }
 
-/// Every event at `info` and above that `f` emits (as in `tests/household_commands.rs`).
-fn info_log(f: impl FnOnce() + Send) -> String {
+/// Every event at `info` and above that `f` emits (as in `tests/household_commands.rs`). No other
+/// call uses the name `thread`.
+fn info_log(thread: &str, f: impl FnOnce() + Send) -> String {
     #[derive(Clone, Default)]
     struct Buf(Arc<Mutex<Vec<u8>>>);
     impl std::io::Write for Buf {
@@ -1734,10 +2068,9 @@ fn info_log(f: impl FnOnce() + Send) -> String {
         tracing::subscriber::set_global_default(subscriber).unwrap();
         buf
     });
-    const THREAD: &str = "sync-info-capture";
     std::thread::scope(|s| {
         std::thread::Builder::new()
-            .name(THREAD.into())
+            .name(thread.into())
             .spawn_scoped(s, f)
             .unwrap()
             .join()
@@ -1745,14 +2078,14 @@ fn info_log(f: impl FnOnce() + Send) -> String {
     });
     let bytes = buf.0.lock().unwrap().clone();
     let text = String::from_utf8(bytes).unwrap();
-    let mine: Vec<&str> = text.lines().filter(|l| l.contains(THREAD)).collect();
+    let mine: Vec<&str> = text.lines().filter(|l| l.contains(thread)).collect();
     mine.join("\n")
 }
 
 #[test]
 fn no_name_description_or_amount_is_logged_or_in_an_error() {
     let mut errors = Vec::new();
-    let log = info_log(|| {
+    let log = info_log("sync-info-capture", || {
         // Its money changed on both.
         let (a, b) = couple("log-money");
         let account = a.account("RESERVADO cuenta", "shared_full");
@@ -1789,6 +2122,41 @@ fn no_name_description_or_amount_is_logged_or_in_an_error() {
     }
 }
 
+/// A refusal that comes again and again until somebody acts has to be findable in the log.
+#[test]
+fn a_refusal_leaves_a_line_in_the_log() {
+    let (a, b) = couple("log-refusal");
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    sync(&a, &b);
+    for (mac, amount) in [(&a, "2000"), (&b, "3000")] {
+        mac.edit(
+            &entry,
+            json!({ "amount": { "amount": amount, "currency": "CLP" } }),
+        );
+    }
+    let refused = info_log("sync-log-refused", || {
+        assert_eq!(offer(&a, &b).err(), Some(SyncError::Storage));
+    });
+    let app = a.app.clone();
+    let poisoned = std::thread::spawn(move || {
+        let _held = app.lock().unwrap();
+        panic!("on purpose");
+    });
+    assert!(poisoned.join().is_err());
+    let poisoned = info_log("sync-log-poisoned", || {
+        assert_eq!(a.engine.hello(&b.peer()).err(), Some(SyncError::Storage));
+    });
+    let is_silent = |log: String| log.is_empty();
+    assert_eq!(
+        [
+            ("refused", is_silent(refused)),
+            ("poisoned", is_silent(poisoned))
+        ],
+        [("refused", false), ("poisoned", false)]
+    );
+}
+
 // ── Any order ──
 
 #[test]
@@ -1799,6 +2167,11 @@ fn simulation_two_copies_end_identical() {
 #[test]
 fn simulation_three_copies_end_identical() {
     simulation::run(3, 24);
+}
+
+#[test]
+fn every_kind_of_edit_of_the_simulation_changes_something_that_is_sent() {
+    simulation::every_kind_of_edit_counts();
 }
 
 /// The sweep above never moves a category; this one does, on one Mac at a time.

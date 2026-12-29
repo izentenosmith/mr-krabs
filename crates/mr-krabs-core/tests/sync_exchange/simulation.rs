@@ -24,6 +24,9 @@
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
 //!   that another copy made (5, 6, 8);
 //! - imports, recurring items and settling up (5, 10);
+//! - currency exchanges, an entry moved between two shared accounts, another copy's change of a
+//!   transfer or an income, a change of a member or of the household's name, and a budget line
+//!   deleted;
 //! - a backup restored or a database put back (11).
 
 use std::cell::RefCell;
@@ -32,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mrk_sync::{Batch, SyncEngine};
 use proptest::prelude::*;
 use proptest::sample::Index;
+use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
 
@@ -234,11 +238,12 @@ const ACCOUNTS: &str = "SELECT id FROM account WHERE deleted = 0 AND visibility 
      AND scope = 'personal' AND name NOT LIKE 'Moneda%' ORDER BY id";
 
 impl World {
-    fn new(copies: usize) -> Self {
-        let (a, b) = couple(&format!("simulation-{copies}"));
+    /// `test` names the folders, which no other test may share.
+    fn new(test: &str, copies: usize) -> Self {
+        let (a, b) = couple(test);
         let mut macs = vec![a, b];
         if copies == 3 {
-            let c = Mac::new("simulation-3", 3);
+            let c = Mac::new(test, 3);
             pair(&macs[0], &c);
             pair(&macs[1], &c);
             push(&macs[0], &c);
@@ -306,15 +311,10 @@ impl World {
         let n = self.macs.len();
         match step {
             Step::Edit { on, edit } => {
-                let on = on.index(n);
-                let logged = |w: &Self| w.macs[on].int("SELECT count(*) FROM change_log");
-                let before = logged(self);
-                self.edit(on, edit);
-                let name = format!("{edit:?}");
-                let kind = name.split(|c: char| !c.is_alphanumeric()).next().unwrap();
-                let (asked, done) = tally.entry(kind.to_owned()).or_default();
+                let has_changed = self.has_changed(on.index(n), edit);
+                let (asked, done) = tally.entry(kind_of(edit)).or_default();
                 *asked += 1;
-                *done += u32::from(logged(self) > before);
+                *done += u32::from(has_changed);
             }
             Step::Wait { on, seconds } => {
                 let mac = &mut self.macs[on.index(n)];
@@ -331,6 +331,14 @@ impl World {
                 self.exchange(from, to, deliveries);
             }
         }
+    }
+
+    /// Makes an edit, and says whether it changed something.
+    fn has_changed(&mut self, on: usize, edit: &Edit) -> bool {
+        let logged = |w: &Self| w.macs[on].int("SELECT count(*) FROM change_log");
+        let before = logged(self);
+        self.edit(on, edit);
+        logged(self) > before
     }
 
     fn exchange(&mut self, from: usize, to: usize, deliveries: &[Delivery]) {
@@ -671,6 +679,38 @@ impl World {
     }
 }
 
+fn kind_of(edit: &Edit) -> String {
+    let name = format!("{edit:?}");
+    let kind = name.split(|c: char| !c.is_alphanumeric()).next();
+    kind.unwrap().to_owned()
+}
+
+/// Every kind of edit the runs draw from changes something at least once, and the other copy is
+/// sent it, but for the kinds that stay home.
+pub fn every_kind_of_edit_counts() {
+    let mut runner = TestRunner::deterministic();
+    let mut kinds: BTreeMap<String, Vec<Edit>> = BTreeMap::new();
+    for _ in 0..2_000 {
+        let edit = edits().new_tree(&mut runner).unwrap().current();
+        kinds.entry(kind_of(&edit)).or_default().push(edit);
+    }
+    let mut world = World::new("simulation-kinds", 2);
+    world.settle();
+    let mut idle = Vec::new();
+    for (kind, drawn) in kinds {
+        let stays_home = ["AddFriend", "Private", "SpendWithFriend"].contains(&kind.as_str());
+        let counts = drawn.iter().any(|edit| {
+            let has_changed = world.has_changed(0, edit);
+            let is_sent = push(&world.macs[0], &world.macs[1]) > 0;
+            has_changed && (stays_home || is_sent)
+        });
+        if !counts {
+            idle.push(kind);
+        }
+    }
+    assert_eq!(idle, Vec::<String>::new());
+}
+
 fn pick(mut ids: Vec<String>, at: &Index) -> Option<String> {
     (!ids.is_empty()).then(|| ids.swap_remove(at.index(ids.len())))
 }
@@ -684,7 +724,7 @@ pub fn run(copies: usize, cases: u32) {
     let tally = RefCell::new(Tally::new());
     TestRunner::new(config)
         .run(&steps(), |steps| {
-            let mut world = World::new(copies);
+            let mut world = World::new(&format!("simulation-{copies}"), copies);
             for step in &steps {
                 world.step(step, &mut tally.borrow_mut());
             }
