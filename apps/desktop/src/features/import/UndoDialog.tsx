@@ -181,7 +181,7 @@ function Blockers({ preview, onLeave }: { preview: ImportUndoPreviewDto; onLeave
                 {b.reason === "reconciled"
                   ? t("import.undoing.reconciled", what)
                   : b.reason === "account_hidden"
-                    ? t("import.undoing.accountHidden", { ...what, name: partner })
+                    ? t("import.undoing.accountHidden", { ...what, name: inLine(partner) })
                     : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}
               </Link>
             </li>
