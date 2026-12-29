@@ -27,6 +27,8 @@ import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
+import { inEnglish } from "@/test/inEnglish";
+import { percent } from "@/test/percent";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -107,12 +109,12 @@ const trees = {
 const javiera: ParticipantDto = { id: "p-1", name: "Javiera Prueba", inUse: true } as ParticipantDto;
 
 type Who = { memberId?: string; participantId?: string; newParticipantName?: string };
-const part = (who: Who, amount: string, percent: string): SplitPreviewPartDto => ({
+const part = (who: Who, amount: string, share: string): SplitPreviewPartDto => ({
   memberId: who.memberId ?? null,
   participantId: who.participantId ?? null,
   newParticipantName: who.newParticipantName ?? null,
   amount: money(amount),
-  percent: { bp: 1, display: percent },
+  percent: percent(1, share),
 });
 function splitPreview(
   parts: SplitPreviewPartDto[],
@@ -120,7 +122,7 @@ function splitPreview(
 ): SplitPreviewDto {
   return { total: money("$30.000"), parts, remainder: money("$0"), remainderKind: null, isValid: true, ...extra };
 }
-const evenTwo = splitPreview([part({ memberId: "m-1" }, "$15.000", "50 %"), part({ memberId: "m-2" }, "$15.000", "50 %")]);
+const evenTwo = splitPreview([part({ memberId: "m-1" }, "$15.000", "50,0 %"), part({ memberId: "m-2" }, "$15.000", "50,0 %")]);
 
 function row(id: string, extra: Partial<TxRowDto> = {}): TxRowDto {
   return {
@@ -322,7 +324,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     renderPage();
     const d = await sharedExpense();
     await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(1));
-    api.split.preview.mockResolvedValue(splitPreview([part({ memberId: "m-1" }, "$30.000", "100 %")]));
+    api.split.preview.mockResolvedValue(splitPreview([part({ memberId: "m-1" }, "$30.000", "100,0 %")]));
     fireEvent.click(person(d, "Pedro Prueba").getByRole("checkbox", { name: /^Participa: / }));
     expect(person(d, "Pedro Prueba").getByText("—")).toBeInTheDocument();
     await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(2));
@@ -338,7 +340,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     const d = await sharedExpense();
     fireEvent.click(mode(d, "Porcentaje"));
     api.split.preview.mockResolvedValue(
-      splitPreview([part({ memberId: "m-1" }, "$15.000", "50 %"), part({ memberId: "m-2" }, "$9.000", "30 %")], {
+      splitPreview([part({ memberId: "m-1" }, "$15.000", "50,0 %"), part({ memberId: "m-2" }, "$9.000", "30,0 %")], {
         remainder: money("$6.000"),
         remainderKind: "missing",
         isValid: false,
@@ -381,7 +383,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     expect(fixed).toHaveAttribute("aria-checked", "true");
     expect(person(d, "Ana Prueba").getByRole("textbox", { name: /^Monto de / })).toHaveValue("");
     api.split.preview.mockResolvedValue(
-      splitPreview([part({ memberId: "m-1" }, "$12.000", "40 %"), part({ memberId: "m-2" }, "$10.000", "33,33 %")], {
+      splitPreview([part({ memberId: "m-1" }, "$12.000", "40,0 %"), part({ memberId: "m-2" }, "$10.000", "33,3 %")], {
         remainder: money("$8.000"),
         remainderKind: "missing",
         isValid: false,
@@ -398,8 +400,9 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
         ],
       }),
     );
-    expect(await person(d, "Ana Prueba").findByText("40 %")).toBeInTheDocument();
-    expect(person(d, "Pedro Prueba").getByText("33,33 %")).toBeInTheDocument();
+    expect(await person(d, "Ana Prueba").findByText("40,0 %")).toBeInTheDocument();
+    expect(person(d, "Pedro Prueba").getByText("33,3 %")).toBeInTheDocument();
+    await inEnglish(() => expect(d.getByText("33.3%")).toBeInTheDocument());
     expect(remainderLine(d)).toHaveTextContent("Faltan $8.000");
   });
 
@@ -716,7 +719,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     expect(person(d, "Ana Prueba").queryByText("$15.000")).toBeNull();
     await act(async () =>
       second.resolve(
-        splitPreview([part({ memberId: "m-1" }, "$20.000", "50 %"), part({ memberId: "m-2" }, "$20.000", "50 %")], {
+        splitPreview([part({ memberId: "m-1" }, "$20.000", "50,0 %"), part({ memberId: "m-2" }, "$20.000", "50,0 %")], {
           total: money("$40.000"),
         }),
       ),

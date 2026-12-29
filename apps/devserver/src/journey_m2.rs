@@ -507,7 +507,7 @@ async fn jrn2_m2_month_over_http_on_a_file_db() {
     // 300.000 ÷ 2.450.000 = 12,24 %.
     assert_eq!(
         n["savingsRate"],
-        json!({ "bp": 1224, "display": "12,2\u{a0}%" })
+        json!({ "bp": 1224, "display": { "es-CL": "12,2\u{a0}%", "en": "12.2%" } })
     );
     let d = &months[1];
     assert_eq!(d["month"], DEC);
@@ -555,7 +555,7 @@ async fn jrn2_m2_month_over_http_on_a_file_db() {
     let shown: Vec<&str> = roots
         .iter()
         .take(4)
-        .map(|r| str_of(&r["share"], "display"))
+        .map(|r| str_of(&r["share"]["display"], "es-CL"))
         .collect();
     assert_eq!(
         shown,

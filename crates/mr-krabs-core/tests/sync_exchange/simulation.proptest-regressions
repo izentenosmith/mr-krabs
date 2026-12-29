@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ecd0907bad3a993bcf6e11e05e05cd277c5cd52455fd5b86e7f54b92befde4a3 # three copies: a relay claimed more than it held

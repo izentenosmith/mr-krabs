@@ -59,7 +59,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 │ Ciclo 21 oct – 20 nov      │ el 20 de dic.               │
 ├ Cupo utilizado ────────────┼ Cupo disponible ────────────┤
 │ $1.240.000                 │ $760.000                    │
-│ ▇▇▇▇▇▇▇▇▇▇▇▇░░░░░░  62 %   │ de $2.000.000               │
+│ ▇▇▇▇▇▇▇▇▇▇▇▇░░░░░░  62,0 % │ de $2.000.000               │
 └────────────────────────────┴─────────────────────────────┘
 ┌ Sección en dólares · Visa Banco USD ────────────────────────┐
 │ Facturado US$120,00 · Ciclo actual US$35,00                  │
@@ -87,7 +87,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 |---|---|---|
 | Facturado | the last closed cycle's billed amount, as Rust computes it (DEC-102 Q4) | "Pagar hasta el {fecha de pago}"; "Ciclo {desde} – {hasta}" |
 | Ciclo actual | the open cycle's billed amount so far, as Rust computes it | "{desde} – {hasta} · cierra el {fecha}" |
-| Cupo utilizado | used: everything the card owes, future installments included | a meter (below) and its `PercentDto.display` |
+| Cupo utilizado | used: everything the card owes, future installments included | a meter (below) and its `PercentDto.display` in the active language (MASTER §9) |
 | Cupo disponible | available = limit − used | "de {cupo}" |
 
   Dates and percentages are Rust's `display`/i18n names (`usePeriodNames`), never formatted in TS.

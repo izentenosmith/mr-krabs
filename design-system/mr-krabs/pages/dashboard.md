@@ -57,7 +57,7 @@ The caption names the kind, so tiles follow MASTER §2's "Report grids" rule: no
 | Flujo libre | `freeCashFlow` | negative `minor`: `destructive` + `CircleAlert` + visible "déficit" |
 
 Percentages arrive as `PercentDto {bp, display}` formatted in Rust (X-17); the UI shows
-`display` and never formats `bp`. FR-RP-02's "net" (income − expense) is not a tile: DEC-29 Q7
+`display` in the active language (MASTER §9) and never formats `bp`. FR-RP-02's "net" (income − expense) is not a tile: DEC-29 Q7
 defines free cash flow as the month's bottom line; a separate net is an M2 follow-up for the
 nexus if the owner wants it.
 
@@ -125,7 +125,7 @@ nexus if the owner wants it.
     amount-first name, because here the amount has its own cell.
   - **Monto:** the bar, then `amount.display` (right-aligned, `tabular-nums`), plus "crédito"
     when negative (shared rule).
-  - **Porcentaje:** `share.display` (a `PercentDto`), or "—" when `share` is `null`
+  - **Porcentaje:** `share.display` (a `PercentDto`) in the active language, or "—" when `share` is `null`
     (`text-muted-foreground`).
 - **The bar** (decorative, `aria-hidden`) is `chart-2` (the "Gastos" color, so color follows the
   entity across the page), 12px tall, 4px radius at its end, no track, in a fixed-width track
@@ -160,7 +160,7 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 │             12 dic  Luz                  Gasto fijo  $35.000 – $60.000 │
 │             15 dic  Visa Banco — pago    Tarjeta     $412.300      │
 │             15 dic  Refrigerador 3 de 6  Cuota       $104.500      │
-│             20–25 dic Sueldo             Ingreso     ≈ $3.000.000 ± 5 % │
+│             20–25 dic Sueldo             Ingreso   ≈ $3.000.000 ± 5,0 % │
 │                                              Ver recurrentes →     │
 └────────────────────────────────────────────────────────────────────┘
 ```

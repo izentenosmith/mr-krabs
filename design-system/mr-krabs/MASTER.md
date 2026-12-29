@@ -330,7 +330,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 - **What it is:** the lens is the view every report and list reads (M2/DEC-30 Q9, extended by
   DEC-200 Q2): **Mío** = `personal`, **Hogar** = `household`, **Todo** = `combined`
   ("Mío | Hogar | Todo", en "Mine | Household | All"). docs/03 says what each includes.
-- **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width, three equal items) at
+- **Where:** a `ToggleGroup` (`type="single"`, size sm, full sidebar width; three items, equal in
+  Spanish, each as wide as its label needs in English *(approved, Design/DEC-1030)*) at
   the top of the sidebar, under the brand mark and above the nav (§5's sketch). The group's
   `aria-label` is "Vista" / "View". It is Radix `ToggleGroup type="single"` as installed: the root
   is `role="radiogroup"` and each item `role="radio"` with `aria-checked` (no `aria-pressed`), plus
@@ -562,7 +563,7 @@ and Dueño shown (M9/DEC-903 Q8).
   only calendar arithmetic in TS — previous/next month or year, the 12-month window ending at
   a month, a month's first and last civil day — used **only to build query inputs**; Rust
   still validates every period and date. It never touches money and never formats a
-  percentage (those arrive as `PercentDto.display`).
+  percentage (those arrive as `PercentDto.display`, §9).
 - **Shared page rules** (matrix, calendar and dashboard pages in `pages/`): row semantics,
   sticky rules, section rows, drill-down, credits and the other-currency notes
   (converted / no rate, DEC-100 Q3) are specified once in `pages/budget.md` and reused.
@@ -734,6 +735,7 @@ sidebar's adds the Conflictos item and a balance-only row.
 - CSS transitions only (no animation library).
 - Durations: micro feedback 120ms · enter 200ms · exit 140ms. Easing `ease-out` on enter,
   `ease-in` on exit.
+- Dialogs enter with motion and close at once; menus and lists have both *(approved, Design/DEC-1031)*.
 - Animate `opacity` and `transform` only. Never block input.
 - `prefers-reduced-motion: reduce` → transitions off (global rule in `index.css`).
 
@@ -766,7 +768,7 @@ writing another:
 | `PageTitle` | The page's `h2`, the last target of R11. |
 | `LoadError` / `ErrorAlert` | A failed load with "Reintentar" / a form-level error (§7.1). |
 | `NotAvailable` | §7.2's not-yet-available block. |
-| `LockedButton` | A button whose write is in flight (§7.3 R4). Today in `features/recurring/`; it belongs in `src/components/`. |
+| `LockedButton` | A button whose write is in flight (§7.3 R4). It lives in `src/components/`. |
 | `Field`, `FormError`, `MoneyInput`, `SearchSelect`, `MemberOptions` | Form fields (§7.1). |
 
 Not built: the import row suggested by AI (`Sparkles` + "Propuesto", §2), which comes with M6.
@@ -1035,6 +1037,7 @@ value changes.
 - Empty states invite an action ("Importa tu primera cartola").
 - Every text a person reads or hears, `aria-label` and the like included, comes from the i18n catalogues, in es-CL and en. Lint rejects hard-coded text.
 - Counts are grouped for the active language (1.234 in es-CL, 1,234 in en): write `{{count, number}}`, never a bare `{{count}}`. Money arrives formatted from Rust.
+- Calculated percentages always show one decimal, written for the active language: 12,5 % in es-CL (no-break space before the sign), 12.5% in en (no space). Rust sends both texts and the UI picks one.
 
 ---
 

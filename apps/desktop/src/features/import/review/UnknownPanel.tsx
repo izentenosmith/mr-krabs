@@ -10,7 +10,7 @@ import { SearchSelect } from "@/components/form/SearchSelect";
 import { CreateCategoryDialog } from "@/features/categories/CreateCategoryDialog";
 import { categoryTreeKey } from "@/features/categories/queries";
 import { parentOptions } from "@/features/categories/tree";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { categoryChoices } from "@/features/rules/names";
 import { useRuleData } from "@/features/rules/queries";
 import { placedRows, withFocusedRow } from "@/lib/windowRows";

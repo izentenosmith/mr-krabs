@@ -2654,6 +2654,7 @@ dependencies = [
  "mrk-store",
  "mrk-sync",
  "pretty_assertions",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2801,6 +2802,10 @@ dependencies = [
 name = "mrk-sync"
 version = "0.1.0"
 dependencies = [
+ "pretty_assertions",
+ "proptest",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

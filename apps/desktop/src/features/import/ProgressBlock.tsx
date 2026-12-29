@@ -4,7 +4,7 @@ import type { ImportProgressDto } from "@mr-krabs/api-client";
 
 import { focusPageTitle } from "@/components/PageTitle";
 import { Card } from "@/components/ui/card";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 import { useCount } from "./useCount";
 

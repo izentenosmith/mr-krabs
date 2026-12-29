@@ -6,6 +6,9 @@ import { Slot } from "@radix-ui/react-slot";
 export const controlClass =
   "border-input h-9 w-full rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive";
 
+/** The id of a `Field`'s label, from its control's. */
+export const fieldLabelId = (id: string) => `${id}-label`;
+
 export interface FieldProps {
   label: string;
   /** Already translated message. */
@@ -24,7 +27,7 @@ export function Field({ label, error, hint, children }: FieldProps) {
   const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div data-field className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-sm font-medium">
+      <label id={fieldLabelId(id)} htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
       <Slot id={id} aria-invalid={error ? true : undefined} aria-describedby={describedBy}>

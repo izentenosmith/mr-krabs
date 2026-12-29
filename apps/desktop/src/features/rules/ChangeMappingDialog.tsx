@@ -7,7 +7,7 @@ import { Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { categoryChoices, withCurrent, type RuleNames } from "./names";

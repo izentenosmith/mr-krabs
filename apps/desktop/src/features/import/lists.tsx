@@ -8,7 +8,7 @@ import { CutText } from "@/components/CutText";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { WindowList, type RevealRef } from "@/features/rules/RowList";
 import { ScopeLabel } from "@/features/rules/ScopeLabel";
 import { today } from "@/lib/period";

@@ -13,7 +13,7 @@ use crate::support::{Fields, check_id, command, field_error, wire};
 use crate::{ApiError, App, ErrorCode};
 
 /// A household has exactly two members (DEC-200 Q1).
-const MAX_MEMBERS: usize = 2;
+pub(crate) const MAX_MEMBERS: usize = 2;
 
 impl App {
     /// Adds the partner while the household has one member, with the colour I don't hold; my

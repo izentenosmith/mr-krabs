@@ -11,7 +11,7 @@ import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { placedRows, withFocusedRow } from "@/lib/windowRows";
 
