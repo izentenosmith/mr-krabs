@@ -71,6 +71,76 @@ describe("C27: a bad row's dialog shows the field to fix", () => {
     expect(patch().patch).toEqual({ choice: { type: "skip" } });
   });
 
+  it.each<[string, (d: Dialog) => Promise<void> | void, Row]>([
+    ["a date", (d) => void type(d, "Fecha", "2026-12-03"), unread(9, "KIOSCO")],
+    ["a description", (d) => void type(d, "Descripción", "Farmacia"), unread(9, "KIOSCO", { date: "2026-12-02", issues: [{ ...issue("date"), code: "formula_no_result", field: "description" }] })],
+    ["a category", (d) => pickCategory(d, "Supermercado"), noAmount(issue("amount", { isCharge: true }))],
+  ])("omitting it, before or after writing %s, sends only that; writing takes the choice away", async (_, write, bad) => {
+    const d = await opened(bad);
+    choose(d, "Omitir esta fila");
+    await write(d);
+    expect(option(d, "Omitir esta fila")).not.toBeChecked();
+    choose(d, "Omitir esta fila");
+    save(d);
+    await saved();
+    expect(patch().patch).toEqual({ choice: { type: "skip" } });
+  });
+
+  it("omitting it asks for no category, even when the file says it was a charge", async () => {
+    const d = await opened(noAmount(issue("amount", { isCharge: true })));
+    choose(d, "Omitir esta fila");
+    save(d);
+    await saved();
+    expect(patch().patch).toEqual({ choice: { type: "skip" } });
+  });
+
+  it("a description: asked for with the cells, and by name when empty", async () => {
+    const d = await opened(unread(9, "KIOSCO", { date: "2026-12-02", description: "", issues: [{ ...issue("date"), code: "formula_no_result", field: "description" }] }));
+    await focused(() => d.getByLabelText("Descripción"));
+    save(d);
+    expect(await d.findByText("Escribe un texto.")).toBeInTheDocument();
+    expect(api.import.updateRows).not.toHaveBeenCalled();
+    type(d, "Descripción", "Farmacia");
+    save(d);
+    await saved();
+    expect(patch().patch).toEqual({ description: "Farmacia" });
+  });
+
+  it("two cells are asked for and sent together", async () => {
+    const d = await opened(unread(9, "KIOSCO", { amount: null, issues: [issue("date"), issue("amount", { isCharge: true })] }));
+    save(d);
+    expect(await d.findByText("Escribe una fecha.")).toBeInTheDocument();
+    expect(d.getByText("Escribe un monto.")).toBeInTheDocument();
+    type(d, "Fecha", "2026-12-03");
+    type(d, "Monto", "500");
+    save(d);
+    await saved();
+    expect(patch().patch).toEqual({ date: "2026-12-03", amount: "-500" });
+  });
+
+  it("turned into a charge, an income category goes, and nobody chose to clear it", async () => {
+    const given = row(9, "KIOSCO", { amount: clp("+$500"), categoryId: "c-salary", categorySource: "rule", options: ["create", "skip"], issues: [issue("amount", { isCorrected: true })] });
+    const d = await opened(given);
+    choose(d, "Cargo");
+    expect(d.getByRole("combobox", { name: "Categoría" })).not.toHaveTextContent("Sueldo");
+    save(d);
+    await saved();
+    expect(patch().patch).toEqual({ amount: "-$500" });
+  });
+
+  it.each([
+    ["Unir con uno que ya existe", "Elige con cuál unir."],
+    ["Es una transferencia", "Elige una cuenta."],
+  ])("corrected again, «%s» still asks for its own answer", async (name, text) => {
+    const matches = [candidate({ entryId: "t-1", description: "Uno" }), candidate({ entryId: "t-2", description: "Dos" })];
+    const d = await opened(row(9, "KIOSCO", { options: ["create", "merge", "transfer", "skip"], candidates: matches, issues: [issue("date", { isCorrected: true })] }));
+    type(d, "Fecha", "2026-12-04");
+    choose(d, name);
+    save(d);
+    expect(await d.findByText(text)).toBeInTheDocument();
+    expect(api.import.updateRows).not.toHaveBeenCalled();
+  });
+
   it("an amount: without a sign, beside Cargo or Abono, which the user has to choose", async () => {
     const d = await opened(noAmount(issue("amount")));
     await focused(() => d.getByLabelText("Monto"));
@@ -79,7 +149,7 @@ describe("C27: a bad row's dialog shows the field to fix", () => {
     save(d);
     expect(await d.findByText("Escribe un monto.")).toBeInTheDocument();
     expect(d.getByText("Elige si es cargo o abono.")).toBeInTheDocument();
-    for (const signed of ["-500", "−500", "+500"]) {
+    for (const signed of ["-500", "−500", "+500", "(500)"]) {
       type(d, "Monto", signed);
       save(d);
       expect(await d.findByText("Escribe el monto sin signo.")).toBeInTheDocument();
@@ -210,6 +280,14 @@ describe("C28: after a correction", () => {
     await focused(() => price);
     expect(price).toHaveAccessibleDescription(CHECK_PRICE);
     expect(d.queryByText(AGAIN)).not.toBeInTheDocument();
+  });
+
+  it("with something lost too, focus is on the answer and not on the price", async () => {
+    const d = await opened(unread(9, "KIOSCO"));
+    corrects("r-9", { ...fixed, ...purchase, decision: "installment_purchase" }, { checkCashPrice: true, dropped: ["split"] });
+    await fix(d);
+    expect(await d.findByLabelText("Precio al contado")).toHaveAccessibleDescription(CHECK_PRICE);
+    await focused(() => option(d, "Crear la compra en 6 cuotas"));
   });
 
   it("until an option with the price is chosen, that text goes above Qué hacer", async () => {

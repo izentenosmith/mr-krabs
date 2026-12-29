@@ -207,13 +207,14 @@ const SIGNED = "import.review.row.withoutSign";
 /** `isUnusable`: what the form holds and can't be saved any more, like one archived since. */
 export function missingIn(row: ImportRowDto, form: RowForm, isUnusable: (field: FormField) => boolean) {
   const isEmpty = (f: keyof typeof MISSING) => form[f] === null || form[f].trim() === "" || isUnusable(f);
+  if (answerIn(row, form)?.is === "skip") return [];
   const shown = fieldsOf(row, form);
   // A corrected row starts again: what to do with it is asked afterwards, by what it turns out to be.
   const corrected = correctedIn(row, form);
   const isStartingAgain = corrected.length > 0 || (asksDescription(row) && form.answer === null);
-  const asked = isStartingAgain ? (["date", "amount", "direction", "description"] as const).filter((f) => f !== "description" || asksDescription(row)) : ANSWERED;
+  const asked = isStartingAgain ? (["date", "amount", "direction", "description", "entryId", "accountId"] as const).filter((f) => f !== "description" || asksDescription(row)) : ANSWERED;
   const missing: [FormField, (typeof MISSING)[keyof typeof MISSING] | typeof SIGNED][] = asked.filter((f) => shown.includes(f) && isEmpty(f)).map((f) => [f, MISSING[f]]);
-  if (corrected.includes("amount") && /^\s*[+−-]/.test(form.amount)) missing.push(["amount", SIGNED]);
+  if (corrected.includes("amount") && /^\s*[+−(-]/.test(form.amount)) missing.push(["amount", SIGNED]);
   return missing;
 }
 
@@ -242,9 +243,11 @@ export function patchOf(row: ImportRowDto, form: RowForm): ImportRowPatch {
   const choice = choiceOf(row, form);
   const patch: ImportRowPatch = {};
   if (choice && JSON.stringify(choice) !== JSON.stringify(choiceOf(row, before))) patch.choice = choice;
+  if (choice?.type === "skip") return patch;
   // Rust works the category out again for a row that takes one from now on: what the user saw goes with it.
   const isWorkedOut = patch.choice !== undefined && row.decision !== "pending" && !WITH_CATEGORY.includes(row.decision);
-  if (shown.includes("categoryId") && (isWorkedOut || form.categoryId !== categoryGiven(row, answerIn(row, form)))) patch.categoryId = form.categoryId;
+  // Empty, it was taken away with the amount's sign: nobody chose that.
+  if (shown.includes("categoryId") && form.categoryId !== "" && (isWorkedOut || form.categoryId !== categoryGiven(row, answerIn(row, form)))) patch.categoryId = form.categoryId;
   for (const field of ["description", "memo", "cashPrice", "interestCategoryId", "firstDueMonth"] as const)
     if (shown.includes(field) && form[field] !== before[field]) patch[field] = form[field];
   for (const cell of correctedIn(row, form)) patch[cell] = cell === "amount" && form.direction === "charge" ? `-${form.amount.trim()}` : form[cell].trim();

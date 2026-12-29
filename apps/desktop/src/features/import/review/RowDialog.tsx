@@ -244,10 +244,12 @@ function RowFields({
     }
   };
 
+  /** What it writes is for a row that is recorded: omitting it is no longer what the user is doing. */
+  const correct = (patch: Partial<RowForm>) => set(answerIn(row, form)?.is === "skip" ? { ...patch, answer: null } : patch);
   const categorySelect = (field: "categoryId" | "interestCategoryId", options: typeof choices) => (
     <SearchSelect
       value={form[field]}
-      onChange={(v) => set({ [field]: v })}
+      onChange={(v) => correct({ [field]: v })}
       options={withCurrent(t, options, form[field], names.category)}
       placeholder={t("import.review.row.choose")}
       searchPlaceholder={t("rules.form.searchCategory")}
@@ -258,11 +260,9 @@ function RowFields({
   const interest = categorySelect("interestCategoryId", spending);
   const description = (
     <Field label={t("import.review.row.description")} error={problems.description}>
-      <input value={form.description} onChange={(e) => set({ description: e.target.value })} autoComplete="off" className={controlClass} />
+      <input value={form.description} onChange={(e) => correct({ description: e.target.value })} autoComplete="off" className={controlClass} />
     </Field>
   );
-  /** What it writes is for a row that is recorded: omitting it is no longer what the user is doing. */
-  const correct = (patch: Partial<RowForm>) => set(answerIn(row, form)?.is === "skip" ? { ...patch, answer: null } : patch);
   const checkPrice = asked?.checkCashPrice ? t("import.review.row.checkPrice") : undefined;
   const lost = asked?.dropped.filter((d) => d !== "choice").map((d) => t(d === "first_due_month" && later ? "import.review.row.lost.later_due_month" : `import.review.row.lost.${d}`)) ?? [];
   const takenName = (c: ImportCandidateDto) => (c.kind === "installment" ? labelOf({ key: "", is: "installment_known", candidate: c }) : describe(c));
