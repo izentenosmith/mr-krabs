@@ -752,6 +752,43 @@ fn a_database_put_back_by_hand_is_noticed_by_that_mac_only() {
     }
 }
 
+/// The partner's clock is ahead, so this Mac only counts on from the partner's last stamp. What it
+/// changes after a restore must not get the stamps of what the restore lost.
+#[test]
+fn a_restore_never_gives_a_stamp_twice() {
+    let (a, mut b) = couple("stamps-again");
+    let account = a.account("Corriente", "shared_full");
+    sync(&a, &b);
+    b.set_now(b.now() + 600_000);
+    b.category("Con el reloj adelantado");
+    sync(&a, &b);
+    let folder = a.dir.join("respaldos");
+    std::fs::create_dir_all(&folder).unwrap();
+    let pass = "frase de prueba larga";
+    let made = a.ok(
+        "backup_create",
+        json!({ "input": { "folder": folder, "passphrase": pass } }),
+    );
+    let lost = a.spend(&account, &food(), "2000", "se pierde");
+    push(&a, &b);
+    a.ok(
+        "backup_restore",
+        json!({ "input": { "path": folder.join(made["fileName"].as_str().unwrap()),
+                           "passphrase": pass } }),
+    );
+    a.spend(&account, &food(), "3000", "nuevo");
+    assert_eq!(
+        b.lines(&format!(
+            "SELECT count(*) FROM journal_entry WHERE id = '{lost}'"
+        )),
+        ["1"]
+    );
+    assert_eq!(
+        a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err(),
+        Some(SyncError::IdentityReset)
+    );
+}
+
 #[test]
 fn a_poisoned_app_answers_storage_and_position_still_works() {
     let (a, b) = couple("poison");
@@ -869,6 +906,68 @@ fn what_is_not_merged_yet_equal_names_and_keys() {
     }
 }
 
+/// Each Mac made its own entry, so no key is equal: only the account's balance would tell.
+#[test]
+fn what_is_not_merged_yet_two_opening_balances_of_one_account() {
+    let (a, b) = couple("openings");
+    let id = a.account("Corriente", "shared_full");
+    sync(&a, &b);
+    for (mac, amount) in [(&a, "500000"), (&b, "400000")] {
+        mac.ok(
+            "account_update",
+            json!({ "id": id, "input": {
+                "name": "Corriente", "kind": "checking", "currency": "CLP", "scope": "personal",
+                "visibility": "shared_full",
+                "openingBalance": { "amount": { "amount": amount, "currency": "CLP" },
+                                    "date": "2026-11-01" } } }),
+        );
+    }
+    assert_neither_takes(&a, &b);
+}
+
+/// The second Mac moved an entry to its own private account, and the third one gets everything
+/// else from it. The third then never asks the first for that entry.
+#[test]
+fn what_is_not_merged_yet_an_entry_that_the_copy_in_the_middle_keeps_to_itself() {
+    let (a, b) = couple("middle");
+    let c = Mac::new("middle", 3);
+    pair(&a, &c);
+    pair(&b, &c);
+    let account = a.account("Corriente", "shared_full");
+    let moved = a.spend(&account, &food(), "1000", "uno");
+    a.spend(&account, &food(), "2000", "dos");
+    push(&a, &b);
+    let private = b.account("Reservada", "private");
+    b.edit(&moved, json!({ "accountId": private }));
+    push(&b, &c);
+    assert!(a.batch_for(&c, &c.hello_for(&a)).is_none());
+    let has = format!("SELECT count(*) FROM journal_entry WHERE id = '{moved}'");
+    assert_eq!((a.int(&has), c.int(&has)), (1, 0));
+}
+
+/// The first Mac knew the second one's change when it made its own. The third got only the last
+/// one, and can't tell.
+#[test]
+fn what_is_not_merged_yet_two_changes_in_turn_that_a_third_copy_got_from_the_last() {
+    let (mut a, mut b) = couple("in-turn");
+    let c = Mac::new("in-turn", 3);
+    pair(&a, &c);
+    pair(&b, &c);
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    push(&a, &b);
+    push(&a, &c);
+    let amount = |minor: &str| json!({ "amount": { "amount": minor, "currency": "CLP" } });
+    b.tick();
+    b.edit(&entry, amount("2000"));
+    push(&b, &a);
+    a.tick();
+    a.tick();
+    a.edit(&entry, amount("3000"));
+    push(&a, &c);
+    assert_neither_takes(&b, &c);
+}
+
 #[test]
 fn what_is_not_merged_yet_two_moves_that_form_a_loop() {
     let (a, b) = couple("loop");
@@ -883,6 +982,23 @@ fn what_is_not_merged_yet_two_moves_that_form_a_loop() {
     under(&a, &x, &y);
     under(&b, &y, &x);
     assert_neither_takes(&a, &b);
+}
+
+/// The second rename changes only the letters' case, so the key it is found by stays as it was.
+#[test]
+fn a_name_and_the_key_it_is_found_by_win_together() {
+    let (mut a, mut b) = couple("name-key");
+    let id = a.category("Comida rara");
+    sync(&a, &b);
+    b.tick();
+    b.rename_category(&id, "Víveres");
+    a.tick();
+    a.tick();
+    a.rename_category(&id, "COMIDA RARA");
+    sync(&a, &b);
+    let names = format!("SELECT name, name_key FROM category WHERE id = '{id}'");
+    assert_eq!(a.lines(&names), ["COMIDA RARA|comida rara"]);
+    assert_eq!(a.shared(), b.shared());
 }
 
 // ── Privacy and trust ──
@@ -1116,6 +1232,52 @@ fn values_this_macs_screens_cannot_show_are_malformed() {
         assert_eq!(answer, Err(SyncError::Malformed), "{what}");
         assert_eq!(a.everything(), before, "{what}");
     }
+}
+
+/// Entries and rates that the schema takes and a list of this Mac could not show.
+#[test]
+fn an_entry_or_a_rate_that_no_command_writes_is_malformed() {
+    let (a, b) = couple("shapes");
+    let account = b.account("Corriente", "shared_full");
+    let entry = b.spend(&account, &food(), "1000", "uno");
+    let rate = b.rate("2026-11-05", "950,12");
+    sync(&a, &b);
+    let leg = b.text(&format!(
+        "SELECT id FROM posting WHERE entry_id = '{entry}' AND leg = 'account'"
+    ));
+    let cases = [
+        (
+            "kind",
+            "journal_entry",
+            &entry,
+            "kind = 'fx_exchange'".to_owned(),
+        ),
+        (
+            "legs",
+            "posting",
+            &leg,
+            format!(
+                "leg = 'category', account_id = NULL, status = NULL, category_id = '{}'",
+                delivery()
+            ),
+        ),
+        ("rate", "fx_rate", &rate, "rate = 'abc'".to_owned()),
+    ];
+    let answers = cases.map(|(what, table, id, set)| {
+        let twin = b.twin(&format!("shapes-{what}"));
+        twin.forge(
+            table,
+            id,
+            &format!("UPDATE {table} SET {set} WHERE id = '{id}'"),
+        );
+        let copy = a.twin(&format!("shapes-to-{what}"));
+        (what, offer(&twin, &copy).map(|x| x.changed))
+    });
+    let malformed = Err(SyncError::Malformed);
+    assert_eq!(
+        answers,
+        ["kind", "legs", "rate"].map(|w| (w, malformed.clone()))
+    );
 }
 
 /// "Por cobrar" is the app's own and never fully shared: one that comes from the other Mac would
