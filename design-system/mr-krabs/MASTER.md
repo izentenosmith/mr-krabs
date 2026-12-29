@@ -198,6 +198,7 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 ┌──────────────────────┬──────────────────────────────────────────┐
 │ ● Mr Krabs           │ Transacciones  [controls]        [Nuevo] │  page header row, 44px
 │ [Mío | Hogar | Todo] │                                          │  lens switcher
+│ ──────────────────── │                                          │  below: scrolls as one block
 │ Resumen              │ content (tables, matrices, charts)       │
 │ Transacciones        │                                          │
 │ Presupuesto          │                                          │
@@ -210,7 +211,7 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 │ Tasas de cambio      │                                          │
 │ ─ Cuentas ──────  +  │                                          │
 │ accounts, balances   │                                          │
-│ (scrolls)            │                                          │
+│ ──────────────────── │                                          │  above: scrolls as one block
 │ ⚙            ES EN   │                                          │  sidebar footer
 └──────────────────────┴──────────────────────────────────────────┘
 ```
@@ -226,15 +227,19 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
   notice above the grid, as `pages/budget.md` says), and the grid's region fills the rest of the
   window's height and scrolls inside itself on both axes, so its sticky header row, first column
   and bottom rows hold and long grids virtualize (§7). The window itself does not scroll on these
-  pages, and the sidebar scrolls on its own. Every other page
+  pages. Every other page
   keeps window scroll.
+- **The sidebar never leaves the window**, on any page: the brand and lens switcher stay at its top
+  and the footer (Ajustes, ES/EN) at its bottom. Between them the menu and the accounts scroll
+  together, as one block *(approved, Design/DEC-1036)*. The sketch's two rules mark where that
+  block starts and ends; they are not drawn.
 
 ### Keyboard (NFR-11)
 
 | Shortcut | Action |
 |---|---|
 | ⌘K | Command palette. **Not built**, no milestone (Design/DEC-1003) |
-| ⌘N | New transaction (Design/DEC-1003) |
+| ⌘N | New transaction (Design/DEC-1003). In Transacciones, what "Nuevo" does; from another page it goes to Transacciones, with no filter added, and opens the dialog there *(approved, Design/DEC-1035)* |
 | ⌘1 / ⌘2 / ⌘3 | Lens: Personal / Household / Combined |
 | ⌘F | Focus search. **Not built**, no milestone: no view has a search yet (Design/DEC-1003) |
 | ↑ ↓ / Enter / Esc | Move in tables / open / close |
@@ -399,8 +404,8 @@ that line with `aria-describedby`, so a screen reader reads the reason with the 
 
 **Scrolling**
 
-- The switcher is fixed at the top of the sidebar; the sidebar's account list scrolls under it
-  (§5). A switch scrolls nothing itself: window pages and grid regions keep their scroll
+- The switcher is fixed at the top of the sidebar; the menu and the accounts scroll together
+  under it (§5) *(approved, Design/DEC-1036)*. A switch scrolls nothing itself: window pages and grid regions keep their scroll
   position (R1) unless the swap to "Cargando…" makes the content shorter, which clamps it; the
   position is not restored when the answer arrives *(approved, M3/DEC-219)*.
 

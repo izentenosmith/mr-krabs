@@ -18,6 +18,7 @@ import { accountsListQuery } from "@/features/accounts/queries";
 import { useLens } from "@/features/lens/lens";
 import { rulesQuery } from "@/features/recurring/queries";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { takeNewTx, useNewTxAsked } from "@/features/shell/newTx";
 import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
@@ -74,9 +75,10 @@ const NO_ROWS: TxRowDto[] = [];
 
 /**
  * The open dialog; `key` identifies one opening so late answers can't touch a newer one. `byId`:
- * opened from `?entryId=`, its detail still loading while `detail` is undefined.
+ * opened from `?entryId=`, its detail still loading while `detail` is undefined. `returnTo`:
+ * opened by ⌘N, the control a cancel gives focus back to.
  */
-type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto; byId?: false } | { mode: "edit"; detail?: TxDetailDto; byId: true }) & {
+type OpenDialog = ({ mode: "create"; returnTo?: HTMLElement | null } | { mode: "edit"; detail: TxDetailDto; byId?: false } | { mode: "edit"; detail?: TxDetailDto; byId: true }) & {
   key: number;
 };
 
@@ -217,6 +219,10 @@ export function TransactionsPage({
       // and the param goes, replacing history (R12).
       onEntryDone?.();
       if (!wrote) setTimeout(() => focusNuevo(), 0);
+    } else if (dialog?.key === key && dialog.mode === "create" && dialog.returnTo) {
+      // It may be scrolled out of view (the list keeps its place) or gone with its row.
+      const to = dialog.returnTo;
+      setTimeout(() => (to.isConnected ? to : nuevo.current)?.focus({ preventScroll: true }), 0);
     } else if (lastOpen.current === key) focusAfter.closed(); // back to the opener (R11 b)
     setDialog((d) => (d?.key === key ? null : d));
   };
@@ -252,13 +258,25 @@ export function TransactionsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryId]);
 
-  const openCreate = () => {
+  const openCreate = (returnTo?: HTMLElement | null) => {
     ruleOffer.close();
-    focusAfter.opened();
-    setDialog({ mode: "create", key: ++lastOpen.current });
+    focusAfter.opened(returnTo ?? undefined);
+    setDialog({ mode: "create", returnTo, key: ++lastOpen.current });
   };
 
+  // ⌘N does what Nuevo does, once Nuevo can be pressed. A cancel gives focus back to the page's
+  // control that had it, else to Nuevo (§7.3 R11 b, c).
+  const newTxAsked = useNewTxAsked();
+  useEffect(() => {
+    if (!newTxAsked || !treesSettled || !takeNewTx() || notAvailable) return;
+    const active = document.activeElement;
+    const isControl = active instanceof HTMLElement && active !== title.current && section.current?.contains(active);
+    openCreate(isControl ? active : nuevo.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per ⌘N
+  }, [newTxAsked, treesSettled]);
+
   const open = async (row: TxRowDto) => {
+    takeNewTx(); // the row is the later request: a ⌘N still waiting is dropped
     ruleOffer.close();
     focusAfter.opened();
     const key = ++lastOpen.current;
@@ -362,7 +380,7 @@ export function TransactionsPage({
           query={{ view, accountId, memberId: listMemberId, ...filter }}
           locked={notAvailable || list.isPending || rows.length === 0}
         />
-        <Button ref={nuevo} onClick={openCreate} disabled={notAvailable || !treesSettled}>
+        <Button ref={nuevo} onClick={() => openCreate()} disabled={notAvailable || !treesSettled}>
           <Plus aria-hidden />
           {t("tx.new")}
         </Button>

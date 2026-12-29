@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { keysHeld } from "@/features/shell/keysHeld";
 import { focusPageTitle } from "@/lib/page-focus";
 
 import { chooseLens, isLens, LENSES, useLens } from "./lens";
@@ -16,18 +17,6 @@ function inSwappedRegion(el: Element | null): boolean {
   return (
     !!el?.closest("[data-lens-region]") && !el.closest("[data-lens-region] header")
   );
-}
-
-/** Inputs that take typed text; a radio or a checkbox does not hold the keys. */
-const NOT_TEXT = new Set(["radio", "checkbox", "button", "submit", "reset", "range", "color", "file", "image"]);
-
-/** An open dialog or a text field holds the keys: the lens never changes under them. */
-function keysHeld(target: EventTarget | null): boolean {
-  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return true;
-  if (!(target instanceof Element)) return false;
-  if (target.closest('textarea, [contenteditable="true"]')) return true;
-  const input = target.closest("input");
-  return !!input && !NOT_TEXT.has(input.type);
 }
 
 /**
@@ -74,7 +63,7 @@ export function LensSwitcher() {
         <ToggleGroupItem
           key={value}
           value={value}
-          // A raised pill (DEC-221): the sidebar is `accent`, so the pressed item takes `background`;
+          // A raised pill (DEC-221): the sidebar is `muted`, so the pressed item takes `background`;
           // the pill alone is under 3:1, so its label is also medium (the others normal) over a 2px bar (DEC-224).
           className="group text-muted-foreground font-normal data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:hover:bg-background flex-1 data-[state=on]:font-medium data-[state=on]:shadow-xs"
           aria-keyshortcuts={`Meta+${i + 1}`}

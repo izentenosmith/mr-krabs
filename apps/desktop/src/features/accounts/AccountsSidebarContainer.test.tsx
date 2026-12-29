@@ -2,6 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { AccountSummaryDto } from "@mr-krabs/api-client";
 
+import { expectNoAxeViolations } from "@/test/axe";
 import { account, detail, renderApp, testQueryClient, withHousehold } from "@/acceptance/harness";
 
 const api = vi.hoisted(() => ({
@@ -64,6 +65,61 @@ describe("accounts sidebar", () => {
     api.account.list.mockResolvedValue([card(true), section]);
     renderApp();
     expect(await link()).toHaveAttribute("href", expect.stringContaining("/cards/a-usd"));
+  });
+
+  describe("the open card (SC-1, SC-2, MASTER §5.1)", () => {
+    const usd = account("a-usd", "Visa USD", "credit_card", "US$0", { currency: "USD" });
+    const clp = (isArchived = false) =>
+      account("a-clp", "Visa", "credit_card", "$0", { linkedAccountId: "a-usd", isArchived });
+    const sidebar = async () => within(await screen.findByRole("region", { name: "Cuentas" }));
+    const link = async (name: string) => (await sidebar()).findByRole("link", { name });
+    // The row takes its look from its link's `aria-current`, so the two can't disagree.
+    const MARK = ["has-[[aria-current=page]]:bg-accent", "has-[[aria-current=page]]:border-brand", "has-[[aria-current=page]]:font-medium"];
+
+    it("marks the CLP card's row; its USD row, which opens the same page, stays plain", async () => {
+      api.account.list.mockResolvedValue([clp(), usd]);
+      renderApp("/cards/a-clp");
+      expect(await link("Visa")).toHaveAttribute("aria-current", "page");
+      expect((await link("Visa")).closest("li")).toHaveClass("border-l-[3px]", ...MARK);
+      expect(await link("Visa USD")).toHaveAttribute("href", expect.stringContaining("/cards/a-clp"));
+      expect(await link("Visa USD")).not.toHaveAttribute("aria-current");
+    });
+
+    it("X-119: while the CLP card is archived, the USD row opens its own page and is the marked one", async () => {
+      api.account.list.mockImplementation(async (q: { includeArchived?: boolean }) =>
+        q.includeArchived ? [clp(true), usd] : [usd],
+      );
+      renderApp("/cards/a-usd");
+      expect(await link("Visa USD")).toHaveAttribute("aria-current", "page");
+      fireEvent.click((await sidebar()).getByRole("button", { name: "Mostrar archivadas" }));
+      expect(await link("Visa")).not.toHaveAttribute("aria-current");
+      expect(await link("Visa USD")).toHaveAttribute("aria-current", "page");
+    });
+
+    it("on another page no card is marked; a link underlines on keyboard focus as on hover (SA-8)", async () => {
+      api.account.list.mockResolvedValue([clp(), usd]);
+      renderApp("/settings");
+      expect(await link("Visa")).not.toHaveAttribute("aria-current");
+      expect(await link("Visa")).toHaveClass("hover:underline", "focus-visible:underline", "focus-visible:ring-[3px]");
+    });
+
+    it.each(["Mío", "Hogar", "Todo"])("axe: no violations with a marked card in %s", async (lens) => {
+      api.account.list.mockResolvedValue([clp(), usd]);
+      renderApp("/cards/a-clp");
+      expect(await link("Visa")).toHaveAttribute("aria-current", "page");
+      const aside = screen.getByRole("complementary");
+      const item = within(aside).getByRole("radio", { name: lens });
+      fireEvent.click(item);
+      expect(item).toBeChecked();
+      await expectNoAxeViolations(aside);
+    });
+  });
+
+  it("SA-32: a failed list's Reintentar is outline", async () => {
+    api.account.list.mockRejectedValue(new Error("x"));
+    renderApp();
+    const s = within(await screen.findByRole("region", { name: "Cuentas" }));
+    expect(await s.findByRole("button", { name: "Reintentar" })).toHaveClass("border", "bg-background");
   });
 
   describe("X-109: focus after the account dialog (MASTER §7.3 R6, R11)", () => {
@@ -268,6 +324,8 @@ describe("accounts sidebar", () => {
       expect(edit.className).toContain("group-hover:w-6");
       expect(edit.className).toContain("group-focus-within:w-6");
       expect(edit).not.toHaveAttribute("tabindex", "-1");
+      // SA-26: at rest it takes no gap either, so every balance ends at the same edge.
+      expect(edit).toHaveClass("-ml-2", "group-hover:ml-0", "group-focus-within:ml-0");
     });
   });
 });
