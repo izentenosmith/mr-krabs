@@ -1120,6 +1120,28 @@ fn a_rate_and_its_source_win_together() {
     assert_eq!(a.shared(), b.shared());
 }
 
+/// A household account has no owner, so an owner given to it on the other Mac brings its scope along.
+#[test]
+fn the_scope_of_an_account_and_its_owner_win_together() {
+    let (a, mut b) = couple("scope-owner");
+    let id = a.account("Corriente", "shared_full");
+    sync(&a, &b);
+    let checking = json!({ "name": "Corriente", "kind": "checking", "currency": "CLP" });
+    let mut household = checking.clone();
+    household["scope"] = json!("household");
+    a.ok("account_update", json!({ "id": id, "input": household }));
+    b.tick();
+    let mut handed_over = checking;
+    handed_over["scope"] = json!("personal");
+    handed_over["visibility"] = json!("shared_full");
+    handed_over["ownerMemberId"] = json!(b.me());
+    b.ok("account_update", json!({ "id": id, "input": handed_over }));
+    sync(&a, &b);
+    let account = format!("SELECT scope, owner_member_id FROM account WHERE id = '{id}'");
+    assert_eq!(a.lines(&account), [format!("personal|{}", b.me())]);
+    assert_eq!(a.shared(), b.shared());
+}
+
 // ── Privacy and trust ──
 
 #[test]
