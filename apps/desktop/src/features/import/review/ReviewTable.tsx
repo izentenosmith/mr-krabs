@@ -253,7 +253,8 @@ function useWidths(region: { current: HTMLDivElement | null }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [region]);
-  // After every render: scrolling brings amounts not measured yet.
+  // After every render: scrolling brings amounts not measured yet. It ends, as the width only grows to the widest drawn.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const widths = [...(region.current?.querySelectorAll<HTMLElement>("[data-amount-content]") ?? [])].map(
       (el) => Math.ceil(el.getBoundingClientRect().width) + AMOUNT_PADDING,
