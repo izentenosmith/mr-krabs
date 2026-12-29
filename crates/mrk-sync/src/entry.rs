@@ -292,6 +292,9 @@ fn merge_to<'a>(
             if filled.contains(&row.id) && OF_THE_ACCOUNT.contains(&name.as_str()) {
                 return false;
             }
+            if is_only_a_deletion(row) && *name != "deleted" {
+                return false;
+            }
             let my = mine.fields.get(*name);
             match nature(row, name) {
                 Nature::OfItsType if !is_retyped => my.is_none_or(|my| field.stamp > my.stamp),
@@ -783,19 +786,19 @@ mod tests {
         assert_eq!((whole.rows, whole.parts.len()), (expense(), 0));
     }
 
-    /// Only that it is gone (N-718).
+    /// A hidden part that says only that it is gone (N-718): the rest of its columns are empty.
     fn gone(id: &str, change: &str) -> Row {
-        let mut rows = expense();
-        let mut part = rows.remove(1);
+        let mut part = hide(&expense()).remove(1);
         part.id = id.into();
-        part.fields.retain(|name, _| name == "deleted");
-        set(
-            std::slice::from_mut(&mut part),
-            id,
-            "deleted",
-            Value::Int(1),
-            change,
-        );
+        for (name, field) in &mut part.fields {
+            let value = match name.as_str() {
+                "deleted" => Value::Int(1),
+                "leg" => text("hidden"),
+                _ => Value::Null,
+            };
+            let stamp = (name == "deleted").then(|| stamp(change));
+            *field = Field { value, stamp };
+        }
         part
     }
 
