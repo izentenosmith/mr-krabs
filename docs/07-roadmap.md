@@ -37,7 +37,7 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 | M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the Importar page chooses a file and matches its columns; the review page and the workbook import are to come |
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
-| M7 Sync core | Not started (the HLC and change log exist since M1) |
+| M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
 | M8 Sync network | Not started |
 | M9 Hardening and release | In progress: encrypted backup and restore, CSV export and the `.dmg` build merged |
 | Design alignment | In progress: the docs, the design system and the app are being made to agree |
