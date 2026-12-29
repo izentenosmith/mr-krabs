@@ -6,6 +6,7 @@ import type { CardCycleDto, CardLimitState, CardPlanDto, CardSummaryDto } from "
 import { StatTile, heroFigure } from "@/components/report/StatTile";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { percentText } from "@/lib/percent";
 import { cn } from "@/lib/utils";
 import { useWindowRows } from "@/lib/windowRows";
 
@@ -33,7 +34,7 @@ export function CardTiles({
   busy?: boolean;
   onEditCard: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const names = usePeriodNames();
   const day = names.dayOfMonth;
   const state = summary.limitState ?? "ok";
@@ -79,7 +80,7 @@ export function CardTiles({
               aria-valuemin={0}
               aria-valuemax={10000}
               aria-valuenow={summary.usedShare.bp}
-              aria-valuetext={summary.usedShare.display}
+              aria-valuetext={percentText(summary.usedShare, i18n.language)}
               className="bg-muted h-2 overflow-hidden rounded-full"
             >
               <div
@@ -95,7 +96,7 @@ export function CardTiles({
             <p className={cn("flex items-center gap-1 text-xs tabular-nums", tone.text || "text-muted-foreground")}>
               {state === "near" && <TriangleAlert aria-hidden className="size-3.5" />}
               {state === "over" && <CircleAlert aria-hidden className="size-3.5" />}
-              <span>{summary.usedShare.display}</span>
+              <span>{percentText(summary.usedShare, i18n.language)}</span>
               {state === "near" && <span className="font-medium">{t("cards.nearLimit")}</span>}
               {state === "over" && <span className="font-medium">{t("cards.overLimit")}</span>}
             </p>

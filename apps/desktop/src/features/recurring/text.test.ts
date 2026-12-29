@@ -2,6 +2,7 @@ import i18n from "i18next";
 import type { MoneyDto } from "@mr-krabs/api-client";
 
 import { esCL } from "@/i18n/es-CL";
+import { percent } from "@/test/percent";
 
 import { accountText, amountText, frequencyText } from "./text";
 
@@ -32,12 +33,12 @@ describe("frequencyText (pages/recurring.md, from structured fields)", () => {
 
 describe("amountText: Rust's display in templates, never computed", () => {
   it("exact, approximate, range and none", () => {
-    expect(amountText(t, { mode: "exact", amount: money("$9.990") })).toBe("$9.990");
+    expect(amountText(t, "es-CL", { mode: "exact", amount: money("$9.990") })).toBe("$9.990");
     expect(
-      amountText(t, { mode: "approximate", amount: money("$1"), tolerancePct: 5, tolerance: { bp: 500, display: "5,0 %" } }),
+      amountText(t, "es-CL", { mode: "approximate", amount: money("$1"), tolerancePct: 5, tolerance: percent(500, "5,0 %") }),
     ).toBe("≈ $1 ± 5,0 %");
-    expect(amountText(t, { mode: "range", min: money("$35.000"), max: money("$60.000") })).toBe("$35.000 – $60.000");
-    expect(amountText(t, null)).toBe("—");
+    expect(amountText(t, "es-CL", { mode: "range", min: money("$35.000"), max: money("$60.000") })).toBe("$35.000 – $60.000");
+    expect(amountText(t, "es-CL", null)).toBe("—");
   });
   it("account text: category templates and transfers (DEC-108)", () => {
     expect(accountText(t, { type: "expense", accountId: "a", accountName: "Cuenta", categoryId: "c", categoryName: "Luz" })).toBe("Cuenta · Luz");

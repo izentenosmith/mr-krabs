@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
 
-use mrk_money::{Money, format_es_cl};
+use mrk_money::{Money, format_en, format_es_cl};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -573,14 +573,24 @@ pub struct BudgetCopyInput {
 // otherwise. Everything the UI shows arrives ready from Rust (X-17, CLAUDE.md rule 5): money
 // as `MoneyDto`, percentages as `PercentDto`, and chart coordinates as signed `plot` values.
 
-/// A percentage: integer basis points (10000 = 100 %, never a float) and its es-CL text
-/// with one decimal, e.g. `"12,7 %"` (half away from zero; the space before `%` is a
-/// no-break space, U+00A0).
+/// A percentage: integer basis points (10000 = 100 %, never a float) and its text in every
+/// UI language, always with one decimal (half away from zero). The language is the device's
+/// choice, unknown here, so the UI picks one (DEC-953).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PercentDto {
     pub bp: i32,
-    pub display: String,
+    pub display: PercentTextDto,
+}
+
+/// One percentage's text per UI language, keyed by [`Locale`]'s wire names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PercentTextDto {
+    /// `"12,7 %"`; the space before `%` is a no-break space, U+00A0.
+    #[serde(rename = "es-CL")]
+    pub es_cl: String,
+    /// `"12.7%"`, with no space.
+    pub en: String,
 }
 
 impl PercentDto {
@@ -589,7 +599,10 @@ impl PercentDto {
         let tenths = (bp_wide + bp_wide.signum() * 5) / 10;
         Self {
             bp,
-            display: format!("{}\u{a0}%", format_es_cl(tenths, 1, "")),
+            display: PercentTextDto {
+                es_cl: format!("{}\u{a0}%", format_es_cl(tenths, 1, "")),
+                en: format!("{}%", format_en(tenths, 1)),
+            },
         }
     }
 }
@@ -1535,7 +1548,7 @@ pub struct ExactAmountDto {
 pub struct ApproximateAmountDto {
     pub amount: MoneyDto,
     pub tolerance_pct: u8,
-    /// `tolerancePct` as display text (`"10,0 %"`), for the amount text (R1, U2).
+    /// `tolerancePct` as display text (`"10,0 %"`, `"10.0%"`), for the amount text (R1, U2).
     pub tolerance: PercentDto,
 }
 
@@ -2789,23 +2802,27 @@ mod tests {
     }
 
     #[test]
-    fn percent_display_is_es_cl_with_one_decimal() {
-        let shown = |bp| PercentDto::from_bp(bp).display;
-        assert_eq!(shown(1270), "12,7\u{a0}%");
-        assert_eq!(shown(1275), "12,8\u{a0}%");
-        assert_eq!(shown(1274), "12,7\u{a0}%");
-        assert_eq!(shown(0), "0,0\u{a0}%");
-        assert_eq!(shown(10000), "100,0\u{a0}%");
-        assert_eq!(shown(5), "0,1\u{a0}%");
-        assert_eq!(shown(-1275), "-12,8\u{a0}%");
-        assert_eq!(shown(-4), "0,0\u{a0}%");
-        assert_eq!(shown(1_234_567), "12.345,7\u{a0}%");
-        assert_eq!(shown(i32::MAX), "21.474.836,5\u{a0}%");
-        assert_eq!(shown(i32::MIN), "-21.474.836,5\u{a0}%");
-        assert_eq!(
-            serde_json::to_value(PercentDto::from_bp(1270)).unwrap(),
-            json!({ "bp": 1270, "display": "12,7\u{a0}%" })
-        );
+    fn percent_display_has_one_decimal_in_each_language() {
+        for (bp, es_cl, en) in [
+            (1250, "12,5\u{a0}%", "12.5%"),
+            (1270, "12,7\u{a0}%", "12.7%"),
+            (1275, "12,8\u{a0}%", "12.8%"),
+            (1274, "12,7\u{a0}%", "12.7%"),
+            (1000, "10,0\u{a0}%", "10.0%"),
+            (0, "0,0\u{a0}%", "0.0%"),
+            (10000, "100,0\u{a0}%", "100.0%"),
+            (5, "0,1\u{a0}%", "0.1%"),
+            (-1275, "-12,8\u{a0}%", "-12.8%"),
+            (-4, "0,0\u{a0}%", "0.0%"),
+            (1_234_567, "12.345,7\u{a0}%", "12,345.7%"),
+            (i32::MAX, "21.474.836,5\u{a0}%", "21,474,836.5%"),
+            (i32::MIN, "-21.474.836,5\u{a0}%", "-21,474,836.5%"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(PercentDto::from_bp(bp)).unwrap(),
+                json!({ "bp": bp, "display": { "es-CL": es_cl, "en": en } })
+            );
+        }
     }
 
     #[test]
@@ -2960,7 +2977,7 @@ mod tests {
                             "saved": m("-300000", "-$300.000"),
                             "freeCashFlow": m("200000", "$200.000")
                         },
-                        "savingsRate": { "bp": 1500, "display": "15,0\u{a0}%" }
+                        "savingsRate": { "bp": 1500, "display": { "es-CL": "15,0\u{a0}%", "en": "15.0%" } }
                     },
                     {
                         "month": "2026-12",
@@ -3002,7 +3019,7 @@ mod tests {
                     "category": category_json(),
                     "amount": m("45000", "$45.000"),
                     "plot": m("-45000", "-$45.000"),
-                    "share": { "bp": 10000, "display": "100,0\u{a0}%" }
+                    "share": { "bp": 10000, "display": { "es-CL": "100,0\u{a0}%", "en": "100.0%" } }
                 }],
                 "total": m("45000", "$45.000"),
                 "excluded": [{ "currency": "USD", "count": 1 }],
@@ -3449,7 +3466,7 @@ mod tests {
                 "statementDay": 25, "dueDay": 5,
                 "used": m("800000", "$800.000"),
                 "available": m("1200000", "$1.200.000"),
-                "usedShare": { "bp": 4000, "display": "40,0\u{a0}%" },
+                "usedShare": { "bp": 4000, "display": { "es-CL": "40,0\u{a0}%", "en": "40.0%" } },
                 "limitState": "ok",
                 "closed": cycle_json(),
                 "open": null,
@@ -3581,7 +3598,7 @@ mod tests {
     fn expectation_json() -> serde_json::Value {
         json!({
             "mode": "approximate", "amount": m("35000", "$35.000"), "tolerancePct": 10,
-            "tolerance": { "bp": 1000, "display": "10,0\u{a0}%" }
+            "tolerance": { "bp": 1000, "display": { "es-CL": "10,0\u{a0}%", "en": "10.0%" } }
         })
     }
 
@@ -4131,7 +4148,7 @@ mod tests {
                 "parts": [{
                     "memberId": null, "participantId": null, "newParticipantName": "Ana",
                     "amount": m("5000", "$5.000"),
-                    "percent": { "bp": 3333, "display": "33,3\u{a0}%" }
+                    "percent": { "bp": 3333, "display": { "es-CL": "33,3\u{a0}%", "en": "33.3%" } }
                 }],
                 "remainder": m("10000", "$10.000"),
                 "remainderKind": "missing",
@@ -4180,7 +4197,7 @@ mod tests {
             serde_json::to_value(&rule).unwrap(),
             json!({ "mode": "percent", "parts": [{
                 "memberId": "m1", "participantId": null, "participantName": null,
-                "weight": { "bp": 6000, "display": "60,0\u{a0}%" },
+                "weight": { "bp": 6000, "display": { "es-CL": "60,0\u{a0}%", "en": "60.0%" } },
                 "weightText": "60"
             }] })
         );

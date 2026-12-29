@@ -10,6 +10,7 @@ import { ReportAmount, creditSuffix } from "@/components/report/ReportAmount";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { percentText } from "@/lib/percent";
 
 // "Gráfico | Tabla" is kept per window (dashboard.md), like the shown month.
 const viewStore = createViewModeStore();
@@ -82,8 +83,8 @@ export function CashFlowChart({ heading, notice, months, shownMonth, onShowMonth
   );
 }
 
-function rateText(m: CashFlowMonthDto, dash: string) {
-  return m.savingsRate ? m.savingsRate.display : dash;
+function rateText(m: CashFlowMonthDto, language: string, dash: string) {
+  return m.savingsRate ? percentText(m.savingsRate, language) : dash;
 }
 
 function Legend() {
@@ -113,7 +114,7 @@ function Plot({
   onShowMonth,
   range,
 }: CashFlowChartProps & { range: { from: string; to: string } }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const names = usePeriodNames();
   const data = useMemo(
     () =>
@@ -135,7 +136,7 @@ function Plot({
       expense: `${m.expense.display}${creditSuffix(m.expense, true, t)}`,
       saved: m.saved.display,
       free: m.freeCashFlow.display,
-      rate: rateText(m, t("dashboard.noRate")),
+      rate: rateText(m, i18n.language, t("dashboard.noRate")),
     });
   const { active, activeMonth, announcement, plotProps, chartMouseProps } = usePlotKeyboard({
     months,
@@ -249,7 +250,7 @@ function Plot({
               </dt>
               <dd className="text-right tabular-nums">{activeMonth.freeCashFlow.display}</dd>
               <dt>{t("dashboard.savingsRate")}</dt>
-              <dd className="text-right tabular-nums">{rateText(activeMonth, t("dashboard.noRate"))}</dd>
+              <dd className="text-right tabular-nums">{rateText(activeMonth, i18n.language, t("dashboard.noRate"))}</dd>
             </dl>
           </div>
         )}
@@ -263,7 +264,7 @@ function Plot({
 
 /** The table view of the same series (MASTER §8): months oldest first. */
 export function CashFlowTable({ months, range }: { months: CashFlowMonthDto[]; range: { from: string; to: string } }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const names = usePeriodNames();
   const head = "text-muted-foreground px-3 text-xs font-medium";
   return (
@@ -293,7 +294,7 @@ export function CashFlowTable({ months, range }: { months: CashFlowMonthDto[]; r
             </td>
             <td className="px-3 text-right tabular-nums">{m.saved.display}</td>
             <td className="px-3 text-right tabular-nums">{m.freeCashFlow.display}</td>
-            <td className="px-3 text-right tabular-nums">{rateText(m, t("dashboard.noRate"))}</td>
+            <td className="px-3 text-right tabular-nums">{rateText(m, i18n.language, t("dashboard.noRate"))}</td>
           </tr>
         ))}
       </tbody>

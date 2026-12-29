@@ -21,6 +21,8 @@ import type {
 import App from "@/App";
 import i18n from "@/i18n";
 import { leafWith, stubCut } from "@/test/cutText";
+import { inEnglish } from "@/test/inEnglish";
+import { percent } from "@/test/percent";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -118,7 +120,7 @@ function cardSummary(extra: Record<string, unknown> = {}): CardSummaryDto {
       open: { from: "2026-11-21", to: "2026-12-20", dueDate: "2027-01-05", billed: money("US$35,00", "USD") },
       state: "notIncluded",
     },
-    usedShare: { bp: 6200, display: "62,0 %" },
+    usedShare: percent(6200, "62,0 %"),
     limitState: "ok",
     excluded: [],
     converted: [],
@@ -397,15 +399,28 @@ describe("U1 card fields and card page — acceptance", () => {
     expect(m.queryByText("Cerca del límite")).not.toBeInTheDocument();
   });
 
+  it("X-907: the used share follows the active language, on screen and read aloud, without asking Rust again", async () => {
+    renderAt("/cards/k1");
+    await title();
+    expect(await main().findByText("62,0 %")).toBeInTheDocument();
+    const asked = api.card.summary.mock.calls.length;
+    await inEnglish(() => {
+      expect(main().getByRole("meter")).toHaveAttribute("aria-valuetext", "62.0%");
+      expect(main().getByText("62.0%")).toBeInTheDocument();
+    });
+    expect(main().getByRole("meter")).toHaveAttribute("aria-valuetext", "62,0 %");
+    expect(api.card.summary).toHaveBeenCalledTimes(asked);
+  });
+
   it("card page: limitState near and over show their visible labels whatever the share says", async () => {
     // Contrast: the labels follow Rust's state, not the share (a TS comparison would disagree).
-    api.card.summary.mockResolvedValueOnce(cardSummary({ usedShare: { bp: 1000, display: "10,0 %" }, limitState: "near" }));
+    api.card.summary.mockResolvedValueOnce(cardSummary({ usedShare: percent(1000, "10,0 %"), limitState: "near" }));
     renderAt("/cards/k1");
     await title();
     expect(await screen.findByText("Cerca del límite")).toBeInTheDocument();
     expect(screen.queryByText("Sobre el cupo")).not.toBeInTheDocument();
     cleanup();
-    api.card.summary.mockResolvedValueOnce(cardSummary({ usedShare: { bp: 9950, display: "99,5 %" }, limitState: "over" }));
+    api.card.summary.mockResolvedValueOnce(cardSummary({ usedShare: percent(9950, "99,5 %"), limitState: "over" }));
     renderAt("/cards/k1");
     await title();
     expect(await screen.findByText("Sobre el cupo")).toBeInTheDocument();
