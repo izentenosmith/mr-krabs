@@ -5,6 +5,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -26,6 +28,7 @@ mod recurring;
 mod reports;
 mod rules;
 mod shares;
+mod sync;
 mod write;
 
 pub use accounts::{AccountLegRow, AccountRow};
@@ -48,6 +51,7 @@ pub use rules::{
     RuleConditionRow, RuleRow,
 };
 pub use shares::ParticipantRow;
+pub use sync::Merged;
 pub use write::Write;
 
 pub use categories::{
@@ -177,6 +181,10 @@ pub struct Store {
     path: Option<PathBuf>,
     /// The local device and its clock, once [`Store::ensure_local_device`] ran.
     local: Option<change_log::LocalClock>,
+    /// See [`Store::position_counter`].
+    position: Arc<AtomicU64>,
+    /// See [`Store::set_now_ms`].
+    fixed_now_ms: Option<u64>,
 }
 
 impl Store {
@@ -204,6 +212,8 @@ impl Store {
             conn,
             path,
             local: None,
+            position: Arc::default(),
+            fixed_now_ms: None,
         })
     }
 
