@@ -1,6 +1,6 @@
 # Page: Vincular (pairing two Macs and joining a household)
 
-> **Status:** approved, M8/DEC-822 (the plan, M8/DEC-819 to DEC-821), not built; the texts marked *proposed* wait for the owner. What pairing does was ruled before:
+> **Status:** approved, M8/DEC-822 (the plan, M8/DEC-819 to DEC-821), M8/DEC-824 and DEC-825; not built. What to do when the pairing key can't be saved or read is still open. What pairing does was ruled before:
 > ADR-0015, M8/DEC-805 to DEC-813, M8/DEC-823, M7/DEC-706 Q9, M7/DEC-708 Q12.
 > Builder: U1 `feat/ui-sync`; its data comes from N2, C1, N4 and C2 ("What the build has to provide", at the end).
 
@@ -189,7 +189,7 @@ An earlier copy can also hold whole accounts of the partner's: then the texts an
 
 - The versions differ: which of the two to update. Each Mac says it from its side.
 - One of the Macs couldn't save its pairing key: each says which one. The remedy is open, as in MASTER §5.6's last problem.
-- *(proposed)* This same household, but the two Macs together would have more than two members. It happens when a backup from before the partner was added is restored and the partner is added again, on either Mac. Pairing would leave the partner twice, so it is
+- This same household (M8/DEC-825), but the two Macs together would have more than two members. It happens when a backup from before the partner was added is restored and the partner is added again, on either Mac. Pairing would leave the partner twice, so it is
   refused, with the same text on both Macs: the app can't tell which one was restored. A copy that only lacks the partner is fine: that is c.
 
 **Other endings of this step,** back on "Buscar y escribir el código" with a form-level message: cancelled on the first Mac, or the connection was lost (both need another code). If it is lost just as this Mac confirms, it can't know whether the first one heard: the
@@ -266,7 +266,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | continue / checking | Continuar / Comprobando… | Continue / Checking… |
 | wrong code one / other | El código no corresponde a ese Mac. Queda {n} intento. / El código no corresponde a ese Mac. Quedan {n} intentos. | The code doesn't match that Mac. {n} try left. / The code doesn't match that Mac. {n} tries left. |
 | code no longer works | Ese código ya no sirve. Crea otro en el otro Mac y escríbelo aquí. | That code no longer works. Create another on the other Mac and type it here. |
-| lost while checking *(proposed)* | Se cortó la conexión y no se vinculó nada. Si el otro Mac todavía muestra un código, escríbelo aquí; si no, crea otro allá. | The connection was lost and nothing was paired. If the other Mac still shows a code, type it here; if not, create another there. |
+| lost while checking *(M8/DEC-824)* | Se cortó la conexión y no se vinculó nada. Si el otro Mac todavía muestra un código, escríbelo aquí; si no, crea otro allá. | The connection was lost and nothing was paired. If the other Mac still shows a code, type it here; if not, create another there. |
 | other cancelled, new Mac | Se canceló en el otro Mac y no se vinculó nada. Para seguir, crea otro código allá. | It was cancelled on the other Mac and nothing was paired. To go on, create another code there. |
 | lost after the code, first Mac | Se cortó la conexión y no se vinculó nada. | The connection was lost and nothing was paired. |
 | lost after the code, new Mac | Se cortó la conexión y no se vinculó nada. Crea otro código en el otro Mac y escríbelo aquí. | The connection was lost and nothing was paired. Create another code on the other Mac and type it here. |
@@ -285,9 +285,9 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | replace title | ¿Reemplazar el hogar de este Mac? | Replace this Mac's household? |
 | replace body | Entrarás a «{hogar}» como {yo}. El hogar de este Mac, «{actual}», se reemplaza por completo: sus cuentas, movimientos y presupuestos no se juntan con los del otro, ni se envían. | You will join “{household}” as {me}. This Mac's household, “{current}”, is replaced completely: its accounts, transactions and budgets aren't combined with the other's, or sent. |
 | replace copy | Antes se guarda una copia en la carpeta de la aplicación, pero desde Mr Krabs no se puede abrir. Si quieres poder volver a este hogar, cancela y crea primero un respaldo en Ajustes → Respaldo. | A copy is saved first in the app's folder, but Mr Krabs can't open it. If you want to be able to come back to this household, cancel and create a backup first in Settings → Backup. |
-| replace body, {nombre}'s data *(proposed)* | Este Mac tiene los datos de {nombre} en este mismo hogar. Entrarás a «{hogar}» como {yo}: lo que hay en este Mac se reemplaza por completo, y lo que solo está aquí no se junta con lo del otro, ni se envía. | This Mac has {name}'s data, in this same household. You will join “{household}” as {me}: what is on this Mac is replaced completely, and what is only here isn't combined with the other's, or sent. |
-| replace copy, {nombre}'s data *(proposed)* | Antes se guarda una copia en la carpeta de la aplicación, pero desde Mr Krabs no se puede abrir. Si quieres conservar lo que hay en este Mac, cancela y crea primero un respaldo en Ajustes → Respaldo. | A copy is saved first in the app's folder, but Mr Krabs can't open it. If you want to keep what is on this Mac, cancel and create a backup first in Settings → Backup. |
-| replace not you, {nombre}'s data *(proposed)* | ¿No eres {yo}? Cancela. Si este es el Mac de {nombre}, muestra aquí el código y escríbelo en el de {yo}: se vincula un Mac de cada persona. | Not {me}? Cancel. If this is {name}'s Mac, show the code here and type it on {me}'s: one Mac of each person is paired. |
+| replace body, {nombre}'s data *(M8/DEC-824)* | Este Mac tiene los datos de {nombre} en este mismo hogar. Entrarás a «{hogar}» como {yo}: lo que hay en este Mac se reemplaza por completo, y lo que solo está aquí no se junta con lo del otro, ni se envía. | This Mac has {name}'s data, in this same household. You will join “{household}” as {me}: what is on this Mac is replaced completely, and what is only here isn't combined with the other's, or sent. |
+| replace copy, {nombre}'s data *(M8/DEC-824)* | Antes se guarda una copia en la carpeta de la aplicación, pero desde Mr Krabs no se puede abrir. Si quieres conservar lo que hay en este Mac, cancela y crea primero un respaldo en Ajustes → Respaldo. | A copy is saved first in the app's folder, but Mr Krabs can't open it. If you want to keep what is on this Mac, cancel and create a backup first in Settings → Backup. |
+| replace not you, {nombre}'s data *(M8/DEC-824)* | ¿No eres {yo}? Cancela. Si este es el Mac de {nombre}, muestra aquí el código y escríbelo en el de {yo}: se vincula un Mac de cada persona. | Not {me}? Cancel. If this is {name}'s Mac, show the code here and type it on {me}'s: one Mac of each person is paired. |
 | replace field | Escribe «{actual}» para confirmar | Type “{current}” to confirm |
 | replace mismatch | No es el nombre del hogar de este Mac. | That isn't the name of this Mac's household. |
 | replace action | Reemplazar y unirme | Replace and join |
@@ -297,17 +297,17 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | same action | Vincular | Pair |
 | pairing, update here | Este Mac tiene una versión anterior de Mr Krabs. Actualízalo aquí y vincula de nuevo. | This Mac has an earlier version of Mr Krabs. Update it here and pair again. |
 | pairing, update there | El otro Mac tiene una versión anterior de Mr Krabs. Actualízalo allá y vincula de nuevo. | The other Mac has an earlier version of Mr Krabs. Update it there and pair again. |
-| key not saved, this Mac *(proposed)* | Este Mac no pudo guardar la clave para conectarse con el otro, y no se vinculó nada. **What to do: open** | This Mac couldn't save the key to connect with the other one, and nothing was paired. **What to do: open** |
-| key not saved, the other Mac *(proposed)* | El otro Mac no pudo guardar su clave, y no se vinculó nada. | The other Mac couldn't save its key, and nothing was paired. |
-| other members *(proposed)* | Los dos Mac tienen «{hogar}», pero con miembros distintos, así que no se vinculó nada. En el que restauraste un respaldo, restáuralo de nuevo y, sin agregar a nadie, elige «Escribir un código…» con un código del otro. | Both Macs have “{household}”, but with different members, so nothing was paired. On the one where you restored a backup, restore it again and, without adding anyone, choose “Type a code…” with a code from the other one. |
+| key not saved, this Mac *(M8/DEC-824)* | Este Mac no pudo guardar la clave para conectarse con el otro, y no se vinculó nada. **What to do: open** | This Mac couldn't save the key to connect with the other one, and nothing was paired. **What to do: open** |
+| key not saved, the other Mac *(M8/DEC-824)* | El otro Mac no pudo guardar su clave, y no se vinculó nada. | The other Mac couldn't save its key, and nothing was paired. |
+| other members *(M8/DEC-824)* | Los dos Mac tienen «{hogar}», pero con miembros distintos, así que no se vinculó nada. En el que restauraste un respaldo, restáuralo de nuevo y, sin agregar a nadie, elige «Escribir un código…» con un código del otro. | Both Macs have “{household}”, but with different members, so nothing was paired. On the one where you restored a backup, restore it again and, without adding anyone, choose “Type a code…” with a code from the other one. |
 | first sync title | Copiando «{hogar}» a este Mac | Copying “{household}” to this Mac |
 | first sync left one / other | Queda {n} dato / Quedan {n} datos | {n} item left / {n} items left |
 | first sync connecting / ending | Conectando… / Terminando… | Connecting… / Finishing… |
 | first sync body | Deja Mr Krabs abierto en los dos Mac. Cuando termine, se abre solo. | Keep Mr Krabs open on both Macs. It opens by itself when it's done. |
 | first sync lost | Se cortó la conexión con el Mac de {nombre}. La copia sigue sola cuando los dos estén abiertos en la misma red. | The connection with {name}'s Mac was lost. The copy goes on by itself when both are open on the same network. |
 | first sync back (hidden) | Volvió la conexión. | The connection is back. |
-| first sync stopped *(proposed)* | La copia no puede seguir. Cancela y vincula los dos Mac de nuevo con otro código. | The copy can't go on. Cancel and pair both Macs again with another code. |
-| first sync, this Mac's data *(proposed)* | No se pudieron guardar los datos en este Mac. Revisa que quede espacio en el disco; después cierra y abre Mr Krabs, y la copia sigue. | The data couldn't be saved on this Mac. Check that there is space on the disk; then close and open Mr Krabs, and the copy goes on. |
+| first sync stopped *(M8/DEC-824)* | La copia no puede seguir. Cancela y vincula los dos Mac de nuevo con otro código. | The copy can't go on. Cancel and pair both Macs again with another code. |
+| first sync, this Mac's data *(M8/DEC-824)* | No se pudieron guardar los datos en este Mac. Revisa que quede espacio en el disco; después cierra y abre Mr Krabs, y la copia sigue. | The data couldn't be saved on this Mac. Check that there is space on the disk; then close and open Mr Krabs, and the copy goes on. |
 | first sync done (hidden) | Listo: la copia terminó. | Done: the copy has finished. |
 | stop title | ¿Cancelar la copia? | Cancel the copy? |
 | stop body | Este Mac queda como estaba antes de vincularlo. Para intentarlo de nuevo necesitarás otro código. | This Mac goes back to how it was before pairing. To try again you will need another code. |

@@ -395,7 +395,7 @@ and the problems, with their icons and texts, are MASTER §5.6's.
 - **"Sin conexión"** shows MASTER §5.6's sentence for it, `text-xs text-muted-foreground`. After a "Sincronizar ahora" that found nothing, the help is a list: Mr Krabs open there; the same network, not the guest Wi-Fi; a VPN or the
   local network permission, together (X-803); and that it may have been unpaired or restored from a backup there, which this Mac isn't always told (X-806).
 - **First sync not finished** (the other Mac is still copying, or its copy was interrupted): "Primera sincronización sin terminar" in the place of the last sync, here and in the footer's popover.
-- **Pair again** (this Mac went back to an earlier copy): the card and its unpairing dialog name no Mac *(proposed)* (MASTER §5.6); it has the reason, "Volver a vincular…" (`pages/vincular.md`, it types a code) and "Vincular otro Mac…", for when the other Mac is the one that will type it.
+- **Pair again** (this Mac went back to an earlier copy): the card and its unpairing dialog name no Mac *(M8/DEC-824)* (MASTER §5.6); it has the reason, "Volver a vincular…" (`pages/vincular.md`, it types a code) and "Vincular otro Mac…", for when the other Mac is the one that will type it.
   "Desvincular…" is third, for who no longer wants to sync: it ends the notice, and the card shows "not paired".
 - **A second Mac:** while one is paired neither pairing button shows, and the line "Solo puede haber uno…" says why (DEC-810).
 - **Hogar card:** "Aún sin Mac vinculado" beside the partner goes while their Mac is paired, and comes back after unpairing.
@@ -447,8 +447,8 @@ The states' and problems' texts are in MASTER §5.6.
 | unpair title | ¿Desvincular el Mac de {nombre}? | Unpair {name}'s Mac? |
 | unpair body | Desde ahora no recibe ni envía nada. Se queda con la copia que ya tiene: desde aquí no se puede borrar. | From now on it receives and sends nothing. It keeps the copy it already has: it can't be erased from here. |
 | unpair body, this Mac | Lo de este Mac no cambia. Para volver a vincularlos necesitarás un código nuevo. | Nothing on this Mac changes. To pair them again you will need a new code. |
-| unpair title, pair again *(proposed)* | ¿Desvincular el otro Mac? | Unpair the other Mac? |
-| unpaired, pair again *(proposed)* | Otro Mac desvinculado. | Other Mac unpaired. |
+| unpair title, pair again *(M8/DEC-824)* | ¿Desvincular el otro Mac? | Unpair the other Mac? |
+| unpaired, pair again *(M8/DEC-824)* | Otro Mac desvinculado. | Other Mac unpaired. |
 | unpair confirm | Desvincular | Unpair |
 | unpaired | Mac de {nombre} desvinculado. | {name}'s Mac unpaired. |
 | restore while paired | Este Mac está vinculado con el de {nombre}: después de restaurar tendrás que desvincularlo allá y vincularlos de nuevo. | This Mac is paired with {name}'s: after restoring you will have to unpair it there and pair them again. |
