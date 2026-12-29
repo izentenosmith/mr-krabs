@@ -192,7 +192,7 @@ function BudgetModeGroup({ saved }: { saved: BudgetMode }) {
               onFocus={() => {
                 if (busy && value !== checked) radios.current[checked]?.focus();
               }}
-              className="accent-primary mt-0.5"
+              className="mt-0.5"
             />
             <span className="flex flex-col">
               <span className="text-sm font-medium">{t(`settings.${label}`)}</span>

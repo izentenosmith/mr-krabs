@@ -255,7 +255,10 @@ describe("B1 — Ajustes → Respaldo", () => {
     api.app.bootstrap.mockReturnValueOnce(reboot.promise);
     await act(async () => answer.resolve(restored));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-    expect(success).toHaveBeenCalledWith("Datos restaurados desde el respaldo.");
+    // The plain toast: no success icon (Design/DEC-1007).
+    const message = await screen.findByText("Datos restaurados desde el respaldo.");
+    expect(message.closest("[data-sonner-toast]")?.querySelector("[data-icon]")).toBeNull();
+    expect(success).not.toHaveBeenCalled();
     await waitFor(() => expect(api.app.bootstrap.mock.calls.length).toBeGreaterThan(bootstrapsBefore));
     await act(async () => reboot.resolve(withHousehold));
     await waitFor(() => expect(api.settings.get.mock.calls.length).toBeGreaterThan(settingsBefore));
