@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 
-import { LockedButton } from "./LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 /** `recurring_candidates` as the dialog sees it. */
 export type CandidatesState =

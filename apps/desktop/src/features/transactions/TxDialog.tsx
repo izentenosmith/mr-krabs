@@ -27,7 +27,7 @@ import { MemberOptions } from "@/components/form/MemberOptions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 

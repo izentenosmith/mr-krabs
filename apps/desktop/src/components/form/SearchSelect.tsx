@@ -6,7 +6,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
-import { controlClass } from "./Field";
+import { controlClass, fieldLabelId } from "./Field";
 
 export interface SearchSelectOption {
   value: string;
@@ -41,11 +41,15 @@ export function SearchSelect({
   ...trigger
 }: SearchSelectProps) {
   const [open, setOpen] = useState(false);
+  const label = trigger["aria-label"];
+  // The popover and its list have the trigger's name: its own, or its `Field` label's.
+  const named = label ? { "aria-label": label } : { "aria-labelledby": trigger.id && fieldLabelId(trigger.id) };
   const selected = options.find((o) => o.value === value);
   const item = (o: SearchSelectOption) => (
     <CommandItem
       key={o.value}
-      value={o.value}
+      // cmdk reads "" as "nothing highlighted", which stops the arrows and Enter.
+      value={`=${o.value}`}
       keywords={[o.label]}
       onSelect={() => {
         onChange(o.value);
@@ -72,11 +76,14 @@ export function SearchSelect({
           <ChevronsUpDownIcon aria-hidden className="size-4 shrink-0 opacity-50" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
-        <Command>
+      <PopoverContent {...named} className="flex w-(--radix-popover-trigger-width) flex-col p-0" align="start">
+        <Command className="h-auto min-h-0">
           <CommandInput placeholder={searchPlaceholder} />
-          <CommandList>
+          {/* Outside the list, which may hold only options, and there before its text so it is announced. */}
+          <div role="status">
             <CommandEmpty>{emptyText}</CommandEmpty>
+          </div>
+          <CommandList {...named} label={label}>
             {options.filter((o) => o.group === undefined).map(item)}
             {groups.map((group) => (
               <CommandGroup key={group} heading={group}>

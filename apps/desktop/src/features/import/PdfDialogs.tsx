@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { fieldMessage } from "@/lib/api-errors";
 
 import { AccountField, useFileAccounts } from "./AccountField";

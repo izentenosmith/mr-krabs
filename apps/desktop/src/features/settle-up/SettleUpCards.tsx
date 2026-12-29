@@ -6,7 +6,7 @@ import type { AccountDto, MemberDto, ReceivableDto, SettleBalanceDto, SettleUpEn
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot } from "@/components/MemberDot";
 import { Button } from "@/components/ui/button";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { settleDescription, shareDescription } from "@/features/transactions/settlement";
 import { useWindowRows } from "@/lib/windowRows";

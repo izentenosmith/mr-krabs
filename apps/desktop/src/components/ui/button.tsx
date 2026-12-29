@@ -4,17 +4,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@/lib/utils";
 
+// `aria-disabled` is a look only: dimmed, no hover (MASTER §7.3 R4). Ignoring the press is the caller's,
+// as `LockedButton` does; the import review's primary takes it on purpose.
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
-        destructive: "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90",
-        outline: "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground",
-        secondary: "bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+        default: "bg-primary text-primary-foreground not-aria-disabled:hover:bg-primary/90",
+        destructive: "bg-destructive text-destructive-foreground not-aria-disabled:hover:bg-destructive/90",
+        outline: "border bg-background not-aria-disabled:hover:bg-accent not-aria-disabled:hover:text-accent-foreground",
+        secondary: "bg-secondary text-secondary-foreground not-aria-disabled:hover:bg-secondary/80",
+        ghost: "not-aria-disabled:hover:bg-accent not-aria-disabled:hover:text-accent-foreground",
+        link: "text-primary underline-offset-4 not-aria-disabled:hover:underline",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",

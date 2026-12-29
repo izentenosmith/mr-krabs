@@ -4,7 +4,7 @@ import type { ImportBatchDto, ImportFilter } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";

@@ -4,7 +4,7 @@ import type { ImportBatchDto } from "@mr-krabs/api-client";
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 
 import type { Lock } from "../ImportProvider";
 

@@ -17,7 +17,7 @@ import { FormError } from "@/components/form/FormError";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { NotAvailable } from "@/components/NotAvailable";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import type { People } from "@/features/shell/bootstrap";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";

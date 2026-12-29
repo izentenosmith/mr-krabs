@@ -136,6 +136,34 @@
   --color-chart-3: var(--chart-3);
   --color-member-a: var(--member-a);
   --color-member-b: var(--member-b);
+
+  /* MASTER §6: 200ms ease-out in, 140ms ease-in out. `forwards` holds the last frame until Radix unmounts. */
+  --animate-fade-in: fade-in 200ms ease-out;
+  --animate-fade-out: fade-out 140ms ease-in forwards;
+  --animate-pop-in: pop-in 200ms ease-out;
+  --animate-pop-out: pop-out 140ms ease-in forwards;
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.95);
+    }
+  }
+  @keyframes pop-out {
+    to {
+      opacity: 0;
+      transform: scale(0.95);
+    }
+  }
 }
 
 @layer base {
@@ -144,6 +172,15 @@
   }
   body {
     @apply bg-background text-foreground font-sans text-sm antialiased;
+  }
+  ::placeholder {
+    @apply text-muted-foreground;
+  }
+  input:is([type="radio"], [type="checkbox"]) {
+    @apply accent-primary focus-visible:ring-ring/50 rounded-sm outline-hidden focus-visible:ring-[3px];
+  }
+  input[type="radio"] {
+    @apply rounded-full;
   }
 }
 

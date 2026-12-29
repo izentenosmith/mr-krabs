@@ -12,7 +12,7 @@ import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { LockedButton } from "@/features/recurring/LockedButton";
+import { LockedButton } from "@/components/LockedButton";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { shareDescription } from "@/features/transactions/settlement";
 import { applyServerErrors, fieldMessage, firstServerField } from "@/lib/api-errors";
