@@ -1,6 +1,11 @@
-//! One version of an entry's money: what it is, who paid, its live parts and its shares.
+//! One entry changed on two Macs: which version of its money holds, and the one that lost (docs/05).
+
+use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
+
+use crate::wire::Row;
+use crate::{Position, Stamp};
 
 /// The money of an entry, whole. Its values only: who made it and when is told beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,4 +38,224 @@ pub struct VersionShare {
     pub member_id: String,
     pub amount_minor: i64,
     pub currency_code: String,
+}
+
+/// One Mac's copy of an entry: the entry, its parts and its shares.
+#[derive(Clone, Copy, Debug)]
+pub struct Copy<'a> {
+    pub rows: &'a [Row],
+    /// The last change of them that this Mac knew, per device.
+    pub seen: &'a Position,
+}
+
+/// Which copy's money is in force after a merge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Mine,
+    Theirs,
+    /// Both have the same version.
+    Both,
+}
+
+/// What another Mac's copy of an entry changes in this one's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryMerge<'a> {
+    pub holder: Holder,
+    /// The fields of their rows that replace this Mac's, each with its stamp, also when that stamp
+    /// is earlier than the one here. A row this Mac lacks comes whole.
+    pub won: Vec<(&'a Row, Vec<&'a str>)>,
+    /// This Mac's rows that only the version that lost had.
+    pub removed: Vec<&'a Row>,
+}
+
+/// Merges two copies of one entry (ADR-0024). The money is one value: the later version is taken
+/// whole, with the stamps its author gave it. A deletion or a restore counts before any other
+/// change of it.
+pub fn merge<'a>(mine: Copy<'a>, theirs: Copy<'a>) -> EntryMerge<'a> {
+    let holder = match version(theirs.rows).cmp(&version(mine.rows)) {
+        Ordering::Greater => Holder::Theirs,
+        Ordering::Less => Holder::Mine,
+        Ordering::Equal => Holder::Both,
+    };
+    let here = |r: &Row| mine.rows.iter().find(|m| is_same(m, r));
+    let mut won = Vec::new();
+    for row in theirs.rows {
+        let Some(mine) = here(row) else {
+            if holder != Holder::Mine {
+                won.push((row, row.fields.keys().map(String::as_str).collect()));
+            }
+            continue;
+        };
+        let taken = row.fields.iter().filter(|(name, field)| {
+            holder == Holder::Theirs && mine.fields.get(*name) != Some(field)
+        });
+        let names: Vec<&str> = taken.map(|(name, _)| name.as_str()).collect();
+        if !names.is_empty() {
+            won.push((row, names));
+        }
+    }
+    let is_gone = |m: &&Row| holder == Holder::Theirs && !theirs.rows.iter().any(|r| is_same(m, r));
+    EntryMerge {
+        holder,
+        won,
+        removed: mine.rows.iter().filter(is_gone).collect(),
+    }
+}
+
+fn is_same(a: &Row, b: &Row) -> bool {
+    a.table == b.table && a.id == b.id
+}
+
+/// What orders the versions of an entry's money: its last change.
+fn version(rows: &[Row]) -> Option<&Stamp> {
+    rows.iter().flat_map(Row::stamps).max()
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::Hlc;
+    use crate::wire::{Field, Value};
+
+    /// The device is the first letter: `a7` is what "a" did at 7.
+    fn stamp(change: &str) -> Stamp {
+        let (device, at) = change.split_at(1);
+        Stamp {
+            hlc: Hlc::new(at.parse().unwrap(), 0),
+            device: device.into(),
+        }
+    }
+    fn seen(changes: &[&str]) -> Position {
+        let mut p = Position::default();
+        p.raise_to(&changes.iter().map(|c| stamp(c)).collect::<Vec<_>>());
+        p
+    }
+    fn text(value: &str) -> Value {
+        Value::Text(value.into())
+    }
+    fn row(table: &str, id: &str, fields: &[(&str, Value, &str)]) -> Row {
+        let field = |(name, value, change): &(&str, Value, &str)| {
+            let field = Field {
+                value: value.clone(),
+                stamp: Some(stamp(change)),
+            };
+            ((*name).to_owned(), field)
+        };
+        Row {
+            table: table.into(),
+            id: id.into(),
+            fields: fields.iter().map(field).collect(),
+        }
+    }
+    /// An expense of 100 made by "a" at 1.
+    fn expense() -> Vec<Row> {
+        let posting = |id, leg, account, category, amount, status| {
+            row(
+                "posting",
+                id,
+                &[
+                    ("leg", text(leg), "a1"),
+                    ("account_id", account, "a1"),
+                    ("category_id", category, "a1"),
+                    ("amount_minor", Value::Int(amount), "a1"),
+                    ("currency_code", text("CLP"), "a1"),
+                    ("status", status, "a1"),
+                    ("memo", text(""), "a1"),
+                    ("deleted", Value::Int(0), "a1"),
+                ],
+            )
+        };
+        let entry = [
+            ("kind", text("regular"), "a1"),
+            ("payer_member_id", Value::Null, "a1"),
+            ("attributed_member_id", Value::Null, "a1"),
+            ("entry_date", text("2026-11-05"), "a1"),
+            ("description", text("pan"), "a1"),
+            ("memo", text(""), "a1"),
+            ("deleted", Value::Int(0), "a1"),
+        ];
+        vec![
+            row("journal_entry", "e", &entry),
+            posting(
+                "p1",
+                "account",
+                text("cash"),
+                Value::Null,
+                -100,
+                text("cleared"),
+            ),
+            posting(
+                "p2",
+                "category",
+                Value::Null,
+                text("food"),
+                100,
+                Value::Null,
+            ),
+        ]
+    }
+    fn set(rows: &mut [Row], id: &str, name: &str, value: Value, change: &str) {
+        let row = rows.iter_mut().find(|r| r.id == id).unwrap();
+        let stamp = Some(stamp(change));
+        *row.fields.get_mut(name).unwrap() = Field { value, stamp };
+    }
+    fn spend(rows: &mut [Row], amount: i64, change: &str) {
+        set(rows, "p1", "amount_minor", Value::Int(-amount), change);
+        set(rows, "p2", "amount_minor", Value::Int(amount), change);
+    }
+    fn share(rows: &mut Vec<Row>, id: &str, member: &str, amount: i64, change: &str) {
+        let fields = [
+            ("member_id", text(member), change),
+            ("amount_minor", Value::Int(amount), change),
+            ("currency_code", text("CLP"), change),
+            ("deleted", Value::Int(0), change),
+        ];
+        rows.push(row("entry_share", id, &fields));
+    }
+    /// This Mac's rows after the merge.
+    fn result(mine: &[Row], merge: &EntryMerge<'_>) -> Vec<Row> {
+        let mut rows: Vec<Row> = mine.to_vec();
+        rows.retain(|r| !merge.removed.iter().any(|gone| gone.id == r.id));
+        for (theirs, names) in &merge.won {
+            match rows.iter_mut().find(|r| r.id == theirs.id) {
+                Some(r) => {
+                    for name in names {
+                        r.fields
+                            .insert((*name).into(), theirs.fields[*name].clone());
+                    }
+                }
+                None => rows.push((*theirs).clone()),
+            }
+        }
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        rows
+    }
+    /// Merges in both directions, where neither knew the other's change. Both must end the same.
+    fn both(a: &[Row], b: &[Row]) -> Vec<Row> {
+        let nothing = Position::default();
+        let copy = |rows| Copy {
+            rows,
+            seen: &nothing,
+        };
+        let on_a = result(a, &merge(copy(a), copy(b)));
+        let on_b = result(b, &merge(copy(b), copy(a)));
+        assert_eq!(on_a, on_b);
+        on_a
+    }
+
+    #[test]
+    fn the_later_money_is_taken_whole_with_its_stamps() {
+        let (mut a, mut b) = (expense(), expense());
+        spend(&mut a, 200, "a5");
+        // "b" changed only half as much, but later: no amount of "a" may stay beside its shares.
+        share(&mut b, "s1", "ana", 50, "b6");
+        share(&mut b, "s2", "beto", 50, "b6");
+        assert_eq!(both(&a, &b), b);
+
+        let mut later = expense();
+        spend(&mut later, 200, "a7");
+        assert_eq!(both(&later, &b), later, "the shares of the other went");
+    }
 }
