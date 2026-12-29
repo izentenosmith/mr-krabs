@@ -312,6 +312,15 @@ pub(super) fn part_proposed(key: &str) -> Option<SheetPart> {
     part_said(key).or_else(|| is_all_spending(key).then_some(SheetPart::Expense))
 }
 
+/// Whether its first word says a part, with an "otros" before it or not, whatever the rest says.
+pub(super) fn begins_with_a_part(key: &str) -> bool {
+    let is_other = |word: &&str| matches!(*word, "otro" | "otros" | "otra" | "otras");
+    let mut words = words(key).peekable();
+    words.next_if(is_other);
+    let first = words.next().map(Word::of);
+    matches!(first, Some(Word::Part(_)))
+}
+
 /// Whether it has a word that no list here has, which can turn round what the others say, as in
 /// "Gastos reembolsados" (DEC-582). A number is none, nor is an "otros" before the rest.
 pub(super) fn has_unknown_words(key: &str) -> bool {

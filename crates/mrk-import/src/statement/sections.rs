@@ -4,10 +4,13 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use mrk_domain::category::normalize_name;
+
 use super::SheetPart;
 use super::entries::{DayCell, Days, Entry};
 use super::formulas::Refers;
 use super::grid::Line;
+use super::headings::is_plain;
 use super::sums::{SumOfRows, Tally};
 use super::words::is_called_a_sum;
 
@@ -19,6 +22,8 @@ pub(super) struct Section<'a> {
     pub(super) heading: Option<Rc<str>>,
     /// Where it begins.
     pub(super) line: u32,
+    /// Whether its line is a heading even if it has nothing under it.
+    pub(super) is_plain: bool,
     /// `None` when nobody has said it, or it depends on the row.
     pub(super) part: Option<SheetPart>,
     pub(super) rows: Vec<SheetRow<'a>>,
@@ -31,6 +36,15 @@ pub(super) struct SheetRow<'a> {
     pub(super) cells: Vec<DayCell<'a>>,
     /// Whether the user must say what it is.
     pub(super) is_unsure: bool,
+}
+
+impl Section<'_> {
+    /// Whether some row has amounts, without its heading's own and those called a sum.
+    pub(super) fn has_amounts_under(&self) -> bool {
+        let is_sum = |name: &str| is_called_a_sum(&normalize_name(name));
+        let mut rows = self.rows.iter().filter(|row| !row.cells.is_empty());
+        rows.any(|row| row.line.number != self.line && !row.name.as_deref().is_some_and(is_sum))
+    }
 }
 
 /// The sections of a month, as its lines are gone through.
@@ -72,6 +86,7 @@ impl<'e, 'a> Sections<'e, 'a> {
                 key: String::new(),
                 heading: None,
                 line: 0,
+                is_plain: false,
                 part: part_of_none,
                 rows: Vec::new(),
             },
@@ -95,6 +110,7 @@ impl<'e, 'a> Sections<'e, 'a> {
             key: entry.short_key.clone(),
             heading: Some(entry.name.clone()),
             line: entry.line.number,
+            is_plain: is_plain(entry),
             part,
             rows: Vec::new(),
         });
@@ -137,6 +153,7 @@ impl<'e, 'a> Sections<'e, 'a> {
             key: String::new(),
             heading: self.open.heading.clone(),
             line: entry.line.number,
+            is_plain: false,
             part: self.part_of_none,
             rows: Vec::new(),
         });

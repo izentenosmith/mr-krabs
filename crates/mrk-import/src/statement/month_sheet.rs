@@ -120,12 +120,8 @@ pub(super) fn headings(
     }
     let months = months(tables, &headings, answers);
     let sections = months.iter().flat_map(|month| &month.sections);
-    // Its own line is the first of its rows, if it has amounts.
-    let has_rows = |section: &&Section| {
-        let mut rows = section.rows.iter();
-        rows.any(|row| row.line.number != section.line && !row.cells.is_empty())
-    };
-    let used = sections.filter(has_rows).map(|section| &*section.key);
+    let used = sections.filter(|section| section.has_amounts_under());
+    let used = used.map(|section| &*section.key);
     headings.only_used(&used.collect())
 }
 

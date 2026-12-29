@@ -100,7 +100,8 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   - **The last line** names those without amounts all year that are not on the list, each with "Es un encabezado" *(DEC-579)*.
     It isn't there when there are none, and needs no answer.
   - "No es un encabezado" and "Es un encabezado" ask Rust for the list again, because the counts of the others change. The answers
-    already given stay. One that was said to be none stays on the list, so it can be changed back.
+    already given stay. One that was said to be none stays on the list while something is under it, so it can be changed back. A name
+    that the user made a heading goes back to the last line instead: its answer is taken out, not sent as "No es un encabezado".
   - "Volver" goes to the first step and keeps the answers; with another year they are asked again. Closing the dialog loses them, and
     nothing is remembered for next year's file.
   - The file changed since the list was read (`headingsChanged`): the new list, with "La planilla cambió. Confirma los encabezados

@@ -4,8 +4,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::month_sheet::Month;
-use super::row_names::short_key;
-use super::sections::SheetRow;
+use mrk_domain::category::normalize_name;
+
+use super::row_names::{RowNames, short_key};
+use super::sections::{Section, SheetRow};
 
 /// One bit for each.
 type Months = u16;
@@ -13,7 +15,7 @@ type Months = u16;
 /// What the year has of a heading.
 #[derive(Clone, Copy, Default)]
 struct Seen {
-    /// The months with its line.
+    /// The months with its line, but for a summary's.
     months: Months,
     /// Whether it has some amount under it. Nobody was asked about one without any.
     is_used: bool,
@@ -22,11 +24,13 @@ struct Seen {
 /// In a month without a heading that most of the others in use have, asks about the rows that no
 /// other month has under the heading they are under, and about those that others have under a missing
 /// one too.
-pub(super) fn ask_where_one_is_missing(months: &mut [Month]) {
+pub(super) fn ask_where_one_is_missing(months: &mut [Month], names: &RowNames) {
     let mut in_use: Months = 0;
     // By its place here, since a heading can be long and have many rows.
     let mut places: HashMap<String, usize> = HashMap::new();
     let mut headings: Vec<Seen> = Vec::new();
+    // As its label is called, and as it is in any month.
+    let mut labels: HashMap<(usize, String), Months> = HashMap::new();
     let mut rows: HashMap<(usize, String), Months> = HashMap::new();
     for (number, month) in months.iter().enumerate() {
         for section in &month.sections {
@@ -35,13 +39,20 @@ pub(super) fn ask_where_one_is_missing(months: &mut [Month]) {
                 headings.push(Seen::default());
             }
             let heading = &mut headings[place];
-            heading.months |= 1 << number;
+            if section.is_plain || section.has_amounts_under() {
+                heading.months |= 1 << number;
+            }
             for row in &section.rows {
                 if !row.cells.is_empty() {
                     in_use |= 1 << number;
                     heading.is_used = true;
                 }
-                *rows.entry((place, key_of(row))).or_default() |= 1 << number;
+                // A spare one says nothing of the amounts of the others.
+                if row.name.is_some() || !row.cells.is_empty() {
+                    let label = label_key(names, section, row);
+                    *labels.entry((place, label)).or_default() |= 1 << number;
+                    *rows.entry((place, name_key(row))).or_default() |= 1 << number;
+                }
             }
         }
     }
@@ -64,17 +75,26 @@ pub(super) fn ask_where_one_is_missing(months: &mut [Month]) {
         let of_missing: HashSet<&str> = of_missing.map(|((_, name), _)| name.as_str()).collect();
         for section in &mut month.sections {
             let place = places[&section.key];
-            for row in &mut section.rows {
-                let name = key_of(row);
-                let is_of_missing = of_missing.contains(&*name);
-                let has = rows.get(&(place, name)).copied().unwrap_or_default();
-                row.is_unsure |= is_of_missing || has & others == 0;
+            let is_asking = |row: &SheetRow| {
+                let has = labels.get(&(place, label_key(names, section, row)));
+                let is_only_here = has.is_none_or(|has| has & others == 0);
+                is_only_here || of_missing.contains(&*name_key(row))
+            };
+            let asking: Vec<bool> = section.rows.iter().map(is_asking).collect();
+            for (row, asks) in section.rows.iter_mut().zip(asking) {
+                row.is_unsure |= asks;
             }
         }
     }
 }
 
 /// Those without a name count as one.
-fn key_of(row: &SheetRow) -> String {
+fn name_key(row: &SheetRow) -> String {
     row.name.as_deref().map(short_key).unwrap_or_default()
+}
+
+fn label_key(names: &RowNames, section: &Section, row: &SheetRow) -> String {
+    let label = |name: &str| names.shown(name, names.part(name, section.part));
+    let label = row.name.as_deref().map(label);
+    label.map(|name| normalize_name(&name)).unwrap_or_default()
 }

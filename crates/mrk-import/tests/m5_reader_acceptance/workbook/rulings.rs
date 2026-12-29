@@ -1,7 +1,7 @@
 //! The five rules of DEC-582, on workbooks written here. Every name and amount is invented.
 
 use super::headings::{
-    IN, NONE, NOT, OUT, SAVED, as_answers, asking, asks, keys, known, labels, list, list_of,
+    Given, IN, NONE, NOT, OUT, SAVED, as_answers, asking, asks, keys, known, labels, list, list_of,
     proposals, read, read_exactly, wanted,
 };
 use super::*;
@@ -255,4 +255,220 @@ fn workbook_ac47_any_row_of_that_month_can_ask() {
     let march = [heading("INGRESOS"), pay(), heading("Total"), gift];
     let sheets = in_march(&march, &others);
     assert_eq!(asking(&sheets, &[(NONE, IN)]), ["Regalo inventado"]);
+}
+
+/// Whether March's gift asks, in a year with these lines.
+fn gift_asks(march: &[Line<'static>], others: &[Line<'static>], given: Given) {
+    let labels = labels(&read(&in_march(march, others), given));
+    let wanted = asks("Regalo inventado", Some(SheetPart::Income));
+    assert!(labels.contains(&wanted), "{labels:?}");
+}
+
+fn gift() -> Line<'static> {
+    line("Regalo inventado", &[(7, "60")])
+}
+
+/// F181: a line that only says a total again doesn't stand for the heading.
+#[test]
+fn workbook_ac47_a_summary_is_not_the_missing_heading() {
+    let written = [heading("INGRESOS"), pay(), heading("GASTOS"), light()];
+    let march = [heading("INGRESOS"), pay(), gift()];
+    for summary in [
+        vec![
+            total("INGRESOS", "AG3*1", "1000"),
+            total("GASTOS", "AG5*1", "20"),
+            total("SALDO", "AG6-AG7", "980"),
+        ],
+        vec![typed("GASTOS", "20")],
+    ] {
+        let march = [&march[..], &summary].concat();
+        let others = [&written[..], &summary].concat();
+        gift_asks(&march, &others, &[("ingresos", IN), ("gastos", OUT)]);
+    }
+    // Above the days it isn't one either.
+    let above = |lines: &[Line<'static>]| {
+        [&[heading("GASTOS"), days_line("", 31, false)][..], lines].concat()
+    };
+    let mut sheets = in_march(&above(&march), &above(&written));
+    sheets[1..].iter_mut().for_each(|s| s.has_days = false);
+    let asked = asking(&sheets, &[("gastos", OUT)]);
+    assert_eq!(asked, ["Regalo inventado"]);
+    // Its line with nothing under it does: that month had no expenses.
+    let empty = [&march[..], &[heading("GASTOS")]].concat();
+    assert!(asking(&in_march(&empty, &written), &[]).is_empty());
+}
+
+/// F182: a name that keeps its remarks is another one with others.
+#[test]
+fn workbook_ac47_a_name_with_other_remarks_is_in_no_other_month() {
+    let to = |name| line(name, &[(8, "300")]);
+    let others = [
+        heading("INGRESOS"),
+        pay(),
+        to("Transferencia (uno)"),
+        to("Transferencia (dos)"),
+        heading("GASTOS"),
+        light(),
+    ];
+    let march = [heading("INGRESOS"), pay(), to("Transferencia (tres)")];
+    let sheets = in_march(&march, &others);
+    assert_eq!(asking(&sheets, &[]), ["Transferencia (tres)"]);
+    // One that loses them is the same name.
+    let others = [
+        heading("INGRESOS"),
+        pay(),
+        to("Transferencia (uno)"),
+        heading("GASTOS"),
+        light(),
+    ];
+    assert!(asking(&in_march(&march, &others), &[]).is_empty());
+}
+
+/// F183: a spare row says nothing of where the others' amounts are.
+#[test]
+fn workbook_ac47_a_spare_row_vouches_for_no_amount_without_a_name() {
+    let nameless = |days: &[(u32, &'static str)]| line("", days);
+    let march = [heading("INGRESOS"), pay(), nameless(&[(7, "60")])];
+    let with = |spare| {
+        let lines = [
+            heading("INGRESOS"),
+            pay(),
+            spare,
+            heading("GASTOS"),
+            light(),
+        ];
+        asking(&in_march(&march, &lines), &[])
+    };
+    assert_eq!(with(nameless(&[])), ["INGRESOS"]);
+    assert!(with(nameless(&[(9, "8")])).is_empty());
+}
+
+/// What the month's own lines and those of months without amounts say is no proof.
+#[test]
+fn workbook_ac47_only_the_months_in_use_say_where_a_name_is() {
+    let unused = |month: usize, name: &'static str| {
+        let row = |name| line(name, &[]);
+        match month {
+            1 => vec![heading("INGRESOS"), pay(), gift(), light()],
+            2..=5 => vec![heading("INGRESOS"), pay(), heading("GASTOS"), water()],
+            _ => vec![
+                heading("INGRESOS"),
+                row("Sueldo inventado"),
+                row(name),
+                heading("GASTOS"),
+                row("Sueldo inventado"),
+            ],
+        }
+    };
+    let sheets = year(|month| unused(month, "Regalo inventado"));
+    assert_eq!(asking(&sheets, &[]), ["Regalo inventado", "Luz inventada"]);
+
+    // A heading without amounts all year is missing in no month, nor are the rows of none.
+    let others = [
+        heading("INGRESOS"),
+        pay(),
+        heading("AHORRO"),
+        heading("Total"),
+        light(),
+    ];
+    let march = [heading("INGRESOS"), pay(), gift()];
+    assert!(asking(&in_march(&march, &others), &[(NONE, OUT)]).is_empty());
+
+    // What already asked still does.
+    let written = [heading("INGRESOS"), pay(), heading("GASTOS"), light()];
+    let march = [heading("INGRESOS"), pay().without_total(), gift()];
+    let asked = asking(&in_march(&march, &written), &[]);
+    assert_eq!(asked, ["Sueldo inventado", "Regalo inventado"]);
+}
+
+/// F184: calculated on its days all year, it is still what the rest is under.
+#[test]
+fn workbook_ac07_a_name_with_calculated_amounts_that_says_a_part_is_a_heading() {
+    for formula in ["Resumen!B3", "B3*0.1"] {
+        let gastos = || heading("GASTOS").with(9, Cell::Of(formula, "5"));
+        let sheets = all_year(&[heading("INGRESOS"), pay(), gastos(), light()]);
+        let empty = wanted(&[("ingresos", Some(IN)), ("gastos", None)]);
+        assert_eq!(proposals(&sheets), empty, "{formula}");
+        let labels = labels(&read(&sheets, &[("gastos", OUT)]));
+        assert!(labels.contains(&known("Luz inventada", SheetPart::Expense)));
+        assert!(labels.contains(&asks("GASTOS", Some(SheetPart::Expense))));
+        // With nothing but a balance after it, it is a row.
+        let after = line("Saldo inventado", &[(4, "9")]);
+        let sheets = all_year(&[heading("INGRESOS"), pay(), gastos(), after]);
+        assert_eq!(keys(&sheets), ["ingresos"], "{formula}");
+    }
+    // Its first word says one, although the rest says another.
+    let both = line("INGRESOS Y GASTOS", &[(4, "5")]);
+    let sheets = all_year(&[heading("AHORRO"), pay(), both, light()]);
+    assert_eq!(keys(&sheets), ["ahorro", "ingresos y gastos"]);
+    // Followed by a row that nobody used, it is one more.
+    let spare = line("Luz inventada", &[]);
+    let sheets = all_year(&[
+        heading("GASTOS"),
+        water(),
+        line("Ahorro", &[(4, "5")]),
+        spare,
+    ]);
+    assert_eq!(keys(&sheets), ["gastos"]);
+}
+
+/// F185: what the user said of its amounts stays when its rows go to another.
+#[test]
+fn workbook_ac44_an_answered_heading_stays_when_another_takes_its_rows() {
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        line("AHORRO", &[(4, "5")]),
+        heading("Varios"),
+        light(),
+    ];
+    let bytes = bytes(&all_year(&lines));
+    let mut answers = as_answers(&[("ahorro", SAVED), ("ingresos", IN)]);
+    answers.insert("varios".into(), None);
+    let listed = list_of(&bytes, YEAR, &answers).headings;
+    let listed: Vec<_> = listed.into_iter().map(|h| h.key).collect();
+    assert_eq!(listed, ["ingresos", "ahorro", "varios"]);
+    answers.insert("varios".into(), Some(OUT));
+    let read = read_exactly(&bytes, YEAR, &answers).expect("a workbook").0;
+    let wanted = [
+        known("Sueldo inventado", SheetPart::Income),
+        asks("AHORRO", Some(SheetPart::Savings)),
+        known("Luz inventada", SheetPart::Expense),
+    ];
+    assert_eq!(labels(&read), wanted);
+}
+
+/// F187: what is typed above the days is a summary's, and nothing is under it.
+#[test]
+fn workbook_ac45_typed_amounts_above_the_days_begin_no_section() {
+    let own = |name| line(name, &[(4, "5")]);
+    let summary = [own("INGRESOS"), own("GASTOS"), days_line("", 31, false)];
+    let mut sheets = year(|month| {
+        let rows = match month {
+            12 => vec![pay(), gift(), light()],
+            _ => vec![heading("INGRESOS"), pay(), heading("GASTOS"), light()],
+        };
+        [&summary[..], &rows].concat()
+    });
+    sheets[1..].iter_mut().for_each(|s| s.has_days = false);
+    let list = list(&sheets).headings;
+    let of_none: Vec<_> = list.iter().filter(|h| h.key == NONE).collect();
+    assert!(of_none[0].amounts >= 3);
+    let gastos = list.iter().find(|h| h.key == "gastos").unwrap();
+    assert_eq!((gastos.proposed, gastos.months), (Some(OUT), 11));
+}
+
+/// F162: whatever month says something else, and wherever the word is.
+#[test]
+fn workbook_ac42_one_month_with_another_remark_is_enough() {
+    let sheets = year(|month| {
+        let name = match month {
+            6 => "TARJETA (abonos)",
+            _ => "TARJETA (cargos)",
+        };
+        vec![heading(name), light()]
+    });
+    assert_eq!(proposals(&sheets), wanted(&[("tarjeta", None)]));
+    let sheets = all_year(&[heading("GASTOS OTROS"), light()]);
+    assert_eq!(proposals(&sheets), wanted(&[("gastos otros", None)]));
 }

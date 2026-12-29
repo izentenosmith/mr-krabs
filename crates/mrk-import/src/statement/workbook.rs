@@ -258,8 +258,9 @@ impl SourceFile {
             return Err(Refusal::HeadingsChanged.into());
         }
         let mut months = months(&tables, &headings(&tables, answers, false), answers);
-        ask_where_one_is_missing(&mut months);
-        let mut reading = Reading::new(&months, year, currency);
+        let names = RowNames::of(&months);
+        ask_where_one_is_missing(&mut months, &names);
+        let mut reading = Reading::new(&months, names, year, currency);
         for ((number, month), notes) in (1..).zip(&months).zip(notes) {
             reading.notes = notes;
             reading.month(number, month, on_row)?;
@@ -280,7 +281,7 @@ impl SourceFile {
 
 /// Whether each heading listed has its answer, and no other name has one. Of two names together that
 /// are said to be no headings, one can have all that was under the other, which is `known` as one and
-/// isn't listed then. Without its answer it would be a heading again, so it keeps it.
+/// isn't listed then (DEC-582). Without its answer it would be a heading again, so it keeps it.
 fn are_all_answered(list: &WorkbookHeadings, known: &Headings, answers: &HeadingAnswers) -> bool {
     let is_answered = |heading: &WorkbookHeading| match answers.get(&heading.key) {
         // What no heading has can't be told that it is none.
@@ -388,7 +389,7 @@ struct Reading {
 }
 
 impl Reading {
-    fn new(months: &[Month], year: i16, currency: Currency) -> Self {
+    fn new(months: &[Month], names: RowNames, year: i16, currency: Currency) -> Self {
         let counts = WorkbookCounts {
             without_days: count(months.iter().filter(|m| !m.has_days).count()),
             numbers_outside: count(months.iter().map(|m| m.numbers_outside).sum()),
@@ -399,7 +400,7 @@ impl Reading {
         Self {
             year,
             currency,
-            names: RowNames::of(months),
+            names,
             notes: Notes::new(),
             places: HashMap::new(),
             label_months: Vec::new(),
