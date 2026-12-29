@@ -555,3 +555,158 @@ fn workbook_ac07_the_list_is_refused_or_has_no_total_when_it_can_t_tell() {
     let list = file.workbook_headings(YEAR, Currency::CLP, &HeadingAnswers::new(), &mut spent);
     assert_eq!(list.err(), Some(Refusal::DaysUnreadable));
 }
+
+/// The rows that no heading has, of what its list says.
+fn of_no_heading(sheets: &[Sheet]) -> Vec<String> {
+    let list = list_of(&bytes(sheets), YEAR, &HeadingAnswers::new());
+    let none = list.headings.into_iter().find(|h| h.key == NONE);
+    none.map(|heading| heading.rows).unwrap_or_default()
+}
+
+/// F180: only what the user confirmed says the part of a name.
+#[test]
+fn workbook_ac09_a_part_comes_from_one_confirmed_heading_or_from_none() {
+    let bread = |days| line("Pan ficticio", days);
+    let depends = [heading("PLANTA"), bread(&[(4, "9")])];
+    // COMIDA has no amounts, so nobody was asked about it.
+    let unasked = [heading("INGRESOS"), pay(), heading("COMIDA"), bread(&[])];
+    let two = [
+        heading("INGRESOS"),
+        pay(),
+        bread(&[(5, "8")]),
+        heading("GASTOS"),
+        bread(&[(6, "7")]),
+    ];
+    for first in [&unasked[..], &two[..]] {
+        let sheets = all_year(&[first, &depends[..]].concat());
+        let labels = labels(&read(&sheets, &[("planta", DEPENDS)]));
+        assert!(labels.contains(&asks("Pan ficticio", None)), "{labels:?}");
+    }
+}
+
+/// F180: a formula ends the section when it is calculated from all its rows.
+#[test]
+fn workbook_ac45_only_a_formula_over_every_row_closes_a_section() {
+    let copy = |days: &[(u32, &'static str)]| {
+        let of_day = |line: Line<'static>, (day, formula): &(u32, &'static str)| {
+            line.with(*day, Cell::Of(formula, "57"))
+        };
+        days.iter().fold(heading("Copia ficticia"), of_day)
+    };
+    let own = heading("GASTOS").with(4, Cell::Number("100"));
+    for (gastos, copy, closes) in [
+        // Rows apart, and with one of another sheet.
+        (heading("GASTOS"), copy(&[(1, "C5*1+F7*1")]), false),
+        (heading("GASTOS"), copy(&[(1, "Resumen!B3+C5*1")]), false),
+        // Another formula each day.
+        (
+            heading("GASTOS"),
+            copy(&[(1, "C5*1+D6*1"), (2, "F7*1")]),
+            true,
+        ),
+        // All but the heading's own amounts.
+        (own, copy(&[(1, "C5*1+D6*1+F7*1")]), true),
+    ] {
+        let lines = [
+            heading("INGRESOS"),
+            pay(),
+            gastos,
+            light(),
+            water(),
+            shop(),
+            copy,
+            line("Colegio ficticio", &[(8, "40")]),
+        ];
+        let wanted: &[&str] = if closes { &["Colegio ficticio"] } else { &[] };
+        assert_eq!(of_no_heading(&only(4, &lines)), wanted);
+    }
+}
+
+/// F180: a line whose formulas name too many rows apart counts as calculated from all of them.
+#[test]
+fn workbook_ac45_a_line_over_too_many_rows_apart_closes_a_section() {
+    // Each one names 60 lines, fewer than are followed.
+    let every_fourth = |first: u32| {
+        let lines = (0..60).map(|n| format!("B{}*1", first + 4 * n));
+        lines.collect::<Vec<_>>().join("+")
+    };
+    let (one, other) = (every_fourth(3), every_fourth(5));
+    let mut lines = vec![heading("GASTOS")];
+    lines.extend(std::iter::repeat_n(line("Luz ficticia", &[(1, "10")]), 240));
+    let copy = heading("Copia ficticia").with(1, Cell::Of(&one, "600"));
+    lines.push(copy.with(2, Cell::Of(&other, "600")));
+    lines.push(shop());
+    assert_eq!(of_no_heading(&only(4, &lines)), ["Farmacia"]);
+}
+
+/// F180: also when it is income that is missing.
+#[test]
+fn workbook_ac47_an_income_with_one_amount_asks_when_its_heading_is_missing() {
+    let sheets = year(|month| {
+        let refund: &[_] = if month == 3 { &[(5, "90")] } else { &[] };
+        let mut lines = vec![
+            heading("GASTOS"),
+            light(),
+            heading("INGRESOS"),
+            pay(),
+            line("Reembolso ficticio", refund),
+        ];
+        if month == 3 {
+            lines.remove(2);
+        }
+        lines
+    });
+    let labels = labels(&read(&sheets, &[]));
+    let wanted = asks("Reembolso ficticio", Some(SheetPart::Expense));
+    assert!(labels.contains(&wanted), "{labels:?}");
+}
+
+/// F180: after its section ends, the user says what they are.
+#[test]
+fn workbook_ac45_rows_without_a_name_have_the_part_of_where_they_are() {
+    let lines = [
+        heading("GASTOS"),
+        line("", &[(2, "20")]),
+        heading("Total"),
+        line("", &[(3, "30")]),
+    ];
+    let labels = labels(&read(&all_year(&lines), &[(NONE, IN)]));
+    let parts: Vec<_> = labels.iter().map(|label| (&*label.0, label.1)).collect();
+    let wanted = [SheetPart::Expense, SheetPart::Income].map(|part| ("GASTOS", Some(part)));
+    assert_eq!(parts, wanted);
+}
+
+/// F180: a dash is a total of nothing.
+#[test]
+fn workbook_ac47_a_dash_in_the_total_s_column_is_a_total() {
+    let lines = [
+        heading("GASTOS"),
+        light().without_total(),
+        water().with(TOTAL, Cell::Text("-")),
+    ];
+    assert_eq!(asking(&all_year(&lines), &[]), ["Luz inventada"]);
+}
+
+/// F180: a row that may be a sum counts among those of a heading's own amounts.
+#[test]
+fn workbook_ac47_a_heading_s_own_sum_is_none_of_the_rows_that_others_add_up() {
+    let tip = |formula| heading("Propina ficticia").with(5, Cell::Of(formula, "7"));
+    let all = [(2, "20"), (3, "30"), (5, "7")];
+    let lines = [line("GASTOS", &all), light(), water(), tip("C3*0.35")];
+    let (_, read) = in_april(&lines, &[]);
+    assert_eq!(read.counts.sums, 1);
+    // Once it is left out, a sum further down is still seen.
+    let lines = [
+        line("GASTOS", &all[..2]),
+        light(),
+        water(),
+        tip("C3*0.35"),
+        heading("INGRESOS"),
+        pay(),
+        line("Gastado ficticio", &all),
+    ];
+    let (labels, read) = in_april(&lines, &[]);
+    assert_eq!(read.counts.sums, 1);
+    let wanted = asks("Gastado ficticio", Some(SheetPart::Income));
+    assert!(labels.contains(&wanted), "{labels:?}");
+}

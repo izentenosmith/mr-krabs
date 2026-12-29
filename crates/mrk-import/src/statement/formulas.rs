@@ -396,4 +396,24 @@ mod tests {
         formulas.add(12, 2, &copy);
         assert_eq!(formulas.get(12, 2), None);
     }
+
+    #[test]
+    fn a_copied_formula_names_the_lines_beside_its_own() {
+        let mut formulas = Formulas::default();
+        let first = XlsxFormulaMetadata::Shared {
+            shared_index: 4,
+            range: None,
+            formula: "B3+B4+B7*2".into(),
+        };
+        formulas.add(10, 1, &first);
+        let copy = XlsxFormulaMetadata::SharedDerived { shared_index: 4 };
+        formulas.add(12, 1, &copy);
+        let lines = |line| {
+            let lines = formulas.sources(line, 1).and_then(Sources::lines);
+            lines.map(Iterator::collect::<Vec<_>>)
+        };
+        // Those that touch are one run.
+        assert_eq!(lines(10), Some(vec![(3, 4), (7, 7)]));
+        assert_eq!(lines(12), Some(vec![(5, 6), (9, 9)]));
+    }
 }
