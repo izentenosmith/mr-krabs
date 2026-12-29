@@ -9,6 +9,7 @@ import {
   ApiError,
   type ImportBatchDto,
   type ImportDetectDto,
+  type ImportFilter,
   type ImportProfileChoice,
   type ImportProgressDto,
   type ImportStageInput,
@@ -38,7 +39,7 @@ export interface Matching {
   path: string;
   found: ImportDetectDto;
   /** The open review it takes the place of ("Usar otras columnas…"). */
-  replaces?: Pick<ImportBatchDto, "id" | "accountId" | "profileId">;
+  replaces?: Pick<ImportBatchDto, "id" | "accountId" | "profileId"> & { filter?: ImportFilter };
   /** What the user had chosen, when the page is opened again with Rust's refusal. */
   form?: ColumnsForm;
   accountId?: string;

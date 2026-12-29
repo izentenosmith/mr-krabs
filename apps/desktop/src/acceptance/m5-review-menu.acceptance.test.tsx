@@ -11,8 +11,8 @@ import { account, detail } from "./harness";
 import { me } from "./m3-fixtures";
 import { detected, mapping, PATH, profile } from "./m5-import-fixtures";
 import { chosen, menuItem, prepare, select, staged } from "./m5-import-screen";
-import { api, bare, clp, corrects, couple, db, FILE, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
-import { button, dialog, dialogGone, focused, openTable, patch, press, rowOf, save, saved, shows, title } from "./m5-review-screen";
+import { api, bare, clp, corrects, couple, db, deferred, FILE, ID, load, resetReview, row, unknown } from "./m5-review-fixtures";
+import { button, dialog, dialogGone, focused, openRow, openTable, patch, press, primary, rowOf, save, saved, shows, title } from "./m5-review-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -136,6 +136,43 @@ describe("C35: Crear regla…", () => {
   });
 });
 
+describe("an answer that comes late", () => {
+  it("leaves alone the dialog opened meanwhile, and where its focus goes back", async () => {
+    load([row(9, "CINE"), row(10, "LUZ")]);
+    await openTable();
+    const proposal = deferred<Awaited<ReturnType<typeof api.rule.propose>>>();
+    api.rule.propose.mockReturnValueOnce(proposal.promise);
+    fireEvent.click(await menuItem("CINE", "Crear regla…"));
+    const d = await openRow("LUZ");
+    await act(async () => {
+      proposal.resolve(await api.rule.propose({ type: "row", rowId: "r-9" }));
+      await proposal.promise;
+    });
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await dialogGone();
+    await focused(() => rowEl("LUZ"));
+  });
+
+  it("after No sugerir más… nothing is imported until the counts are the new ones", async () => {
+    load([row(9, "LIDER", { categorySource: "suggested" })]);
+    await openTable("?filter=all");
+    await rowOf("LIDER");
+    const counts = deferred<Awaited<ReturnType<typeof api.import.get>>>();
+    api.import.get.mockReturnValueOnce(counts.promise);
+    fireEvent.click(await menuItem("LIDER", "No sugerir más esta categoría"));
+    await waitFor(() => expect(api.import.get).toHaveBeenCalledTimes(2));
+    fireEvent.click(await primary());
+    expect(api.import.commit).not.toHaveBeenCalled();
+    await act(async () => {
+      counts.resolve(db.batches.find((b) => b.id === ID)!);
+      await counts.promise;
+    });
+    expect(await screen.findByRole("button", { name: /^Importar/ })).toHaveAttribute("aria-describedby");
+    fireEvent.click(await primary());
+    expect(api.import.commit).not.toHaveBeenCalled();
+  });
+});
+
 describe("C36: Usar otras columnas…", () => {
   const formats = () => {
     db.profiles = [profile("p-1", "Banco Prueba")];
@@ -182,6 +219,37 @@ describe("C36: Usar otras columnas…", () => {
     expect(api.import.stage).not.toHaveBeenCalled();
   });
 
+  it("Cancelar on Asociar columnas returns to the filter it was in", async () => {
+    formats();
+    load([row(9, "CINE"), bare(10, "KIOSCO")]);
+    await openTable("?filter=all");
+    fireEvent.click((await readAgain()).getByRole("button", { name: "Elegir archivo" }));
+    await title("Asociar columnas");
+    await press("Cancelar");
+    await title("Revisar importación");
+    expect(await screen.findByRole("radio", { name: /^Todas/ })).toBeChecked();
+  });
+
+  it("can be cancelled while it reads, and the review stays", async () => {
+    formats();
+    load([row(9, "CINE")]);
+    const app = await openTable();
+    const d = await readAgain();
+    const reading = deferred<never>();
+    api.import.detect.mockReturnValueOnce(reading.promise);
+    api.import.cancel.mockImplementation(() => {
+      reading.reject(new ApiError("IMPORT_CANCELLED", "x"));
+      return Promise.resolve(true);
+    });
+    fireEvent.click(d.getByRole("button", { name: "Elegir archivo" }));
+    await waitFor(() => expect(api.import.detect).toHaveBeenCalled());
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await dialogGone();
+    expect(api.import.cancel).toHaveBeenCalledTimes(1);
+    expect(app.at()).toBe(`/import/${ID}`);
+    await focused(() => screen.getByRole("button", { name: "Más acciones" }));
+  });
+
   it("another file, or a damaged one, is refused in the dialog, which stays open", async () => {
     formats();
     load([row(9, "CINE")]);
@@ -216,10 +284,13 @@ describe("C36: Usar otras columnas…", () => {
   });
 
   it("isn't in the menu of a PDF", async () => {
-    load([row(9, "CINE")], { fileName: "cartola-dic.pdf", checks: null });
-    const first = await openTable();
-    expect((await actions()).queryByRole("menuitem", { name: "Usar otras columnas…" })).not.toBeInTheDocument();
-    first.unmount();
+    const sum = { kind: "charges", date: null, file: clp("$8.500"), read: clp("$8.500"), matches: true } as const;
+    for (const checks of [null, [sum]]) {
+      load([row(9, "CINE")], { fileName: "cartola-dic.pdf", checks });
+      const pdf = await openTable();
+      expect((await actions()).queryByRole("menuitem", { name: "Usar otras columnas…" })).not.toBeInTheDocument();
+      pdf.unmount();
+    }
     load([row(9, "CINE")], { fileName: FILE });
     await openTable();
     expect((await actions()).getByRole("menuitem", { name: "Usar otras columnas…" })).toBeInTheDocument();
@@ -256,7 +327,7 @@ describe("F106: names that aren't remembered", () => {
   const WHOLE = "Sirven solo para esta importación: el formato es del hogar y la cuenta no se comparte completa.";
 
   it("says only that much when the format was deleted, and why when it is there", async () => {
-    db.profiles = [];
+    db.profiles = [profile("p-other", "Otro banco", { mapping })];
     load([bare(9, "KIOSCO")], {}, names);
     const first = await openTable();
     expect(await screen.findByText(SHORT)).toBeInTheDocument();

@@ -140,7 +140,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
           </div>
         </>
       )}
-      {isReadingAgain && batch && <ReadAgainDialog batch={batch} onClose={() => setReadingAgain(false)} focusOpener={() => menu.current?.focus()} />}
+      {isReadingAgain && batch && <ReadAgainDialog batch={batch} filter={filter} onClose={() => setReadingAgain(false)} focusOpener={() => menu.current?.focus()} />}
       {isDiscarding && (
         <ConfirmDialog
           title={t("import.discard.title")}
