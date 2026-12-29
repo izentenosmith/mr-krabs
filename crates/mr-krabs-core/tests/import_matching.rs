@@ -1240,7 +1240,8 @@ fn a_purchase_picked_up_midway_is_found_by_the_cards_days() {
     env.accounts.insert("section", section);
     for (account, currency) in [("card", "CLP"), ("section", "USD")] {
         let entry = env.purchase(account, &format!("Compra {account}"), 3, (5_000, currency));
-        let row = env.put(account, account, "2026-11-05", "COMERCIO", -5_000);
+        // The bank dates every cuota on the day of the purchase: the fourth is due in November.
+        let row = env.put(account, account, "2026-08-05", "COMERCIO", -5_000);
         let set =
             format!("installment_no = 4, installment_total = 6, currency_code = '{currency}'");
         env.set(&row, &set);

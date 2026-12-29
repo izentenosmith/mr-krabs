@@ -334,11 +334,8 @@ impl Review<'_> {
             return Vec::new();
         };
         let days = self.accounts.get(&l.account_id).and_then(|a| a.card_days);
-        let due = days.and_then(|d| d.open_cycle(&l.date.to_string()).ok());
-        let is_due_with = |c: &RecordedCuota| {
-            let month = due.as_ref().and_then(|cycle| cycle.due.get(..7));
-            month == Some(c.due_month.as_str())
-        };
+        let due = days.and_then(|d| d.due_month(&l.date.to_string(), number).ok());
+        let is_due_with = |c: &RecordedCuota| due.as_deref() == Some(c.due_month.as_str());
         let mut found: Vec<(bool, usize)> = self
             .payments
             .cuotas(l, total - number)
