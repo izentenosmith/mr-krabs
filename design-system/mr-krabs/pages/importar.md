@@ -599,7 +599,7 @@ movimiento nuevo"; they are drawn here to place them.
   cuotas shared with someone else), Rust keeps it aside: `split` is null, "Compartido" doesn't show and Commit doesn't write it. It
   comes back, before any split of a recurring item, with a choice that can use it, "No omitir" included.
 - Shared with nobody else: "Agrega a alguien para compartir o cancela." *(DEC-580)*. The transaction form keeps its own text,
-  which names the "Compartir" switch that this dialog doesn't have.
+  which names the "Compartir" switch that this dialog doesn't have. With somebody but no member: "Agrega a alguien del hogar."
 - For one row that can't be shared the menu item is `aria-disabled` with "Solo se comparten gastos nuevos de una
   cuenta personal."; a merged row keeps the split it has.
 

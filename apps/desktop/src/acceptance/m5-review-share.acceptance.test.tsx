@@ -165,7 +165,7 @@ describe("C30: sharing one row", () => {
     ["percentNotHundred", "Los porcentajes deben sumar 100 %."],
     ["noSecondPerson", "Agrega a alguien para compartir o cancela."],
     ["empty", "Agrega a alguien para compartir o cancela."],
-    ["noMember", "Agrega a alguien para compartir o cancela."],
+    ["noMember", "Agrega a alguien del hogar."],
     ["noHouseholdPart", "El hogar debe quedarse con una parte; agrega a alguien del hogar o cambia los montos."],
   ])("each reason has its text: %s", async (reason, text) => {
     review([mine(9, "CINE")]);

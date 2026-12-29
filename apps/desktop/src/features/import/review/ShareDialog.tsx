@@ -65,12 +65,12 @@ function refusalText(reason: string) {
       return "import.review.cantShare";
     case "noSecondPerson":
     case "empty":
-    case "noMember":
       return "import.review.shareWithSomeone";
     // With several rows there is no remainder to explain them.
     case "notWithInstallments":
     case "percentNotHundred":
     case "noHouseholdPart":
+    case "noMember":
       return `errors.field.${reason}`;
     default:
       return wholeSplitMessage(reason);
