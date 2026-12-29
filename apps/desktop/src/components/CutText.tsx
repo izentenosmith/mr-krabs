@@ -116,17 +116,23 @@ export function CutText({
   }, []);
 
   // A row's button takes its width once the row holds focus or the pointer, and may cut a name only
-  // then (X-1016): while either lasts, the names are measured again whenever their width changes.
+  // then (X-1016), and a refetch may rename one: while either lasts, the names are read again whenever
+  // their width or their text changes.
   const isActive = hint.focus || hint.hover;
   useEffect(() => {
     const el = ref.current;
     const row = el?.closest<HTMLElement>("[data-cut-row]");
     if (!isActive || !el || !row) return;
-    const observer = new ResizeObserver(() =>
-      setHint((h) => (h.focus || h.hover ? { ...h, cut: isCut(el), list: h.focus ? cutList(row, el) : null } : h)),
-    );
-    for (const name of row.querySelectorAll("[data-cut-text]")) observer.observe(name);
-    return () => observer.disconnect();
+    const read = () =>
+      setHint((h) => (h.focus || h.hover ? { ...h, cut: isCut(el), list: h.focus ? cutList(row, el) : null } : h));
+    const widths = new ResizeObserver(read);
+    for (const name of row.querySelectorAll("[data-cut-text]")) widths.observe(name);
+    const texts = new MutationObserver(read);
+    texts.observe(row, { subtree: true, childList: true, characterData: true });
+    return () => {
+      widths.disconnect();
+      texts.disconnect();
+    };
   }, [isActive]);
 
   // While the row holds keyboard focus only its list shows; otherwise the hovered cut name.

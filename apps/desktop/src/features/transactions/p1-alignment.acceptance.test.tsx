@@ -141,7 +141,7 @@ describe("1 · the header row fits the window (SB-1)", () => {
     renderPage();
     await pressable();
     // jsdom has no layout: the widths are measured in the browser (session log).
-    expect(await screen.findByLabelText("Miembro")).toHaveClass("max-w-40", "truncate");
+    expect(await screen.findByLabelText("Miembro")).toHaveClass("max-w-40", "shrink-0", "truncate");
     expect(document.getElementById("tx-filter")).toHaveClass("min-w-0", "truncate");
     expect(screen.getByRole("heading", { name: "Transacciones" })).toHaveClass("shrink-0");
   });
@@ -199,6 +199,13 @@ describe("2 · a shared row in a narrow list (Design/DEC-1040)", () => {
     ]);
   });
 
+  it.each([[255, true], [256, false]])("a %ipx description column: narrow is %s", async (px, isNarrow) => {
+    setWidth(px);
+    renderPage();
+    const word = within(await row(/Cena de cumpleaños/)).getByText("Compartido");
+    await waitFor(() => expect(word.classList.contains("sr-only")).toBe(isNarrow));
+  });
+
   it("in a wide list the word stays and the mark has no tooltip", async () => {
     setWidth(320);
     renderPage();
@@ -247,6 +254,13 @@ describe("4 · empty and filtered lists (SB-6, Design/DEC-1011)", () => {
     expect(onClearDrillDown).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("heading", { name: "Transacciones" })).toHaveFocus();
   });
+  it("a member filter says so even when the household can't be read", async () => {
+    api.app.bootstrap.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.tx.list.mockResolvedValue(txPage());
+    renderPage({ memberId: "m-2" });
+    expect(await screen.findByText("No hay movimientos con este filtro.")).toBeInTheDocument();
+    expect(api.tx.list).toHaveBeenLastCalledWith(expect.objectContaining({ memberId: "m-2" }));
+  });
   it("with no filter the list invites to record the first one", async () => {
     renderPage();
     expect(await screen.findByText("Aún no hay transacciones")).toBeInTheDocument();
@@ -274,6 +288,18 @@ describe("5 · the total line's message goes with the line (Design/DEC-1016 rule
     await settle();
     expect(d.queryByText(mismatch)).toBeNull();
   });
+  it("a refusal that arrives once the line is gone still says the save failed", async () => {
+    const answer = deferred<never>();
+    api.tx.create.mockReturnValue(answer.promise);
+    renderPage();
+    const d = await shared();
+    fireEvent.click(button("Guardar", d));
+    await waitFor(() => expect(api.tx.create).toHaveBeenCalled());
+    fireEvent.click(d.getByRole("radio", { name: "Transferencia" }));
+    await act(async () => answer.reject(new ApiError("VALIDATION", "x", { split: "errors.field.missing" })));
+    expect(await d.findByText("Revisa los datos ingresados.")).toBeInTheDocument();
+    expect(d.queryByText(mismatch)).toBeNull();
+  });
 });
 
 describe("6 · the Cuotas preview (Design/DEC-1011)", () => {
@@ -299,6 +325,15 @@ describe("7 · shapes (SB-22, DS-12)", () => {
     expect(remove.compareDocumentPosition(friend.getByText("—")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.change(friend.getByRole("combobox", { name: "Nombre" }), { target: { value: "javi" } });
     expect(friend.getByRole("listbox")).toHaveClass("z-40");
+  });
+});
+
+describe("7 · the table's shapes (SB-22)", () => {
+  it("the header follows the card's corners, and Estado's text is not set on the line's baseline", async () => {
+    renderPage();
+    const r = await row(/Feria Prueba/);
+    expect(screen.getByRole("table").querySelector("thead")).toHaveClass("rounded-t-lg");
+    expect(within(r).getByText("Liquidado").closest("span.items-center")).toHaveClass("flex");
   });
 });
 
@@ -412,6 +447,31 @@ describe("8 · saving and deleting keep focus (Design/DEC-1005, X-1018)", () => 
     fireEvent.click(button("Guardar", d));
     await waitFor(() => expect(api.tx.update).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole("heading", { name: "Transacciones", hidden: true })).toHaveFocus());
+  });
+});
+
+describe("8 · focus after a rule that can't open", () => {
+  it("goes back to the page from the toast that offered it, which is leaving", async () => {
+    api.category.tree.mockImplementation(async (q?: { kind?: string }) =>
+      q?.kind === "income" ? [leaf("i1", "income", "Sueldo")] : [leaf("e1", "expense", "Supermercado"), leaf("e2", "expense", "Farmacia")],
+    );
+    api.rule.propose.mockResolvedValue({ texts: ["Feria"], categoryId: "e2", scope: "household", isCovered: false });
+    api.tx.update.mockResolvedValue(detail({ categoryId: "e2" }));
+    renderPage();
+    await pressable();
+    const r = await row(/Feria Prueba/);
+    act(() => r.focus());
+    fireEvent.click(r);
+    const d = within(await screen.findByRole("dialog"));
+    fill(d, "Categoría", "e2");
+    fireEvent.click(button("Guardar", d));
+    const offer = await screen.findByRole("button", { name: "Crear regla" });
+    await waitFor(() => expect(r).toHaveFocus());
+    api.account.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.category.tree.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    act(() => offer.focus());
+    fireEvent.click(offer);
+    await waitFor(() => expect(r).toHaveFocus());
   });
 });
 

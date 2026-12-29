@@ -175,7 +175,7 @@ export function TransactionsPage({
   const drillWaiting = categoryId !== undefined && category === undefined;
   const lineShown = !!onClearDrillDown && !drillWaiting && (drillShown || member !== undefined);
   // What "Quitar filtro" clears: the account select keeps its choice (DEC-61).
-  const isFiltered = member !== undefined || Object.values(filter).some((v) => v !== undefined);
+  const isFiltered = listMemberId !== undefined || Object.values(filter).some((v) => v !== undefined);
   const clearDrillDown = () => {
     onClearDrillDown?.();
     title.current?.focus(); // the line goes away: focus isn't lost with it
@@ -225,10 +225,12 @@ export function TransactionsPage({
     const target = focusOnceClosed.current;
     if (isDialogOpen || !target) return;
     focusOnceClosed.current = null;
-    // After the press that closed it, and only if nothing took focus meanwhile (R10). The list may be
-    // scrolled: it keeps its place.
+    // After the press that closed it, and only if nothing took focus meanwhile (R10): a toast doesn't
+    // count, the one whose action opened the dialog is leaving. The list may be scrolled: it keeps
+    // its place.
     setTimeout(() => {
-      if (document.activeElement !== document.body) return;
+      const held = document.activeElement;
+      if (held !== document.body && !held?.closest("[data-sonner-toast]")) return;
       const to = target();
       (to?.isConnected ? to : nuevoOrTitle())?.focus({ preventScroll: true });
     }, 0);

@@ -39,7 +39,7 @@ import { DetailsForm, type DetailsDraft } from "./DetailsForm";
 import { hasHiddenAccount, hiddenOwnerId, isDetailsOnly, isHalfHiddenPayment, nameOf } from "./hiddenEntry";
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { initialSplit, splitText, toSplitInput, TOTAL_LINE_MESSAGE } from "./splitForm";
+import { initialSplit, splitText, toSplitInput, TOTAL_LINE_MESSAGE, wholeSplitMessage } from "./splitForm";
 import { useSplitField } from "./useSplitField";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
@@ -543,8 +543,10 @@ function TxForm({
   const splitPreview = useLivePreview(splitInput, previewSplit);
   // A household account or a type that can't share (transactions.md "Type changes").
   const noPreview = householdSource || !shareable;
-  // "Revisa la línea de total" goes with that line (MASTER §7.1, Design/DEC-1016), whichever came first.
+  // "Revisa la línea de total" goes with that line (MASTER §7.1, Design/DEC-1016).
   const totalLineShown = partsShown && !noPreview;
+  const isTotalLineShown = useRef(totalLineShown); // when a refusal arrives, not when the save was sent
+  isTotalLineShown.current = totalLineShown;
   const { messages: splitMessages, setMessages: setSplitMessages } = splitField;
   useEffect(() => {
     if (!totalLineShown && splitMessages.includes(TOTAL_LINE_MESSAGE))
@@ -623,7 +625,12 @@ function TxForm({
         } else return false;
         return true;
       };
-      if (splitField.refused(raw, split, payerId, { onReason })) return;
+      // With no total line to point at, the refusal still shows, in general words.
+      const message = (reason: string) => {
+        const key = wholeSplitMessage(reason);
+        return key === TOTAL_LINE_MESSAGE && !isTotalLineShown.current ? "errors.code.VALIDATION" : key;
+      };
+      if (splitField.refused(raw, split, payerId, { onReason, message })) return;
       if (
         error.code === "CONFLICT" &&
         initial?.split &&

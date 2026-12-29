@@ -1,5 +1,5 @@
 // CutText's own rules, on a minimal row: N-209 (T4), DEC-274, DEC-275.
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { leafWith, stubCut } from "@/test/cutText";
 
@@ -133,13 +133,17 @@ describe("CutText", () => {
   describe("a name cut only after its row took focus", () => {
     const original = globalThis.ResizeObserver;
     let resized: (() => void)[] = [];
+    let watched: (string | null)[] = [];
     beforeEach(() => {
       resized = [];
+      watched = [];
       globalThis.ResizeObserver = class {
         constructor(run: ResizeObserverCallback) {
           resized.push(() => run([], this as unknown as ResizeObserver));
         }
-        observe() {}
+        observe(el: Element) {
+          watched.push(el.textContent);
+        }
         unobserve() {}
         disconnect() {}
       } as unknown as typeof ResizeObserver;
@@ -153,6 +157,7 @@ describe("CutText", () => {
       act(() => screen.getByRole("button").focus());
       await settle();
       expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+      expect(watched).toEqual(expect.arrayContaining([name, sub]));
       cut.add(name);
       layout();
       expect(await screen.findByRole("tooltip", { name })).toBeInTheDocument();
@@ -185,6 +190,43 @@ describe("CutText", () => {
       await settle();
       expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     });
+  });
+
+  it("while its row holds focus, the tooltip follows a name that changes", async () => {
+    const renamed = "Otra categoría de prueba igual de larga";
+    cut.add(name).add(renamed);
+    const at = (text: string) => (
+      <div {...CUT_ROW}>
+        <button type="button">
+          <CutText>{text}</CutText>
+        </button>
+      </div>
+    );
+    const { rerender } = render(at(name));
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button").focus());
+    expect(await screen.findByRole("tooltip", { name })).toBeInTheDocument();
+    rerender(at(renamed));
+    expect(await screen.findByRole("tooltip", { name: renamed })).toBeInTheDocument();
+  });
+
+  it("the row's list follows a name that changes too", async () => {
+    const renamed = "Otra categoría de prueba igual de larga";
+    cut.add(name).add(sub).add(renamed);
+    const at = (text: string) => (
+      <div {...CUT_ROW}>
+        <button type="button">
+          <CutText>{name}</CutText>
+        </button>
+        <CutText>{text}</CutText>
+      </div>
+    );
+    const { rerender } = render(at(sub));
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button").focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(sub);
+    rerender(at(renamed));
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(renamed));
   });
 
   it("two names with the same explanation say it once (M7/X-729 B2)", async () => {
