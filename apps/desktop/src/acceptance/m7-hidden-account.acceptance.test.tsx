@@ -3,7 +3,7 @@
 // mocked `api`. Synthetic data.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
-import { ApiError, type ReceivableDto, type SettleUpDto, type TxDetailDto, type TxRowDto } from "@mr-krabs/api-client";
+import { ApiError, type CardSummaryDto, type ReceivableDto, type SettleUpDto, type TxDetailDto, type TxRowDto } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   settings: { get: vi.fn() },
   account: { list: vi.fn(), get: vi.fn() },
   category: { tree: vi.fn() },
+  card: { summary: vi.fn() },
   participant: { list: vi.fn() },
   split: { preview: vi.fn() },
   tx: { create: vi.fn(), get: vi.fn(), list: vi.fn(), update: vi.fn(), editDetails: vi.fn(), delete: vi.fn(), restore: vi.fn() },
@@ -244,6 +245,83 @@ describe("a hidden account on screen", () => {
     expect(d.queryByRole("button", { name: "Eliminar" })).toBeNull();
     await waitFor(() => expect(d.getByRole("button", { name: "Cerrar" })).toHaveFocus());
     expect(screen.queryByText("Esto entra en conflicto con datos existentes.")).toBeNull();
+  });
+
+  it("Eliminar reads the entry once, so a second read that fails can't blame a share paid back", async () => {
+    details.rb1 = detail("rb1", "Reembolso Prueba", transfer, { reimbursedParticipantId: "p-1", toAccountId: "a-me" });
+    const d = await openEntry("rb1");
+    const remove = await d.findByRole("button", { name: "Eliminar" });
+    api.tx.delete.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    api.tx.get.mockReset();
+    api.tx.get.mockResolvedValueOnce(reimbursementDetail).mockRejectedValue(new ApiError("INTERNAL", "x"));
+    fireEvent.click(remove);
+    expect(await d.findByText(/^Usa una cuenta de Pareja Prueba que no ves/)).toBeInTheDocument();
+    expect(d.queryByText(/ya hay un reembolso/)).toBeNull();
+  });
+
+  it("the card page: Eliminar on a purchase whose card was hidden while open says where it is deleted", async () => {
+    const card = account("a-card", "Visa Prueba", "credit_card", "$1", { scope: "personal", ownerMemberId: PARTNER });
+    api.account.list.mockResolvedValue([card]);
+    api.account.get.mockResolvedValue({ ...card, openingBalance: null });
+    api.card.summary.mockResolvedValue({
+      accountId: "a-card",
+      currency: "CLP",
+      creditLimit: null,
+      statementDay: null,
+      dueDay: null,
+      used: money("$45.990"),
+      available: null,
+      closed: null,
+      open: null,
+      linked: null,
+      usedShare: null,
+      limitState: null,
+      excluded: [],
+      converted: [],
+      plans: [
+        {
+          entryId: "cu1",
+          accountId: "a-card",
+          description: "Refrigerador Prueba",
+          purchaseDate: "2026-12-20",
+          categoryId: "c1",
+          nextNumber: 1,
+          nextDueMonth: "2027-01",
+          installments: 1,
+          installmentAmount: money("$45.990"),
+          remaining: money("$45.990"),
+        },
+      ],
+    } as unknown as CardSummaryDto);
+    details.cu1 = { ...cuotasDetail, ...visible, accountId: "a-card" };
+    renderApp("/cards/a-card");
+    fireEvent.click(await screen.findByRole("button", { name: /^Ver compra Refrigerador Prueba/ }));
+    const d = within(await screen.findByRole("dialog"));
+    details.cu1 = cuotasDetail;
+    api.tx.delete.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    fireEvent.click(await d.findByRole("button", { name: "Eliminar" }));
+    expect(
+      await d.findByText("Usa una cuenta de Pareja Prueba que no ves. Solo se puede eliminar en el Mac de Pareja Prueba."),
+    ).toBeInTheDocument();
+    expect(d.queryByText(/ya hay un reembolso/)).toBeNull();
+    expect(d.queryByRole("button", { name: "Eliminar" })).toBeNull();
+    await waitFor(() => expect(d.getByRole("button", { name: "Cerrar" })).toHaveFocus());
+  });
+
+  it("a payment's toast has no Deshacer once one of its accounts was hidden while its dialog was open", async () => {
+    const seen = detail("st1", "Pago Prueba", transfer, { isSettlement: true, toAccountId: "a-me" });
+    for (const [now, offered] of [[seen, true], [settlementDetail, false]] as const) {
+      details.st1 = seen;
+      const { unmount } = renderApp("/transactions?entryId=st1");
+      const remove = await within(await screen.findByRole("dialog")).findByRole("button", { name: "Eliminar" });
+      details.st1 = now;
+      fireEvent.click(remove);
+      expect(await screen.findByText("Transacción eliminada")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Deshacer" }) !== null).toBe(offered);
+      toast.dismiss();
+      await waitFor(() => expect(screen.queryByText("Transacción eliminada")).toBeNull());
+      unmount();
+    }
   });
 
   it("a friend's group under the partner cannot be reimbursed here, and says where", async () => {

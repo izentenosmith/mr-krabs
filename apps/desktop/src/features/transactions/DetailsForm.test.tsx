@@ -3,6 +3,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type MemberDto, type TxDetailDto } from "@mr-krabs/api-client";
 
+import { Toaster } from "@/components/ui/sonner";
+
 import { TxDialog, type TxDialogProps } from "./TxDialog";
 
 const members: MemberDto[] = [
@@ -100,10 +102,21 @@ describe("an entry whose account is hidden", () => {
 
   it("Eliminar refused for a share paid back keeps its own message", async () => {
     const onDelete = vi.fn().mockRejectedValue(new ApiError("CONFLICT", "x"));
-    const { d } = renderDialog({ initial: open, onDelete, reread: () => Promise.resolve(open) });
+    const shared: TxDetailDto = { ...open, split: { mode: "equal", shares: [] } };
+    const { d } = renderDialog({ initial: shared, onDelete, reread: () => Promise.resolve(shared) });
     fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
     expect(await d.findByText(/ya hay un reembolso/)).toBeInTheDocument();
     expect(d.getByRole("button", { name: "Eliminar" })).toHaveFocus();
+  });
+
+  it("Eliminar refused on an entry with no shares never says that one was paid back, also when it can't be read again", async () => {
+    render(<Toaster />);
+    const onDelete = vi.fn().mockRejectedValue(new ApiError("CONFLICT", "x"));
+    const { d } = renderDialog({ initial: open, onDelete, reread: () => Promise.reject(new ApiError("INTERNAL", "x")) });
+    fireEvent.click(d.getByRole("button", { name: "Eliminar" }));
+    expect(await screen.findByText("Esto entra en conflicto con datos existentes.")).toBeInTheDocument();
+    expect(d.queryByText(/ya hay un reembolso/)).toBeNull();
+    expect(d.getByRole("button", { name: "Eliminar" })).toBeEnabled();
   });
 
   it("with only the friends' part hidden, the four fields open beside the account's name", async () => {

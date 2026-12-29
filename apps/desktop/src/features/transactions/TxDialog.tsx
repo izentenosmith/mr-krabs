@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
 import { CircleAlertIcon } from "lucide-react";
+import { toast } from "sonner";
 import {
   api,
   ApiError,
@@ -29,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { LockedButton } from "@/features/recurring/LockedButton";
-import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { applyServerErrors, errorCopyKey, fieldMessage } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
 import { CategoryOptionList } from "./CategoryOptionList";
@@ -100,7 +101,7 @@ export interface TxDialogProps {
   reread?: () => Promise<TxDetailDto>;
   /** Create mode only: a quick-add's day and row, or the card page's purchase preset. */
   preset?: TxPreset;
-  /** Edit mode only (and the read-only summary's Eliminar); undo is the caller's. */
+  /** Edit mode only (and the read-only summary's Eliminar). Rejects with the core's refusal, which the dialog shows; undo is the caller's. */
   onDelete?: () => Promise<void>;
   /** The household's default budget mode (`settings_get`); `undefined` while unknown. */
   budgetMode?: BudgetMode;
@@ -253,11 +254,12 @@ async function readHidden({ initial, reread }: Pick<TxDialogProps, "initial" | "
 
 /**
  * "Eliminar" in edit mode (M1's undoable delete; the caller owns undo): `deleting` while it runs.
- * A caller that rejects (an entry with shares, transactions.md "Reimbursed external share") gets
- * the refusal back as `refusal`, shown in the dialog with focus on Eliminar; `turnedHidden` answers
- * a CONFLICT first, and shows its own.
+ * `turnedHidden` answers a CONFLICT first, and shows its own. Else a refusal of an entry with shares
+ * (transactions.md "Reimbursed external share") comes back as `refusal`, shown in the dialog with
+ * focus on Eliminar; of any other entry it is a toast, and the dialog stays as it was.
  */
-function useDelete(onDelete: (() => Promise<void>) | undefined, turnedHidden: () => Promise<boolean>) {
+function useDelete(onDelete: (() => Promise<void>) | undefined, hasShares: boolean, turnedHidden: () => Promise<boolean>) {
+  const { t } = useTranslation();
   const [deleting, setDeleting] = useState(false);
   const [refusal, setRefusal] = useState<ApiError | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -269,7 +271,9 @@ function useDelete(onDelete: (() => Promise<void>) | undefined, turnedHidden: ()
       await onDelete();
     } catch (raw) {
       const error = ApiError.from(raw);
-      if (error.code !== "CONFLICT" || !(await turnedHidden())) setRefusal(error);
+      if (error.code === "CONFLICT" && (await turnedHidden())) return;
+      if (hasShares) setRefusal(error);
+      else toast.error(t(errorCopyKey(error.code)));
     } finally {
       setDeleting(false);
     }
@@ -346,7 +350,7 @@ function ReadOnlyBody({
   onHidden: (turned: Turned) => void;
 }) {
   const { t } = useTranslation();
-  const { deleting, remove, refusal, button } = useDelete(onDelete, async () => {
+  const { deleting, remove, refusal, button } = useDelete(onDelete, !!detail.split, async () => {
     const now = await readHidden({ initial: detail, reread });
     if (!now) return false;
     onHidden({ detail: now, by: "delete" });
@@ -567,7 +571,7 @@ function TxForm({
     if (now) onHidden({ detail: now, draft, by });
     return !!now;
   };
-  const { deleting, remove, refusal, button: deleteButton } = useDelete(onDelete, () => turnedHidden("delete", getValues()));
+  const { deleting, remove, refusal, button: deleteButton } = useDelete(onDelete, !!initial?.split, () => turnedHidden("delete", getValues()));
   const saving = formState.isSubmitting;
   const busy = deleting || saving;
   useEffect(() => onBusy(busy), [busy, onBusy]);

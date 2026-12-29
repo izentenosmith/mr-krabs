@@ -27,8 +27,7 @@ import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 import { categoryName } from "./categoryOptions";
 import { DrillDownLine } from "./DrillDownLine";
 import { ExportCsvButton } from "./ExportCsvButton";
-import { hasHiddenAccount } from "./hiddenEntry";
-import { refreshAfterTxWrite, txListKey } from "./refresh";
+import { refreshAfterTxWrite, rereadTx, txListKey } from "./refresh";
 import { useParticipantNames } from "./settlement";
 import { StateBlock } from "./StateBlock";
 import { TransactionsTable } from "./TransactionsTable";
@@ -289,12 +288,6 @@ export function TransactionsPage({
   const save = async (target: OpenDialog, input: NewTxInput) =>
     afterSave(target, target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input) : await api.tx.create(input));
   const saveDetails = async (target: OpenDialog, input: TxEditDetailsInput) => afterSave(target, await api.tx.editDetails(input));
-  /** The entry as it is now, for a refused save; the list shows it too once its account is hidden. */
-  const reread = async (id: string) => {
-    const now = await api.tx.get(id);
-    if (hasHiddenAccount(now)) void refresh();
-    return now;
-  };
 
   const afterSave = (target: OpenDialog, saved: TxDetailDto) => {
     focusAfter.arm(saved.id, focusNuevo);
@@ -317,25 +310,12 @@ export function TransactionsPage({
     setTimeout(() => (lastFocus.current?.isConnected ? lastFocus.current.focus() : focusNuevo()), 0);
   };
 
-  const remove = async (key: number, detail: TxDetailDto) => {
-    const deletion = txDelete.remove(
-      detail.id,
-      () => {
-        ruleOffer.withdraw();
-        focusAfter.arm(detail.id, focusNuevo);
-        close(key, true);
-      },
-      { inDialog: true, noUndo: hasHiddenAccount(detail) },
-    );
-    try {
-      await deletion;
-    } catch (raw) {
-      // The dialog answers for an entry with shares, and for one whose account was hidden meanwhile.
-      const isHidden = async () => hasHiddenAccount(await reread(detail.id).catch(() => undefined));
-      if (detail.split || (ApiError.from(raw).code === "CONFLICT" && (await isHidden()))) throw raw;
-      txDelete.toastError(raw); // the dialog stays open, nothing changed
-    }
-  };
+  const remove = (key: number, detail: TxDetailDto) =>
+    txDelete.remove(detail, () => {
+      ruleOffer.withdraw();
+      focusAfter.arm(detail.id, focusNuevo);
+      close(key, true);
+    });
 
   return (
     <section
@@ -452,7 +432,7 @@ export function TransactionsPage({
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
           onSubmit={(input) => save(dialog, input)}
           onEditDetails={(input) => saveDetails(dialog, input)}
-          reread={dialog.mode === "edit" && dialog.detail ? () => reread(dialog.detail!.id) : undefined}
+          reread={dialog.mode === "edit" && dialog.detail ? () => rereadTx(queryClient, dialog.detail!.id) : undefined}
           onDelete={dialog.mode === "edit" && dialog.detail ? () => remove(dialog.key, dialog.detail!) : undefined}
         />
       )}

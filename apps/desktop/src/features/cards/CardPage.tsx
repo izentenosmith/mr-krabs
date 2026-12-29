@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { AccountDialogContainer } from "@/features/accounts/AccountDialogContainer";
 import { accountsKey } from "@/features/accounts/queries";
 import { categoryName as nameIn } from "@/features/transactions/categoryOptions";
-import { refreshAfterTxWrite } from "@/features/transactions/refresh";
+import { refreshAfterTxWrite, rereadTx } from "@/features/transactions/refresh";
 import { TxDialog } from "@/features/transactions/TxDialog";
 import { useTxDelete } from "@/features/transactions/useTxDelete";
 import { treeQuery, useTxDialogData } from "@/features/transactions/useTxDialogData";
@@ -149,16 +149,11 @@ export function CardPage({ accountId }: { accountId: string }) {
     void refresh();
   };
 
-  // A shared purchase's delete waits for Rust and shows a refusal in the summary (transactions.md M3).
   const remove = (detail: TxDetailDto) =>
-    txDelete.remove(
-      detail.id,
-      () => {
-        focusAfter.arm(detail.id, focusNew);
-        close();
-      },
-      { inDialog: !!detail.split },
-    );
+    txDelete.remove(detail, () => {
+      focusAfter.arm(detail.id, focusNew);
+      close();
+    });
 
   // By id from the whole tree, archived categories included, as Transacciones names them.
   const categoryName = (id: string) => nameIn(dialogData.trees.expense.data ?? [], id);
@@ -258,6 +253,7 @@ export function CardPage({ accountId }: { accountId: string }) {
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           onOpenChange={(isOpen) => !isOpen && close()}
           onSubmit={savePurchase}
+          reread={dialog.kind === "view" ? () => rereadTx(qc, dialog.detail.id) : undefined}
           onDelete={dialog.kind === "view" ? () => remove(dialog.detail) : undefined}
           categoryName={categoryName}
         />
