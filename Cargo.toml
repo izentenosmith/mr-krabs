@@ -99,8 +99,9 @@ proptest = "1"
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
 log = "0.4"
-# mrk-net's tests only: they reset connections, which the standard library can't.
-socket2 = "0.6"
+# mrk-net: multicast on chosen interfaces (docs/05), and connections that its tests reset.
+if-addrs = "0.15"
+socket2 = { version = "0.6", features = ["all"] }
 # mrk-fixtures only: they write XLSX files.
 miniz_oxide = "0.9.1"
 crc32fast = "1.5"

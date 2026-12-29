@@ -22,6 +22,8 @@ pub(crate) struct Link {
     opened: Instant,
     /// When the last frame went out. Held for a whole frame, so that frames never mix.
     last_sent: Mutex<Instant>,
+    /// Held while the system takes bytes.
+    sending: Mutex<()>,
     /// Why it ended: whatever fails afterwards fails for this.
     ended: Mutex<Option<NetError>>,
     has_ended: Condvar,
@@ -47,6 +49,18 @@ impl Link {
 
     pub(crate) fn close(&self) {
         self.end(NetError::Closed);
+    }
+
+    /// Not in the middle of a send: macOS may then say that it went out, and drop it.
+    pub(crate) fn close_between_sends(&self) {
+        let _sending = lock(&self.sending);
+        self.close();
+    }
+
+    /// As a send in progress does.
+    #[cfg(test)]
+    pub(crate) fn hold_sends(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock(&self.sending)
     }
 
     pub(crate) fn check_open(&self) -> Result<(), NetError> {
@@ -111,6 +125,7 @@ impl Link {
     fn write_records(&self, message: &Message) -> Result<(), NetError> {
         for plaintext in encode(message) {
             let sealed = self.seal(&plaintext)?;
+            let _sending = lock(&self.sending);
             (&*self.stream).write_all(&record(self.stage, &sealed)?)?;
         }
         Ok(())
@@ -189,6 +204,7 @@ impl Open {
             limits: limits.clone(),
             opened: Instant::now(),
             last_sent: Mutex::new(Instant::now()),
+            sending: Mutex::default(),
             ended: Mutex::default(),
             has_ended: Condvar::new(),
         });
@@ -357,5 +373,29 @@ pub(crate) mod tests {
         let (ended, took) = sending.join().unwrap();
         assert_eq!(ended, Err(NetError::TimedOut));
         assert!(took < Duration::from_millis(4_500), "{took:?}");
+    }
+
+    #[test]
+    fn a_close_between_sends_waits_for_the_one_in_progress() {
+        let limits = Limits {
+            // More than the system could take at once.
+            batch_body: 64 * 1024 * 1024,
+            ..Limits::default()
+        };
+        let (_listener, near, _far) = pair(&limits);
+        let link = near.open.0.clone();
+        let (mut sender, _receiver) = near.split();
+        let bytes = vec![0; 64 * 1024 * 1024];
+        let remaining = 0;
+        let sending = thread::spawn(move || sender.send(Frame::Batch { bytes, remaining }));
+        thread::sleep(Duration::from_millis(500));
+        let closing = link.clone();
+        let closing = thread::spawn(move || closing.close_between_sends());
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(link.check_open(), Ok(()));
+        // The plain one cuts it, and then nothing waits.
+        link.close();
+        assert_eq!(sending.join().unwrap(), Err(NetError::Closed));
+        closing.join().unwrap();
     }
 }
