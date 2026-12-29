@@ -109,7 +109,7 @@ const evenTwo: SplitPreviewDto = {
     participantId: null,
     newParticipantName: null,
     amount: money("$6.000"),
-    percent: percent(5000, "50 %"),
+    percent: percent(5000, "50,0 %"),
   })),
   remainder: money("$0"),
   remainderKind: null,

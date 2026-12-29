@@ -57,7 +57,7 @@ function monthOf(month: string, i: number): CashFlowMonthDto {
       saved: money(-saved, `-${fmt(saved)}`),
       freeCashFlow: money(free, fmt(free)),
     },
-    savingsRate: percent(1000 + i, `10,${i % 10} %`),
+    savingsRate: percent(1000 + (i % 10) * 10, `10,${i % 10} %`),
   };
 }
 
@@ -264,6 +264,18 @@ describe("Resumen (REQ-30)", () => {
     expect(screen.getByText("10,1 % de los ingresos")).toBeInTheDocument();
     expect(within(table).getAllByText("75,0 %")).not.toHaveLength(0);
     expect([api.report.cashFlow.mock.calls.length, api.report.spending.mock.calls.length]).toEqual(asked);
+  });
+
+  it("X-907: the chart's tooltip and spoken summary give the rate in the active language", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    expect(within(screen.getByRole("tooltip")).getByText("10,1 %")).toBeInTheDocument();
+    await inEnglish(() => {
+      expect(within(screen.getByRole("tooltip")).getByText("10.1%")).toBeInTheDocument();
+      fireEvent.keyDown(group, { key: "ArrowLeft" });
+      expect(screen.getByText(/^October 2026: income/)).toHaveTextContent("10.0%");
+    });
   });
 
   it("a null share shows — and draws no bar", async () => {

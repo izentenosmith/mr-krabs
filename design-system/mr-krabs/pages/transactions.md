@@ -315,8 +315,8 @@ Descripción   [Supermercado Líder ]
 Atribuir a    [Nadie ▾]            (only while Compartir is off)
                                                   [Cancelar] [Guardar]
 
-Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana (pagó) [ 12.000] CLP  40 %
-              ● Pedro        [ 30   ] %    $9.000                     ● Pedro      [ 10.000] CLP  33,33 %
+Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana (pagó) [ 12.000] CLP  40,0 %
+              ● Pedro        [ 30   ] %    $9.000                     ● Pedro      [ 10.000] CLP  33,3 %
               Faltan $6.000                                           Faltan $8.000
 ```
 

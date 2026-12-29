@@ -29,8 +29,8 @@ const pedro: MemberDto = { id: "m-2", displayName: "Pedro Prueba", color: "membe
 const split: RuleSplitDto = {
   mode: "percent",
   parts: [
-    { memberId: "m-1", participantId: null, participantName: null, weight: percent(6000, "60 %"), weightText: "60" },
-    { memberId: "m-2", participantId: null, participantName: null, weight: percent(4000, "40 %"), weightText: "40" },
+    { memberId: "m-1", participantId: null, participantName: null, weight: percent(6000, "60,0 %"), weightText: "60" },
+    { memberId: "m-2", participantId: null, participantName: null, weight: percent(4000, "40,0 %"), weightText: "40" },
   ],
 };
 const rule = (over: Partial<RecurringRuleDto> = {}): RecurringRuleDto => ({
@@ -131,8 +131,8 @@ describe("a stored percent split that leaves out a household member", () => {
     const withFriend: RuleSplitDto = {
       mode: "percent",
       parts: [
-        { memberId: "m-1", participantId: null, participantName: null, weight: percent(8000, "80 %"), weightText: "80" },
-        { memberId: null, participantId: "p-1", participantName: "Javiera Prueba", weight: percent(2000, "20 %"), weightText: "20" },
+        { memberId: "m-1", participantId: null, participantName: null, weight: percent(8000, "80,0 %"), weightText: "80" },
+        { memberId: null, participantId: "p-1", participantName: "Javiera Prueba", weight: percent(2000, "20,0 %"), weightText: "20" },
       ],
     };
     const { onSubmit } = renderEditor(rule({ split: withFriend }), { status: "ready", members: [ana, pedro], participants: [] });

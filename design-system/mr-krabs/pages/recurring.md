@@ -31,7 +31,7 @@ Recurrentes                                        [Buscar patrones] [+ Nueva re
 │ Gasto fijo · Cuenta corriente · Vivienda                                        │
 │ Luz               Mensual, día 12 (+3)  12 dic   $35.000 – $60.000  ⚠ $72.400  ⋯ │
 │ Gasto fijo · Cuenta corriente · Servicios básicos            Fuera de rango     │
-│ Sueldo            Mensual, día 20 (+5)  20 dic   ≈ $3.000.000 ± 5 %  $3.010.000 ⋯ │
+│ Sueldo            Mensual, día 20 (+5)  20 dic ≈ $3.000.000 ± 5,0 %  $3.010.000 ⋯ │
 └─────────────────────────────────────────────────────────────────────────────────┘
 ┌ Sugerencias · últimos 12 meses ─────────────────────────────────────────────────┐   (after "Buscar patrones")
 │ SPOTIFY  Cuenta corriente · Suscripciones  Mensual, día 3  $5.990  8 movimientos │
@@ -49,7 +49,7 @@ first; each pending row past its window shows its own "Atrasado".)
   "Sugerencias" once the user has searched in this visit.
 - **Amount text** (everywhere on this page and in Próximos): each amount is a Rust `display`;
   the UI only places them in i18n templates — exact "{monto}", approximate "≈ {monto} ± {tolerancia}"
-  (the tolerance as Rust's `PercentDto.display`), range "{mín} – {máx}". Never computed in TS.
+  (the tolerance as Rust's `PercentDto.display` in the active language), range "{mín} – {máx}". Never computed in TS.
 - **Prefilled inputs** (Registrar, Editar regla, Crear regla): an amount input starts with the
   `MoneyDto.display` Rust sent, which Rust's `parse_es_cl` accepts back (M1 #28; TxDialog's
   edit does the same); Tolerancia starts with the integer `ApproximateAmountDto.tolerancePct`

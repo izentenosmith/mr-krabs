@@ -771,7 +771,6 @@ export const esCL = {
     amount: {
       approx: "≈ {{amount}} ± {{tolerance}}",
       range: "{{min}} – {{max}}",
-      /** Interim for Q-ui-recurring-3 until Rust sends the tolerance's PercentDto text. */
     },
     freq: {
       weekly: "Semanal",
