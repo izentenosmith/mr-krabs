@@ -31,6 +31,7 @@ mod import_split;
 mod import_undo;
 mod import_workbook;
 mod imports;
+mod key_store;
 mod members;
 mod recurring;
 mod reports;
@@ -43,6 +44,7 @@ mod settle_up;
 mod shares;
 mod support;
 pub mod sync;
+mod sync_service;
 mod transactions;
 mod upcoming;
 
@@ -54,6 +56,8 @@ use mrk_store::{SeedReport, Store};
 pub use api::{ApiError, ErrorCode, FieldReason, HealthDto, MoneyDto, MoneyInput};
 pub use import_control::{ImportControl, ImportRun};
 pub use import_read::IMPORT_REFUSAL_KEYS;
+pub use key_store::{KeyStore, KeyStoreError, StoredKey};
+pub use sync_service::{Machine, SyncNetwork, SyncService};
 
 /// Version of the core, reported to the UI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

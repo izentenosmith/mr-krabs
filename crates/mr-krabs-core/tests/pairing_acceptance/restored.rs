@@ -1,0 +1,96 @@
+//! REQ-813: a restored Mac connects to nobody until it is paired again.
+
+use std::thread;
+
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+use crate::air::{Air, ms};
+use crate::mac::*;
+
+fn pair_again() -> Value {
+    json!({ "pairedMac": null, "problem": "pairAgain" })
+}
+
+/// Says that it must be paired again, and nobody gets in or hears of it.
+fn is_shut(mac: &Mac, door: &Door, key: &mrk_net::StaticKey, air: &Air) {
+    mac.has_status(pair_again());
+    assert!(door.knock(key).is_err(), "it let the other Mac in");
+    thread::sleep(ms(500));
+    assert_eq!(air.said_in(ms(800)), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn ac07_a_restored_mac_says_pair_again_and_keeps_its_ledger() {
+    let air = Air::new();
+    for is_from_before in [true, false] {
+        let (first, new) = two(&format!("ac07-{is_from_before}"), &air);
+        let before = is_from_before.then(|| first.backup());
+        pair(&first, &new);
+        let backup = before.unwrap_or_else(|| first.backup());
+        let ledger = first.ledger();
+        new.service.close();
+        thread::sleep(ms(300));
+        let door = first.door(&air);
+        let session = door.knock(&new.keys.key()).unwrap();
+
+        first.restore(&backup);
+        let (_sender, mut receiver) = session.split();
+        assert!(receiver.recv().is_err(), "the session goes on");
+        is_shut(&first, &door, &new.keys.key(), &air);
+        assert_eq!(first.ledger(), ledger);
+
+        // The notice ends with an unpairing, or with a new pairing.
+        if is_from_before {
+            assert_eq!(first.ok("sync_unpair", json!({})), alone());
+        } else {
+            let third = Mac::new("ac07", "Mac Tercero", &air);
+            pair(&first, &third);
+        }
+    }
+}
+
+#[test]
+fn ac08_a_database_that_is_not_this_macs_says_pair_again() {
+    let air = Air::new();
+    let (mut first, new) = two("ac08", &air);
+    pair(&first, &new);
+    new.service.close();
+    thread::sleep(ms(300));
+    let door = first.door(&air);
+    let ledger = first.ledger();
+    // As if the file had been brought from another Mac: its id isn't the key's.
+    first.reopen(|store| {
+        let sql = "UPDATE device SET id = '0190d000-0000-7000-8000-0000000000aa' \
+                   WHERE is_local = 1";
+        store.connection().execute(sql, []).unwrap();
+    });
+    is_shut(&first, &door, &new.keys.key(), &air);
+    assert_eq!(first.ledger(), ledger);
+}
+
+#[test]
+fn ac15_a_restore_while_a_code_is_shown_saves_no_mac() {
+    let air = Air::new();
+    let (first, new) = two("ac15", &air);
+    // Another Mac's backup, so that this one's device id changes.
+    let source = Mac::of_two("ac15", "Mac Origen", &air);
+    let backup = source.backup();
+    let code = first.shows_code();
+    let id = new.finds("Mac Primero");
+    new.types(&id, &code);
+    new.at("confirm");
+    let old = first.device();
+    first.restore(&backup);
+    assert!(first.device() != old);
+
+    // It may have been told already.
+    let _ = new.call("sync_join_confirm", json!({}));
+    first.at("ended");
+    new.at("ended");
+    for mac in [&first, &new] {
+        assert_eq!(mac.others(), Vec::<String>::new());
+    }
+    // The contrast: with a new window, they pair.
+    pair(&first, &new);
+}

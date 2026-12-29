@@ -1,0 +1,216 @@
+//! What goes wrong on the way: the key, the other Mac, the database.
+
+use std::thread;
+
+use mrk_net::CANCELLED;
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+use crate::air::{Air, ms, soon};
+use crate::mac::*;
+use crate::peer::*;
+
+/// The reason on the wire when a Mac couldn't save.
+const NOT_SAVED: u8 = 1;
+
+fn works(mac: &Mac) {
+    assert_eq!(mac.ok("app_health", json!({}))["status"], "ok");
+    mac.ok("account_list", json!({ "query": { "view": "combined" } }));
+}
+
+#[test]
+fn ac10_without_its_key_a_paired_mac_says_why_and_the_ledger_works() {
+    let air = Air::new();
+    let (mut first, new) = two("ac10", &air);
+    pair(&first, &new);
+    new.service.close();
+    let entry = first.keys.entry();
+    // Whatever the store answers, the Mac stays listed: refusing deletes nothing.
+    let has_problem = |mac: &Mac, problem: &str| {
+        let mut status = listed(&new);
+        status["problem"] = json!(problem);
+        mac.has_status(status);
+        works(mac);
+        thread::sleep(ms(300));
+        assert_eq!(air.said_in(ms(500)), Vec::<Vec<u8>>::new());
+    };
+    let mut foreign = entry.clone().unwrap();
+    foreign[0] = 2;
+    for (kept, refuses, problem) in [
+        (None, false, "keyMissing"),
+        (Some(foreign), false, "keyRefused"),
+        (
+            Some(entry.clone().unwrap()[..40].to_vec()),
+            false,
+            "keyRefused",
+        ),
+        (entry.clone(), true, "keyRefused"),
+    ] {
+        first.keys.put(kept.clone());
+        first.keys.refuse(refuses);
+        first.reopen(|_| {});
+        has_problem(&first, problem);
+        assert_eq!(first.keys.entry(), kept);
+    }
+
+    // macOS's dialog is open and nobody has answered it.
+    first.keys.refuse(false);
+    first.keys.be_slow(true);
+    first.reopen(|_| {});
+    has_problem(&first, "readingKey");
+    first.keys.be_slow(false);
+    first.has_status(listed(&new));
+    drop(first.door(&air).knock(&new.keys.key()).unwrap());
+}
+
+#[test]
+fn ac11_with_no_place_for_the_key_there_is_no_code_and_no_packet() {
+    let air = Air::new();
+    let (first, new) = two("ac11", &air);
+    for (mac, start) in [(&first, "sync_pair_start"), (&new, "sync_join_start")] {
+        mac.keys.refuse(true);
+        mac.ok(start, json!({}));
+        assert_eq!(
+            mac.at("ended"),
+            json!({ "step": "ended", "why": "keyRefused" })
+        );
+        assert_eq!(air.said_in(ms(500)), Vec::<Vec<u8>>::new());
+        works(mac);
+        mac.keys.refuse(false);
+    }
+    // Allowed now, it goes on.
+    pair(&first, &new);
+}
+
+/// `mac` ended for this reason and is as it was.
+fn ended(mac: &Mac, why: &str, others: &[String]) {
+    assert_eq!(mac.at("ended"), json!({ "step": "ended", "why": why }));
+    assert_eq!(mac.others(), others);
+    assert_eq!(mac.status(), alone());
+    soon("the key's end", || mac.keys.entry().is_none());
+}
+
+#[test]
+fn ac12_a_pairing_that_fails_at_any_step_leaves_both_as_they_were() {
+    let air = Air::new();
+    let (first, new) = two("ac12", &air);
+    let other = peer(7);
+    // Both have known this Mac before, and it was unpaired: its row is there, revoked.
+    let joined = joins(&other, &first, &first.shows_code(), &air);
+    joined.confirm().unwrap();
+    first.at("paired");
+    first.ok("sync_unpair", json!({}));
+    let (_host, pairing) = is_joined_by(&other, &new, &air);
+    new.ok("sync_join_confirm", json!({}));
+    let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
+    confirmed.accept().unwrap();
+    new.at("paired");
+    new.ok("sync_unpair", json!({}));
+    let (known, known_there) = (first.others(), new.others());
+    assert_eq!((known.len(), known_there.len()), (1, 1));
+
+    // The first Mac: the new one goes, cancels, or can't save.
+    let joined = joins(&other, &first, &first.shows_code(), &air);
+    drop(joined);
+    ended(&first, "connectionLost", &known);
+    for (reason, why) in [
+        (CANCELLED, "cancelledThere"),
+        (NOT_SAVED, "notSavedThere"),
+        (200, "refused"),
+    ] {
+        joins(&other, &first, &first.shows_code(), &air).refuse(reason);
+        ended(&first, why, &known);
+    }
+
+    // The new Mac: the first one, before it confirms and after.
+    let (host, pairing) = is_joined_by(&other, &new, &air);
+    drop((pairing, host));
+    ended(&new, "connectionLost", &known_there);
+    for (reason, why) in [
+        (CANCELLED, "cancelledThere"),
+        (NOT_SAVED, "notSavedThere"),
+        (200, "refused"),
+    ] {
+        let (_host, pairing) = is_joined_by(&other, &new, &air);
+        pairing.refuse(reason);
+        ended(&new, why, &known_there);
+
+        let (_host, pairing) = is_joined_by(&other, &new, &air);
+        new.ok("sync_join_confirm", json!({}));
+        pairing.next(PATIENCE).unwrap().unwrap().refuse(reason);
+        ended(&new, why, &known_there);
+    }
+    // Only this one can't tell whether the first Mac counts them as paired.
+    let (_host, pairing) = is_joined_by(&other, &new, &air);
+    new.ok("sync_join_confirm", json!({}));
+    drop(pairing.next(PATIENCE).unwrap().unwrap());
+    pairing.closer().close();
+    ended(&new, "noAnswer", &known_there);
+
+    // Neither can save: the other is told.
+    for (mac, known) in [(&first, &known), (&new, &known_there)] {
+        let raw = mac.raw();
+        if mac.name == first.name {
+            let joined = joins(&other, mac, &mac.shows_code(), &air);
+            raw.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
+            assert!(joined.confirm().is_err());
+        } else {
+            let (_host, pairing) = is_joined_by(&other, mac, &air);
+            raw.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
+            mac.ok("sync_join_confirm", json!({}));
+            let told = pairing.next(PATIENCE);
+            let told = told.expect_err("it confirmed what it didn't save");
+            let expected = mrk_net::PairingError::Refused { reason: NOT_SAVED };
+            assert_eq!(told, expected);
+        }
+        let now = mac.at("ended");
+        raw.connection().execute_batch("ROLLBACK").unwrap();
+        assert_eq!(now["why"], "notSavedHere");
+        assert_eq!(&mac.others(), known);
+    }
+}
+
+#[test]
+fn ac13_cancelling_while_it_confirms_ends_as_the_first_mac_decided() {
+    let air = Air::new();
+    let new = Mac::new("ac13", "Mac Segundo", &air);
+    // The first Mac has not answered: it can still be cancelled.
+    let (_host, pairing) = is_joined_by(&peer(7), &new, &air);
+    new.ok("sync_join_confirm", json!({}));
+    new.at("confirming");
+    let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
+    new.ok("sync_pair_cancel", json!({}));
+    ended(&new, "cancelled", &[]);
+    assert!(pairing.next(PATIENCE).is_err());
+    assert!(confirmed.accept().is_err());
+
+    // It had accepted: paired, whatever is pressed after.
+    let (_host, pairing) = is_joined_by(&peer(7), &new, &air);
+    new.ok("sync_join_confirm", json!({}));
+    let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
+    confirmed.accept().unwrap();
+    new.at("paired");
+    new.ok("sync_pair_cancel", json!({}));
+    assert_eq!(new.others().len(), 1);
+    assert_eq!(new.status()["pairedMac"]["computerName"], "Mac Ajeno");
+}
+
+#[test]
+fn ac14_an_unpairing_that_cannot_be_saved_leaves_the_mac_paired() {
+    let air = Air::new();
+    let (first, new) = two("ac14", &air);
+    pair(&first, &new);
+    new.service.close();
+    thread::sleep(ms(300));
+    let others = first.others();
+    let raw = first.raw();
+    raw.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert_eq!(json!(first.refused("sync_unpair", json!({}))), "INTERNAL");
+    raw.connection().execute_batch("ROLLBACK").unwrap();
+    assert_eq!(first.others(), others);
+    first.has_status(listed(&new));
+    drop(first.door(&air).knock(&new.keys.key()).unwrap());
+    // Once it can be saved, it is.
+    assert_eq!(first.ok("sync_unpair", json!({})), alone());
+    assert_eq!(first.status()["pairedMac"], Value::Null);
+}
