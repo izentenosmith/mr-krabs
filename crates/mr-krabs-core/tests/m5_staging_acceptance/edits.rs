@@ -1874,6 +1874,12 @@ fn a_file_with_the_lowest_amount_still_opens() {
         "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-9223372036854775808\n11/11/2026;TIENDA;-700\n";
     let batch = env.stage_csv("nov.csv", "checking", csv);
     assert_eq!(env.rows(&batch).len(), 2);
+    let row = env.row(&batch, 2);
+    let issue = &row["issues"][0];
+    assert_eq!(
+        json!([row["decision"], row["amount"], issue["code"], issue["cell"]]),
+        json!(["pending", null, "amount_unreadable", "-9223372036854775808"])
+    );
 }
 
 /// F44: only a review's row comes back.
