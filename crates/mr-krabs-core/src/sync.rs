@@ -5,13 +5,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use mrk_domain::{Leg, normalize_name, validate_balanced, validate_civil_date, validate_period};
-use mrk_money::Money;
+use mrk_money::{Money, parse_rate_stored};
 use mrk_store::Write;
 use mrk_sync::wire::{FORMAT, Payload, Row, State, Value};
 use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, Position, SyncEngine, SyncError};
 
 use crate::App;
+use crate::members::MAX_MEMBERS;
 use crate::support::{check_id, currency_code, sort_order, stored_leg};
+use crate::transactions::has_known_shape;
 
 /// One Mac's side of a sync. Locks the app for one call at a time, never while waiting.
 pub struct SyncHandle {
@@ -120,7 +122,7 @@ impl SyncEngine for SyncHandle {
                 if !merged.entries.is_empty() {
                     app.ensure_balances(false).map_err(malformed)?;
                 }
-                if app.store.household()?.is_none() {
+                if app.store.household()?.is_none() || app.store.members()?.len() > MAX_MEMBERS {
                     return Err(SyncError::Malformed);
                 }
                 changed = merged.changed;
@@ -148,21 +150,26 @@ impl App {
         })
     }
 
-    /// A live entry that came from another Mac adds up to zero, and its shares to what it spent.
+    /// A live entry that came from another Mac is one the app could have made: its legs fit its kind
+    /// and add up to zero, and its shares to what it spent.
     fn check_entry(&self, id: &str) -> Result<(), SyncError> {
         let entry = self.store.entry(id)?.ok_or(SyncError::Malformed)?;
         if entry.deleted {
             return Ok(());
         }
-        let mut postings = Vec::new();
+        let mut legs = Vec::new();
         for row in self.store.entry_postings(id)? {
             if !row.deleted {
-                postings.push(stored_leg(&row).map_err(malformed)?.posting);
+                legs.push(stored_leg(&row).map_err(malformed)?);
             }
         }
+        let postings: Vec<_> = legs.iter().map(|l| l.posting.clone()).collect();
         validate_balanced(&postings).map_err(malformed)?;
 
         let shares = self.store.shares_of_entry(id)?;
+        if !has_known_shape(&entry, &legs, !shares.is_empty()) {
+            return Err(SyncError::Malformed);
+        }
         let Some(first) = shares.first() else {
             return Ok(());
         };
@@ -213,7 +220,10 @@ fn is_valid(row: &Row) -> bool {
             "category" => is_placed() && text("name_key") == normalize_name(text("name")),
             "journal_entry" => validate_civil_date(text("entry_date")).is_ok(),
             "budget_line" => validate_period(text("period")).is_ok(),
-            "fx_rate" => validate_civil_date(text("rate_date")).is_ok(),
+            "fx_rate" => {
+                validate_civil_date(text("rate_date")).is_ok()
+                    && parse_rate_stored(text("rate")).is_ok()
+            }
             _ => true,
         }
 }

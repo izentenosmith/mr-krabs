@@ -1709,6 +1709,24 @@ fn tx_kind(
     }
 }
 
+/// Whether an entry of this kind, with these live legs, is one that a command writes, so that the
+/// lists and the settling up can show it.
+pub(crate) fn has_known_shape(entry: &EntryRow, legs: &[StoredLeg], is_shared: bool) -> bool {
+    let counter = || roles(legs).ok().map(|(_, counter)| &counter.posting.leg);
+    let has_payer = entry.payer_member_id.is_some();
+    match entry.kind.as_str() {
+        REGULAR => match counter() {
+            Some(Leg::Category(_)) => !is_shared || has_payer,
+            Some(Leg::Account(_)) => !is_shared,
+            _ => false,
+        },
+        SETTLEMENT => !is_shared && has_payer && matches!(counter(), Some(Leg::Account(_))),
+        OPENING_BALANCE => !is_shared && counter() == Some(&Leg::FxTrading),
+        FX_EXCHANGE => !is_shared && fx_exchange_legs(legs).is_ok(),
+        _ => false,
+    }
+}
+
 /// An entry's status from its account legs (ADR-0009, X-4 D4): pending while any leg is
 /// pending, reconciled once every leg is, cleared otherwise.
 fn entry_status(legs: &[StoredLeg]) -> api::LegStatus {
