@@ -1,7 +1,7 @@
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, CircleAlert, MoreHorizontal, Users } from "lucide-react";
+import { ArrowLeftRight, CircleAlert, HandCoins, MoreHorizontal, Users } from "lucide-react";
 import type { ImportRowDto } from "@mr-krabs/api-client";
 
 import { CUT_ROW, CutText } from "@/components/CutText";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import type { Lock } from "../ImportProvider";
 import { firstHere } from "./firstHere";
 import { countSelected, isSelected, type Selection } from "./selection";
-import { isQuiet, isTransfer, type RowWords } from "./words";
+import { isQuiet, type RowWords } from "./words";
 
 const ROW_HEIGHT = 52;
 /** Five rows and the header (pages/importar.md "Scrolling"). */
@@ -323,7 +323,8 @@ function ReviewRow({
   const decision = words.decision(row);
   const category = words.category(row);
   const notes = words.notes(row);
-  const isMove = isTransfer(row);
+  // As Transacciones draws them (transactions.md, DEC-242).
+  const TransferIcon = row.transfer === "between_people" ? HandCoins : row.transfer && ArrowLeftRight;
   // Only an income category makes money in income; without one yet it says nothing (design/DEC-1002).
   const isIncome = row.amount !== null && !isNegative(row.amount) && row.categoryId !== null && !row.isRefund;
   const tone = isQuiet(row) ? "text-muted-foreground" : "";
@@ -423,11 +424,11 @@ function ReviewRow({
           data-amount-content=""
           className={cn(
             "inline-flex items-center gap-1 tabular-nums",
-            isMove ? "text-muted-foreground" : isIncome && tone === "" && "text-success",
+            TransferIcon ? "text-muted-foreground" : isIncome && tone === "" && "text-success",
           )}
         >
           {row.amount?.display ?? "—"}
-          {isMove && <ArrowLeftRight aria-hidden className="size-3.5" />}
+          {TransferIcon && <TransferIcon aria-hidden className="size-3.5" />}
         </span>
       </td>
       <td role="gridcell" className={cn(cell("last"), "px-0.5")}>

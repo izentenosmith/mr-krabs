@@ -22,6 +22,7 @@ import type {
 
 import { api as base, batch, committed, db, resetImports } from "./m5-import-fixtures";
 import { accounts, boot, rule } from "./m5-rules-fixtures";
+import { percent } from "@/test/percent";
 
 export { db, deferred, report, step, undoPreview } from "./m5-import-fixtures";
 
@@ -40,6 +41,7 @@ export const row = (n: number, fileDescription: string, over: Partial<Row> = {})
   accountId: "a-home",
   categoryId: "c-food",
   categorySource: "file",
+  transfer: null,
   ruleId: null,
   memo: "",
   status: "cleared",
@@ -47,6 +49,7 @@ export const row = (n: number, fileDescription: string, over: Partial<Row> = {})
   firstDueMonth: null,
   needsFirstDueMonth: false,
   cashPrice: null,
+  purchaseTotal: null,
   hasInterest: false,
   interestCategoryId: null,
   decision: "create",
@@ -151,13 +154,14 @@ export const FILE = "cartola-dic.csv";
 /** What the fake keeps of the review. */
 export const review: { rows: Row[]; unknown: UnknownCategoryDto[]; batch: Partial<ImportBatchDto> } = { rows: [], unknown: [], batch: {} };
 
-/** Rust writes no sign on what moves between own accounts; `minor` keeps it. */
+/** Rust writes no sign on what is neither spent nor earned; `minor` keeps it. */
 const unsigned = (m: MoneyDto | null): MoneyDto | null => m && { ...m, display: m.display.replace(/^[+−]/, "") };
 const isTransfer = (r: Row) =>
   r.decision === "transfer" || r.decision === "convert" || (r.decision === "merge" && r.candidates.some((c) => c.kind === "recorded_transfer" && c.entryId === r.matchedEntryId));
 const shown = (r: Row): Row => ({
   ...r,
-  amount: isTransfer(r) ? unsigned(r.amount) : r.amount,
+  transfer: r.transfer ?? (isTransfer(r) ? "own_accounts" : null),
+  amount: r.transfer || isTransfer(r) ? unsigned(r.amount) : r.amount,
   candidates: r.candidates.map((c) => (c.kind === "recorded_transfer" ? { ...c, amount: unsigned(c.amount) } : c)),
 });
 
@@ -313,7 +317,7 @@ export function resetReview(reject: (code: string, fields?: Record<string, strin
   api.split.preview.mockImplementation(({ split }: SplitPreviewInput) =>
     Promise.resolve({
       total: clp("$8.500"),
-      parts: split.parts.map((p) => ({ memberId: null, participantId: null, newParticipantName: null, ...p, amount: clp("$4.250"), percent: { bp: 5000, display: "50" } })),
+      parts: split.parts.map((p) => ({ memberId: null, participantId: null, newParticipantName: null, ...p, amount: clp("$4.250"), percent: percent(5000, "50 %") })),
       remainder: clp("$0"),
       remainderKind: null,
       isValid: true,

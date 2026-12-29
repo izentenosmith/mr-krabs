@@ -1,8 +1,8 @@
-import { useEffect, useId, useMemo, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useState, type SubmitEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { api, type AccountDto, type ImportBatchDto, type ImportRowDto, type InstallmentPreviewInput, type MemberDto, type ParticipantDto, type SplitInput, type SplitPreviewInput } from "@mr-krabs/api-client";
+import { api, type AccountDto, type ImportBatchDto, type ImportRowDto, type MemberDto, type ParticipantDto, type SplitInput, type SplitPreviewInput } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { FormError } from "@/components/form/FormError";
@@ -10,7 +10,6 @@ import { MemberDot } from "@/components/MemberDot";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/features/recurring/LockedButton";
 import { useBootstrap } from "@/features/shell/bootstrap";
-import { askPreview, useInstallmentPreview } from "@/features/transactions/InstallmentSchedule";
 import { SplitEditor } from "@/features/transactions/SplitEditor";
 import { participantsKey } from "@/features/transactions/settlement";
 import { sentRows, sentSplit, splitText, toSplitInput, wholeSplitMessage } from "@/features/transactions/splitForm";
@@ -59,20 +58,6 @@ export function ShareDialog(props: ShareDialogProps) {
 /** Also while it lacks its category or its first month: Rust offers "Crear" for any other line it can share. */
 const isPurchase = (row: ImportRowDto) => row.canShare && row.options.some((o) => o === "installment_purchase" || o === "installment_rest");
 
-/** What a purchase in cuotas adds up to is for Rust to say. */
-function purchaseInput(row: ImportRowDto | undefined, accountId: string): InstallmentPreviewInput | null {
-  const installments = row?.restCount ?? row?.installment?.total;
-  if (!row || !isPurchase(row) || !row.amount || !row.cashPrice || !row.date || !installments) return null;
-  const { currency } = row.amount;
-  return {
-    accountId,
-    price: { amount: row.cashPrice.display, currency },
-    installments,
-    installmentAmount: { amount: withoutSign(row.amount.display), currency },
-    ...(row.firstDueMonth ? { firstDueMonth: row.firstDueMonth } : { date: row.date }),
-  };
-}
-
 function refusalText(reason: string) {
   switch (reason) {
     case "notAnExpense":
@@ -118,12 +103,10 @@ function ShareForm({
   const { split } = field;
   const input = toSplitInput(split, payerId);
 
-  const purchase = useMemo(() => purchaseInput(row, account?.id ?? ""), [row, account?.id]);
-  const total = useInstallmentPreview(purchase, askPreview);
-  const isWaiting = row !== undefined && isPurchase(row) && total.status !== "ready";
-  const amount = !row?.amount || isWaiting ? "" : total.status === "ready" ? total.data.total.display : withoutSign(row.amount.display);
+  // A purchase is shared whole, not by the cuota.
+  const amount = row && isPurchase(row) ? row.purchaseTotal : row?.amount;
   const previewInput: SplitPreviewInput | null =
-    row?.amount && account && amount !== "" ? { accountId: account.id, amount: { amount, currency: row.amount.currency }, split: input } : null;
+    amount && account ? { accountId: account.id, amount: { amount: withoutSign(amount.display), currency: amount.currency }, split: input } : null;
   const preview = useLivePreview(previewInput, askSplitPreview);
   const rowErrors = field.rowErrors(payerId, preview.status === "invalid" && !preview.busy ? preview.fields : undefined);
 
@@ -186,7 +169,7 @@ function ShareForm({
               payerId={payerId}
               currency={row?.amount?.currency ?? ""}
               noPreview={isForSeveral}
-              waitingInstallments={isWaiting}
+              waitingInstallments={false}
               preview={preview}
               stored={field.stored}
               rowErrors={rowErrors}

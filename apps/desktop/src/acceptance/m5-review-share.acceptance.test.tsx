@@ -94,34 +94,19 @@ describe("C30: sharing one row", () => {
     expect(api.import.shareRows).not.toHaveBeenCalled();
   });
 
-  it("a purchase in cuotas is split whole, between the two members only", async () => {
-    api.installment.preview.mockResolvedValue({ schedule: [], total: clp("$51.000"), interest: clp("$0"), defaultInterestCategoryId: null });
-    review([mine(9, "TELE", { decision: "installment_purchase", options: ["installment_purchase", "skip"], installment: { number: 1, total: 6 }, cashPrice: clp("$51.000") })]);
-    const d = await shareOne("TELE");
-    await waitFor(() => expect(api.split.preview).toHaveBeenCalledWith(expect.objectContaining({ amount: { amount: "$51.000", currency: "CLP" } })));
-    expect(d.queryByRole("button", { name: "Agregar a alguien" })).not.toBeInTheDocument();
-  });
-
   const cuotas = (over: Partial<Row> = {}) =>
-    mine(9, "TELE", { decision: "installment_purchase", options: ["installment_purchase", "skip"], installment: { number: 1, total: 6 }, cashPrice: clp("$45.000"), ...over });
-  it.each<[string, Partial<Row>, number, string | null]>([
-    ["the whole purchase", {}, 6, null],
-    ["the ones left", { decision: "installment_rest", options: ["installment_rest", "skip"], installment: { number: 3, total: 6 }, restCount: 4 }, 4, null],
-    ["one that still lacks its category", { decision: "pending", pendingReason: "category_missing", categoryId: null, categorySource: null }, 6, null],
-    ["one whose first month the user chose", { needsFirstDueMonth: true, firstDueMonth: "2027-01" }, 6, "2027-01"],
-  ])("asks Rust what a purchase in cuotas adds up to: %s", async (_, over, installments, firstDueMonth) => {
-    api.installment.preview.mockResolvedValue({ schedule: [], total: clp("$51.000"), interest: clp("$0"), defaultInterestCategoryId: null });
+    mine(9, "TELE", { decision: "installment_purchase", options: ["installment_purchase", "skip"], installment: { number: 1, total: 6 }, cashPrice: clp("$45.000"), purchaseTotal: clp("$51.000"), ...over });
+  it.each<[string, Partial<Row>]>([
+    ["from its first cuota", {}],
+    ["the ones left, from a later one", { decision: "installment_rest", options: ["installment_rest", "skip"], installment: { number: 3, total: 6 }, restCount: 4 }],
+    ["still without its category", { decision: "pending", pendingReason: "category_missing", categoryId: null, categorySource: null }],
+    ["still without its first month", { decision: "pending", pendingReason: "first_due_missing", needsFirstDueMonth: true }],
+  ])("a purchase in cuotas is split whole, as Rust adds it up, between the two members only: %s", async (_, over) => {
     review([cuotas(over)]);
     const d = await shareOne("TELE");
-    await waitFor(() => expect(api.split.preview).toHaveBeenCalledWith(expect.objectContaining({ amount: { amount: "$51.000", currency: "CLP" } })));
-    expect(api.split.preview).toHaveBeenCalledTimes(1);
-    expect(api.installment.preview).toHaveBeenCalledWith({
-      accountId: "a-mine",
-      price: { amount: "$45.000", currency: "CLP" },
-      installments,
-      installmentAmount: { amount: "$8.500", currency: "CLP" },
-      ...(firstDueMonth ? { firstDueMonth } : { date: "2026-12-02" }),
-    });
+    await waitFor(() => expect(api.split.preview).toHaveBeenCalledTimes(1));
+    expect(api.split.preview.mock.lastCall![0]).toEqual({ accountId: "a-mine", amount: { amount: "$51.000", currency: "CLP" }, split: both });
+    expect(await d.findByText("Cuadra")).toBeInTheDocument();
     expect(d.queryByRole("button", { name: "Agregar a alguien" })).not.toBeInTheDocument();
   });
 
