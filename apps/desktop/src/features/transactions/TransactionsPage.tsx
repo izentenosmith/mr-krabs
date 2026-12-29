@@ -219,16 +219,18 @@ export function TransactionsPage({
   const active = () => (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   // Where focus goes once no dialog is left. Given while one is still on screen, its focus trap
   // takes it back and it is lost to the page's body with the dialog (X-1018).
-  const focusOnceClosed = useRef<HTMLElement | null>(null);
+  const focusOnceClosed = useRef<(() => HTMLElement | null) | null>(null);
   const isDialogOpen = dialog !== null || ruleOffer.start !== null;
   useEffect(() => {
-    const to = focusOnceClosed.current;
-    if (isDialogOpen || !to) return;
+    const target = focusOnceClosed.current;
+    if (isDialogOpen || !target) return;
     focusOnceClosed.current = null;
     // After the press that closed it, and only if nothing took focus meanwhile (R10). The list may be
     // scrolled: it keeps its place.
     setTimeout(() => {
-      if (document.activeElement === document.body) (to.isConnected ? to : nuevoOrTitle())?.focus({ preventScroll: true });
+      if (document.activeElement !== document.body) return;
+      const to = target();
+      (to?.isConnected ? to : nuevoOrTitle())?.focus({ preventScroll: true });
     }, 0);
   });
   /** `wrote`: a save or delete, which then arms `focusAfter` to move focus once the list refetches (R6). */
@@ -240,7 +242,7 @@ export function TransactionsPage({
       const from = opener.current;
       const to = from?.isConnected && from !== document.body ? from : wrote ? title.current : nuevoOrTitle();
       focusAfter.opened(to); // `arm` moves focus on only from here
-      focusOnceClosed.current = to;
+      focusOnceClosed.current = () => to;
     }
     setDialog((d) => (d?.key === key ? null : d));
   };
@@ -264,7 +266,7 @@ export function TransactionsPage({
         if (live && key === lastOpen.current) setDialog({ mode: "edit", byId: true, detail, key });
       } catch (raw) {
         if (!live || key !== lastOpen.current) return;
-        focusOnceClosed.current = nuevoOrTitle();
+        focusOnceClosed.current = nuevoOrTitle;
         setDialog((d) => (d?.key === key ? null : d));
         onEntryDone?.();
         if (ApiError.from(raw).code === "NOT_FOUND") toast.error(t("settleUp.entryNotFound"));
@@ -343,7 +345,7 @@ export function TransactionsPage({
   // to the page control that had it, else to Nuevo.
   const lastFocus = useRef<HTMLElement | null>(null);
   const closeRule = () => {
-    focusOnceClosed.current = lastFocus.current ?? nuevoOrTitle();
+    focusOnceClosed.current = () => lastFocus.current;
     ruleOffer.close();
   };
 
