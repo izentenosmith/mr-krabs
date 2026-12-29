@@ -5,7 +5,9 @@
 //! build it; `cargo test -p mrk-net -- ::ac` does, and runs only these.
 //!
 //! `pairing` is REQ-802, the same way, with `spake2` too; its second process is `pairing_peer`.
+//! `discovery` is REQ-803, and its second process is `discovery_peer`.
 
+mod discovery;
 mod hostile;
 mod limits;
 mod pairing;

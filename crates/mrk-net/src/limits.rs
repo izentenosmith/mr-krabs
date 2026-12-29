@@ -42,6 +42,23 @@ pub struct Limits {
     pub answer: Duration,
     /// For the other Mac to take the last word before the connection closes.
     pub farewell: Duration,
+    /// Between the first two questions of a search; each wait doubles the one before.
+    pub first_ask: Duration,
+    pub longest_ask: Duration,
+    /// Between the first two announcements, in case the first is lost.
+    pub announce_again: Duration,
+    /// Between the ones after: well under `announced_life`.
+    pub announce_every: Duration,
+    /// How long an announcement is believed, however long it claims.
+    pub announced_life: Duration,
+    /// Between two answers to questions.
+    pub answer_every: Duration,
+    /// Before sending again after a failure.
+    pub send_retry: Duration,
+    /// How long nothing can be sent before the network counts as blocked.
+    pub blocked_after: Duration,
+    /// Between looks at this Mac's interfaces.
+    pub look_every: Duration,
 }
 
 impl Default for Limits {
@@ -66,6 +83,15 @@ impl Default for Limits {
             join: Duration::from_secs(10),
             answer: Duration::from_secs(10),
             farewell: Duration::from_secs(1),
+            first_ask: Duration::from_secs(1),
+            longest_ask: Duration::from_secs(60),
+            announce_again: Duration::from_secs(1),
+            announce_every: Duration::from_secs(40),
+            announced_life: Duration::from_secs(120),
+            answer_every: Duration::from_secs(1),
+            send_retry: Duration::from_secs(2),
+            blocked_after: Duration::from_secs(3),
+            look_every: Duration::from_secs(5),
         }
     }
 }

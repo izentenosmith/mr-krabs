@@ -42,6 +42,8 @@ mod closer;
 mod code;
 mod decision;
 mod dialer;
+#[doc(hidden)] // Its interfaces and port are for the tests; the rest is re-exported here.
+pub mod discovery;
 mod error;
 mod handshake;
 mod host;
@@ -62,6 +64,10 @@ use std::time::Duration;
 pub use closer::Closer;
 pub use code::Code;
 pub use dialer::Dialer;
+pub use discovery::{
+    Announcement, Announcing, CodeMark, Discovery, FoundMac, MacId, Nearby, Network, ReadableName,
+    Searching, ShownCode,
+};
 pub use error::NetError;
 pub use host::{Confirmed, Gone, HostEvent, HostPairing, PairingHost};
 pub use joiner::{Joiner, JoinerPairing, Refuser};
