@@ -56,6 +56,7 @@ mod spreadsheet;
 mod suggest;
 mod sums;
 mod titles;
+mod words;
 mod workbook;
 mod xls;
 mod xlsx;

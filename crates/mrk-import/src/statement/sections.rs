@@ -7,8 +7,8 @@ use super::SheetPart;
 use super::entries::{DayCell, Days, Entry};
 use super::formulas::Refers;
 use super::grid::Line;
-use super::headings::is_called_a_sum;
 use super::sums::{SumOfRows, Tally};
+use super::words::is_called_a_sum;
 
 /// The rows under a heading, or those that no heading has.
 pub(super) struct Section<'a> {

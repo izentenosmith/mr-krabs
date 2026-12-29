@@ -11,9 +11,10 @@ use super::entries::{
 };
 use super::formulas::Formulas;
 use super::grid::{Cell, Grid, Line};
-use super::headings::{Beside, Headings, is_called_a_sum, is_title};
+use super::headings::{Beside, Headings};
 use super::sections::{Section, Sections};
 use super::sums::compare;
+use super::words::{is_called_a_sum, is_title};
 use super::{HeadingAnswer, HeadingAnswers, MAX_NAME_BYTES, MAX_ROWS, Refusal};
 
 /// The lines of a sheet, and what its formulas refer to.

@@ -7,9 +7,10 @@ use super::cells;
 use super::days::Columns;
 use super::formulas::{Formulas, Refers};
 use super::grid::{Cell, Line};
-use super::headings::{Beside, is_called_a_sum, is_known_heading, looks_like_heading};
+use super::headings::Beside;
 use super::month_sheet::SheetLines;
 use super::row_names::short_key;
+use super::words::{is_called_a_sum, is_known_heading, looks_like_heading, says_a_date};
 
 /// The names, as keys, of a row that adds others up.
 pub(super) const SUMS: [&str; 2] = ["total", "totales"];
@@ -211,37 +212,6 @@ pub(super) fn says_money(cell: &Cell, currency: Currency) -> bool {
     let has_a_figure =
         |text: &str| text.contains(|c: char| c.is_ascii_digit()) && !says_a_date(text);
     stands_for_amount(cell, currency) || matches!(cell, Cell::Text(text) if has_a_figure(text))
-}
-
-/// Whether the numbers of a text are of a date, as in "Semana 1", "3 de junio" or "Año 2026".
-fn says_a_date(text: &str) -> bool {
-    const WORDS: [&str; 11] = [
-        "año",
-        "dia",
-        "dias",
-        "lunes",
-        "martes",
-        "miercoles",
-        "jueves",
-        "viernes",
-        "sabado",
-        "domingo",
-        "semana",
-    ];
-    let key = normalize_name(text);
-    let words = || {
-        let words = key.split(|c: char| !c.is_alphanumeric());
-        words.filter(|word| !word.is_empty())
-    };
-    let is_month = |word: &str| {
-        let mut months = super::workbook::MONTHS.iter();
-        months.any(|month| *month == word || month[..3] == *word)
-    };
-    let is_year =
-        |word: &str| word.len() == 4 && (word.starts_with("19") || word.starts_with("20"));
-    let mut numbers = words().filter(|word| word.contains(|c: char| c.is_ascii_digit()));
-    let has_a_date = words().any(|word| WORDS.contains(&word) || is_month(word));
-    !text.contains('$') && (has_a_date || numbers.all(is_year))
 }
 
 /// What the formulas of a line do with others: those of its days, or of its total when it has no

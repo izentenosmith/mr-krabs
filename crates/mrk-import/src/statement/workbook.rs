@@ -16,6 +16,7 @@ use super::month_sheet::{Month, SheetLines, headings, months, tables};
 use super::notes::Notes;
 use super::row_names::RowNames;
 use super::sections::Section;
+use super::words::MONTHS;
 use super::{
     CellIssue, Field, IssueCode, MAX_ROWS, ReadError, Refusal, Source, SourceFile, Spent, cells,
     quiet,
@@ -167,21 +168,6 @@ redacted!(
     Workbook
 );
 
-/// As [`normalize_name`] leaves them.
-pub(super) const MONTHS: [&str; 12] = [
-    "enero",
-    "febrero",
-    "marzo",
-    "abril",
-    "mayo",
-    "junio",
-    "julio",
-    "agosto",
-    "septiembre",
-    "octubre",
-    "noviembre",
-    "diciembre",
-];
 const SUMMARY: &str = "resumen";
 
 impl SourceFile {
