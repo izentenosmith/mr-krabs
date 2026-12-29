@@ -24,6 +24,7 @@ import { accountsKey } from "@/features/accounts/AccountsSidebarContainer";
 import { bootstrapKey } from "@/features/shell/bootstrap";
 import { StateBlock } from "@/features/transactions/StateBlock";
 import { errorCopyKey, fieldMessage, isNotImplemented } from "@/lib/api-errors";
+import { undoToast } from "@/lib/undoToast";
 
 import { CategoryTree, type Renaming } from "./CategoryTree";
 import { CreateCategoryDialog } from "./CreateCategoryDialog";
@@ -33,7 +34,6 @@ import { categoryTreeKey, categoryTreeQuery } from "./queries";
 import { ancestorsOf, moveTarget, parentOptions, visibleRows, type TreeRow } from "./tree";
 import type { TreegridFocus } from "@/components/treegrid/useTreegridKeyboard";
 
-const UNDO_MS = 8000; // MASTER §7.2 undo toast
 const NO_NODES: CategoryNodeDto[] = [];
 
 type OpenDialog =
@@ -264,13 +264,11 @@ export function CategoriesPage() {
       return;
     }
     if (archived) {
-      toast(t(node.children.length > 0 ? "categories.archivedTreeToast" : "categories.archivedToast"), {
-        duration: UNDO_MS,
-        action: {
-          label: t("categories.undo"),
-          onClick: () => void setArchived(node.id, false).catch(actionFailed),
-        },
-      });
+      undoToast(
+        t(node.children.length > 0 ? "categories.archivedTreeToast" : "categories.archivedToast"),
+        t("categories.undo"),
+        () => void setArchived(node.id, false).catch(actionFailed),
+      );
     }
     await refresh();
     if (archived && !showArchived) focusRowOrNew(after, forKind);

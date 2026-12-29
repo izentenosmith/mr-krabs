@@ -315,7 +315,7 @@ fn ac27_a_saved_format_is_recognised_by_its_titles() {
     assert_eq!(formats(&detected), [""; 0]);
     let id = env.saved("Cuenta Ficticia", "device", &path);
 
-    let next_month = "Banco Ficticio\n\nFÉCHA; detalle ;MONTO\n03/12/2026;Tienda Imaginaria;-700\n";
+    let next_month = "Banco Ficticio\n\nFÉCHA; detalle ;MONTO\n03/12/2026;Tienda Imaginaria;-700\n04/12/2026;Abono Ficticio;1200\n";
     let path = env.write("dic.csv", next_month.as_bytes());
     let detected = env.detect(&path);
     assert_eq!(formats(&detected), [id]);
@@ -325,6 +325,9 @@ fn ac27_a_saved_format_is_recognised_by_its_titles() {
     let input = json!({ "path": path, "mapping": mapping });
     let preview = env.ok("import_preview", json!({ "input": input }));
     assert_eq!(preview["rows"][0]["amount"]["minor"], "-700");
+    // Signed as MASTER §2 writes it (design/DEC-1002).
+    assert_eq!(preview["rows"][0]["amount"]["display"], "\u{2212}$700");
+    assert_eq!(preview["rows"][1]["amount"]["display"], "+$1.200");
 
     for (name, titles) in [
         ("other-title.csv", "Fecha;Glosa;Monto"),

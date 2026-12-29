@@ -22,7 +22,7 @@ export function LoadError({
       <ErrorAlert>
         <p>{t(errorCopyKey(ApiError.from(error).code))}</p>
       </ErrorAlert>
-      <Button ref={retryRef} variant="outline" onClick={onRetry}>
+      <Button ref={retryRef} type="button" variant="outline" onClick={onRetry}>
         {t("shell.retry")}
       </Button>
     </div>

@@ -170,6 +170,7 @@ export const batch = (id: string, fileName: string, over: Partial<ImportBatchDto
   skippedCount: 0,
   closing: null,
   checks: [],
+  totalsExcludePayments: false,
   warnings: [],
   ...over,
 });

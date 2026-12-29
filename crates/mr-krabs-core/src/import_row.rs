@@ -16,7 +16,9 @@ use crate::support::currency_code;
 pub(crate) struct RowPurchase {
     /// The cuota that the line is.
     pub number: u8,
-    /// All the cuotas it would create, added up. Positive.
+    /// How many it would create: from a later cuota, that one and the ones left.
+    pub cuotas: u8,
+    /// All of them added up. Positive.
     pub total_minor: i64,
 }
 
@@ -32,13 +34,13 @@ impl RowPurchase {
         let Some((number, total)) = card_cuota(is_card, amount, installment) else {
             return Ok(None);
         };
-        // From a later cuota, the ones that are left.
-        let cuotas = i64::from(total - number + 1);
+        let cuotas = total - number + 1;
         let total_minor = minor
             .checked_neg()
-            .and_then(|cuota| cuota.checked_mul(cuotas));
+            .and_then(|cuota| cuota.checked_mul(i64::from(cuotas)));
         Ok(total_minor.map(|total_minor| Self {
             number,
+            cuotas,
             total_minor,
         }))
     }
