@@ -397,6 +397,26 @@ fn ac12_a_mac_is_not_listed_before_it_accepts() {
     assert!(new.status()["pairedMac"].is_object());
 }
 
+/// Or the one before, late, would delete the key of the one after.
+#[test]
+fn ac02_a_window_waits_until_the_one_before_is_done_with_the_key_store() {
+    let air = Air::new();
+    let (first, new) = two("ac02-order", &air);
+    first.shows_code();
+    let before = first.keys.deletes();
+    first.keys.be_slow(true);
+    first.ok("sync_pair_cancel", json!({}));
+    soon("the first window's last call", || {
+        first.keys.deletes() == before + 1
+    });
+    first.ok("sync_pair_start", json!({}));
+    thread::sleep(ms(300));
+    assert_eq!(first.keys.deletes(), before + 1, "both at once");
+    first.keys.be_slow(false);
+    pair(&first, &new);
+    assert!(first.keys.entry().is_some());
+}
+
 /// Closed, it opens nothing, leaves no key of a window, and waits for no person.
 #[test]
 fn ac21_a_closed_service_refuses_and_does_not_wait_for_the_key_store() {

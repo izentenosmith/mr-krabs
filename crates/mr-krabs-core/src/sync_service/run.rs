@@ -542,7 +542,7 @@ mod tests {
         let since = std::time::Instant::now();
         let (why, _) = failure(try_code(&mut joiner, &press));
         assert_eq!(why, LastTry::ConnectionLost);
-        assert!(since.elapsed() < PRESS + Duration::from_secs(4));
+        assert!(since.elapsed() < Duration::from_secs(14));
     }
 
     #[test]

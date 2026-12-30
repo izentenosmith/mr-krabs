@@ -18,6 +18,7 @@ struct State {
     /// Every entry ever saved.
     saved: Vec<Vec<u8>>,
     loads: usize,
+    deletes: usize,
     refuses: bool,
     refuses_to_save: bool,
     is_slow: bool,
@@ -36,6 +37,10 @@ impl Keys {
     }
     pub fn loads(&self) -> usize {
         self.state.lock().unwrap().loads
+    }
+    /// How often it was asked to delete, answered or not.
+    pub fn deletes(&self) -> usize {
+        self.state.lock().unwrap().deletes
     }
     pub fn refuse(&self, refuses: bool) {
         self.state.lock().unwrap().refuses = refuses;
@@ -97,6 +102,7 @@ impl KeyStore for Keys {
         })
     }
     fn delete(&self) -> Result<(), KeyStoreError> {
+        self.state.lock().unwrap().deletes += 1;
         self.answer(|state| {
             state.entry = None;
             Ok(())
