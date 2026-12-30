@@ -49,6 +49,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
 
+use mr_krabs_core::ErrorCode;
 use mr_krabs_core::seed::seed_id;
 
 use super::mac::{Mac, couple, food, pair, push};
@@ -778,8 +779,14 @@ impl World {
                          OR (p.account_id = '{private}' AND EXISTS (SELECT 1 FROM entry_share s \
                              WHERE s.entry_id = e.id AND s.deleted = 0))) ORDER BY e.id"
                 );
-                if let Some(id) = pick(mac.lines(&sql), at) {
-                    mac.ok("tx_restore", json!({ "id": id }));
+                if let Some(id) = pick(mac.lines(&sql), at)
+                    && let Err(e) = mac.call("tx_restore", json!({ "id": id }))
+                {
+                    let archived = mac.int(&format!(
+                        "SELECT count(*) FROM posting p JOIN category c ON c.id = p.category_id \
+                         WHERE p.entry_id = '{id}' AND c.is_archived = 1"
+                    ));
+                    assert!(e.code == ErrorCode::Validation && archived > 0, "{e:?}");
                 }
             }
             Edit::Budget { month, amount } => {
