@@ -367,9 +367,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
     <Card role="group" aria-labelledby={id} className="min-w-0 gap-4 rounded-lg p-4 shadow-none">
-      <h3 id={id} className="text-base font-semibold">
+      <h2 id={id} className="text-base font-semibold">
         {title}
-      </h3>
+      </h2>
       {children}
     </Card>
   );

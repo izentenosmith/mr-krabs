@@ -34,7 +34,7 @@ it("C1: a new CSV goes through Asociar columnas to its review, with the path, th
   const app = await openImport();
   await chooseFile();
   expect(api.import.detect).toHaveBeenCalledWith({ path: PATH });
-  await focused(() => screen.getByRole("heading", { level: 2, name: "Asociar columnas" }));
+  await focused(() => screen.getByRole("heading", { level: 1, name: "Asociar columnas" }));
   expect(app.at()).toBe("/import/columns");
   expect(screen.getByText("cartola-dic.csv")).toBeInTheDocument();
   fillRequired();
@@ -71,7 +71,7 @@ it("C2: Importar sits between Categorías and Recurrentes, is active on every im
   const rules = screen.getByRole("link", { name: "Reglas" });
   act(() => rules.focus());
   fireEvent.click(rules);
-  await focused(() => screen.getByRole("heading", { level: 2, name: "Reglas de movimientos" }));
+  await focused(() => screen.getByRole("heading", { level: 1, name: "Reglas de movimientos" }));
   expect(app.at()).toBe("/rules");
 });
 
@@ -80,7 +80,7 @@ describe("C3: one saved format", () => {
     api.import.detect.mockResolvedValue(detected({ profiles: [profile("p-1", "Banco Prueba")] }));
     const app = await openImport();
     await chooseFile();
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Revisar importación" }));
     expect(app.at()).toBe("/import/b-new");
     expect(staged()).toMatchObject({ path: PATH, accountId: "a-home" });
     expect(staged().profile).toEqual({ type: "saved", id: "p-1" });

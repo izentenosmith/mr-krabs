@@ -33,6 +33,7 @@ export const esCL = {
   },
   shell: {
     brand: "Mr Krabs",
+    skipToContent: "Ir al contenido",
     nav: "Principal",
     /** The toast region's name for a screen reader. */
     notifications: "Notificaciones",
@@ -105,7 +106,9 @@ export const esCL = {
     nextMonth: "Mes siguiente",
     previousYear: "Año anterior",
     nextYear: "Año siguiente",
-    goToCurrent: "Ir al período actual ({{period}})",
+    /** The label button's name: it starts with the period it shows. */
+    current: "{{shown}}, período actual",
+    goToCurrent: "{{shown}}, ir al período actual ({{period}})",
     month: {
       "1": "Enero", "2": "Febrero", "3": "Marzo", "4": "Abril", "5": "Mayo", "6": "Junio",
       "7": "Julio", "8": "Agosto", "9": "Septiembre", "10": "Octubre", "11": "Noviembre", "12": "Diciembre",
@@ -181,6 +184,14 @@ export const esCL = {
     /** What a backup made during an import's review keeps (DEC-936). */
     reviewText:
       "Si creas un respaldo con una importación en revisión, el archivo conserva su texto del banco, aunque después termines o descartes la revisión.",
+    last: "Último respaldo",
+    lastNone: "Ninguno registrado",
+    notice: {
+      old: "El último respaldo es del {{date}}, hace más de 30 días.",
+      none: "No hay ningún respaldo registrado de los datos de este Mac.",
+      open: "Ver en Ajustes",
+      hide: "Ocultar aviso",
+    },
     create: "Crear respaldo…",
     restore: "Restaurar…",
     createTitle: "Crear respaldo",
@@ -539,6 +550,7 @@ export const esCL = {
     },
     transferTo: "Transferencia con",
     deleted: "Transacción eliminada",
+    restored: "Transacción restaurada",
     undo: "Deshacer",
     nInstallments: "{{n, number}} cuotas",
     fxAmounts: "{{out}} → {{in}}",
@@ -1050,6 +1062,7 @@ export const esCL = {
       title: "¿Eliminar «{{name}}»?",
       body: "Deja de usarse en las próximas importaciones. Tus movimientos no cambian.",
       submit: "Eliminar",
+      done: "Regla eliminada",
     },
     cancel: "Cancelar",
     save: "Guardar",

@@ -340,7 +340,7 @@ describe("C27: Cuenta", () => {
 it("Cancelar goes back to Importar with focus on its title and keeps nothing", async () => {
   const { at } = await openColumns();
   fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
-  await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
+  await focused(() => screen.getByRole("heading", { level: 1, name: "Importar" }));
   expect(at()).toBe("/import");
   expect(api.import.stage).not.toHaveBeenCalled();
 });

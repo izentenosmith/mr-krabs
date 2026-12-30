@@ -27,8 +27,8 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
 }));
 
 const settings: SettingsDto = { baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" };
-const title = () => screen.findByRole("heading", { level: 2, name: "Ajustes" });
-const hogarCard = async () => (await screen.findByRole("heading", { level: 3, name: "Hogar" })).closest("section") as HTMLElement;
+const title = () => screen.findByRole("heading", { level: 1, name: "Ajustes" });
+const hogarCard = async () => (await screen.findByRole("heading", { level: 2, name: "Hogar" })).closest("section") as HTMLElement;
 const members = async () => within(await hogarCard()).findByRole("list", { name: "Miembros" });
 /** A member row's dot (aria-hidden: it is drawn next to the name, never read). */
 const dotOf = (row: HTMLElement) => row.querySelector("span[aria-hidden].rounded-full");
@@ -106,7 +106,7 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(add).toHaveFocus());
-    const elsewhere = screen.getByRole("heading", { level: 2, name: "Ajustes" });
+    const elsewhere = screen.getByRole("heading", { level: 1, name: "Ajustes" });
     act(() => elsewhere.focus());
     await act(async () => refetch.resolve(twoMembers));
     expect(await screen.findByRole("button", { name: "Editar Pareja Prueba" })).toBeInTheDocument();
@@ -257,7 +257,7 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     expect(within(dialog).queryByRole("button", { name: "Cancelar" })).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cerrar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Ajustes" })).toHaveFocus());
   });
 
   it("H3 edge (F39): in the household-full state Esc closes the dialog and focus goes to the title", async () => {
@@ -273,7 +273,7 @@ describe("M3 U1 — Ajustes → Hogar → Miembros (REQ-213)", () => {
     await within(dialog).findByRole("alert");
     fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Ajustes" })).toHaveFocus());
   });
 
   it("H4 edge (F39): member_update NOT_IMPLEMENTED shows Aún no disponible in the edit dialog", async () => {

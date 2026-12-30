@@ -36,7 +36,7 @@ export function DrillDownLink({
       // takes focus: the cell does, F11). Row focus (the <tr>) underlines nothing (F49).
       className={cn(
         "text-foreground underline-offset-2 outline-none hover:underline focus-visible:underline [td:focus-visible_&]:underline",
-        focusable && "focus-visible:ring-ring/50 rounded-sm focus-visible:ring-[3px]",
+        focusable && "focus-visible:ring-focus-ring rounded-sm focus-visible:ring-[3px]",
       )}
     >
       {children}

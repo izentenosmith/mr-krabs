@@ -1,4 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { cn } from "@/lib/utils";
 
 /** The page title's marker: the one element R11 d and R13 send focus to. */
 const TITLE_ATTR = "data-page-title";
@@ -9,12 +12,14 @@ export function focusPageTitle() {
 }
 
 /**
- * A page's `h2` (MASTER §5): focusable by script only, without a ring (M2/DEC-66). With
+ * A page's `h1` (MASTER §5.4), its only one: focusable by script only, without a ring (M2/DEC-66). With
  * `takeLostFocus`, it takes focus on mount when nothing holds it — a link inside the content
- * navigated here and unmounted itself (R13); a sidebar link keeps its focus.
+ * navigated here and unmounted itself (R13); a sidebar link keeps its focus. While it is shown, the
+ * document's title names the page with the same words (§5.4).
  */
-export const PageTitle = forwardRef<HTMLHeadingElement, { children: ReactNode; takeLostFocus?: boolean }>(
-  function PageTitle({ children, takeLostFocus = false }, forwarded) {
+export const PageTitle = forwardRef<HTMLHeadingElement, { children: ReactNode; takeLostFocus?: boolean; className?: string }>(
+  function PageTitle({ children, takeLostFocus = false, className }, forwarded) {
+    const { t } = useTranslation();
     const ref = useRef<HTMLHeadingElement>(null);
     useImperativeHandle(forwarded, () => ref.current!);
     useEffect(() => {
@@ -22,10 +27,14 @@ export const PageTitle = forwardRef<HTMLHeadingElement, { children: ReactNode; t
       const active = document.activeElement;
       if (!active || active === document.body) ref.current?.focus();
     }, [takeLostFocus]);
+    useEffect(() => {
+      document.title = `${ref.current?.textContent} · ${t("shell.brand")}`;
+    }, [t, children]);
+    useEffect(() => () => void (document.title = t("shell.brand")), [t]);
     return (
-      <h2 ref={ref} {...{ [TITLE_ATTR]: "" }} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+      <h1 ref={ref} {...{ [TITLE_ATTR]: "" }} tabIndex={-1} className={cn("text-xl font-semibold focus-visible:outline-hidden", className)}>
         {children}
-      </h2>
+      </h1>
     );
   },
 );

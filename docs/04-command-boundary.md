@@ -184,6 +184,7 @@ M1/DEC-6 from C0's brief.)*
 | **Sync** (M7 and M8, not built) | `sync_now` / `sync_conflicts` / `sync_conflict_resolve` | … | … |
 | **Data** | `backup_create` | `{ input: { folder, passphrase } }` (folder from `dialog_open_folder`) | `BackupDto { fileName, schemaVersion, appVersion }` — `VALIDATION` (passphrase < 8 chars, DEC-907; no folder) |
 | | `backup_restore` | `{ input: { path, passphrase } }` (file from `dialog_open_file`) | `RestoreDto { backupSchemaVersion, schemaVersion, preRestoreFileName }` — `BACKUP_PASSPHRASE` / `BACKUP_TOO_NEW` / `BACKUP_INVALID` (DEC-903 Q7; format: ADR-0017 "backup file format v1") |
+| | `backup_status` | — | `BackupStatusDto { lastBackup "YYYY-MM-DD"?, reminderDue }` — `reminderDue` from day 31 after the last backup, or after this Mac's first change when none is recorded (REQ-910). The day is device-local and never synced; each backup file carries its own, so a restore brings it back |
 | | `tx_export_csv` | `{ input: { query: TxQuery, path } }` (path from `dialog_save_file`; no `cursor` or `limit`) | `TxExportCsvDto { rows }` ([CSV export](#csv-export-m9)) |
 | **Shell-only** | `dialog_open_file` / `dialog_open_folder` / `dialog_save_file` | filters | `string \| null` |
 

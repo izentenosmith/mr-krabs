@@ -396,7 +396,7 @@ function ReviewRow({
                     search={{ rule: row.ruleId }}
                     {...kb.cellProps(row.id, CATEGORY, { widgetKeys: LINK_KEYS })}
                     aria-label={t("import.review.ruleOf", { name })}
-                    className="focus-visible:ring-ring/50 rounded-sm underline outline-none focus-visible:ring-[3px]"
+                    className="focus-visible:ring-focus-ring rounded-sm underline outline-none focus-visible:ring-[3px]"
                   >
                     {t("import.review.source.rule")}
                   </Link>

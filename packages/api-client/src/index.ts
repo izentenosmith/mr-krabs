@@ -29,6 +29,7 @@ import type {
   BackupCreateInput,
   BackupDto,
   BackupRestoreInput,
+  BackupStatusDto,
   BootstrapDto,
   BreakdownDto,
   BudgetCellDto,
@@ -191,6 +192,8 @@ export function createApi(
       create: (input: BackupCreateInput) => invoke<BackupDto>("backup_create", { input }),
       /** Replaces all data; afterwards every query must be refetched. */
       restore: (input: BackupRestoreInput) => invoke<RestoreDto>("backup_restore", { input }),
+      /** The last recorded backup's day and whether a reminder is due (REQ-910). */
+      status: () => invoke<BackupStatusDto>("backup_status"),
     },
     app: {
       health: () => invoke<HealthDto>("app_health"),

@@ -37,6 +37,7 @@ export const en: Messages<typeof esCL> = {
   },
   shell: {
     brand: "Mr Krabs",
+    skipToContent: "Skip to content",
     nav: "Main",
     /** The toast region's name for a screen reader. */
     notifications: "Notifications",
@@ -109,7 +110,8 @@ export const en: Messages<typeof esCL> = {
     nextMonth: "Next month",
     previousYear: "Previous year",
     nextYear: "Next year",
-    goToCurrent: "Go to the current period ({{period}})",
+    current: "{{shown}}, current period",
+    goToCurrent: "{{shown}}, go to the current period ({{period}})",
     month: {
       "1": "January", "2": "February", "3": "March", "4": "April", "5": "May", "6": "June",
       "7": "July", "8": "August", "9": "September", "10": "October", "11": "November", "12": "December",
@@ -180,6 +182,14 @@ export const en: Messages<typeof esCL> = {
     /** What a backup made during an import's review keeps (DEC-936). */
     reviewText:
       "If you create a backup while an import is under review, the file keeps its bank text, even if you later finish or discard the review.",
+    last: "Last backup",
+    lastNone: "None recorded",
+    notice: {
+      old: "The last backup is from {{date}}, more than 30 days ago.",
+      none: "There is no recorded backup of this Mac's data.",
+      open: "See in Settings",
+      hide: "Hide notice",
+    },
     create: "Create backup…",
     restore: "Restore…",
     createTitle: "Create backup",
@@ -534,6 +544,7 @@ export const en: Messages<typeof esCL> = {
     },
     transferTo: "Transfer with",
     deleted: "Transaction deleted",
+    restored: "Transaction restored",
     undo: "Undo",
     nInstallments: "{{n, number}} installments",
     fxAmounts: "{{out}} → {{in}}",
@@ -1044,6 +1055,7 @@ export const en: Messages<typeof esCL> = {
       title: "Delete “{{name}}”?",
       body: "It stops being used in future imports. Your transactions don't change.",
       submit: "Delete",
+      done: "Rule deleted",
     },
     cancel: "Cancel",
     save: "Save",
@@ -1139,7 +1151,7 @@ export const en: Messages<typeof esCL> = {
       hint: "Suggestions are worked out on this Mac from your transactions; only what you ignore is saved.",
       item: "Don't suggest {{category}} for “{{text}}”",
       allow: "Allow again",
-      allowName: "Allow {{category}} again for {{text}}",
+      allowName: "Allow again: {{category}} for {{text}}",
       empty: "You haven't ignored any suggestion.",
     },
   },

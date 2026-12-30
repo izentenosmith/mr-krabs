@@ -172,6 +172,15 @@ export type BackupRestoreInput = {
 	passphrase: string,
 };
 
+/**
+ *  `backup_status`: the day of the last backup recorded in this Mac's database (`YYYY-MM-DD`,
+ *  `null` when none is) and whether a reminder to make one is due (REQ-910).
+ */
+export type BackupStatusDto = {
+	lastBackup: string | null,
+	reminderDue: boolean,
+};
+
 /**  What the app needs at start: `household` is `null` until onboarding creates it. */
 export type BootstrapDto = {
 	household: HouseholdDto | null,

@@ -238,7 +238,7 @@ const useIds = (items: readonly { id: string }[]) => useMemo(() => items.map((i)
 function ListSection({ title, query, children }: { title: string; query: UseQueryResult; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-base font-semibold">{title}</h3>
+      <h2 className="text-base font-semibold">{title}</h2>
       <SectionCard queries={[query]}>{() => children}</SectionCard>
     </section>
   );

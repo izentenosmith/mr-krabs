@@ -182,6 +182,7 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 - **Progress (2026-12-28):** started before M5–M8 because these parts don't depend on them.
   - Merged: encrypted backup and restore from Ajustes → Respaldo (#88, [ADR-0017](adr/0017-backup-file-format.md)); refusing a restored database whose schema is not the app's (#109); "Exportar CSV…" in Transacciones (#112, [format](04-command-boundary.md#csv-export-m9)). ✅
   - Merged: the universal `.dmg` release build, ad-hoc signed until Developer ID secrets exist (#86, [ADR-0018](adr/0018-release-signing.md)). No tagged release has been run yet.
+  - Built (REQ-910): a notice when the last backup is over 30 days old, and its date in Ajustes → Respaldo.
   - In progress on its branch: the translations pass (`feat/i18n-pass`).
   - Not started: the accessibility pass; encryption at rest with Touch ID, which waits for M5's schema.
   - Owner checks on a real Mac are still open: the app window and file picker, and a backup and restore round trip.
@@ -197,6 +198,7 @@ Wanted, but not in v1 (Design/DEC-1013):
 - Payees and tags on a transaction (FR-TX-13).
 - Spending by payee (FR-RP-09).
 - Adding currencies to the built-in ones (FR-CU-06).
+- Larger text in the app, at 125% and 150%, with layouts that fit it (Design/DEC-1059).
 
 ## Later, not scheduled
 "Should" and "could" requirements that no milestone has:

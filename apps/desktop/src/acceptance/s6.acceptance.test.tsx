@@ -136,7 +136,7 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     const retry = await screen.findByRole("button", { name: "Reintentar" });
     await waitFor(() => expect(retry).toHaveFocus());
     fireEvent.click(retry);
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus());
   });
 
   it("X-1024: a start that fails moves no focus until Reintentar is used; a second failure gives it back", async () => {
@@ -212,7 +212,7 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     expect(screen.queryByText("No pudimos iniciar la app")).not.toBeInTheDocument();
     expect(submit).toHaveFocus();
     await act(async () => answer(withHousehold));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus());
   });
 
   it("X-1031: once Reintentar is answered, a later failure keeps the first screen again", async () => {
@@ -245,10 +245,10 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     fireEvent.click(screen.getByRole("button", { name: "Comenzar" }));
     await screen.findByText("No pudimos iniciar la app");
     await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
     await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
-    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toBeInTheDocument();
   });
 
   it("X-1031: once the app shows, a re-read that fails moves no focus, even after Reintentar", async () => {
@@ -256,19 +256,19 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     const qc = testQueryClient();
     renderApp("/", qc);
     fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
-    const title = await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    const title = await screen.findByRole("heading", { level: 1, name: "Resumen" });
     await waitFor(() => expect(title).toHaveFocus());
     act(() => title.blur());
     api.app.bootstrap.mockRejectedValue(new ApiError("INTERNAL", "boom"));
     await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
     await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
-    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toBeInTheDocument();
     expect(document.body).toHaveFocus();
   });
 
   it("X-1024: an ordinary start moves no focus", async () => {
     renderApp();
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     expect(document.body).toHaveFocus();
   });
 
@@ -338,7 +338,7 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     fill("Tu nombre", "Persona Prueba");
     act(() => submit.focus());
     fireEvent.click(submit);
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus());
   });
 });
 

@@ -51,7 +51,7 @@ describe("links and Back", () => {
     save(await editing());
     await waitFor(() => expect(api.rule.save).toHaveBeenCalled());
     await back(history);
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await screen.findByRole("heading", { level: 1, name: "Categorías" });
     await act(async () => late.resolve({ rule: db.rules[1], reviewRowsChanged: null }));
     await settle();
     expect(history.location.pathname).toBe("/categories");
@@ -120,7 +120,7 @@ describe("links and Back", () => {
     const history = at("/rules");
     await ruleName("Arriendo");
     await act(async () => history.push("/categories"));
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await screen.findByRole("heading", { level: 1, name: "Categorías" });
     api.rule.list.mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
     await act(async () => history.push("/rules?rule=r-2"));
     expect((await editing()).getByLabelText("Nombre")).toHaveValue("Arriendo");
@@ -257,7 +257,7 @@ describe("the offer in Transacciones", () => {
     await change("c-food");
     await waitFor(() => expect(api.tx.update).toHaveBeenCalled());
     await back(history);
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await screen.findByRole("heading", { level: 1, name: "Categorías" });
     await act(async () => update.resolve({ ...txDetail, categoryId: "c-food" }));
     await settle();
     expect(offer()).not.toBeInTheDocument();
@@ -268,7 +268,7 @@ describe("the offer in Transacciones", () => {
     await change("c-food");
     await waitFor(() => expect(api.rule.propose).toHaveBeenCalled());
     await back(history);
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await screen.findByRole("heading", { level: 1, name: "Categorías" });
     await act(async () => proposal.resolve({ texts: ["LIDER"], categoryId: "c-food", scope: "household", isCovered: false }));
     await settle();
     expect(offer()).not.toBeInTheDocument();

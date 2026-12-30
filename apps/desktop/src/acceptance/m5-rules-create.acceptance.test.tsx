@@ -39,7 +39,7 @@ it.each([
   expect(api.rule.propose).toHaveBeenCalledWith({ type: "entry", entryId: "t-1" });
   expect(offer()).toBeInTheDocument();
   fireEvent.click(screen.getByRole("link", { name: "Categorías" }));
-  await screen.findByRole("heading", { level: 2, name: "Categorías" });
+  await screen.findByRole("heading", { level: 1, name: "Categorías" });
   await waitFor(() => expect(offer()).not.toBeInTheDocument());
 });
 

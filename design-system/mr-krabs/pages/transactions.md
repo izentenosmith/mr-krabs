@@ -40,7 +40,7 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
   URL and keeps `accountId`, so the account filter the user chose survives. It replaces the
   current history entry instead of adding one, so Back skips the cleared list: straight from a
   drill-down, Back goes to the page the user came from (DEC-65); an account chosen on the
-  drill-down was its own entry, so Back returns there. Focus moves to the page title (`h2`,
+  drill-down was its own entry, so Back returns there. Focus moves to the page title (`h1`,
   `tabIndex=-1`) so it isn't lost when the line disappears; the title shows no focus ring
   (`focus-visible:outline-hidden`; forced-colors mode still draws its outline), as MASTER §5 says
   (DEC-66).
