@@ -1245,7 +1245,7 @@ fn workbook_ac24_a_rule_made_from_the_review_changes_only_what_it_shows() {
         "reviewId": book["batch"]["id"],
         "conditions": [{ "type": "description", "op": "contains", "text": MARKET }],
         "actions": [{ "type": "memo", "text": "De la regla" }] });
-    let saved = env.ok("rule_save", json!({ "input": input }));
+    let saved = env.ok("rule_save", json!({ "input": input.clone() }));
     let shown = year
         .rows
         .iter()
@@ -1262,6 +1262,22 @@ fn workbook_ac24_a_rule_made_from_the_review_changes_only_what_it_shows() {
     let all = all.filter(|r| r.note.is_none()).count();
     assert!(all > shown);
     assert_eq!(env.count(kept), all);
+
+    // A closed review takes one too, since opening it again prepares no row.
+    let mut closed = input;
+    closed["name"] = json!("Sueldo");
+    closed["conditions"][0]["text"] = json!(SALARY);
+    closed["actions"][0]["text"] = json!("De la otra");
+    env.update(&book, json!({ "isPrepared": false }));
+    env.ok("rule_save", json!({ "input": closed }));
+    env.update(&book, json!({ "isPrepared": true }));
+    let paid = year.rows.iter().filter(|r| r.label == SALARY);
+    let paid = paid.filter(|r| r.note.is_none()).count();
+    assert!(paid > 0);
+    assert_eq!(
+        env.count("SELECT count(*) FROM import_row WHERE memo = 'De la otra'"),
+        paid
+    );
 }
 
 #[test]
@@ -1294,6 +1310,8 @@ fn workbook_ac41_a_workbook_is_prepared_and_read_within_its_budget() {
         let mut time = |command: &str, args: Value, most: u128| {
             timed(&mut env, &mut slow, rows, (command, args), most)
         };
+        // From the file to its rows in the review: both steps in one limit.
+        let start = std::time::Instant::now();
         let book = time("import_workbook_stage", input, most);
         let id = &book["batch"]["id"];
         let months = array(&book["months"]).into_iter();
@@ -1306,6 +1324,9 @@ fn workbook_ac41_a_workbook_is_prepared_and_read_within_its_budget() {
         let open = json!({ "input": { "batchId": id, "months": months, "labels": placed,
             "isPrepared": true } });
         let book = time("import_workbook_update", open, most);
+        let took = start.elapsed().as_millis();
+        println!("prepared, {rows} rows: {took} ms");
+        assert!(took < most, "prepared, {rows} rows: {took} ms");
         assert_eq!(book["batch"]["counts"]["all"], rows);
         let seen = array(&time("import_workbook_get", json!({ "id": id }), 1_000)["balances"]);
         assert_eq!(seen.len(), 1);
@@ -1462,7 +1483,6 @@ fn workbook_ac25_a_side_that_a_row_brings_is_not_counted_twice() {
         suggested.iter().any(|c| c["rowId"] == side),
         "{suggested:?}"
     );
-    let side = env.rows(&statement)[0]["id"].clone();
     let pair = json!({ "type": "transfer", "accountId": savings, "rowId": side });
     env.patch(&book, row, json!({ "choice": pair }));
     assert_eq!(env.line(&book, row)["pairedRowId"], side);
@@ -1538,8 +1558,21 @@ fn workbook_ac25_both_sides_of_a_transfer_in_the_same_workbook_count_once() {
     assert_eq!(env.saldos(&book, &savings), Some([0, -amount, 0]));
     assert_eq!(env.saldos(&book, &checking), Some([0, -rest, 0]));
     let page = env.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }));
-    let after = find(&page["balances"], "accountId", &savings)["openingAfterDate"].clone();
-    assert_eq!(after, format!("2026-01-{day:02}"));
+    let date = |page: &Value, account: &str| {
+        find(&page["balances"], "accountId", account)["openingAfterDate"].clone()
+    };
+    assert_eq!(date(&page, &savings), format!("2026-01-{day:02}"));
+    // The other way round, the one that goes out is the later, and the only one of its account.
+    env.sql(&format!(
+        "UPDATE import_row SET txn_date = '2026-01-{:02}' WHERE id = '{}';
+         UPDATE import_row SET txn_date = NULL WHERE id NOT IN ('{}', '{}')",
+        day + 2,
+        text(&out["id"]),
+        text(&out["id"]),
+        text(&side["id"]),
+    ));
+    let page = env.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }));
+    assert_eq!(date(&page, &checking), format!("2026-01-{:02}", day + 1));
 }
 
 #[test]
