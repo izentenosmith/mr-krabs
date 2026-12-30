@@ -23,6 +23,10 @@ use crate::journey_support::{TempDir, clp, find_category, post, serve, str_of};
 const MAGIC: &[u8] = b"mrkrabs-backup\n";
 const PASS: &str = "correct horse battery staple";
 const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
+/// The scrypt cost (log2) of the files built here: low, and never timed on this machine (X-920).
+const FORGED_COST: u8 = 10;
+/// The highest scrypt cost (log2) read here, as the app does (DEC-964).
+const MAX_COST: u8 = 22;
 /// A synthetic description that must never appear in a backup's bytes or in a log line.
 const MARKER: &str = "Marcador-sintetico-B1";
 
@@ -171,9 +175,10 @@ fn split(bytes: &[u8]) -> (Value, &[u8]) {
 }
 
 fn age_encrypt(plain: &[u8], passphrase: &str) -> Vec<u8> {
-    let enc = age::Encryptor::with_user_passphrase(age::secrecy::SecretString::from(
-        passphrase.to_owned(),
-    ));
+    let mut to =
+        age::scrypt::Recipient::new(age::secrecy::SecretString::from(passphrase.to_owned()));
+    to.set_work_factor(FORGED_COST);
+    let enc = age::Encryptor::with_recipients(std::iter::once(&to as &dyn age::Recipient)).unwrap();
     let mut out = Vec::new();
     let mut w = enc.wrap_output(&mut out).unwrap();
     w.write_all(plain).unwrap();
@@ -183,7 +188,9 @@ fn age_encrypt(plain: &[u8], passphrase: &str) -> Vec<u8> {
 
 fn age_decrypt(payload: &[u8], passphrase: &str) -> Vec<u8> {
     let dec = age::Decryptor::new(payload).unwrap();
-    let id = age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_owned()));
+    let mut id =
+        age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_owned()));
+    id.set_max_work_factor(MAX_COST);
     let mut r = dec
         .decrypt(std::iter::once(&id as &dyn age::Identity))
         .unwrap();
@@ -333,6 +340,23 @@ async fn req903_payload_decrypts_to_sqlite_at_current_schema() {
         )
         .unwrap();
     assert_eq!(n, 1);
+}
+
+/// DEC-964 (X-920): a new backup's scrypt cost is 2^18, whatever this machine is doing. The
+/// cost is the last word of the `age` header's recipient line.
+#[tokio::test]
+async fn x920_a_new_backup_is_written_with_scrypt_cost_18() {
+    let f = fixture("x920-cost").await;
+    let folder = backups_dir(&f);
+    let (file, _) = backup(&f, &folder).await;
+
+    let bytes = std::fs::read(&file).unwrap();
+    let mut lines = split(&bytes).1.split(|b| *b == b'\n');
+    assert_eq!(lines.next().unwrap(), b"age-encryption.org/v1");
+    let recipient = std::str::from_utf8(lines.next().unwrap()).unwrap();
+    let words: Vec<&str> = recipient.split(' ').collect();
+    assert_eq!(words[..2], ["->", "scrypt"], "{recipient}");
+    assert_eq!(words.last(), Some(&"18"), "{recipient}");
 }
 
 // ───────────────────────────── REQ-904 ─────────────────────────────
