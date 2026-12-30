@@ -41,7 +41,6 @@ impl App {
         let chosen = self.select_rows(&review, &input.rows)?;
         let split = input.split.as_ref();
         let account = &review.default_account;
-        let accounts = self.accounts_by_id()?;
         let is_workbook = review.batch.workbook_year.is_some();
         if let Some(split) = split.filter(|_| !is_one(&input.rows)) {
             if split.mode == ShareMode::Fixed {
@@ -69,8 +68,7 @@ impl App {
                 };
                 return Err(split_error(reason, "the row can't be shared"));
             }
-            let account = dto.account_id.as_ref().and_then(|id| accounts.get(id));
-            let account = account.ok_or_else(|| ApiError::internal("a row of no account"))?;
+            let account = review.account_of(row)?;
             split.map_or(Ok(()), |split| self.check_row_split(row, account, split))
         })?;
         self.store.write(|w| {

@@ -10,7 +10,8 @@ use mrk_import::statement::{
 };
 use mrk_money::{Currency, Money};
 use mrk_store::{
-    AccountRow, CategoryRow, ImportBatchRow, ImportLabelRow, ImportMonthRow, ImportRowRow, Write,
+    AccountRow, CategoryRow, ImportBatchRow, ImportLabelRow, ImportMonthRow, ImportProfileRow,
+    ImportRowRow, Write,
 };
 
 use crate::FieldReason;
@@ -18,14 +19,16 @@ use crate::api::{
     ImportHeadingAnswer, ImportHeadingAnswerInput, ImportHeadingDto, ImportKind, ImportLabelDto,
     ImportLabelInput, ImportLabelKind, ImportMonthDto, ImportMonthInput, ImportSheetPart,
     ImportStatus, ImportStep, ImportUnusedNameDto, ImportWorkbookDto, ImportWorkbookHeadingsDto,
-    ImportWorkbookHeadingsInput, ImportWorkbookStageInput, ImportWorkbookUpdateInput, MoneyDto,
-    ShareScope, Visibility,
+    ImportWorkbookHeadingsInput, ImportWorkbookStageInput, ImportWorkbookUpdateInput, Locale,
+    MoneyDto, ShareScope, Visibility,
 };
 use crate::import_edit::refused as not_taken;
 use crate::import_places::{
     LabelKey, Places, SheetCell, key_of, key_of_input, key_of_row, kind_of, part_of,
 };
-use crate::import_read::{HEADINGS_MISSING, ImportFile, YEAR_EMPTY, open_import_file, refused};
+use crate::import_read::{
+    HEADINGS_MISSING, ImportFile, YEAR_EMPTY, free_name, open_import_file, refused,
+};
 use crate::import_review::new_row;
 use crate::import_review_read::show_all;
 use crate::imports::issue_dto;
@@ -64,6 +67,29 @@ impl Targets {
             }
         })
     }
+}
+
+/// Of the format of a workbook with this default account.
+fn starting_scope(default_account: Option<&AccountRow>) -> String {
+    let household = wire(ShareScope::Household);
+    match default_account.is_some_and(|a| a.scope == household) {
+        true => household,
+        false => wire(ShareScope::Device),
+    }
+}
+
+/// Whether a format with this scope keeps what a label means when its rows go to `account`: not
+/// "No importar", nor without its part of the sheet, nor from an account that the household doesn't
+/// see whole (DEC-509).
+pub(crate) fn is_remembered(
+    label: &ImportLabelRow,
+    scope: &str,
+    account: Option<&AccountRow>,
+) -> Result<bool, ApiError> {
+    let is_shared = account.is_some_and(|a| a.visibility == wire(Visibility::SharedFull));
+    Ok(!label.sheet_part.is_empty()
+        && kind_of(label)? != Some(ImportLabelKind::Skip)
+        && (scope != wire(ShareScope::Household) || is_shared))
 }
 
 fn check_year(year: u16) -> Result<i16, ApiError> {
@@ -276,7 +302,7 @@ impl App {
         let batch = ImportBatchRow {
             id: new_id(),
             account_id: Some(account.id.clone()),
-            profile_id: self.workbook_profile()?.map(|(id, _)| id),
+            profile_id: self.workbook_profile()?.map(|p| p.id),
             file_name: file.file_name().to_owned(),
             file_sha256: file.sha256().to_owned(),
             extractor: EXTRACTOR.to_owned(),
@@ -326,12 +352,31 @@ impl App {
     }
 
     /// The format that remembers what a workbook's labels mean, with its scope.
-    fn workbook_profile(&self) -> Result<Option<(String, ShareScope)>, ApiError> {
-        let profiles = self.store.import_profiles()?;
-        let profile = profiles.into_iter().find(|p| p.parser_kind == EXTRACTOR);
-        profile
-            .map(|p| Ok((p.id, from_wire(&p.scope)?)))
-            .transpose()
+    pub(crate) fn workbook_profile(&self) -> Result<Option<ImportProfileRow>, ApiError> {
+        let mut profiles = self.store.import_profiles()?.into_iter();
+        Ok(profiles.find(|p| p.parser_kind == EXTRACTOR))
+    }
+
+    /// The first one, of the household when the default account is (DEC-504 Q11).
+    pub(crate) fn new_workbook_profile(
+        &self,
+        default_account: &AccountRow,
+    ) -> Result<ImportProfileRow, ApiError> {
+        let name = match from_wire(&self.household_row()?.locale)? {
+            Locale::EsCl => "Planilla del hogar",
+            Locale::En => "Household workbook",
+        };
+        let name = free_name(&self.store.import_profiles()?, name, "");
+        Ok(ImportProfileRow {
+            id: new_id(),
+            name: name.ok_or_else(|| ApiError::internal("a format with no name"))?,
+            format: "xlsx".to_owned(),
+            parser_kind: EXTRACTOR.to_owned(),
+            bank: None,
+            doc_type: None,
+            mapping_json: None,
+            scope: starting_scope(Some(default_account)),
+        })
     }
 
     fn targets(&self) -> Result<Targets, ApiError> {
@@ -346,7 +391,7 @@ impl App {
     /// about this file (DEC-577).
     fn starting_labels(&self, workbook: &Workbook) -> Result<Vec<ImportLabelRow>, ApiError> {
         let categories = self.categories()?;
-        let profile = self.workbook_profile()?.map(|(id, _)| id);
+        let profile = self.workbook_profile()?.map(|p| p.id);
         let mut remembered = HashMap::new();
         for m in self.store.import_mappings()? {
             if Some(&m.profile_id) == profile.as_ref()
@@ -456,6 +501,7 @@ impl App {
         let months = self.month_dtos(&batch, &prepared.months, &rows)?;
         let (rows, context) = self.imported_rows(&batch, rows)?;
         let shown = show_all(&rows, &context)?;
+        let openings = self.opening_changes(&context, &shown)?;
         let missing = labels.iter().filter(|l| l.is_missing).count();
         Ok(ImportWorkbookDto {
             missing_count: u32::try_from(missing).map_err(ApiError::internal)?,
@@ -463,12 +509,12 @@ impl App {
                 .map_err(ApiError::internal)?,
             labels,
             months,
-            balances: self.balance_dtos(&context, &shown)?,
             // The review shows nothing until it is opened.
             batch: match batch.is_prepared {
-                true => self.shown_batch_dto(&batch, &context, &shown)?,
+                true => self.shown_batch_dto(&batch, &context, &shown, &openings)?,
                 false => self.import_batch_dto(id)?,
             },
+            balances: self.balance_dtos(openings)?,
         })
     }
 
@@ -487,15 +533,13 @@ impl App {
         let account = |id: Option<&String>| id.and_then(|id| targets.accounts.get(id));
         let default = account(batch.account_id.as_ref());
         // Its format is made on Commit, of the household when its default account is (DEC-504 Q11).
-        let is_household = match self.workbook_profile()? {
-            Some((_, scope)) => scope == ShareScope::Household,
-            None => default.is_some_and(|a| a.scope == wire(ShareScope::Household)),
+        let scope = match self.workbook_profile()? {
+            Some(profile) => profile.scope,
+            None => starting_scope(default),
         };
-        let shared = wire(Visibility::SharedFull);
         let mut out = Vec::new();
         for label in &prepared.labels {
             let goes_to = account(label.account_id.as_ref()).or(default);
-            let is_shared = goes_to.is_some_and(|a| a.visibility == shared);
             let part = part_of(&label.sheet_part)?;
             let kind = kind_of(label)?;
             let key = key_of(label);
@@ -507,9 +551,7 @@ impl App {
                 account_id: label.account_id.clone(),
                 row_count: counts.get(&key).copied().unwrap_or_default(),
                 is_missing: missing.contains(&key),
-                is_remembered: part.is_some()
-                    && kind != Some(ImportLabelKind::Skip)
-                    && (!is_household || is_shared),
+                is_remembered: is_remembered(label, &scope, goes_to)?,
             });
         }
         // It keeps the file's order otherwise.
