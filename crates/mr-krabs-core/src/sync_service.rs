@@ -281,13 +281,14 @@ impl Shared {
             paired_mac: None,
             problem,
         };
-        if known.must_pair_again || matches!(state.key, KeyState::Foreign) {
+        if known.must_pair_again {
             return alone(Some(SyncProblem::PairAgain));
         }
         let problem = match state.key {
             // A pairing that is being saved doesn't count yet.
             KeyState::None => return alone(None),
-            KeyState::Held(_) | KeyState::Foreign => None,
+            KeyState::Foreign => return alone(Some(SyncProblem::PairAgain)),
+            KeyState::Held(_) => None,
             KeyState::Reading => Some(SyncProblem::ReadingKey),
             KeyState::Missing => Some(SyncProblem::KeyMissing),
             KeyState::Refused => Some(SyncProblem::KeyRefused),
