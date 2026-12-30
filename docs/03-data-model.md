@@ -6,7 +6,7 @@ The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](.
 
 1. **Ledger is the source of truth.** Balances, budget actuals, net worth and cash flow are **derived** in Rust from postings; nothing derived is stored as truth (caches, if ever added, are disposable).
 2. **Double entry.** A user-facing *transaction* is a `journal_entry` with ≥ 2 `posting`s. Category legs act as nominal (income/expense) accounts. Per currency, postings sum to **zero** — enforced in Rust before every write.
-3. **Integer money.** `amount_minor: i64` + `currency_code`. CLP has 0 minor units, USD 2, UF (`CLF`) 4.
+3. **Integer money.** `amount_minor: i64` + `currency_code`. CLP has 0 minor units, USD 2, UF (`CLF`) 4. What is typed or imported is at most 10^15 minor units on either side of zero (M7/DEC-771), but a row from before that limit may hold more.
 4. **SQLite is dumb storage.** Only `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL` and simple `CHECK` guards. No triggers/views/procedures.
 5. **Sync-ready from day one.** UUIDv7 IDs (UUIDv5 for seeded rows and remembered category names, [ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)), `hlc`/`hlc_device`/`deleted` on every replicated row, append-only `change_log`.
 6. **User data vs code-owned lists.** Categories, tags, payees and rules are user data (synced tables). Account kinds and entry kinds are code-owned lists stored in `account_kind` / `entry_kind`: installed by migrations, identical on every device at the same schema version, never synced. Closed domains (leg type, statuses, sources) are `CHECK` lists.

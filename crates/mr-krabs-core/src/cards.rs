@@ -23,7 +23,7 @@ use crate::api::{
 };
 use crate::shares::{insert_shares, split_error};
 use crate::support::{
-    Fields, check_id, command, currency_code, field_error, from_wire, is_hidden, new_id,
+    Fields, check_id, check_sum, command, currency_code, field_error, from_wire, is_hidden, new_id,
     parse_amount, posting_row, stored_leg, wire,
 };
 use crate::transactions::{DESCRIPTION_MAX, MEMO_MAX, hidden_member, status_of};
@@ -737,6 +737,7 @@ impl App {
         };
         let plan = card::installment_plan(price, input.installments, installment, &first_due_month)
             .map_err(plan_error)?;
+        check_sum("installmentAmount", plan.total)?;
         // A plan never owes an installment due before it was bought (F2): checked once the month is.
         if let Some(date) = input.date
             && first_due_month.as_str() < date.get(..7).unwrap_or_default()

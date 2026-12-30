@@ -3,6 +3,7 @@
 //! from a good one, or writes behind the sender's app. Names and amounts are synthetic.
 
 use mr_krabs_core::ErrorCode;
+use mrk_money::MAX_AMOUNT_MINOR;
 use mrk_sync::{Hlc, SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -1525,6 +1526,44 @@ fn a_private_account_is_never_given_up_to_a_claim_by_an_unknown_device() {
     assert_eq!(settings(&a, &joint)[1], json!(a.me()), "{answer:?}");
 }
 
+/// F49 and M8's first condition: the search for a balance hears the same each time, near the limit
+/// and far from it, with a batch that would be kept and with one that never would.
+#[test]
+fn a_search_for_the_balance_of_a_private_account_hears_one_answer() {
+    let (a, b) = home("r49");
+    let theirs = b.account("De Beto", "shared_full");
+    let secret = a.account("SECRETA", "private");
+    let income = |account: &str, amount: &str| {
+        json!({ "input": { "type": "income", "accountId": account, "amount": clp(amount),
+            "categoryId": seed_id("income.salary"), "date": "2026-11-05", "description": "x" } })
+    };
+    a.ok("tx_create", income(&secret, "1000"));
+    exchange(&a, &b);
+    let entry = id(&b.ok("tx_create", income(&theirs, "5")));
+    let (paid, category) = (part(&b, &entry, "account"), part(&b, &entry, "category"));
+    for is_kept in [true, false] {
+        let mut answers = Vec::new();
+        // The balance is 1.000: the second fits and the third doesn't.
+        for (n, amount) in [i64::MAX / 2, i64::MAX - 1000, i64::MAX - 999, i64::MAX]
+            .into_iter()
+            .enumerate()
+        {
+            let to = a.twin(&format!("r49-{is_kept}-{n}"));
+            let (mut batch, late) = next(&b, &to);
+            let fields = &mut row(&mut batch, &paid)["fields"];
+            fields["account_id"][0] = json!(secret);
+            fields["amount_minor"][0] = json!(amount);
+            row(&mut batch, &category)["fields"]["amount_minor"][0] = json!(-amount);
+            if !is_kept {
+                let nobody = json!(["0190d000-0000-7000-8000-00000000dead", late, b.device]);
+                row(&mut batch, &entry)["fields"]["attributed_member_id"] = nobody;
+            }
+            answers.push(heard(&to, &b, &batch));
+        }
+        assert!(answers.iter().all(|x| *x == answers[0]), "{answers:?}");
+    }
+}
+
 /// F50, F51. Dated by the partner's Mac, by a stranger and by this very one.
 #[test]
 fn no_date_on_a_hidden_account_gets_another_answer() {
@@ -1749,5 +1788,65 @@ fn an_account_taken_after_a_cancelled_join_stays_with_who_took_it() {
     exchange(&a, &next);
     for mac in [&a, &next] {
         assert_eq!(settings(mac, &account)[1], json!(a.me()));
+    }
+}
+
+/// As an entry from before DEC-771 has it: this many pesos on each side.
+fn set_amount(mac: &Mac, entry: &str, minor: i64) {
+    mac.exec(&format!(
+        "UPDATE posting SET amount_minor = sign(amount_minor) * {minor} WHERE entry_id = '{entry}'"
+    ));
+}
+
+/// DEC-771. One from before the limit is nobody's fault: the rest goes on.
+#[test]
+fn an_amount_over_the_limit_stays_on_its_mac_until_it_is_corrected_or_deleted() {
+    let (mut a, b) = home("limit-send");
+    let account = a.account("Corriente", "shared_full");
+    let large = [
+        a.spend(&account, &food(), "1000", "uno"),
+        a.spend(&account, &food(), "1000", "dos"),
+    ];
+    for entry in &large {
+        set_amount(&a, entry, MAX_AMOUNT_MINOR + 1);
+    }
+    let other = a.spend(&account, &food(), "2000", "tres");
+    exchange(&a, &b);
+    let entries = "SELECT id FROM journal_entry WHERE deleted = 0 ORDER BY id";
+    assert_eq!(b.lines(entries), [other.as_str()]);
+
+    a.tick();
+    a.edit(&large[0], json!({ "amount": clp("5000") }));
+    a.delete(&large[1]);
+    exchange(&a, &b);
+    assert_eq!(b.lines(entries), a.lines(entries));
+    assert_eq!(b.shared(), a.shared());
+}
+
+#[test]
+fn a_live_amount_over_the_limit_is_refused_and_a_deleted_one_is_taken() {
+    let (a, b) = home("limit-take");
+    let account = b.account("Corriente", "shared_full");
+    exchange(&a, &b);
+    let entry = b.spend(&account, &food(), "1000", "pan");
+    let (paid, category) = (part(&b, &entry, "account"), part(&b, &entry, "category"));
+    for (name, amount, is_deleted, is_taken) in [
+        ("over", MAX_AMOUNT_MINOR + 1, false, false),
+        ("limit", MAX_AMOUNT_MINOR, false, true),
+        ("deleted", MAX_AMOUNT_MINOR + 1, true, true),
+    ] {
+        let to = a.twin(&format!("limit-take-{name}"));
+        let before = to.everything();
+        let answer = craft(&b, &to, |batch, _| {
+            row(batch, &paid)["fields"]["amount_minor"][0] = json!(-amount);
+            row(batch, &category)["fields"]["amount_minor"][0] = json!(amount);
+            row(batch, &entry)["fields"]["deleted"][0] = json!(i64::from(is_deleted));
+        });
+        if is_taken {
+            assert!(answer.is_ok(), "{name}: {answer:?}");
+        } else {
+            assert_eq!(answer, Err(SyncError::Malformed), "{name}");
+            assert_eq!(to.everything(), before, "{name}");
+        }
     }
 }

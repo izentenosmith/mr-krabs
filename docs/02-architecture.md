@@ -111,6 +111,7 @@ flowchart LR
 
     domain --> money
     store -- "HLC" --> sync
+    store -- "limit of an amount" --> money
     import --> domain & money
     core --> store & import & ai & sync & domain & money
     tauri --> core

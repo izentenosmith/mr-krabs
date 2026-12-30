@@ -153,7 +153,7 @@ sequenceDiagram
 |---|---|
 | `household`, `member`, `category`, `fx_rate` | always |
 | `account` | the other member may see it whole ([ADR-0023](adr/0023-what-each-member-may-see.md)): the household's, their own, or one that is `shared_full`; never the "Por cobrar" of the other. Its link to a card's section goes only when they may see both. One to a section they may not see, there or ended, looks like none; one they saw ends there with the stamp of when it did |
-| `journal_entry` with its `posting`, `entry_share` and, in *cuotas*, `installment_plan` and `installment` | they may see one of its accounts whole, or it has shares, is a payment between members or a friend's reimbursement; and nothing is reconciled |
+| `journal_entry` with its `posting`, `entry_share` and, in *cuotas*, `installment_plan` and `installment` | they may see one of its accounts whole, or it has shares, is a payment between members or a friend's reimbursement; nothing is reconciled, and no live amount is over the limit |
 | `external_participant` | an entry or a usual split that is sent names that friend. A new name is taken from either Mac that has them (N-723). Nothing deletes a friend, so one that comes deleted is `Malformed` |
 | `budget_line` | `scope = household`, or it is that member's own |
 
@@ -176,6 +176,8 @@ sequenceDiagram
 **A transfer between the two people's private accounts** can be deleted from either Mac, as a payment between them, and recorded again. Its amount isn't edited, and neither side alone restores it (DEC-768).
 
 **A personal budget of this Mac's own member** that comes from the other member's Mac is left out, with a line in the log (DEC-762).
+
+**No amount is over 10^15 minor units** (DEC-771): the app refuses a larger one when it is typed, and when it adds one up for a new purchase in cuotas or a friend's reimbursement. An entry from before that limit goes on working on its Mac and isn't sent while it is live, with a line in the log; the rest goes, and so does that one once it is corrected or deleted. A live one that arrives is `Malformed`, whatever account it is on. Near the edge of what a balance can hold, one answer or the other would tell how much is on a hidden account. With the limit it takes over 9,000 entries on it to get there, each one kept and seen: that is harder, not impossible.
 
 **`mark_join_final`** records that the other Mac can no longer cancel its first sync. It is this Mac's own note and is never sent.
 

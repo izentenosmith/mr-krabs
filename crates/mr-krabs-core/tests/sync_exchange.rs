@@ -1534,19 +1534,6 @@ fn values_this_macs_screens_cannot_show_are_malformed() {
         let sql = format!("UPDATE {table} SET {set} WHERE id = '{id}'");
         vec![(table, id.to_owned(), sql)]
     };
-    let huge = [&entry, &other]
-        .iter()
-        .flat_map(|e| {
-            b.lines(&format!(
-                "SELECT id, sign(amount_minor) FROM posting WHERE entry_id = '{e}'"
-            ))
-        })
-        .flat_map(|line| {
-            let (id, sign) = line.split_once('|').unwrap();
-            let amount = sign.parse::<i64>().unwrap() * (i64::MAX - 1);
-            set("posting", id, &format!("amount_minor = {amount}"))
-        })
-        .collect();
     let cases = [
         (
             "account-order",
@@ -1566,7 +1553,6 @@ fn values_this_macs_screens_cannot_show_are_malformed() {
             set("fx_rate", &rate, "rate_date = '2026-02-31'"),
         ),
         ("period", set("budget_line", &line, "period = '2026-13'")),
-        ("balance", huge),
         (
             "id",
             vec![(
@@ -1588,6 +1574,26 @@ fn values_this_macs_screens_cannot_show_are_malformed() {
         assert_eq!(answer, Err(SyncError::Malformed), "{what}");
         assert_eq!(a.everything(), before, "{what}");
     }
+
+    // A balance that no number holds: this Mac has an amount from before the limit (DEC-771), and
+    // an ordinary one comes on top.
+    a.exec(&format!(
+        "UPDATE posting SET amount_minor = sign(amount_minor) * {} WHERE entry_id = '{other}'",
+        i64::MAX - 1000
+    ));
+    let twin = b.twin("values-balance");
+    for leg in b.lines(&format!(
+        "SELECT id FROM posting WHERE entry_id = '{entry}'"
+    )) {
+        let sql = format!(
+            "UPDATE posting SET amount_minor = sign(amount_minor) * 1002 WHERE id = '{leg}'"
+        );
+        twin.forge("posting", &leg, &sql);
+    }
+    let before = a.everything();
+    let answer = offer(&twin, &a).map(|x| x.changed);
+    assert_eq!(answer, Err(SyncError::Malformed), "balance");
+    assert_eq!(a.everything(), before, "balance");
 }
 
 /// Entries and rates that the schema takes and a list of this Mac could not show.

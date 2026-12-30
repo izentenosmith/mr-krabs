@@ -440,6 +440,11 @@ fn req38_bad_purchases_are_refused_and_write_nothing() {
             purchase(&card, "600.000", 6, "99.999", "2026-11-02"),
             "installmentAmount",
         ),
+        // Each cuota is under the limit of DEC-771, and the three together are over it.
+        (
+            purchase(&card, "600.000", 3, "400.000.000.000.000", "2026-11-02"),
+            "installmentAmount",
+        ),
         (
             purchase(&checking, "600.000", 6, "100.000", "2026-11-02"),
             "accountId",

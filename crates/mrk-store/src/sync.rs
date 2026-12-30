@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use mrk_money::is_within_limit;
 use mrk_sync::fill::Filling;
 use mrk_sync::merge::{is_clock_ahead, is_concurrent, winners};
 use mrk_sync::wire::{FORMAT, Field, Group, Payload, Row, Value};
@@ -298,6 +299,10 @@ impl Store {
             let Some(rows) = shared_rows(conn, table, &id, viewer)? else {
                 continue;
             };
+            if is_over_limit(&rows) {
+                tracing::warn!(entry = %id, "over the limit of an amount: it stays on this Mac");
+                continue;
+            }
             let lacking = lacking(&rows, peer, &payload.from);
             if lacking.is_empty() && !(is_joining && table.place == Place::Catalogue) {
                 continue;
@@ -950,6 +955,19 @@ fn text<'r>(row: &'r Row, field: &str) -> Option<&'r str> {
     }
 }
 
+/// A live entry with an amount over the limit (DEC-771): one from before there was a limit. It
+/// isn't sent, and the other Mac takes none. A deleted one adds nothing to a balance, so it goes.
+fn is_over_limit(rows: &[Row]) -> bool {
+    let is_large = |r: &Row| {
+        let amount = r.fields.get("amount_minor").map(|f| &f.value);
+        matches!(amount, Some(Value::Int(minor)) if !is_within_limit(*minor))
+    };
+    rows.first().is_some_and(|entry| !is_dead(entry))
+        && rows
+            .iter()
+            .any(|r| r.table == "posting" && !is_dead(r) && is_large(r))
+}
+
 fn is_dead(row: &Row) -> bool {
     row.fields
         .get("deleted")
@@ -1006,6 +1024,11 @@ impl Write<'_> {
             .local_device_id()
             .ok_or(StoreError::NoLocalDevice)?;
         check_shape(conn, payload)?;
+        // Of the bytes alone, before anything here is looked at: near the edge of a balance the
+        // answer would tell how much a hidden account has.
+        if payload.groups.iter().any(|g| is_over_limit(&g.rows)) {
+            return Err(SyncError::Malformed);
+        }
         let (mine, theirs) = (
             self.store().local_member_id()?,
             self.store().member_of(peer)?,
