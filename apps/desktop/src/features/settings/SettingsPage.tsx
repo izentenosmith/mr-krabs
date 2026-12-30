@@ -74,7 +74,11 @@ export function SettingsPage({
   useEffect(() => {
     // Not while the cards above are loading: they grow, and would push it out of view.
     if (!section || isLoading) return;
-    ({ hogar, respaldo })[section].current?.scrollIntoView({ block: "start" });
+    // Nor once the user has gone to another control: the page would move under them (R10).
+    const active = document.activeElement;
+    if (!active || active === document.body || active.matches("main h2")) {
+      ({ hogar, respaldo })[section].current?.scrollIntoView({ block: "start" });
+    }
     onSectionShown?.();
     // Once per arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps

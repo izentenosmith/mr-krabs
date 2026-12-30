@@ -36,36 +36,49 @@ function LastBackup({ afterRetry }: { /** Reintentar worked and took itself, and
   const names = usePeriodNames();
   const status = useQuery(backupStatusQuery);
   const retryRef = useRef<HTMLButtonElement>(null);
-  const [retrying, setRetrying] = useState(false);
-  // Reintentar unmounts while it runs; focus never stays on the body (MASTER §7.3 R11 d), and
-  // never moves if the user moved it meanwhile (R10).
+  /** The last element to take focus was Reintentar, or it was pressed (WebKit focuses no pressed button). */
+  const onRetry = useRef(false);
+  // Reintentar goes away while the date is read again, whoever asked: focus never stays on the
+  // body (MASTER §7.3 R11), and never moves if the user moved it meanwhile (R10).
   useEffect(() => {
-    if (!retrying || status.isFetching) return;
-    setRetrying(false);
-    if (document.activeElement && document.activeElement !== document.body) return;
-    if (retryRef.current) retryRef.current.focus();
-    else afterRetry();
-  }, [retrying, status.isFetching, afterRetry]);
+    if (status.isFetching || !onRetry.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) {
+      onRetry.current = active === retryRef.current;
+      return;
+    }
+    if (retryRef.current) return retryRef.current.focus();
+    onRetry.current = false;
+    afterRetry();
+    // `status`: a quick answer may never be drawn as fetching.
+  }, [status.isFetching, status.status, afterRetry]);
 
+  // Before the data: after a failed read the date kept from an earlier one may be old.
+  if (status.isError) {
+    return (
+      <div
+        onFocus={() => (onRetry.current = true)}
+        // Switching to another app also blurs, but the button stays the focused element (R10).
+        onBlur={(e) => (onRetry.current = document.activeElement === e.target)}
+      >
+        <LoadError
+          error={status.error}
+          retryRef={retryRef}
+          onRetry={() => {
+            onRetry.current = true;
+            void status.refetch();
+          }}
+        />
+      </div>
+    );
+  }
   if (status.data) {
     const { lastBackup } = status.data;
     return (
-      <p className="flex gap-6 text-sm">
+      <p aria-busy={status.isFetching || undefined} className="flex gap-6 text-sm">
         <span className="text-muted-foreground">{t("backup.last")}</span>
         <span>{lastBackup ? names.dayInText(lastBackup) : t("backup.lastNone")}</span>
       </p>
-    );
-  }
-  if (status.isError) {
-    return (
-      <LoadError
-        error={status.error}
-        retryRef={retryRef}
-        onRetry={() => {
-          setRetrying(true);
-          void status.refetch();
-        }}
-      />
     );
   }
   return (

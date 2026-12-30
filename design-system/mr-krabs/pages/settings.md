@@ -88,7 +88,7 @@ Ajustes
 
 - Focus stays on the chosen radio through the save; a failure returns the selection, and focus
   stays on the group (on the radio now checked).
-- Arriving at a card (`?section=hogar` from Liquidar cuentas, `?section=respaldo` from the backup notice): the title takes focus without scrolling, and the card's top comes into view once the cards above it have loaded. The parameter is then dropped.
+- Arriving at a card (`?section=hogar` from Liquidar cuentas, `?section=respaldo` from the backup notice): the title takes focus without scrolling, and the card's top comes into view once the cards above it have loaded, unless the user has gone to another control by then. The parameter is then dropped.
 - Arriving from the footer button: focus stays on it (the sidebar is not unmounted, MASTER §7.3 R13).
 
 ## Scrolling
@@ -284,8 +284,8 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
 - The card matches the others (`SettingsCard`): max width 720px, title `text-base font-semibold`. Description in `text-sm text-muted-foreground`.
 - Under the description, `text-xs text-muted-foreground`: what a backup keeps of an import under review *(DEC-936)*. It always shows.
 - **Last backup** *(approved, M9/DEC-963)*: one line under every text of the card (those of a paired Mac included) and right above the buttons, drawn like "Moneda base": `text-sm`, the label in `muted-foreground`, then the date in words or "Ninguno registrado".
-  - Loading: "Cargando…". Failed: `LoadError` with "Reintentar". The two buttons work in both.
-  - After "Reintentar", focus goes to "Crear respaldo…" if it worked, or back to "Reintentar" if it didn't; never if the user moved it.
+  - Loading: "Cargando…". Failed, a later read included: `LoadError` with "Reintentar" in its place, since the date kept from before may be old. The two buttons work in both.
+  - When "Reintentar" goes away while it holds focus (pressed, or the date is read again), focus goes to "Crear respaldo…" if it worked, or back to "Reintentar" if it didn't; never if the user moved it.
   - It changes as soon as a backup or a restore finishes. After a restore it is the day the restored backup was made.
 - Buttons: "Crear respaldo…" is `default`, "Restaurar…" is `outline`. The ellipsis says a dialog follows. They sit side by side, 8px apart.
 - Result line: `text-xs text-muted-foreground`, `role="status"`, with a `Check` icon. It shows the file name only, never the folder path, and stays until the next action.
@@ -339,7 +339,7 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
 - **One notice at a time**, after the launch banner (MASTER §7.2).
 - **"Ver en Ajustes"** opens Ajustes at this card (`?section=respaldo`, Focus above).
 - **"Ocultar aviso"** hides it until the app is opened again: kept in memory, never stored or synced.
-- **Read out** once per launch from its own hidden `role="status"`, in the active language. If a dialog is open when it appears, once the dialog closes. It never takes focus.
+- **Read out** once per launch from its own hidden `role="status"`, in the active language; a later change of date is only shown. If a dialog is open when it appears, once the dialog closes. It never takes focus.
 - **Focus:** when it goes away holding focus, the page title takes it (R11 d).
 - **Late results:** the latest answer decides. A failed read shows no notice and no toast.
 

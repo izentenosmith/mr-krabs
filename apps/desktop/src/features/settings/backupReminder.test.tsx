@@ -112,3 +112,100 @@ it("due again in the same launch (an old backup restored), the notice shows but 
   await waitFor(() => expect(link()).toBeInTheDocument());
   expect(announced()).toHaveLength(0);
 });
+
+const status = (lastBackup: string, reminderDue: boolean) => api.backup.status.mockResolvedValue({ lastBackup, reminderDue });
+/** The app reads everything on screen again, as when a hidden window is shown. */
+const readAgain = () => act(() => void window.dispatchEvent(new Event("visibilitychange")));
+const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 40))));
+
+it("a later read that fails shows no notice, and the card shows its error instead of a date that may be old", async () => {
+  status("2026-11-28", true);
+  const home = renderApp("/");
+  await screen.findByRole("link", { name: "Ver en Ajustes" });
+  api.backup.status.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  readAgain();
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Ver en Ajustes" })).not.toBeInTheDocument());
+  home.unmount();
+
+  status("2026-11-28", true);
+  renderApp("/settings");
+  await within(await card()).findByText("28 de noviembre de 2026");
+  api.backup.status.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  readAgain();
+  expect(await within(await card()).findByRole("alert")).toBeInTheDocument();
+  expect(within(await card()).queryByText("28 de noviembre de 2026")).not.toBeInTheDocument();
+});
+
+it.each([
+  ["fails again", "Reintentar"],
+  ["works", "Crear respaldo…"],
+])("focus on Reintentar survives a read the user did not ask for, when it %s", async (how, target) => {
+  api.backup.status.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  renderApp("/settings");
+  const retry = await within(await card()).findByRole("button", { name: "Reintentar" });
+  act(() => retry.focus());
+  fireEvent.blur(retry); // another app comes to the front: the button is still the focused element
+  api.backup.status.mockImplementation(
+    () =>
+      new Promise((yes, no) =>
+        setTimeout(() => (how === "works" ? yes({ lastBackup: "2026-11-28", reminderDue: false }) : no(new ApiError("INTERNAL", "x"))), 30),
+      ),
+  );
+  readAgain();
+  await waitFor(() => expect(retry).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("button", { name: target })).toHaveFocus());
+});
+
+it("the date is marked busy while it is read again", async () => {
+  renderApp("/settings");
+  const date = await within(await card()).findByText("28 de noviembre de 2026");
+  await waitFor(() => expect(date.closest("p")).not.toHaveAttribute("aria-busy"));
+  let answer!: (v: unknown) => void;
+  api.backup.status.mockImplementation(() => new Promise((r) => (answer = r)));
+  readAgain();
+  await waitFor(() => expect(date.closest("p")).toHaveAttribute("aria-busy", "true"));
+  await act(async () => answer({ lastBackup: "2026-11-28", reminderDue: false }));
+  await waitFor(() => expect(date.closest("p")).not.toHaveAttribute("aria-busy"));
+});
+
+it("another old date in the same launch (an older backup restored) is not announced", async () => {
+  const spoken = () => screen.queryAllByRole("status").filter((s) => /^El último respaldo es del/.test(s.textContent));
+  vi.resetModules();
+  const fresh = await import("@/acceptance/harness");
+  status("2026-11-28", true);
+  fresh.renderApp("/");
+  await waitFor(() => expect(spoken()).toHaveLength(1));
+  status("2026-10-01", true);
+  readAgain();
+  await screen.findByText("El último respaldo es del 1 de octubre de 2026, hace más de 30 días.", { selector: "p" });
+  await settled();
+  expect(spoken()).toHaveLength(0);
+});
+
+it("arriving at a card, the page does not move once the user has gone to another control", async () => {
+  const shown: Element[] = [];
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    shown.push(this);
+  });
+  let answer!: (s: SettingsDto) => void;
+  api.settings.get.mockImplementation(() => new Promise<SettingsDto>((resolve) => (answer = resolve)));
+  renderApp("/settings?section=respaldo");
+  const respaldo = await card();
+  await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+  act(() => within(respaldo).getByRole("button", { name: "Restaurar…" }).focus());
+  await act(async () => answer(withHousehold.settings!));
+  await screen.findByRole("radiogroup", { name: "Imputación de cuotas" });
+  expect(shown).not.toContain(respaldo);
+});
+
+it("the notice goes away while another app is in front: focus that was inside goes to the page title", async () => {
+  status("2026-11-28", true);
+  renderApp("/");
+  const link = await screen.findByRole("link", { name: "Ver en Ajustes" });
+  act(() => link.focus());
+  fireEvent.blur(link);
+  status("2026-12-30", false);
+  readAgain();
+  await waitFor(() => expect(link).not.toBeInTheDocument());
+  await waitFor(() => expect(document.querySelector("main h2")).toHaveFocus());
+});

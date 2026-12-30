@@ -38,29 +38,28 @@ function useLaunchBannerComesFirst(path: string) {
 }
 
 /**
- * Says the notice once per launch, when it first appears, and stops once it is no longer due. An open dialog hides
+ * Says the notice once per launch, when it first appears, and stops once what it says (`subject`)
+ * changes: another date is only shown. An open dialog hides
  * the page from screen readers, so the announcement waits until the dialog closes.
  */
-function useAnnouncedOnce(shown: boolean, due: boolean) {
+function useAnnouncedOnce(shown: boolean, subject: string | null) {
   const region = useRef<HTMLDivElement>(null);
-  const [said, setSaid] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
   useEffect(() => {
     if (!shown || announced) return;
     const announce = () => {
       if (region.current?.closest('[aria-hidden="true"]')) return false;
       announced = true;
-      setSaid(true);
+      setSaid(subject);
       return true;
     };
     if (announce()) return;
     const uncovered = new MutationObserver(() => announce() && uncovered.disconnect());
     uncovered.observe(document.body, { attributes: true, attributeFilter: ["aria-hidden"], subtree: true });
     return () => uncovered.disconnect();
-  }, [shown]);
-  useEffect(() => {
-    if (!due) setSaid(false);
-  }, [due]);
-  return { region, said: said && due };
+  }, [shown, subject]);
+  useEffect(() => setSaid((s) => (s === subject ? s : null)), [subject]);
+  return { region, isSaid: said !== null && said === subject };
 }
 
 /** The notice went away while focus was inside: the page title takes it (R11 d). Ajustes places its own. */
@@ -74,7 +73,8 @@ function useTitleFocusWhenGone(shown: boolean, path: string) {
   return {
     onFocus: () => void (focusInside.current = true),
     onBlur: (e: FocusEvent<HTMLElement>) => {
-      if (!e.currentTarget.contains(e.relatedTarget)) focusInside.current = false;
+      // Switching to another app also blurs, but the element stays the focused one (R10).
+      if (document.activeElement !== e.target && !e.currentTarget.contains(e.relatedTarget)) focusInside.current = false;
     },
   };
 }
@@ -90,18 +90,19 @@ export function BackupNotice() {
   const isHidden = useSyncExternalStore(subscribe, () => hidden);
   const status = useQuery(backupStatusQuery);
   const waits = useLaunchBannerComesFirst(path);
-  const due = !isHidden && (status.data?.reminderDue ?? false);
+  // A failed read shows no notice: what an earlier one said may no longer be true.
+  const due = !isHidden && !status.isError && (status.data?.reminderDue ?? false);
   const shown = due && !waits && path !== SETTINGS_PATH;
   const lastBackup = status.data?.lastBackup;
   const text = lastBackup ? t("backup.notice.old", { date: names.dayInText(lastBackup) }) : t("backup.notice.none");
 
-  const announcement = useAnnouncedOnce(shown, due);
+  const announcement = useAnnouncedOnce(shown, due ? (lastBackup ?? "none") : null);
   const focus = useTitleFocusWhenGone(shown, path);
 
   return (
     <>
       <div ref={announcement.region} role="status" className="sr-only">
-        {announcement.said ? text : ""}
+        {announcement.isSaid ? text : ""}
       </div>
       {shown && (
         <div {...focus} className="bg-card flex items-center gap-2 rounded-lg border p-3 text-sm">
