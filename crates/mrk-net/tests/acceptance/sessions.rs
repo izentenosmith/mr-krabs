@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,6 +14,14 @@ use pretty_assertions::assert_eq;
 
 use crate::support::*;
 
+/// An example of this crate, built.
+pub fn example(name: &str) -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let mut places = test.ancestors().map(|dir| dir.join("examples").join(name));
+    let built = places.find(|p| p.is_file());
+    built.unwrap_or_else(|| panic!("build it first: cargo build -p mrk-net --example {name}"))
+}
+
 /// The other Mac as a process, ended with the test.
 pub struct Other {
     pub child: Child,
@@ -22,12 +31,7 @@ pub struct Other {
 impl Other {
     /// `before` runs in its shell first.
     pub fn start(before: &str) -> Self {
-        let test = std::env::current_exe().unwrap();
-        let places = test
-            .ancestors()
-            .map(|dir| dir.join("examples/loopback_peer"));
-        let built = places.into_iter().find(|p| p.is_file());
-        let built = built.expect("build it first: cargo build -p mrk-net --example loopback_peer");
+        let built = example("loopback_peer");
         let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
         let mut child = Command::new("sh")
             .args(["-c", &format!("{before} exec \"$0\" \"$@\"")])

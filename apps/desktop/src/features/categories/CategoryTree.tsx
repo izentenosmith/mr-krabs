@@ -178,7 +178,7 @@ function Row({
   const name = node.name;
   // The row's hover surface and the kit's focus ring are drawn on its cells, as in ReportGrid:
   // a <tr> paints no rounded corners or ring of its own.
-  const surface = "p-0 align-middle group-hover/row:bg-accent/50";
+  const surface = "p-0 align-middle group-hover/row:bg-accent";
   const ringEdge = { first: cn("rounded-l-md", rowRing("first")), middle: rowRing("middle"), last: cn("rounded-r-md", rowRing("last")) };
   const cellClass = "flex h-9 items-center justify-center";
   const hover = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100";
@@ -200,7 +200,6 @@ function Row({
         role="rowheader"
         {...kb.cellProps(id, 0)}
         tabIndex={renaming ? undefined : editing ? -1 : kb.cellProps(id, 0).tabIndex}
-        title={name}
         className={cn(surface, ringEdge.first, "focus-visible:ring-ring/50 outline-none focus-visible:ring-[3px] focus-visible:ring-inset")}
       >
         <div className="relative flex h-9 min-w-0 items-center gap-1" style={{ paddingLeft: 12 + 16 * (level - 1) }}>

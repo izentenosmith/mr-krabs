@@ -105,19 +105,33 @@ describe("C37: axe finds nothing on Importar", () => {
 });
 
 describe("C37: axe finds nothing on Asociar columnas", () => {
-  it.each([
+  // One test for each state: three checks of this page in one are too many for a loaded Mac (X-581).
+  describe.each([
     ["CSV", detected()],
     ["Excel", detected({ fileName: "tarjeta.xlsx", format: "xlsx", sheets: ["Pesos", "Dólares"], mapping: { ...draft, format: "xlsx", sheet: "Pesos", encoding: null, delimiter: null } })],
-  ])("for %s, with and without errors, on both previews", async (_, answer) => {
-    api.import.detect.mockResolvedValue(answer);
-    await openColumns();
-    await expectNoAxeViolations();
-    await prepare();
-    await screen.findByText("Elige una cuenta.");
-    await expectNoAxeViolations();
-    fillRequired();
-    showResult();
-    await screen.findByText("SUPERMERCADO UNO");
-    await expectNoAxeViolations();
+  ])("for %s", (_, answer) => {
+    beforeEach(async () => {
+      api.import.detect.mockResolvedValue(answer);
+      await openColumns();
+    });
+
+    it("as it opens, on the file's preview", async () => {
+      await expectNoAxeViolations();
+    });
+
+    it("with errors", async () => {
+      await prepare();
+      await screen.findByText("Elige una cuenta.");
+      await expectNoAxeViolations();
+    });
+
+    it("filled in, on the result's preview", async () => {
+      await prepare();
+      await screen.findByText("Elige una cuenta.");
+      fillRequired();
+      showResult();
+      await screen.findByText("SUPERMERCADO UNO");
+      await expectNoAxeViolations();
+    });
   });
 });

@@ -24,13 +24,20 @@
 //! The card's content is encrypted and its length is not. If that says something, fill the card up
 //! to a fixed size.
 //!
+//! # Finding
+//! A [`Discovery`] announces a Mac, only while told to, and finds the others. All it gives is a hint
+//! that anyone on the network could have made up: dial it, and let the code or the key decide.
+//! macOS may keep an unsigned app, or one not allowed on the local network, from sending or
+//! hearing: [`Network::Blocked`] tells only that nothing goes out.
+//!
 //! # Frozen
 //! Two versions can only tell each other apart while both speak the same handshake. So these
 //! never change, whatever [`TRANSPORT_VERSION`] says: the prologue, the 3-byte record header, the
 //! three Noise XX messages with the version as payload of the second and third, and the verdict.
 //! In pairing: the names given to SPAKE2 and Noise, the first four messages, the fifth's encryption
 //! and size limit, and the version at the start of what each Mac says in those two. The rest may
-//! change with the version.
+//! change with the version. In finding: the service's name, the four records, and the keys `code`
+//! and `name`; a later version may add keys, which this one ignores.
 //!
 //! # Unpairing
 //! Trust is asked once, in the handshake. To cut a session already open, keep its [`Closer`]. A
@@ -42,6 +49,8 @@ mod closer;
 mod code;
 mod decision;
 mod dialer;
+#[doc(hidden)] // Its interfaces and port are for the tests; the rest is re-exported here.
+pub mod discovery;
 mod error;
 mod handshake;
 mod host;
@@ -62,6 +71,10 @@ use std::time::Duration;
 pub use closer::Closer;
 pub use code::Code;
 pub use dialer::Dialer;
+pub use discovery::{
+    Announcement, Announcing, CodeMark, Discovery, FoundMac, MacId, Nearby, Network, ReadableName,
+    Searching, ShownCode,
+};
 pub use error::NetError;
 pub use host::{Confirmed, Gone, HostEvent, HostPairing, PairingHost};
 pub use joiner::{Joiner, JoinerPairing, Refuser};

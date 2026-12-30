@@ -13,12 +13,6 @@ const QUIET: readonly ImportDecision[] = ["skip", "installment_known", "in_openi
 export const failed = (row: ImportRowDto) => row.issues.filter((i) => !i.isCorrected);
 export const isQuiet = (row: ImportRowDto) => QUIET.includes(row.decision);
 
-/** It moves money between own accounts, or joins a recorded transfer that did. */
-export const isTransfer = (row: ImportRowDto) =>
-  row.decision === "transfer" ||
-  row.decision === "convert" ||
-  (row.decision === "merge" && row.candidates.some((c) => c.kind === "recorded_transfer" && c.entryId === row.matchedEntryId));
-
 /** One line of texts, whoever wrote them. */
 const joined = (...parts: (string | null | undefined | false)[]) => inLine(parts.filter(Boolean).join(" · "));
 
