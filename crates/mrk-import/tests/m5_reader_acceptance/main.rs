@@ -8,6 +8,7 @@ mod styles;
 mod support;
 mod tables;
 mod unusual;
+mod workbook;
 mod xls;
 
 use std::io::{Cursor, Read, Write};
