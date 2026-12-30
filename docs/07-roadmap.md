@@ -145,7 +145,8 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 - **Household workbook import** (FR-IM-06): bring the spreadsheet's history in through staging, without its planned budgets (DEC-559) or savings transfers (DEC-565).
 - Rules engine with one ordered list (stages stored, not shown; DEC-508) + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08). The Reglas page (rules, remembered categories, ignored suggestions; REQ-517) ✅
 - Synthetic fixtures generator (statements and a synthetic workbook).
-- The Importar page: choosing a CSV, Excel or PDF file, matching its columns beside a preview, a PDF's password and account, past and unfinished imports, saved formats and the undo dialog (REQ-515) ✅. A review opens but shows "Aún no disponible" until its own page lands.
+- The Importar page: choosing a CSV, Excel or PDF file, matching its columns beside a preview, a PDF's password and account, past and unfinished imports, saved formats and the undo dialog (REQ-515) ✅.
+- The review page of a bank file: its rows, transfers and unknown categories, up to recording it (U2) ✅
 - Refunds: worked out from the entry and shown as "Devolución", `+` in the normal text color, created and edited by hand (DEC-501; F1, closes X-30). ✅
 - **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), a file whose amounts have no sign and whose own column says "Cargo" or "Abono" (DEC-501 has two ways of giving amounts), AI (M6), sync (M7).
 - **Done when:** a month is imported from a file, reviewed, committed and undone end to end through the devserver, with no movement counted twice and nothing written before the user confirms it.

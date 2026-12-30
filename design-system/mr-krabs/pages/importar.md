@@ -382,7 +382,7 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 (MASTER §7); each says its place in the list (`aria-setsize`, `aria-posinset`).
 
 - A disclosure button heads it ("Categorías del archivo que no reconocemos ({n})", `aria-expanded`, open at
-  first). Each row: the name as the file has it, how many rows use it, a searchable category `Select`
+  first). Each row: the name as the file has it, how many rows use it, a category `SearchSelect`
   (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…". A name with charges only offers
   expense categories alone, and its "Nueva categoría" says "Gasto" with no "Ingreso" to choose (DEC-571).
 - Choosing one calls `import_category_resolve`: every row with that name takes it, for the
@@ -411,7 +411,7 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 - **Selecting:** the first column's checkboxes; the header's selects every row of the filter, also those not
   loaded. With any selected, this bar takes the filters' place on the same line:
   "{n} seleccionadas  [Poner categoría…] [Compartir…] [Omitir]  [Quitar selección]" *(DEC-513)*. "Poner categoría…" is how a file with no categories is resolved quickly.
-- **Poner categoría…** opens a `Dialog` (`sm:max-w-md`) "Poner categoría a {n} filas" with one searchable `Select`, both kinds
+- **Poner categoría…** opens a `Dialog` (`sm:max-w-md`) "Poner categoría a {n} filas" with one `SearchSelect`, both kinds
   under "Gastos" and "Ingresos", and "Guardar" / "Cancelar". An expense category makes money coming in a refund. Rows that
   can't take the category (an income one on money going out, transfers, merged, omitted) are left as they were, and the toast
   counts them: "Categoría puesta en {n} filas. {m} quedaron igual." None changed: "Ninguna fila puede llevar esa categoría."

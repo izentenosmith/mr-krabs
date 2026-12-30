@@ -272,7 +272,7 @@ before Commit (DEC-503).
 | redo title | ¿Cambiar «{nombre}»? | Change “{name}”? |
 | redo body | Se pierde lo que elegiste en sus filas en la revisión. | What you chose for its rows in the review is lost. |
 | redo confirm | Cambiar | Change |
-| archived target | Está archivada; elige otra opción. | It is archived; choose another option. |
+| archived target | Está archivada; elige otra opción. | It's archived; choose another option. |
 | archived default account | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Cambiar cuenta…». | The account {account} is archived. Reactivate it or choose another in “Change account…”. |
 | year empty | La planilla no tiene datos para {año}. | The workbook has no data for {year}. |
 | sheets missing | No encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar. | We couldn't find the twelve monthly sheets. Check that it is the household workbook. |
