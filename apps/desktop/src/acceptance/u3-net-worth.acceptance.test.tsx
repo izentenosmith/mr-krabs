@@ -8,6 +8,7 @@ import { setNetWorthView } from "@/features/net-worth/NetWorthPage";
 import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
+import { expectNoAxeViolations } from "@/test/axe";
 
 import { renderApp, testQueryClient, withHousehold } from "./harness";
 
@@ -305,5 +306,44 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     act(() => group.focus());
     fireEvent.keyDown(group, { key: "1", metaKey: true });
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Patrimonio" })).toHaveFocus());
+  });
+});
+
+describe("A1 — axe on Patrimonio (REQ-908)", () => {
+  it("the chart, with the notes about currencies", async () => {
+    api.report.netWorth.mockImplementation(({ from, to }: { from: string; to: string }) =>
+      Promise.resolve(netWorthFor(from, to, { excluded: [{ currency: "EUR", count: 1 }], converted: [{ currency: "USD", count: 2 }] })),
+    );
+    renderApp("/net-worth");
+    const p = await plot();
+    await expectNoAxeViolations();
+    act(() => p.focus());
+    fireEvent.keyDown(p, { key: "ArrowLeft" });
+    await screen.findByRole("tooltip");
+    await expectNoAxeViolations();
+  });
+
+  it("the table view", async () => {
+    renderApp("/net-worth");
+    await plot();
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    await screen.findByRole("table", { name: /^Patrimonio/ });
+    await expectNoAxeViolations();
+  });
+
+  it("the empty state", async () => {
+    api.report.netWorth.mockImplementation(({ from, to }: { from: string; to: string }) =>
+      Promise.resolve(netWorthFor(from, to, { isEmpty: true })),
+    );
+    renderApp("/net-worth");
+    await within(await screen.findByRole("main")).findByRole("button", { name: "Nueva cuenta" });
+    await expectNoAxeViolations();
+  });
+
+  it("the load error", async () => {
+    api.report.netWorth.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    renderApp("/net-worth");
+    await screen.findByRole("button", { name: "Reintentar" });
+    await expectNoAxeViolations();
   });
 });
