@@ -199,13 +199,18 @@ impl App {
         })
     }
 
-    /// The last recorded backup's day, and whether a reminder is due (REQ-910).
+    /// The last recorded backup's day, and whether a reminder is due (REQ-910). With none
+    /// recorded, the days count from this Mac's first change.
     pub fn backup_status(&self) -> Result<BackupStatusDto, ApiError> {
         command("backup_status", || {
             let last = self.last_backup_day()?;
+            let since = match last {
+                Some(day) => Some(day),
+                None => self.first_change_day()?,
+            };
             Ok(BackupStatusDto {
                 last_backup: last.map(|day| day.to_string()),
-                reminder_due: backup_reminder_due(last, self.today()?),
+                reminder_due: backup_reminder_due(since, self.today()?),
             })
         })
     }
@@ -218,6 +223,10 @@ impl App {
                     .map_err(|_| ApiError::internal("the last backup's day is not a date"))
             })
             .transpose()
+    }
+
+    fn first_change_day(&self) -> Result<Option<Date>, ApiError> {
+        self.store.first_own_change_ms()?.map(local_day).transpose()
     }
 
     /// Replaces the live database with the backup at `path` (REQ-904, REQ-905; DEC-903 Q7).
@@ -349,6 +358,16 @@ impl App {
             }
         }
     }
+}
+
+/// The civil date, in this Mac's time zone, of a moment in milliseconds since 1970.
+fn local_day(ms: u64) -> Result<Date, ApiError> {
+    i64::try_from(ms)
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map(|at| at.to_zoned(jiff::tz::TimeZone::system()).date())
+        .and_then(|day| day.to_string().parse().ok())
+        .ok_or_else(|| ApiError::internal("the first change has no civil date"))
 }
 
 fn record_backup_day(store: &Store, day: Date) -> Result<(), ApiError> {
