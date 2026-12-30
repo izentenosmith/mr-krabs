@@ -2,7 +2,7 @@
 //! written here byte by byte, as docs/05 describes them.
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -115,8 +115,21 @@ impl Air {
         others.map(|(_, bytes)| bytes.clone()).collect()
     }
 
+    /// Waits until the witness has written down all that was said before: it hears in order, so a
+    /// mark of our own comes after.
+    fn catch_up(&self) {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let mark = LAST.fetch_add(1, Ordering::Relaxed).to_be_bytes();
+        self.say(&mark);
+        soon("our own mark", || {
+            let heard = self.heard.lock().unwrap();
+            heard.iter().any(|(_, bytes)| *bytes == mark)
+        });
+    }
+
     /// Asks, waits this long and gives what was said meanwhile.
     pub fn said_in(&self, time: Duration) -> Vec<Vec<u8>> {
+        self.catch_up();
         let before = self.heard().len();
         self.ask();
         thread::sleep(time);

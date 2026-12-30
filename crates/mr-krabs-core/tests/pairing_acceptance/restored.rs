@@ -5,8 +5,9 @@ use std::thread;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
-use crate::air::{Air, ms};
+use crate::air::{Air, ms, soon};
 use crate::mac::*;
+use crate::peer::*;
 
 fn pair_again() -> Value {
     json!({ "pairedMac": null, "problem": "pairAgain" })
@@ -39,6 +40,7 @@ fn ac07_a_restored_mac_says_pair_again_and_keeps_its_ledger() {
         assert!(receiver.recv().is_err(), "the session goes on");
         is_shut(&first, &door, &new.keys.key(), &air);
         assert_eq!(first.ledger(), ledger);
+        soon("the key's end", || first.keys.entry().is_none());
 
         // The notice ends with an unpairing, or with a new pairing.
         if is_from_before {
@@ -67,6 +69,27 @@ fn ac08_a_database_that_is_not_this_macs_says_pair_again() {
     });
     is_shut(&first, &door, &new.keys.key(), &air);
     assert_eq!(first.ledger(), ledger);
+    soon("the key's end", || first.keys.entry().is_none());
+    // The way out, without unpairing first.
+    let third = Mac::new("ac08", "Mac Tercero", &air);
+    pair(&first, &third);
+}
+
+/// The first Mac may accept after that: here nobody is paired, and the window says so.
+#[test]
+fn ac15_a_restore_while_it_confirms_does_not_end_as_paired() {
+    let air = Air::new();
+    let new = Mac::new("ac15-late", "Mac Segundo", &air);
+    new.has_household();
+    let backup = new.backup();
+    let (_host, pairing) = is_joined_by(&peer(7), &new, &air);
+    new.ok("sync_join_confirm", json!({}));
+    let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
+    new.restore(&backup);
+    confirmed.accept().unwrap();
+    assert_eq!(new.at("ended")["why"], "failed");
+    new.has_status(pair_again());
+    soon("the key's end", || new.keys.entry().is_none());
 }
 
 #[test]

@@ -163,7 +163,11 @@ impl App {
     }
 
     /// Trusts nobody until it is paired again: this database isn't the one that was paired.
+    /// Nothing to do if it has been unpaired meanwhile.
     pub(crate) fn end_pairing_of_another_mac(&mut self) -> Result<(), ApiError> {
+        if self.peers.known().peer.is_none() {
+            return Ok(());
+        }
         must_pair_again(&self.store)?;
         self.reload_peers();
         Ok(())

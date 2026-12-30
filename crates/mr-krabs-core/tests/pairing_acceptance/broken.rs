@@ -100,6 +100,75 @@ fn ac27_a_mac_whose_key_cannot_be_read_is_listed_and_trusted_by_nobody_until_it_
     }
 }
 
+/// Any other part of a row may be damaged too: a revoked Mac's name, or the paired one's.
+#[test]
+fn ac27_a_damaged_name_hides_no_pairing_and_stops_no_unpairing_and_no_restore() {
+    let air = Air::new();
+    let (mut first, new) = two("ac27-name", &air);
+    let backup = first.backup();
+    pair(&first, &new);
+    new.service.close();
+    for is_restored in [false, true] {
+        first.reopen(|store| {
+            let sql = "UPDATE device SET name = CAST(x'ff' AS TEXT) WHERE is_local = 0";
+            store.connection().execute(sql, []).unwrap();
+        });
+        if is_restored {
+            // Its row is revoked by now, and still damaged.
+            let third = Mac::new("ac27-name", "Mac Tercero", &air);
+            pair(&first, &third);
+            first.restore(&backup);
+            first.has_status(json!({ "pairedMac": null, "problem": "pairAgain" }));
+        } else {
+            let is_listed = |now: &Value| now["pairedMac"].is_object() && now["problem"].is_null();
+            first.until("sync_status", "the Mac in the list", is_listed);
+        }
+        assert_eq!(first.ok("sync_unpair", json!({})), alone());
+        let live = "SELECT count(*) || '' FROM device WHERE is_local = 0 AND revoked_at IS NULL";
+        assert_eq!(first.text(live), "0");
+    }
+}
+
+/// Whoever asks for a window while an unpairing ends doesn't lose the new key to it.
+#[test]
+fn ac05_a_window_opened_as_an_unpairing_ends_keeps_its_key() {
+    let air = Air::new();
+    let (first, new) = two("ac05-race", &air);
+    pair(&first, &new);
+    for _ in 0..3 {
+        let service = new.service.clone();
+        let unpairing = thread::spawn(move || service.dispatch("sync_unpair", json!({})));
+        let start = std::time::Instant::now();
+        while new.service.dispatch("sync_join_start", json!({})).is_err() {
+            assert!(start.elapsed() < PATIENCE, "no window ever opens");
+        }
+        unpairing.join().unwrap().unwrap();
+        first.ok("sync_unpair", json!({}));
+        // Whatever the unpairing left for later comes once this window has ended.
+        let code = first.shows_code();
+        let id = new.found("Mac Primero");
+        new.types(&id, &code);
+        new.at("confirm");
+        new.ok("sync_join_confirm", json!({}));
+        new.at("paired");
+        thread::sleep(ms(500));
+        assert!(new.keys.entry().is_some(), "the unpairing took the new key");
+        new.has_status(listed(&first));
+    }
+}
+
+#[test]
+fn ac11_cancelling_does_not_wait_for_the_key_store() {
+    let air = Air::new();
+    let (first, new) = two("ac11-slow", &air);
+    first.keys.be_slow(true);
+    first.ok("sync_pair_start", json!({}));
+    let end = json!({ "step": "ended", "why": "cancelled" });
+    assert_eq!(first.ok("sync_pair_cancel", json!({})), end);
+    first.keys.be_slow(false);
+    pair(&first, &new);
+}
+
 #[test]
 fn ac11_with_no_place_for_the_key_there_is_no_code_and_no_packet() {
     let air = Air::new();

@@ -68,6 +68,8 @@ impl Window {
     pub fn end(&mut self) {
         self.is_cancelled = true;
         match &mut self.step {
+            // Its thread may be waiting for the key store, and that one for a person.
+            Step::Preparing => self.step = Step::Ended(PairingEnd::Cancelled),
             Step::Searching(search) => search.give_up(),
             Step::Confirming(Some(refuser)) => {
                 let refuser = refuser.clone();

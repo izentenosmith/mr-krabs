@@ -21,14 +21,20 @@ pub struct DeviceRow {
     pub revoked_at: Option<String>,
 }
 
+/// A damaged text is read as it can be: one that failed would hide every other row, and with them
+/// whom this Mac trusts.
 fn device_row(r: &Row<'_>) -> rusqlite::Result<DeviceRow> {
+    let text = |at: usize| -> rusqlite::Result<Option<String>> {
+        let bytes = r.get_ref(at)?.as_bytes_or_null()?;
+        Ok(bytes.map(|b| String::from_utf8_lossy(b).into_owned()))
+    };
     Ok(DeviceRow {
-        id: r.get(0)?,
-        name: r.get(1)?,
+        id: text(0)?.unwrap_or_default(),
+        name: text(1)?.unwrap_or_default(),
         public_key: r.get(2)?,
-        member_id: r.get(3)?,
-        paired_at: r.get(4)?,
-        revoked_at: r.get(5)?,
+        member_id: text(3)?,
+        paired_at: text(4)?,
+        revoked_at: text(5)?,
     })
 }
 

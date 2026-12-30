@@ -11,7 +11,7 @@ mod run;
 mod window;
 
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -110,8 +110,8 @@ struct State {
     key: KeyState,
     /// While paired, with the key at hand.
     link: Option<Link>,
-    /// Unpairing: no link meanwhile.
-    is_cut: bool,
+    /// Unpairings that aren't saved yet: no link and no new window meanwhile.
+    cuts: u32,
     window: Option<Window>,
     last_ticket: u64,
     /// The last heard of.
@@ -151,7 +151,7 @@ impl SyncService {
                 is_closed: false,
                 key: KeyState::None,
                 link: None,
-                is_cut: false,
+                cuts: 0,
                 window: None,
                 last_ticket: 0,
                 network: Network::Unknown,
@@ -175,7 +175,8 @@ impl SyncService {
         Self(shared)
     }
 
-    /// Runs any command of the catalogue: the one entry of the shells that call them by name.
+    /// Runs any command of the catalogue: the one entry of the shells that call them by name. Ask
+    /// [`commands::while_running`] first: here the progress of an import waits for the import.
     pub fn dispatch(&self, name: &str, args: Value) -> Result<Value, ApiError> {
         match name {
             "sync_status" => to_value(self.status()),
@@ -319,15 +320,16 @@ impl Shared {
         if state.is_closed {
             return Err(closed());
         }
-        if self.peers.known().peer.is_some() {
+        // The key that an unpairing deletes when it ends would be this window's.
+        if self.peers.known().peer.is_some() || state.cuts > 0 {
             return Err(already_paired());
-        }
-        if let Some(window) = &mut state.window {
-            window.end();
         }
         state.last_ticket += 1;
         let ticket = state.last_ticket;
         self.start_job(&mut state, move |shared| Run { shared, ticket }.pair(role))?;
+        if let Some(window) = &mut state.window {
+            window.end();
+        }
         state.window = Some(Window::new(ticket));
         self.pairing(&state)
             .ok_or_else(|| ApiError::internal("the window was just opened"))
@@ -349,14 +351,17 @@ impl Shared {
         state: &mut State,
         job: impl FnOnce(&Arc<Self>) + Send + 'static,
     ) -> Result<(), ApiError> {
-        let (shared, before) = (self.clone(), state.last_job.take());
+        let shared = self.clone();
+        // Given once it has started: with no thread for it, the one before is still the last.
+        let (give, given) = mpsc::channel::<Option<JoinHandle<()>>>();
         let started = thread::Builder::new().spawn(move || {
-            if let Some(before) = before {
+            if let Ok(Some(before)) = given.recv() {
                 let _ = before.join();
             }
             job(&shared);
         });
-        state.last_job = Some(started.map_err(|e| ApiError::internal(e.kind()))?);
+        let started = started.map_err(|e| ApiError::internal(e.kind()))?;
+        let _ = give.send(state.last_job.replace(started));
         Ok(())
     }
 
@@ -421,14 +426,24 @@ impl Shared {
 
     // ---- The paired Mac ----
 
-    /// Opens or cuts the link, as what is saved and the key say.
+    /// Opens or cuts the link, as what is saved and the key say. A pairing that a restore ended
+    /// leaves no key.
     fn settle(self: &Arc<Self>) {
         let mut state = lock(&self.state);
         let known = self.peers.known();
+        if known.must_pair_again && !matches!(state.key, KeyState::None) {
+            state.key = KeyState::None;
+            if self
+                .start_job(&mut state, |shared| shared.delete_key())
+                .is_err()
+            {
+                tracing::warn!("the key was not deleted: no thread for it");
+            }
+        }
         let peer = known.peer.and_then(|peer| peer.key);
         let wanted = match (&state.key, peer) {
             (KeyState::Held(key), Some(peer))
-                if !state.is_closed && !state.is_cut && known.key == Some(key.public()) =>
+                if !state.is_closed && state.cuts == 0 && known.key == Some(key.public()) =>
             {
                 Some((key.clone(), peer))
             }
@@ -463,14 +478,14 @@ impl Shared {
             window.end();
         }
         state.window = state.window.take().filter(|window| !window.has_ended());
-        state.is_cut = true;
+        state.cuts += 1;
         state.link = None;
         drop(state);
 
         // It may wait for an import to end; the other Mac is cut off already.
         let saved = self.with_app(App::revoke_peers);
         let mut state = lock(&self.state);
-        state.is_cut = false;
+        state.cuts -= 1;
         if let Err(e) = saved {
             drop(state);
             self.settle();
@@ -513,4 +528,67 @@ impl Shared {
 
 fn closed() -> ApiError {
     ApiError::internal("the sync service is closed")
+}
+
+#[cfg(test)]
+mod tests {
+    use mrk_net::OtherMac;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::KeyStoreError;
+    use crate::api::PairingEnd;
+
+    struct NoStore;
+
+    impl KeyStore for NoStore {
+        fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
+            Ok(None)
+        }
+        fn save(&self, _: &StoredKey) -> Result<(), KeyStoreError> {
+            Ok(())
+        }
+        fn delete(&self) -> Result<(), KeyStoreError> {
+            Ok(())
+        }
+    }
+
+    /// The window before saved its Mac, couldn't take it back, and left it listed with no key.
+    #[test]
+    fn a_window_that_waited_does_not_hide_the_mac_that_the_one_before_left() {
+        let app = Arc::new(Mutex::new(App::open_in_memory().unwrap()));
+        let machine = Machine {
+            keys: Arc::new(NoStore),
+            computer_name: "Mac de prueba".into(),
+        };
+        let sync = SyncService::new(app.clone(), machine, SyncNetwork::loopback(8_237));
+        let other = OtherMac {
+            key: StaticKey::from_bytes([2; 32]).unwrap().public(),
+            device_id: [2; 16],
+            card: Vec::new(),
+        };
+        let mine = StaticKey::from_bytes([1; 32]).unwrap().public();
+        let me = lock(&app).peers().known().device;
+        lock(&app).save_peer(&me, &mine, &other, "Uno").unwrap();
+        let mut state = lock(&sync.0.state);
+        state.key = KeyState::Missing;
+        state.window = Some(Window::new(7));
+        drop(state);
+
+        let shared = sync.0.clone();
+        let run = thread::spawn(move || {
+            let (shared, ticket) = (&shared, 7);
+            Run { shared, ticket }.pair(Role::ShowsCode);
+        });
+        let since = Instant::now();
+        while !run.is_finished() && since.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let why = PairingEnd::Failed;
+        assert!(
+            sync.pairing() == Some(PairingDto::Ended { why }),
+            "it opened"
+        );
+        assert_eq!(sync.status().problem, Some(SyncProblem::KeyMissing));
+    }
 }

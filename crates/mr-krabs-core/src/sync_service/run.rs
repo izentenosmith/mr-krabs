@@ -53,6 +53,10 @@ impl Run<'_> {
             self.step(Step::Ended(PairingEnd::Cancelled));
             return;
         }
+        // The window before may have left one that it couldn't take back.
+        if self.shared.peers.known().peer.is_some() {
+            return self.end(PairingEnd::Failed);
+        }
         tracing::info!(?role, "pairing begun");
         lock(&self.shared.state).key = KeyState::None;
         let this = match self.new_identity() {
@@ -64,16 +68,26 @@ impl Run<'_> {
             Role::TypesCode => self.type_code(discovery, &this),
         });
         match paired {
-            Ok(name) => {
+            Ok(name) if self.is_still_saved(&this) => {
                 tracing::info!("paired");
                 self.shared.hold_key(this.key);
                 self.step(Step::Paired { name });
+            }
+            // A restore or an unpairing has ended it since it was saved.
+            Ok(_) => {
+                self.end(PairingEnd::Failed);
+                self.shared.delete_key();
             }
             Err(why) => {
                 self.end(why);
                 self.shared.delete_key();
             }
         }
+    }
+
+    fn is_still_saved(&self, this: &ThisMac) -> bool {
+        let known = self.shared.peers.known();
+        known.peer.is_some() && known.key == Some(this.key.public())
     }
 
     fn end(&self, why: PairingEnd) {
