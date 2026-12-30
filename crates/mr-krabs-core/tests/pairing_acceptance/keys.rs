@@ -19,6 +19,7 @@ struct State {
     saved: Vec<Vec<u8>>,
     loads: usize,
     refuses: bool,
+    refuses_to_save: bool,
     is_slow: bool,
 }
 
@@ -38,6 +39,9 @@ impl Keys {
     }
     pub fn refuse(&self, refuses: bool) {
         self.state.lock().unwrap().refuses = refuses;
+    }
+    pub fn refuse_to_save(&self, refuses: bool) {
+        self.state.lock().unwrap().refuses_to_save = refuses;
     }
     /// While slow, nothing is answered.
     pub fn be_slow(&self, is_slow: bool) {
@@ -84,6 +88,9 @@ impl KeyStore for Keys {
     }
     fn save(&self, key: &StoredKey) -> Result<(), KeyStoreError> {
         self.answer(|state| {
+            if state.refuses_to_save {
+                return Err(KeyStoreError::Refused);
+            }
             state.entry = Some(key.as_bytes().to_vec());
             state.saved.push(key.as_bytes().to_vec());
             Ok(())

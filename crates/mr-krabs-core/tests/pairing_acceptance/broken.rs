@@ -173,7 +173,13 @@ fn ac11_cancelling_does_not_wait_for_the_key_store() {
 fn ac11_with_no_place_for_the_key_there_is_no_code_and_no_packet() {
     let air = Air::new();
     let (first, new) = two("ac11", &air);
+    let heard = air.heard().len();
     for (mac, start) in [(&first, "sync_pair_start"), (&new, "sync_join_start")] {
+        // What was there can be deleted, and nothing new is kept.
+        mac.keys.refuse_to_save(true);
+        mac.ok(start, json!({}));
+        assert_eq!(mac.at("ended")["why"], "keyRefused");
+        mac.keys.refuse_to_save(false);
         mac.keys.refuse(true);
         mac.ok(start, json!({}));
         assert_eq!(
@@ -184,6 +190,7 @@ fn ac11_with_no_place_for_the_key_there_is_no_code_and_no_packet() {
         works(mac);
         mac.keys.refuse(false);
     }
+    assert_eq!(air.heard().len(), heard, "something was said meanwhile");
     // Allowed now, it goes on.
     pair(&first, &new);
 }
@@ -341,6 +348,76 @@ fn ac12_a_key_that_cannot_be_deleted_is_tried_again() {
     assert_eq!(new.at("ended")["why"], "keyRefused");
     new.keys.refuse(false);
     let (_host, _pairing) = is_joined_by(&peer(7), &new, &air);
+}
+
+/// The first Mac's person cancels, or its save comes too late: nobody is left paired.
+#[test]
+fn ac12_the_first_mac_takes_back_what_it_saved_and_can_cancel_until_it_accepts() {
+    let air = Air::new();
+    let first = Mac::of_two("ac12-first", "Mac Primero", &air);
+    let joined = joins(&peer(7), &first, &first.shows_code(), &air);
+    first.ok("sync_pair_cancel", json!({}));
+    ended(&first, "cancelled", &[]);
+    assert!(joined.confirm().is_err());
+
+    for (is_cancelled, why) in [(true, "cancelled"), (false, "connectionLost")] {
+        let joined = joins(&peer(7), &first, &first.shows_code(), &air);
+        // An import holds the app, so the save waits.
+        let import = first.app.lock().unwrap();
+        let confirming = thread::spawn(move || joined.confirm().map(drop));
+        thread::sleep(ms(500));
+        assert_eq!(first.status(), alone());
+        assert_eq!(first.at("waitingForOther")["step"], "waitingForOther");
+        if is_cancelled {
+            first.ok("sync_pair_cancel", json!({}));
+        } else {
+            // The new Mac has given up by then.
+            assert!(confirming.join().unwrap().is_err());
+        }
+        drop(import);
+        ended(&first, why, &[]);
+    }
+    // The contrast: in time, they pair.
+    let joined = joins(&peer(7), &first, &first.shows_code(), &air);
+    joined.confirm().unwrap();
+    first.at("paired");
+}
+
+/// Saved, and not yet accepted: it doesn't count.
+#[test]
+fn ac12_a_mac_is_not_listed_before_it_accepts() {
+    let air = Air::new();
+    let new = Mac::new("ac12-early", "Mac Segundo", &air);
+    let (_host, pairing) = is_joined_by(&peer(7), &new, &air);
+    new.ok("sync_join_confirm", json!({}));
+    let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
+    assert_eq!((new.others().len(), new.status()), (1, alone()));
+    confirmed.accept().unwrap();
+    new.at("paired");
+    assert!(new.status()["pairedMac"].is_object());
+}
+
+/// Closed, it opens nothing, leaves no key of a window, and waits for no person.
+#[test]
+fn ac21_a_closed_service_refuses_and_does_not_wait_for_the_key_store() {
+    let air = Air::new();
+    let first = Mac::of_two("ac21-closed", "Mac Primero", &air);
+    first.shows_code();
+    first.service.close();
+    soon("the key's end", || first.keys.entry().is_none());
+    for command in ["sync_pair_start", "sync_join_start"] {
+        assert_eq!(first.refused(command, json!({})), ErrorCode::Internal);
+    }
+    assert!(first.keys.entry().is_none());
+    assert_eq!(air.said_in(ms(500)), Vec::<Vec<u8>>::new());
+
+    let slow = Mac::of_two("ac21-slow", "Mac Tercero", &air);
+    slow.keys.be_slow(true);
+    slow.ok("sync_pair_start", json!({}));
+    let start = std::time::Instant::now();
+    slow.service.close();
+    assert!(start.elapsed() < ms(6_000), "it waits for the person");
+    slow.keys.be_slow(false);
 }
 
 #[test]

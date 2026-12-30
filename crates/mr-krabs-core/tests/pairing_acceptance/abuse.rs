@@ -197,6 +197,9 @@ fn ac21_a_mac_says_nothing_unless_a_window_is_open_or_it_is_paired() {
     let name = b"Mac Primero";
     first.status();
     assert_eq!(air.said_in(ms(800)), silence);
+    for mac in [&first, &new] {
+        assert_eq!(mac.keys.loads(), 0, "it asked the key store for nothing");
+    }
 
     // The name, only while the code can be used.
     let code = first.shows_code();

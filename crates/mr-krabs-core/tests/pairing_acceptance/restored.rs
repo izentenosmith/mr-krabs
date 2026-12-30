@@ -75,6 +75,22 @@ fn ac08_a_database_that_is_not_this_macs_says_pair_again() {
     pair(&first, &third);
 }
 
+/// The entry is a good one of this device, and isn't the one it paired with.
+#[test]
+fn ac08_another_key_of_this_mac_says_pair_again() {
+    let air = Air::new();
+    let (mut first, new) = two("ac08-key", &air);
+    pair(&first, &new);
+    new.service.close();
+    thread::sleep(ms(300));
+    let door = first.door(&air);
+    let mut entry = first.keys.entry().unwrap();
+    entry[1..33].copy_from_slice(&mrk_net::StaticKey::generate().unwrap().to_bytes()[..]);
+    first.keys.put(Some(entry));
+    first.reopen(|_| {});
+    is_shut(&first, &door, &new.keys.key(), &air);
+}
+
 /// The first Mac may accept after that: here nobody is paired, and the window says so.
 #[test]
 fn ac15_a_restore_while_it_confirms_does_not_end_as_paired() {

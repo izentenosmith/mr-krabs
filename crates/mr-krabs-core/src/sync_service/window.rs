@@ -288,10 +288,68 @@ fn after(addresses: &[SocketAddr], last: Option<SocketAddr>) -> Vec<SocketAddr> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use std::time::Duration;
+
+    use mrk_net::{Announcement, Joiner, Limits, ReadableName, StaticKey, ThisMac};
     use pretty_assertions::assert_eq;
 
+    use super::super::SyncNetwork;
     use super::*;
+
+    fn mac(n: u8) -> ThisMac {
+        ThisMac {
+            key: StaticKey::from_bytes([n; 32]).unwrap(),
+            device_id: [n; 16],
+            card: Vec::new(),
+        }
+    }
+
+    /// Only the network gives a Mac's random name.
+    pub fn found() -> FoundMac {
+        let anywhere = SocketAddr::from(([127, 0, 0, 1], 0));
+        let host = PairingHost::start(anywhere, &mac(1), Limits::default()).unwrap();
+        let network = || SyncNetwork::loopback(8_238).discovery().unwrap();
+        let (one, other) = (network(), network());
+        let _searching = one.search().unwrap();
+        let name = ReadableName::new("Mac Ajeno").unwrap();
+        let _announcing = other.announce(Announcement::showing_code(&host, name));
+        for _ in 0..200 {
+            let nearby = one.next(Duration::from_millis(100)).unwrap();
+            if let Some(mac) = nearby.and_then(|nearby| nearby.macs.into_iter().next()) {
+                return mac;
+            }
+        }
+        panic!("it was never found");
+    }
+
+    /// A stranger that copies a Mac's name may be heard first, and must not get every press.
+    #[test]
+    fn the_press_after_a_failed_one_begins_past_the_address_that_cost_a_try() {
+        let at = |port: u16| SocketAddr::from(([127, 0, 0, 1], port));
+        let mac_found = FoundMac {
+            addresses: vec![at(1), at(2)],
+            ..found()
+        };
+        let id = mac_found.id;
+        let joiner = Joiner::new(&mac(2), Limits::default()).unwrap();
+        let mut search = Search::new(joiner.closer());
+        search.hear(&Nearby {
+            macs: vec![mac_found],
+            network: Network::Working,
+        });
+        let typed = JoinCodeInput {
+            mac_id: id_text(&id),
+            code: "123456".into(),
+        };
+        search.type_code(&typed).unwrap();
+        assert!(search.type_code(&typed).is_err(), "two presses at once");
+        assert_eq!(search.take_press().unwrap().addresses, [at(1), at(2)]);
+        let why = LastTry::WrongCode { tries_left: 2 };
+        search.failed(id, why, Some(at(1)), joiner.closer());
+        search.type_code(&typed).unwrap();
+        assert_eq!(search.take_press().unwrap().addresses, [at(2), at(1)]);
+    }
 
     /// The first press may go to a stranger who was heard first; the second goes past them.
     #[test]

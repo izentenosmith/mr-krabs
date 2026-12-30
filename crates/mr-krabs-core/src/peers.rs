@@ -328,6 +328,22 @@ mod tests {
     }
 
     #[test]
+    fn the_notice_to_pair_again_outlasts_an_undo_and_another_restore() {
+        let mut app = App::open_in_memory().unwrap();
+        let me = app.peers().known().device;
+        app.save_peer(&me, &key(1), &other(2, 2), "Uno").unwrap();
+        app.end_pairing_of_another_mac().unwrap();
+        let before = app.save_peer(&me, &key(4), &other(3, 3), "Dos").unwrap();
+        assert!(!app.peers().known().must_pair_again);
+        app.undo_peer(&before).unwrap();
+        assert!(app.peers().known().must_pair_again);
+
+        let copy = App::open_in_memory().unwrap();
+        end_pairing_in_copy(&copy.store, &app.store).unwrap();
+        assert!(copy.store.must_pair_again().unwrap());
+    }
+
+    #[test]
     fn a_window_of_another_device_saves_nothing() {
         let mut app = App::open_in_memory().unwrap();
         let old = Uuid::now_v7().to_string();

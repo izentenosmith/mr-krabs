@@ -527,6 +527,24 @@ mod tests {
         assert_eq!(stranger.tries_left(), 2);
     }
 
+    /// Each may take 10 s by itself.
+    #[test]
+    fn a_press_ends_within_ten_seconds_whoever_is_silent() {
+        let silent = [(); 2].map(|()| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let addresses = silent.iter().map(|one| one.local_addr().unwrap()).collect();
+        let nearby_id = super::super::window::tests::found().id;
+        let press = Press {
+            mac: nearby_id,
+            code: Code::parse("123456").unwrap(),
+            addresses,
+        };
+        let mut joiner = Joiner::new(&mac(3), Limits::default()).unwrap();
+        let since = std::time::Instant::now();
+        let (why, _) = failure(try_code(&mut joiner, &press));
+        assert_eq!(why, LastTry::ConnectionLost);
+        assert!(since.elapsed() < PRESS + Duration::from_secs(4));
+    }
+
     #[test]
     fn with_nobody_there_a_press_costs_nothing_and_says_so() {
         let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
