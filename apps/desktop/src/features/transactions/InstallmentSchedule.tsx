@@ -89,7 +89,7 @@ export function ScheduleRegion({ children, busy = false }: { children: React.Rea
       aria-labelledby={titleId}
       aria-busy={busy || undefined}
       tabIndex={overflows ? 0 : undefined}
-      className="focus-visible:ring-ring/50 max-h-36 overflow-y-auto rounded-md border px-3 py-1 outline-none focus-visible:ring-[3px]"
+      className="focus-visible:ring-focus-ring max-h-36 overflow-y-auto rounded-md border px-3 py-1 outline-none focus-visible:ring-[3px]"
     >
       <p id={titleId} className="bg-popover sticky top-0 py-1 text-sm font-medium">
         {t("tx.form.preview.title")}

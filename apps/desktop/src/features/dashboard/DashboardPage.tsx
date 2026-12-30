@@ -142,11 +142,11 @@ export function DashboardPage() {
     ) : null;
   const spendingNotAvailable = spending.isError && isNotImplemented(spending.error);
   const cashFlowHeading = (
-    <h3 className="text-base font-semibold">
+    <h2 className="text-base font-semibold">
       {t("dashboard.cashFlow")}
       <Separation />
       <span className="text-muted-foreground ml-2 text-sm font-normal">{windowText}</span>
-    </h3>
+    </h2>
   );
 
   return (
@@ -213,11 +213,11 @@ export function DashboardPage() {
 
       <Section busy={spending.isFetching && !spending.isPending}>
         <div className="flex items-center gap-3">
-          <h3 className="text-base font-semibold">
+          <h2 className="text-base font-semibold">
             {t("dashboard.spending")}
             <Separation />
             <span className="text-muted-foreground ml-2 text-sm font-normal">{names.inText(month)}</span>
-          </h3>
+          </h2>
           {members.length > 1 && (
             <>
               <label htmlFor="spending-member" className="sr-only">
@@ -227,7 +227,7 @@ export function DashboardPage() {
                 id="spending-member"
                 value={member?.id ?? ""}
                 onChange={(e) => setMemberId(e.target.value || undefined)}
-                className="border-input focus-visible:ring-ring/50 ml-auto h-8 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+                className="border-input focus-visible:ring-focus-ring ml-auto h-8 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
               >
                 <option value="">{t("dashboard.memberAll")}</option>
                 <MemberOptions members={members} />

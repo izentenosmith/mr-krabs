@@ -58,7 +58,7 @@ afterEach(() => vi.resetAllMocks());
 
 const rowOf = (name: string) =>
   screen.getByRole("rowheader", { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]')!;
-const title = () => screen.getByRole("heading", { level: 2, name: "Categorías" });
+const title = () => screen.getByRole("heading", { level: 1, name: "Categorías" });
 const newButton = () => screen.getByRole("button", { name: "Nueva categoría" });
 
 async function openPage() {
@@ -326,7 +326,7 @@ describe("Categorías' title (R11 d, R13)", () => {
     const link = screen.getByRole("link", { name: "Reglas" });
     act(() => link.focus());
     fireEvent.click(link);
-    await screen.findByRole("heading", { level: 2, name: "Reglas de movimientos" });
+    await screen.findByRole("heading", { level: 1, name: "Reglas de movimientos" });
     act(() => history.back());
     await screen.findByRole("treegrid", { name: "Categorías" });
     await waitFor(() => expect(title()).toHaveFocus());

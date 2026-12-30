@@ -855,7 +855,7 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: "CLP", hidden: true })).toBeInTheDocument());
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Tasas de cambio" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Tasas de cambio" })).toHaveFocus());
   });
 
   it("F60: a pinned far row sits at its own offset, not next to the visible range", async () => {

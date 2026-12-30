@@ -179,7 +179,7 @@ export function UnknownPanel({
             type="button"
             aria-expanded={isOpen}
             onClick={() => setOpen(!isOpen)}
-            className="focus-visible:ring-ring/50 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
+            className="focus-visible:ring-focus-ring flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
           >
             <Chevron aria-hidden className="size-4 shrink-0" />
             {t("import.review.unknown.title", { n: names.length })}

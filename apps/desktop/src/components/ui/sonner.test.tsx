@@ -28,5 +28,6 @@ it("an error carries CircleAlert in destructive; a success has no icon (DEC-1007
   expect(icon).toHaveClass("lucide-circle-alert", "text-destructive");
   act(() => void toast.success("Listo de prueba"));
   expect((await shown("Listo de prueba")).querySelector("[data-icon]")).toBeNull();
-  await expectNoAxeViolations();
+  // A component on its own has no page around it.
+  await expectNoAxeViolations(document, { rules: { "page-has-heading-one": { enabled: false }, "landmark-one-main": { enabled: false } } });
 });

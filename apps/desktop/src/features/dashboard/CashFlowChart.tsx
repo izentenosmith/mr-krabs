@@ -164,7 +164,7 @@ function Plot({
             : undefined
         }
         {...plotProps}
-        className="focus-visible:ring-ring/50 relative rounded-md outline-none focus-visible:ring-[3px]"
+        className="focus-visible:ring-focus-ring relative rounded-md outline-none focus-visible:ring-[3px]"
       >
         <ChartContainer config={config} className="aspect-auto h-64 w-full">
           <ComposedChart

@@ -98,7 +98,7 @@ describe("C25: Cambiar and Olvidar", () => {
     await waitFor(() => expect(screen.queryByText(/«Varios»/)).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("button", { name: "Cambiar la categoría de Tiendas" })).toHaveFocus());
     await choose("Tiendas", "Olvidar");
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Reglas de movimientos" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Reglas de movimientos" })).toHaveFocus());
   });
 });
 
@@ -112,6 +112,6 @@ it("C26: Volver a permitir restores a suggestion and focus follows the list", as
   expect(api.suggestion.restore).toHaveBeenCalledWith("s-1");
   await waitFor(() => expect(allow("Volver a permitir Supermercado para KIOSKO")).toHaveFocus());
   fireEvent.click(allow("Volver a permitir Supermercado para KIOSKO"));
-  await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Reglas de movimientos" })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Reglas de movimientos" })).toHaveFocus());
   expect(screen.getByText("No has ignorado ninguna sugerencia.")).toBeInTheDocument();
 });

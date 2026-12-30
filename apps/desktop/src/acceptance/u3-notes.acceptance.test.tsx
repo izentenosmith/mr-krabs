@@ -174,7 +174,7 @@ describe("U3 A — other-currency notes on the reports", () => {
     api.report.spending.mockResolvedValue(spending({ excluded: [{ currency: "USD", count: 1 }] }));
     renderApp("/");
     fireEvent.click(await screen.findByRole("link", { name: "Agregar tasas" }));
-    const title = await screen.findByRole("heading", { level: 2, name: "Tasas de cambio" });
+    const title = await screen.findByRole("heading", { level: 1, name: "Tasas de cambio" });
     await waitFor(() => expect(title).toHaveFocus());
     expect(screen.getByRole("radio", { name: "USD" })).toHaveAttribute("aria-checked", "true");
   });
@@ -188,7 +188,7 @@ describe("U3 A — other-currency notes on the reports", () => {
     api.report.spending.mockResolvedValue(spending());
     await act(() => qc.invalidateQueries({ queryKey: ["report", "spending"] }));
     await waitFor(() => expect(screen.queryByRole("link", { name: "Agregar tasas" })).not.toBeInTheDocument());
-    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus();
   });
 
   it("F23: following a focused «Agregar tasas» (the keyboard path) lands on Tasas de cambio's title", async () => {
@@ -197,7 +197,7 @@ describe("U3 A — other-currency notes on the reports", () => {
     const link = await screen.findByRole("link", { name: "Agregar tasas" });
     act(() => link.focus());
     fireEvent.click(link);
-    const title = await screen.findByRole("heading", { level: 2, name: "Tasas de cambio" });
+    const title = await screen.findByRole("heading", { level: 1, name: "Tasas de cambio" });
     await waitFor(() => expect(title).toHaveFocus());
   });
 

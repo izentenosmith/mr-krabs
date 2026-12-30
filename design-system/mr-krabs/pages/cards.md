@@ -72,7 +72,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **Header row** (MASTER §5.4): the page title is the account's name (`h2`, `tabIndex=-1`), then
+- **Header row** (MASTER §5.4): the page title is the account's name (`h1`, `tabIndex=-1`), then
   `text-sm text-muted-foreground` institution and "••{numberMask}" when set. Controls: outline
   "Ver movimientos" (a link to Transacciones with this `accountId`), outline "Editar tarjeta"
   (the M1 account dialog in edit mode), and the page's one primary button "Nueva compra en
