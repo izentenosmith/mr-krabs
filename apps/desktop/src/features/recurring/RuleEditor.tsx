@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -22,7 +22,7 @@ import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { SplitEditor } from "@/features/transactions/SplitEditor";
 import { ruleSplitState, splitText, toSplitInput, wholeSplitMessage } from "@/features/transactions/splitForm";
@@ -32,6 +32,7 @@ import type { CategoryOption, CategoryOptions, HouseholdState } from "@/features
 import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { today } from "@/lib/period";
+import { cn } from "@/lib/utils";
 
 import { LockedButton } from "@/components/LockedButton";
 
@@ -265,6 +266,18 @@ function CategorySelectOptions({ options }: { options: CategoryOption[] }) {
   });
 }
 
+/** A short whole number with its unit beside it ("Cada [1] meses"). */
+function UnitInput({ unit, ...props }: ComponentProps<"input"> & { unit: string }) {
+  return (
+    <div className="flex items-center gap-2">
+      <input inputMode="numeric" className={cn(controlClass, "w-16")} aria-description={unit} {...props} />
+      <span aria-hidden className="text-muted-foreground text-sm">
+        {unit}
+      </span>
+    </div>
+  );
+}
+
 export interface RuleEditorProps {
   source: EditorSource;
   accounts: AccountDto[];
@@ -387,21 +400,19 @@ export function RuleEditor({
       setSubmitting(false);
     }
   }, () => setRefusals((n) => n + 1));
-  const unit = t(`recurring.editor.unit.${freq}`);
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
-        className="flex max-h-[calc(100vh-2rem)] flex-col"
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
           <DialogTitle>{t(rule ? "recurring.editor.editTitle" : "recurring.editor.newTitle")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
-          <div ref={fields} className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1">
+          <DialogBody ref={fields}>
             <Field label={t("recurring.editor.name")} error={err("name")}>
               <input {...register("name")} className={controlClass} />
             </Field>
@@ -472,12 +483,9 @@ export function RuleEditor({
                 )}
               </>
             )}
-            <div className="grid gap-1.5">
-              <Field label={t("recurring.editor.description")} error={err("description")}>
-                <input {...register("description")} className={controlClass} />
-              </Field>
-              <p className="text-muted-foreground text-xs">{t("recurring.editor.descriptionHint")}</p>
-            </div>
+            <Field label={t("recurring.editor.description")} hint={t("recurring.editor.descriptionHint")} error={err("description")}>
+              <input {...register("description")} className={controlClass} />
+            </Field>
             <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4">
               <Field label={t("recurring.editor.frequency")} error={err("freq")}>
                 <select {...register("freq")} className={controlClass}>
@@ -489,7 +497,7 @@ export function RuleEditor({
                 </select>
               </Field>
               <Field label={t("recurring.editor.every")} error={err("interval")}>
-                <input {...register("interval")} inputMode="numeric" className={`${controlClass} w-16`} aria-description={unit} />
+                <UnitInput {...register("interval")} unit={t(`recurring.editor.unit.${freq}`)} />
               </Field>
               {freq !== "weekly" && (
                 <Field label={t("recurring.editor.day")} error={err("monthDay")}>
@@ -505,19 +513,18 @@ export function RuleEditor({
               )}
             </div>
             <p className="text-muted-foreground -mt-2 text-xs">
-              {unit} · {t(freq === "weekly" ? "recurring.editor.weeklyHint" : "recurring.editor.dayHint")}
+              {t(freq === "weekly" ? "recurring.editor.weeklyHint" : "recurring.editor.dayHint")}
             </p>
             <Field label={t("recurring.editor.nextDate")} error={err("startDate")}>
               <input type="date" {...register("startDate")} className={controlClass} />
             </Field>
-            <div className="grid gap-1.5">
-              <Field label={t("recurring.editor.window")} error={err("windowDays")}>
-                <input {...register("windowDays")} inputMode="numeric" className={`${controlClass} w-16`} aria-description={t("recurring.editor.days")} />
-              </Field>
-              <p className="text-muted-foreground text-xs">
-                {t("recurring.editor.windowHint", { count: wholeNumber(windowDays) ? Number(windowDays) : 0 })}
-              </p>
-            </div>
+            <Field
+              label={t("recurring.editor.window")}
+              hint={t("recurring.editor.windowHint", { count: wholeNumber(windowDays) ? Number(windowDays) : 0 })}
+              error={err("windowDays")}
+            >
+              <UnitInput {...register("windowDays")} unit={t("recurring.editor.days")} />
+            </Field>
             <fieldset className="grid gap-3">
               <legend className="mb-1.5 text-sm font-medium">{t("recurring.editor.amount")}</legend>
               <div className="flex gap-4 text-sm">
@@ -550,23 +557,23 @@ export function RuleEditor({
                 </div>
               )}
             </fieldset>
-            <FormError code={formState.errors.root?.server?.type as string | undefined} />
-            {splitField.messages.length > 0 && (
-              <ErrorAlert>
-                {splitField.messages.map((key) => (
-                  <p key={key}>{splitText(t, key)}</p>
-                ))}
-              </ErrorAlert>
-            )}
-            {rule?.split && household?.status === "error" && (
-              <ErrorAlert>
-                <p>{t("tx.split.membersFailed")}</p>
-                <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
-                  {t("shell.retry")}
-                </Button>
-              </ErrorAlert>
-            )}
-          </div>
+          </DialogBody>
+          <FormError code={formState.errors.root?.server?.type as string | undefined} />
+          {splitField.messages.length > 0 && (
+            <ErrorAlert>
+              {splitField.messages.map((key) => (
+                <p key={key}>{splitText(t, key)}</p>
+              ))}
+            </ErrorAlert>
+          )}
+          {rule?.split && household?.status === "error" && (
+            <ErrorAlert>
+              <p>{t("tx.split.membersFailed")}</p>
+              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
+                {t("shell.retry")}
+              </Button>
+            </ErrorAlert>
+          )}
           <DialogFooter>
             {onDelete && (
               <LockedButton

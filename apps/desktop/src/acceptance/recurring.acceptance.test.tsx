@@ -222,6 +222,14 @@ const page = async () => {
   renderApp("/recurring");
   return screen.findByRole("heading", { level: 2, name: "Recurrentes" });
 };
+/** The pointer over `el` shows `hint` in the app's tooltip, never the system's. */
+async function explains(el: HTMLElement, hint: string) {
+  expect(el.closest("[title]")).toBeNull();
+  fireEvent.mouseOver(el);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(hint);
+  fireEvent.mouseLeave(el.closest("[data-cut-row]")!);
+  await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+}
 const rulesCard = () => screen.getByRole("region", { name: "Reglas" });
 const sinceCard = () => screen.getByRole("region", { name: "Desde la última vez" });
 
@@ -234,7 +242,7 @@ describe("Recurrentes: rules (AC1, AC2)", () => {
     // Frequency from structured fields; window " (+n)"; amounts verbatim.
     expect(within(card).getByText("Mensual, día 5")).toBeInTheDocument();
     expect(within(card).getByText("Mensual, día 12")).toBeInTheDocument();
-    expect(within(card).getByText("(+3)", { exact: false })).toHaveAttribute("title", "Puede llegar hasta 3 días después");
+    await explains(within(card).getByText("(+3)", { exact: false }), "Puede llegar hasta 3 días después");
     expect(within(card).getByText("Mensual, último día")).toBeInTheDocument();
     expect(within(card).getByText("$650.000")).toBeInTheDocument();
     expect(within(card).getByText("$35.000 – $60.000")).toBeInTheDocument();
@@ -245,7 +253,7 @@ describe("Recurrentes: rules (AC1, AC2)", () => {
     // FR-BU-06: the last paid amount outside the range is flagged, with what was expected.
     const flagged = within(card).getByText("Fuera de rango").parentElement!;
     expect(flagged).toHaveTextContent("$72.400");
-    expect(flagged).toHaveAttribute("title", "Esperado: $35.000 – $60.000");
+    await explains(flagged, "Esperado: $35.000 – $60.000");
   });
 
   it("shows a transfer rule's accounts and a yearly frequency (DEC-108)", async () => {
@@ -368,7 +376,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
   it("a one-day window says '1 día' (DEC-115 copy)", async () => {
     rules = [{ ...light, windowDays: 1 }];
     await page();
-    expect(await within(rulesCard()).findByText("(+1)", { exact: false })).toHaveAttribute("title", "Puede llegar hasta 1 día después");
+    await explains(await within(rulesCard()).findByText("(+1)", { exact: false }), "Puede llegar hasta 1 día después");
   });
 
   it("candidates that fail leave posting usable", async () => {
@@ -1922,5 +1930,103 @@ describe("X-214: cut names in the rules table and Próximos show a tooltip (DEC-
     fireEvent.mouseOver(link);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+// ---------- Design alignment (REQ-1007) ----------
+
+describe("Design P4 — Recurrentes", () => {
+  const cut = stubCut();
+  const keyboardFocus = (el: HTMLElement) => {
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => el.focus());
+  };
+
+  it("DS-16: keyboard focus on a rule lists its cut names, then its hints, in one tooltip", async () => {
+    cut.add("Luz");
+    await page();
+    keyboardFocus(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const tip = await screen.findByRole("tooltip");
+    expect([...tip.querySelectorAll("span.block")].map((s) => s.textContent)).toEqual([
+      "Luz",
+      "Puede llegar hasta 3 días después",
+      "Esperado: $35.000 – $60.000",
+    ]);
+  });
+
+  it("DS-16: a suggestion's window is explained on hover and from its own buttons", async () => {
+    api.recurring.detect.mockResolvedValue([{ ...suggestion("s1", "Netflix"), windowDays: 3 }]);
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    const create = await screen.findByRole("button", { name: "Crear regla" });
+    const row = create.closest("li")!;
+    await explains(within(row).getByText("(+3)", { exact: false }), "Puede llegar hasta 3 días después");
+    keyboardFocus(create);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Puede llegar hasta 3 días después");
+  });
+
+  it("DS-26: income has the Banknote icon; HandCoins is Liquidar cuentas'", async () => {
+    await page();
+    const row = (await within(rulesCard()).findByRole("button", { name: "Editar Sueldo" })).closest("tr")!;
+    expect(row.querySelector(".lucide-banknote")).toBeInTheDocument();
+    expect(row.querySelector(".lucide-hand-coins")).toBeNull();
+  });
+
+  it("SC-12: Cada and Ventana are 4rem wide with their unit beside them; hints are the fields' descriptions", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
+    for (const [label, unit] of [["Cada", "meses"], ["Ventana", "días"]] as const) {
+      const input = d.getByLabelText(label);
+      expect(input).toHaveClass("w-16");
+      expect(input).not.toHaveClass("w-full");
+      expect(input.nextElementSibling).toHaveTextContent(unit);
+      expect(input).toHaveAttribute("aria-description", unit);
+    }
+    fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: "yearly" } });
+    expect(d.getByLabelText("Cada").nextElementSibling).toHaveTextContent("años");
+    const described = document.getElementById(d.getByLabelText("Ventana").getAttribute("aria-describedby")!);
+    expect(described).toHaveTextContent(/^Puede llegar hasta/);
+  });
+
+  it("DS-13: in both dialogs only the fields scroll, and a refused save's message stays by the buttons", async () => {
+    api.recurring.upsert.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" }));
+    let dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    const inBody = (el: HTMLElement) => !!el.closest("[data-slot=dialog-body]");
+    expect(inBody(within(dialog).getByLabelText("Nombre"))).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(inBody(await within(dialog).findByRole("alert"))).toBe(false);
+    expect(inBody(within(dialog).getByRole("button", { name: "Guardar" }))).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    api.recurring.post.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    fireEvent.click(within(sinceCard()).getAllByRole("button", { name: "Registrar" })[0]!);
+    dialog = await screen.findByRole("dialog");
+    expect(inBody(within(dialog).getByLabelText("Fecha"))).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(inBody(await within(dialog).findByRole("alert"))).toBe(false);
+    expect(inBody(within(dialog).getByRole("button", { name: "Registrar" }))).toBe(false);
+  });
+
+  it("DS-13: Buscar patrones and Descartar take focus from a mouse press and keep it while they run (WebKit)", async () => {
+    let answer!: (v: RecurringSuggestionDto[]) => void;
+    api.recurring.detect.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    await page();
+    const detect = screen.getByRole("button", { name: "Buscar patrones" });
+    fireEvent.click(detect, { detail: 1 });
+    expect(detect).toHaveFocus();
+    expect(detect).toHaveAttribute("aria-disabled", "true");
+    await act(async () => answer([suggestion("s1", "Netflix"), suggestion("s2", "Spotify")]));
+
+    api.recurring.dismiss.mockReturnValueOnce(new Promise(() => {}));
+    const dismiss = (await screen.findAllByRole("button", { name: "Descartar" }))[0]!;
+    fireEvent.click(dismiss, { detail: 1 });
+    expect(dismiss).toHaveFocus();
+    expect(dismiss).toHaveAttribute("aria-disabled", "true");
+    expect(dismiss).not.toBeDisabled();
   });
 });
