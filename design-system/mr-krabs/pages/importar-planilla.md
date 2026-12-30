@@ -235,7 +235,7 @@ before Commit (DEC-503).
 | headings none | Sin encabezado | No heading |
 | headings last line | Sin montos en el año: {nombres} · Es un encabezado | No amounts this year: {names} · It's a heading |
 | headings changed | La planilla cambió. Confirma los encabezados de nuevo. | The workbook changed. Confirm the headings again. |
-| headings missing (waiting for the owner) | Falta decir qué hay bajo algún encabezado. | Say what is under each heading. |
+| headings missing | Falta decir qué hay bajo algún encabezado. | Say what is under each heading. |
 | headings buttons | Volver / Confirmar | Back / Confirm |
 | change headings | Cambiar encabezados… | Change headings… |
 | year missing | Escribe un año. | Enter a year. |
