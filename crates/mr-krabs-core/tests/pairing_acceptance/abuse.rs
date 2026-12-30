@@ -3,6 +3,7 @@
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
+use mr_krabs_core::ErrorCode;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -80,6 +81,9 @@ fn ac17_what_is_no_code_or_no_mac_is_a_field_error_and_costs_nothing() {
     };
     let is =
         |field: &str, why: &str| json!(["VALIDATION", { field: format!("errors.field.{why}") }]);
+    for args in [json!({}), json!({ "input": 7 }), json!({ "input": {} })] {
+        assert_eq!(new.refused("sync_join_code", args), ErrorCode::Validation);
+    }
     for text in ["", "12345", "1234567", "12345a", "１２３４５６"] {
         assert_eq!(refused(&id, text), is("code", "invalid"), "{text:?}");
     }
