@@ -173,13 +173,18 @@ M1/DEC-6 from C0's brief.)*
 | **AI** (M6, not built) | `ai_status` | – | `{ enabled, provider, model, reachable }` |
 | | `ai_configure` | `{ provider: "ollama"\|"openai_compatible"\|"anthropic", baseUrl?, model }` (+ key via `secret_set`) | `AiStatusDto` |
 | **Secrets** (M6, not built) | `secret_set` / `secret_clear` | `{ name, value }` | `()` — shell stores in Keychain; value never returned |
-| **Sync** (M7 and M8, not built) | `sync_status` | – | `SyncStatusDto` (peers, last sync, pending changes) |
-| | `sync_pair_start` | – | `{ code, qrSvg, expiresAt }` |
-| | `sync_pair_join` | `{ peerId, code }` | `PeerDto` |
-| | `sync_now` / `sync_unpair` | `{ peerId }` | `()` |
-| | `sync_conflicts` / `sync_conflict_resolve` | … | … |
+| **Pairing** (M8, [below](#pairing-m8)) | `sync_status` | – | `SyncStatusDto { pairedMac: { computerName } \| null, problem }` |
+| | `sync_pair_changes` | – | `AccountChangeDto[] { id, name, stays, canChange }`: the partner's accounts that show less here once paired. `NOT_FOUND` without a household |
+| | `sync_pair_start` | – | `PairingDto`: this Mac shows a code. `CONFLICT` with a Mac paired or no partner; `NOT_FOUND` without a household |
+| | `sync_join_start` | – | `PairingDto`: this Mac looks for one that shows a code. `CONFLICT` with a Mac paired |
+| | `sync_join_code` | `{ input: { macId, code } }` | `PairingDto`. `VALIDATION` on `code` (`invalid`) or `macId` (`notFound`), which costs no try; `CONFLICT` at another step |
+| | `sync_join_confirm` | – | `PairingDto`. `CONFLICT` at another step |
+| | `sync_pairing` / `sync_pair_cancel` | – | `PairingDto \| null` |
+| | `sync_unpair` | – | `SyncStatusDto`. `INTERNAL` when it can't be saved: still paired |
+| **Sync** (M7 and M8, not built) | `sync_now` / `sync_conflicts` / `sync_conflict_resolve` | … | … |
 | **Data** | `backup_create` | `{ input: { folder, passphrase } }` (folder from `dialog_open_folder`) | `BackupDto { fileName, schemaVersion, appVersion }` — `VALIDATION` (passphrase < 8 chars, DEC-907; no folder) |
 | | `backup_restore` | `{ input: { path, passphrase } }` (file from `dialog_open_file`) | `RestoreDto { backupSchemaVersion, schemaVersion, preRestoreFileName }` — `BACKUP_PASSPHRASE` / `BACKUP_TOO_NEW` / `BACKUP_INVALID` (DEC-903 Q7; format: ADR-0017 "backup file format v1") |
+| | `backup_status` | — | `BackupStatusDto { lastBackup "YYYY-MM-DD"?, reminderDue }` — `reminderDue` from day 31 after the last backup, or after this Mac's first change when none is recorded (REQ-910). The day is device-local and never synced; each backup file carries its own, so a restore brings it back |
 | | `tx_export_csv` | `{ input: { query: TxQuery, path } }` (path from `dialog_save_file`; no `cursor` or `limit`) | `TxExportCsvDto { rows }` ([CSV export](#csv-export-m9)) |
 | **Shell-only** | `dialog_open_file` / `dialog_open_folder` / `dialog_save_file` | filters | `string \| null` |
 
@@ -234,6 +239,16 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 - **Formulas:** in a text a person wrote, `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` before it wherever a reader could start a cell there: at the start, or after a comma, a `;`, a tab or a line break, past any quotes and spaces (M9/DEC-923).
 - **Quotes:** a field with `;`, a quote or a line break is quoted, and so is a text with a comma (M9/DEC-918).
 
+### Pairing (M8)
+
+- **Progress by asking again.** A command only starts something. The screen asks `sync_pairing` twice a second while its dialog is open; there is no event, and the code never travels in one. Starting a window ends the one before.
+- **`PairingDto`, by `step`.** The Mac that shows the code: `preparing`, `showingCode { code, secondsLeft, triesLeft, hasFailedTry, computerName, network }`, `codeGone { why }`, `waitingForOther`. The one that types it: `preparing`, `searching { macs, network, isChecking, lastTry }`, `confirm { computerName }`, `confirming`. Both: `paired { computerName }`, `ended { why }`.
+- **Cancelling** while a code is being tried ends that try only, and it stays counted. At any other step it ends the window. Once the other Mac has accepted it is too late: the window says `paired`.
+- **How it ends is a state, not an error:** `ended.why`. Nothing was paired. After `noAnswer` the other Mac may list this one, which can't be known from here. If the save can't be undone, as with a full disk, the reason stays the same and this Mac lists the other with `keyMissing`: it has no key left to connect with.
+- **`problem`:** `pairAgain` (a backup was restored, or the database is another Mac's; no Mac is listed then), `keyMissing` (no key, or an entry that isn't one; or the other Mac's saved key can't be read), `keyRefused` (the key store didn't give it), `readingKey` (it hasn't answered yet).
+- `commands::dispatch` runs `sync_pair_changes` only. The rest outlive a call, so they go through `SyncService::dispatch`, which runs every other command too.
+- **Devserver:** it pairs over loopback only, with its key in memory, so after a restart it says `keyMissing`. `MRK_COMPUTER_NAME` and `MRK_SYNC_PORT` tell two of them apart and let them meet.
+
 ### Events (Rust → React)
 
 Only `import:progress` is emitted today; the others are planned with sync (M7, M8).
@@ -243,7 +258,6 @@ Only `import:progress` is emitted today; the others are planned with sync (M7, M
 | `ledger:changed` | `{ entities: string[], accountIds: string[] }` | invalidate affected queries |
 | `import:progress` (M5, desktop only) | the step, numbers and `cancellable` of `import_progress`, nothing from the file | progress bar; the page also asks `import_progress` |
 | `sync:status` | `SyncStatusDto` | status pill |
-| `sync:peer_discovered` | `PeerDto` | pairing dialog |
 | `sync:conflict` | `{ count }` | badge |
 
 ## Example

@@ -264,6 +264,10 @@ const GRID =
 /** The amount cell's horizontal padding (`px-2`), in px. */
 const AMOUNT_CELL_PADDING = 16;
 
+/** The cells that name their row, in reading order; its status stays in its cell. */
+const NAMED_BY = ["date", "description", "category", "account", "amount"];
+const cellId = (row: string, column: string) => `tx-${row}-${column}`;
+
 const noName = () => undefined;
 
 /** Virtualized transactions table (Q8, NFR-05). Presentational: rows in, events out. */
@@ -277,6 +281,7 @@ export function TransactionsTable({
   showMyShare = false,
   participantName = noName,
 }: TransactionsTableProps) {
+  const { t } = useTranslation();
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.id });
   const modelRows = table.getRowModel().rows;
   // The app shell scrolls the window (MASTER §5 layout, `min-h-screen`), so rows are
@@ -364,7 +369,9 @@ export function TransactionsTable({
       <table
         role="table"
         className="w-full text-[13px]"
-        aria-rowcount={modelRows.length + 1}
+        aria-label={t("tx.title")}
+        // Rows still to load are not counted: -1 says there is no total yet.
+        aria-rowcount={hasMore ? -1 : modelRows.length + 1}
         style={amountCol ? ({ "--amount-col": `${amountCol}px` } as CSSProperties) : undefined}
       >
         <thead ref={headRef} role="rowgroup" className="bg-card sticky top-0 z-10 block rounded-t-lg border-b">
@@ -402,6 +409,7 @@ export function TransactionsTable({
                 key={row.id}
                 role="row"
                 aria-rowindex={item.index + 2}
+                aria-labelledby={NAMED_BY.map((column) => cellId(row.id, column)).join(" ")}
                 data-index={item.index}
                 data-row-id={row.original.id}
                 // Every row takes arrow-key focus; only editable ones are Tab stops.
@@ -420,7 +428,7 @@ export function TransactionsTable({
                   GRID,
                   "absolute inset-x-0 h-9 items-center border-b px-3",
                   // Every row can take focus (↑ ↓), so every row shows the ring (MASTER §5, F40).
-                  "focus-visible:ring-ring/50 outline-none focus-visible:ring-[3px]",
+                  "focus-visible:ring-focus-ring outline-none focus-visible:ring-[3px]",
                   editable && "hover:bg-accent cursor-pointer",
                 )}
                 style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
@@ -428,6 +436,7 @@ export function TransactionsTable({
                 {row.getAllCells().map((cell) => (
                   <td
                     key={cell.id}
+                    id={cellId(row.id, cell.column.id)}
                     role="cell"
                     // A name truncates; an amount never does (DEC-247).
                     className={cn("px-2", cell.column.id === "amount" ? "text-right whitespace-nowrap" : "truncate")}

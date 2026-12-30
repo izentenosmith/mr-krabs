@@ -4,6 +4,7 @@
 //! transactions and derived balances. The full model described in `docs/03-data-model.md`
 //! grows here milestone by milestone.
 
+mod backup;
 pub mod balance;
 pub mod budget;
 pub mod card;
@@ -23,6 +24,7 @@ pub mod suggest;
 pub mod upcoming;
 pub mod words;
 
+pub use backup::backup_reminder_due;
 pub use balance::{BalanceRow, account_balances};
 pub use budget::{
     BudgetChange, BudgetError, parse_budget_amount, plan_copy, plan_set, validate_period,

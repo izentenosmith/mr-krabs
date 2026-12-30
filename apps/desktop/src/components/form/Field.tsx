@@ -1,10 +1,10 @@
-import { useId, type ReactElement } from "react";
+import { useId, useState, type ReactElement } from "react";
 import { CircleAlertIcon } from "lucide-react";
 import { Slot } from "@radix-ui/react-slot";
 
 /** Control classes for inputs and native selects (MASTER §7.1). */
 export const controlClass =
-  "border-input h-9 w-full rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive";
+  "border-input h-9 w-full rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-focus-ring aria-invalid:border-destructive";
 
 /** The id of a `Field`'s label, from its control's. */
 export const fieldLabelId = (id: string) => `${id}-label`;
@@ -15,16 +15,18 @@ export interface FieldProps {
   error?: string;
   /** Already translated help line under the control, read as its description. */
   hint?: string;
+  /** Id of a help line shown elsewhere, read with the control too (one line under two fields). */
+  describedBy?: string;
   /** The control; gets `id`, `aria-invalid` and `aria-describedby`. */
   children: ReactElement;
 }
 
 /** Label above the control, error line under it (MASTER §7.1). */
-export function Field({ label, error, hint, children }: FieldProps) {
+export function Field({ label, error, hint, describedBy: line, children }: FieldProps) {
   const id = useId();
   const errorId = `${id}-error`;
   const hintId = `${id}-hint`;
-  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(" ") || undefined;
+  const describedBy = [hint && hintId, line, error && errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div data-field className="flex flex-col gap-1.5">
       <label id={fieldLabelId(id)} htmlFor={id} className="text-sm font-medium">
@@ -38,15 +40,24 @@ export function Field({ label, error, hint, children }: FieldProps) {
           {hint}
         </p>
       )}
-      {error && <FieldError id={errorId}>{error}</FieldError>}
+      {error && (
+        // Keyed: another message is a new line, announced as such.
+        <FieldError key={error} id={errorId} controlId={id}>
+          {error}
+        </FieldError>
+      )}
     </div>
   );
 }
 
-/** A field's error line (MASTER §7.1), for a control Field does not wrap (a radio group). */
-export function FieldError({ id, children }: { id: string; children: string }) {
+/**
+ * A field's error line (MASTER §7.1), for a control Field does not wrap (a radio group). When the
+ * control has focus as its error appears, no focus will come to read it: the line is an alert.
+ */
+export function FieldError({ id, controlId, children }: { id: string; controlId?: string; children: string }) {
+  const [isAlert] = useState(() => controlId !== undefined && document.activeElement?.id === controlId);
   return (
-    <p id={id} className="text-destructive flex items-center gap-1 text-xs">
+    <p id={id} role={isAlert ? "alert" : undefined} className="text-destructive flex items-center gap-1 text-xs">
       <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
       {children}
     </p>

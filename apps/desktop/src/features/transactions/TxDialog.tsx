@@ -24,6 +24,7 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { MemberDot } from "@/components/MemberDot";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberOptions } from "@/components/form/MemberOptions";
 import { Button } from "@/components/ui/button";
@@ -404,6 +405,7 @@ function TxForm({
   const { t } = useTranslation();
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, setFocus, formState } = useForm<TxFormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: initial
       ? editDefaults(initial, keepsCategory(categories, initial))
       : createDefaults(
@@ -412,6 +414,7 @@ function TxForm({
           !!listFor(categories, preset?.type ?? preset?.kind ?? "expense")?.some((c) => c.id === preset?.categoryId),
         ),
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   // Messages are i18n keys (ours or the server's); `Field` wires id and aria (MASTER §7.1).
   const err = (field: TxField) => fieldMessage(t, formState.errors[field]?.message);
   const type = watch("type");
@@ -608,6 +611,7 @@ function TxForm({
       // Or it left the list because it was hidden.
       if (await turnedHidden("save", v)) return;
       setError(sourceField, { type: "required", message: REQUIRED });
+      refused();
       return;
     }
     try {
@@ -642,9 +646,12 @@ function TxForm({
         // DEC-210: moving to the other member's account is refused only for a reimbursed share.
         splitField.setMessages(["tx.split.ownerChangeRefused"]);
         setFocus("accountId");
-      } else applyServerErrors(raw, setError, fieldMapFor(v.type));
+      } else {
+        applyServerErrors(raw, setError, fieldMapFor(v.type));
+        refused();
+      }
     }
-  });
+  }, refused);
 
   // A transfer's or exchange's input has no `split`: the contract's shape check, before any
   // other field's (no request; transactions.md "Type changes").
@@ -686,8 +693,9 @@ function TxForm({
       </select>
     </Field>
   );
+  const householdNoteShown = partsShown && householdSource;
   const accountField = (label: string) => (
-    <Field key="account" label={label} error={err("accountId")}>
+    <Field key="account" label={label} describedBy={householdNoteShown ? "tx-household-note" : undefined} error={err("accountId")}>
       <select {...register("accountId", { onChange: () => setShareKept(split.on || (refund && shareKept)) })} className={controlClass}>
         <option value="">{t("tx.form.choose")}</option>
         <AccountOptions accounts={accounts} />
@@ -704,8 +712,8 @@ function TxForm({
           {t("tx.split.paidBy", { name: payer.displayName })}
         </p>
       )}
-      {partsShown && householdSource && (
-        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
+      {householdNoteShown && (
+        <p id="tx-household-note" className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
       )}
     </>
   );
@@ -753,13 +761,18 @@ function TxForm({
   const shareFields = shareShown && (
     <>
       <div className="flex items-center gap-2">
-        <Switch id="tx-share" checked={split.on} onCheckedChange={toggleShare} />
+        <Switch
+          id="tx-share"
+          checked={split.on}
+          onCheckedChange={toggleShare}
+          aria-describedby={split.on && attributionCleared ? "tx-share-attribution" : undefined}
+        />
         <label htmlFor="tx-share" className="text-sm font-medium">
           {t("tx.split.share")}
         </label>
       </div>
       {split.on && attributionCleared && (
-        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.clearsAttribution")}</p>
+        <p id="tx-share-attribution" className="text-muted-foreground -mt-2 text-xs">{t("tx.split.clearsAttribution")}</p>
       )}
       {partsShown && (
         <SplitEditor
@@ -822,7 +835,7 @@ function TxForm({
   );
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+    <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
       <DialogBody className="grid">
         <fieldset
           ref={typeGroup}
@@ -833,7 +846,7 @@ function TxForm({
           {(mode === "create" ? TX_TYPES : TX_TYPES.slice(0, 3)).map((value) => (
             <label
               key={value}
-              className="has-[:checked]:bg-accent has-[:focus-visible]:ring-ring/50 flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
+              className="has-[:checked]:bg-accent has-[:focus-visible]:ring-focus-ring flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
             >
               <input type="radio" value={value} {...typeField} className="sr-only" />
               {t(`tx.type.${value}`)}
@@ -849,13 +862,18 @@ function TxForm({
 
         {type === "installment_purchase" ? (
           <>
-            <Field key="card" label={t("tx.form.card")} error={err("cardId")}>
+            <Field
+              key="card"
+              label={t("tx.form.card")}
+              hint={cards.length === 0 ? t("tx.form.noCard") : undefined}
+              describedBy={householdNoteShown ? "tx-household-note" : undefined}
+              error={err("cardId")}
+            >
               <select {...register("cardId")} className={controlClass}>
                 {cards.length > 0 && <option value="">{t("tx.form.choose")}</option>}
                 <AccountOptions accounts={cards} />
               </select>
             </Field>
-            {cards.length === 0 && <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.noCard")}</p>}
             {paymentNotes}
             {categoryField(expenseOptions)}
             <Field label={t("tx.form.price")} error={err("price")}>
@@ -865,11 +883,11 @@ function TxForm({
               <Field label={t("tx.form.count")} error={err("installments")}>
                 <input inputMode="numeric" autoComplete="off" {...register("installments")} className={controlClass} />
               </Field>
-              <Field label={t("tx.form.installmentAmount")} error={err("installmentAmount")}>
+              <Field label={t("tx.form.installmentAmount")} describedBy="tx-installment-hint" error={err("installmentAmount")}>
                 <MoneyInput currency={currencyOf(cardId)} {...register("installmentAmount")} />
               </Field>
             </div>
-            <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
+            <p id="tx-installment-hint" className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
             <Field label={t("tx.form.interestCategory")} error={err("interestCategoryId")}>
               <select
                 {...register("interestCategoryId", { onChange: () => (interestTouched.current = true) })}
@@ -879,7 +897,7 @@ function TxForm({
                 <CategoryOptionList options={expenseOptions ?? []} />
               </select>
             </Field>
-            <Field label={t("tx.form.budgetMode")} error={err("budgetMode")}>
+            <Field label={t("tx.form.budgetMode")} hint={t("tx.form.budgetModeHint")} error={err("budgetMode")}>
               <select
                 {...register("budgetMode", { onChange: () => (budgetTouched.current = true) })}
                 className={controlClass}
@@ -890,7 +908,6 @@ function TxForm({
                 <option value="at_purchase">{t("tx.form.atPurchase")}</option>
               </select>
             </Field>
-            <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.budgetModeHint")}</p>
             {dateField(t("tx.form.purchaseDate"))}
             {descriptionField}
             {memoField}

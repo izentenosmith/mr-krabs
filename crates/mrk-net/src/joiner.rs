@@ -2,34 +2,86 @@
 
 use std::fmt;
 use std::net::SocketAddr;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tracing::info;
 
 use crate::calls::Calls;
-use crate::code::TRIES;
+use crate::code::{Moment, TRIES};
 use crate::decision::Decision;
-use crate::{Closer, Code, Limits, OtherMac, PairingError, ThisMac, proof};
+use crate::{Closer, Code, Limits, OtherMac, PairingError, ThisMac, lock, proof};
 
-/// Keep one for as long as its person is trying to pair: it counts how often it proved each code,
-/// and a new one starts counting again.
+/// It counts how often it proved each code, and a new one starts counting again, unless it goes on
+/// counting in the same [`Tries`]: keep those for as long as the app is open.
 pub struct Joiner {
     this_mac: ThisMac,
     limits: Limits,
     calls: Arc<Calls>,
-    /// The codes typed, and how often each was proved.
-    tried: Vec<(Code, u8)>,
+    tries: Tries,
+}
+
+/// How often each code was proved, for as long as it can be good. A copy counts in the same place.
+#[derive(Clone, Default)]
+pub struct Tries(Arc<Mutex<Vec<Tried>>>);
+
+struct Tried {
+    code: Code,
+    proofs: u8,
+    /// When it was first proved. The code was made before that, so it ends before `code_life` has
+    /// passed since.
+    since: Moment,
+}
+
+impl Tries {
+    fn left(&self, code: &Code, code_life: Duration) -> u8 {
+        let all = lock(&self.0);
+        let known = all.iter().find(|one| one.is_of(code, code_life));
+        TRIES.saturating_sub(known.map_or(0, |one| one.proofs))
+    }
+
+    fn count(&self, code: &Code, code_life: Duration) {
+        let mut all = lock(&self.0);
+        all.retain(|one| one.can_be_good(code_life));
+        if let Some(known) = all.iter_mut().find(|one| one.is_of(code, code_life)) {
+            known.proofs += 1;
+            return;
+        }
+        all.push(Tried {
+            code: code.clone(),
+            proofs: 1,
+            since: Moment::now(),
+        });
+    }
+}
+
+impl Tried {
+    fn can_be_good(&self, code_life: Duration) -> bool {
+        Moment::now().since(self.since) < code_life
+    }
+
+    fn is_of(&self, code: &Code, code_life: Duration) -> bool {
+        self.code.as_bytes() == code.as_bytes() && self.can_be_good(code_life)
+    }
 }
 
 impl Joiner {
     pub fn new(this_mac: &ThisMac, limits: Limits) -> Result<Self, PairingError> {
+        Self::counting_in(&Tries::default(), this_mac, limits)
+    }
+
+    /// Goes on counting where the joiners before it stopped, if they counted in the same `tries`.
+    pub fn counting_in(
+        tries: &Tries,
+        this_mac: &ThisMac,
+        limits: Limits,
+    ) -> Result<Self, PairingError> {
         this_mac.check()?;
         Ok(Self {
             this_mac: this_mac.clone(),
             limits,
             calls: Arc::default(),
-            tried: Vec::new(),
+            tries: tries.clone(),
         })
     }
 
@@ -51,23 +103,23 @@ impl Joiner {
     }
 
     fn attempt(&mut self, address: SocketAddr, code: &Code) -> Result<JoinerPairing, PairingError> {
-        let known = |(one, _): &(Code, u8)| one.as_bytes() == code.as_bytes();
-        let at = self.tried.iter().position(known).unwrap_or_else(|| {
-            self.tried.push((code.clone(), 0));
-            self.tried.len() - 1
-        });
-        if self.tried[at].1 >= TRIES {
+        if self.tries_left(code) == 0 {
             return Err(PairingError::CodeGone);
         }
         let stream = self.calls.connect(address, self.limits.connect)?;
-        let proofs = &mut self.tried[at].1;
-        let guessed = || *proofs += 1;
+        let guessed = || self.tries.count(code, self.limits.code_life);
         let limit = self.limits.join;
         let (other_mac, noise) = proof::join(&stream, &self.this_mac, code, limit, guessed)?;
         Ok(JoinerPairing {
             other_mac,
             decision: Arc::new(Decision::of_joiner(stream, noise, &self.limits)?),
         })
+    }
+
+    /// How often this code can still be proved. After [`PairingError::WrongCode`] it is what the
+    /// person has left; an attempt that ended before a proof costs nothing.
+    pub fn tries_left(&self, code: &Code) -> u8 {
+        self.tries.left(code, self.limits.code_life)
     }
 
     /// Lets it dial again after its [`Closer`] was used, as when a person cancels and tries once

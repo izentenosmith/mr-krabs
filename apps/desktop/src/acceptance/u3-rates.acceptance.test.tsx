@@ -479,7 +479,8 @@ describe("U3 B — Tasas de cambio, round 2", () => {
     fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
     const dialog = await screen.findByRole("dialog");
     const value = within(dialog).getByLabelText("Valor");
-    const hint = "Si ya hay una tasa para esa fecha, se reemplaza.";
+    // What it compares comes first (Design/DEC-1060).
+    const hint = "CLP por 1 USD Si ya hay una tasa para esa fecha, se reemplaza.";
     expect(value).toHaveAccessibleDescription(hint);
     fireEvent.change(value, { target: { value: "0" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
@@ -854,7 +855,7 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: "CLP", hidden: true })).toBeInTheDocument());
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Tasas de cambio" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Tasas de cambio" })).toHaveFocus());
   });
 
   it("F60: a pinned far row sits at its own offset, not next to the visible range", async () => {

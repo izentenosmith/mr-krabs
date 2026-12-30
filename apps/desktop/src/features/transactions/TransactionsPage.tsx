@@ -21,6 +21,7 @@ import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { takeNewTx, useNewTxAsked } from "@/features/shell/newTx";
 import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { NotAvailable } from "@/components/NotAvailable";
+import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { isNotImplemented } from "@/lib/api-errors";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
@@ -369,9 +370,9 @@ export function TransactionsPage({
     >
       {/* One row inside the window: the account select gives way first, and cuts its text (SB-1). */}
       <header className="flex h-11 items-center gap-3">
-        <h2 ref={title} tabIndex={-1} className="shrink-0 text-xl font-semibold focus-visible:outline-hidden">
+        <PageTitle ref={title} className="shrink-0">
           {t("tx.title")}
-        </h2>
+        </PageTitle>
         <label htmlFor="tx-filter" className="sr-only">
           {t("tx.filterLabel")}
         </label>
@@ -379,7 +380,7 @@ export function TransactionsPage({
           id="tx-filter"
           value={accountId ?? ""}
           onChange={(e) => onAccountIdChange(e.target.value || undefined)}
-          className="border-input focus-visible:ring-ring/50 ml-auto h-9 min-w-0 truncate rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+          className="border-input focus-visible:ring-focus-ring ml-auto h-9 min-w-0 truncate rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
         >
           <option value="">{t("tx.allAccounts")}</option>
           <AccountOptions accounts={filterOptions} />
@@ -393,7 +394,7 @@ export function TransactionsPage({
               id="tx-member"
               value={memberId ?? ""}
               onChange={(e) => onMemberIdChange(e.target.value || undefined)}
-              className="border-input focus-visible:ring-ring/50 h-9 max-w-40 shrink-0 truncate rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+              className="border-input focus-visible:ring-focus-ring h-9 max-w-40 shrink-0 truncate rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
             >
               <option value="">{t("tx.member.all")}</option>
               <MemberOptions members={members} />

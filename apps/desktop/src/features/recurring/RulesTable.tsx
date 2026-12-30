@@ -35,7 +35,7 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
     // A long amount scrolls the table inside its card, never the window.
     <div className="overflow-x-auto">
       {/* Past 50 rows only some render: the table states its full size and each row its place. */}
-      <table aria-rowcount={rules.length + 1} className="w-full text-[13px]">
+      <table aria-label={t("recurring.rules.title")} aria-rowcount={rules.length + 1} className="w-full text-[13px]">
         <thead className="text-muted-foreground text-xs">
           <tr aria-rowindex={1} className="border-b text-left">
             <th className="w-[34%] py-2 pr-3 font-medium">{t("recurring.rules.name")}</th>
@@ -63,7 +63,7 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
                     type="button"
                     data-rule-name={rule.id}
                     aria-label={t("recurring.rules.edit", { name: rule.name })}
-                    className="focus-visible:ring-ring/50 block max-w-full rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
+                    className="focus-visible:ring-focus-ring block max-w-full rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
                     onClick={(e) => onEdit(rule, e.currentTarget)}
                   >
                     <CutText className="block">{rule.name}</CutText>

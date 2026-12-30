@@ -33,7 +33,9 @@ mod import_split;
 mod import_undo;
 mod import_workbook;
 mod imports;
+mod key_store;
 mod members;
+mod peers;
 mod recurring;
 mod reports;
 mod rule_name;
@@ -45,10 +47,12 @@ mod settle_up;
 mod shares;
 mod support;
 pub mod sync;
+mod sync_service;
 mod transactions;
 mod upcoming;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use mrk_money::{Currency, parse_es_cl};
 use mrk_store::{SeedReport, Store};
@@ -56,6 +60,8 @@ use mrk_store::{SeedReport, Store};
 pub use api::{ApiError, ErrorCode, FieldReason, HealthDto, MoneyDto, MoneyInput};
 pub use import_control::{ImportControl, ImportRun};
 pub use import_read::IMPORT_REFUSAL_KEYS;
+pub use key_store::{KeyStore, KeyStoreError, StoredKey};
+pub use sync_service::{Machine, SyncNetwork, SyncService};
 
 /// Version of the core, reported to the UI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -65,6 +71,7 @@ pub struct App {
     /// A fixed "today" (`YYYY-MM-DD`) for tests and journeys; `None` = the local date.
     today: Option<mrk_domain::recurring::Date>,
     imports: ImportControl,
+    peers: Arc<peers::Peers>,
 }
 
 impl App {
@@ -83,11 +90,14 @@ impl App {
     fn ready(mut store: Store) -> Result<Self, ApiError> {
         store.migrate().map_err(ApiError::internal)?;
         store.ensure_local_device().map_err(ApiError::internal)?;
-        Ok(Self {
+        let app = Self {
             store,
             today: None,
             imports: ImportControl::default(),
-        })
+            peers: Arc::default(),
+        };
+        app.reload_peers();
+        Ok(app)
     }
 
     /// Fixes the date the app treats as today (`YYYY-MM-DD`), or with `None` returns to the

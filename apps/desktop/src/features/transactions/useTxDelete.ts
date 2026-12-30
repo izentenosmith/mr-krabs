@@ -12,7 +12,7 @@ import { refreshAfterTxWrite } from "./refresh";
 /**
  * M1's undoable transaction delete, wherever a transaction is deleted (Transacciones, the
  * card page's "Ver compra"): no confirmation, an "Eliminado" toast with "Deshacer", and a
- * refresh after the delete and after the undo. A refused delete is the dialog's to show; a failed
+ * refresh after the delete and after the undo, which says it worked. A refused delete is the dialog's to show; a failed
  * undo is an error toast with the code's copy (MASTER §7.2).
  */
 export function useTxDelete() {
@@ -28,6 +28,7 @@ export function useTxDelete() {
       toastError(raw);
       return;
     }
+    toast(t("tx.restored"));
     void refresh();
   };
 

@@ -178,7 +178,7 @@ describe("C24: another account, and discarding", () => {
     await dialogGone();
     expect(api.import.setAccount).toHaveBeenCalledExactlyOnceWith({ batchId: ID, accountId: "a-save" });
     expect(await button("Importar en Ahorro casa")).toBeInTheDocument();
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Revisar importación" }));
   });
 
   it("sends nothing for the same account, and cancelled returns to its button", async () => {
@@ -225,7 +225,7 @@ describe("C24: another account, and discarding", () => {
     expect(at()).toBe("/import");
     expect(api.import.discard).toHaveBeenCalledExactlyOnceWith(ID);
     expect(screen.queryByText(FILE)).not.toBeInTheDocument();
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Importar" }));
   });
 
   it("a refused discard stays and says so, and one already gone ends the same way", async () => {

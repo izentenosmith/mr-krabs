@@ -8,7 +8,7 @@ import { api } from "./m5-import-fixtures";
 
 export { dialogGone, menuItem, choose, type } from "./m5-rules-screen";
 
-export const title = (name: string) => screen.findByRole("heading", { level: 2, name });
+export const title = (name: string) => screen.findByRole("heading", { level: 1, name });
 export const button = (name: string | RegExp) => screen.findByRole("button", { name });
 
 export function open(path = "/import") {
@@ -43,7 +43,7 @@ export function go(name: string) {
 }
 
 export const card = async (name: string) =>
-  (await screen.findByRole("heading", { level: 3, name })).closest<HTMLElement>("section, [data-slot=card]")!;
+  (await screen.findByRole("heading", { level: 2, name })).closest<HTMLElement>("section, [data-slot=card]")!;
 export const rowOf = async (text: string) => (await screen.findByText(text)).closest("li")!;
 
 const options = (el: HTMLElement) => within(el).queryAllByRole<HTMLOptionElement>("option", { hidden: true });

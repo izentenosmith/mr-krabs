@@ -33,6 +33,7 @@ export const esCL = {
   },
   shell: {
     brand: "Mr Krabs",
+    skipToContent: "Ir al contenido",
     nav: "Principal",
     /** The toast region's name for a screen reader. */
     notifications: "Notificaciones",
@@ -105,7 +106,9 @@ export const esCL = {
     nextMonth: "Mes siguiente",
     previousYear: "Año anterior",
     nextYear: "Año siguiente",
-    goToCurrent: "Ir al período actual ({{period}})",
+    /** The label button's name: it starts with the period it shows. */
+    current: "{{shown}}, período actual",
+    goToCurrent: "{{shown}}, ir al período actual ({{period}})",
     month: {
       "1": "Enero", "2": "Febrero", "3": "Marzo", "4": "Abril", "5": "Mayo", "6": "Junio",
       "7": "Julio", "8": "Agosto", "9": "Septiembre", "10": "Octubre", "11": "Noviembre", "12": "Diciembre",
@@ -181,6 +184,14 @@ export const esCL = {
     /** What a backup made during an import's review keeps (DEC-936). */
     reviewText:
       "Si creas un respaldo con una importación en revisión, el archivo conserva su texto del banco, aunque después termines o descartes la revisión.",
+    last: "Último respaldo",
+    lastNone: "Ninguno registrado",
+    notice: {
+      old: "El último respaldo es del {{date}}, hace más de 30 días.",
+      none: "No hay ningún respaldo registrado de los datos de este Mac.",
+      open: "Ver en Ajustes",
+      hide: "Ocultar aviso",
+    },
     create: "Crear respaldo…",
     restore: "Restaurar…",
     createTitle: "Crear respaldo",
@@ -218,6 +229,7 @@ export const esCL = {
     editTitle: "Editar tasa del {{date}}",
     fieldDate: "Fecha",
     fieldValue: "Valor",
+    compares: "{{base}} por 1 {{currency}}",
     replaceHint: "Si ya hay una tasa para esa fecha, se reemplaza.",
     cancel: "Cancelar",
     save: "Guardar",
@@ -361,7 +373,6 @@ export const esCL = {
     overLimit: "Sobre el cupo",
     usdSection: "Sección en dólares · {{name}}",
     usdBilledLine: "Facturado {{billed}} · Ciclo actual {{open}}",
-    usdNotIncluded: "No está incluida en el cupo utilizado hasta que haya conversión de monedas.",
     usdIncluded: "Incluida en el cupo utilizado, convertida con la última tasa hasta hoy.",
     usdNoRate: "Sin tasa hasta hoy: no está incluida en el cupo utilizado.",
     addRates: "Agregar tasas",
@@ -541,6 +552,7 @@ export const esCL = {
     },
     transferTo: "Transferencia con",
     deleted: "Transacción eliminada",
+    restored: "Transacción restaurada",
     undo: "Deshacer",
     nInstallments: "{{n, number}} cuotas",
     fxAmounts: "{{out}} → {{in}}",
@@ -599,6 +611,9 @@ export const esCL = {
       close: "Cerrar",
       preview: {
         title: "Cuotas",
+        colNumber: "Cuota",
+        colMonth: "Mes",
+        colAmount: "Monto",
         empty: "Completa tarjeta, precio, cuotas, valor cuota y fecha para ver el calendario.",
         notAvailable: "Vista previa aún no disponible.",
         error: "No se pudo calcular el calendario.",
@@ -611,6 +626,7 @@ export const esCL = {
     split: {
       share: "Compartir",
       parts: "Partes",
+      mode: "Forma de dividir",
       equal: "Partes iguales",
       percent: "Porcentaje",
       fixed: "Montos fijos",
@@ -781,6 +797,8 @@ export const esCL = {
     overdue: "Atrasado",
     post: "Registrar",
     skip: "Omitir",
+    postName: "Registrar {{name}}, {{date}}",
+    skipName: "Omitir {{name}}, {{date}}",
     oldestFirst: "Primero registra u omite el {{date}}.",
     allClear: "Todo al día: no hay movimientos recurrentes pendientes.",
     nameAndKind: "{{name}} · {{kind}}",
@@ -910,6 +928,8 @@ export const esCL = {
       count_other: "{{count, number}} movimientos",
       create: "Crear regla",
       dismiss: "Descartar",
+      createName: "Crear regla para {{description}}",
+      dismissName: "Descartar {{description}}",
       empty: "No encontramos patrones nuevos en los últimos 12 meses.",
       noneLeft: "No quedan sugerencias por revisar.",
     },
@@ -1052,6 +1072,7 @@ export const esCL = {
       title: "¿Eliminar «{{name}}»?",
       body: "Deja de usarse en las próximas importaciones. Tus movimientos no cambian.",
       submit: "Eliminar",
+      done: "Regla eliminada",
     },
     cancel: "Cancelar",
     save: "Guardar",

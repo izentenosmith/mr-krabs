@@ -93,6 +93,8 @@ pub const COMMANDS: &[&str] = &[
     // M9 (REQ-903–905)
     "backup_create",
     "backup_restore",
+    // M9 (REQ-910)
+    "backup_status",
     // M9 (DEC-902 Q5, REQ-906)
     "tx_export_csv",
     // M5 (REQ-500): NOT_IMPLEMENTED until each slice lands, except the last two.
@@ -133,11 +135,33 @@ pub const COMMANDS: &[&str] = &[
     "suggestion_restore",
     "import_progress",
     "import_cancel",
+    // M8 (REQ-805, REQ-813)
+    "sync_status",
+    "sync_pair_changes",
+    "sync_pair_start",
+    "sync_join_start",
+    "sync_join_code",
+    "sync_join_confirm",
+    "sync_pairing",
+    "sync_pair_cancel",
+    "sync_unpair",
+];
+
+/// The ones that only [`crate::SyncService::dispatch`] runs: they outlive a call.
+const OF_THE_SYNC_SERVICE: [&str; 8] = [
+    "sync_status",
+    "sync_pair_start",
+    "sync_join_start",
+    "sync_join_code",
+    "sync_join_confirm",
+    "sync_pairing",
+    "sync_pair_cancel",
+    "sync_unpair",
 ];
 
 #[derive(serde::Deserialize)]
-struct Input<T> {
-    input: T,
+pub(crate) struct Input<T> {
+    pub(crate) input: T,
 }
 
 #[derive(serde::Deserialize)]
@@ -375,6 +399,7 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
             let a: Input<BackupRestoreInput> = from_args(args)?;
             to_value(app.backup_restore(a.input)?)
         }
+        "backup_status" => to_value(app.backup_status()?),
         "tx_export_csv" => {
             let a: Input<TxExportCsvInput> = from_args(args)?;
             to_value(app.tx_export_csv(a.input)?)
@@ -504,6 +529,10 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
             let a: Id = from_args(args)?;
             to_value(app.suggestion_restore(a.id)?)
         }
+        "sync_pair_changes" => to_value(app.sync_pair_changes()?),
+        name if OF_THE_SYNC_SERVICE.contains(&name) => {
+            Err(ApiError::internal(format!("{name} needs the sync service")))
+        }
         other => while_running(&app.import_control(), other).unwrap_or_else(|| {
             Err(ApiError::new(
                 ErrorCode::UnknownCommand,
@@ -525,11 +554,11 @@ pub fn while_running(imports: &ImportControl, name: &str) -> Option<Result<Value
 
 /// The reason is left out: serde quotes what was sent, which may be a path or a bank's text
 /// (DEC-504).
-fn from_args<T: DeserializeOwned>(args: Value) -> Result<T, ApiError> {
+pub(crate) fn from_args<T: DeserializeOwned>(args: Value) -> Result<T, ApiError> {
     serde_json::from_value(args).map_err(|_| ApiError::validation("invalid arguments"))
 }
 
-fn to_value<T: Serialize>(v: T) -> Result<Value, ApiError> {
+pub(crate) fn to_value<T: Serialize>(v: T) -> Result<Value, ApiError> {
     serde_json::to_value(v).map_err(ApiError::internal)
 }
 
@@ -825,6 +854,7 @@ mod tests {
                 "backup_restore",
                 json!({ "input": { "path": "/nonexistent.mrkbackup", "passphrase": "x" } }),
             ),
+            ("backup_status", json!({})),
         ]
     }
 
@@ -868,6 +898,19 @@ mod tests {
         ("suggestion_restore", "id"),
         ("import_progress", ""),
         ("import_cancel", ""),
+    ];
+
+    /// The M8 commands and the key of their argument, or `""`.
+    const M8_KEYS: [(&str, &str); 9] = [
+        ("sync_status", ""),
+        ("sync_pair_changes", ""),
+        ("sync_pair_start", ""),
+        ("sync_join_start", ""),
+        ("sync_join_code", "input"),
+        ("sync_join_confirm", ""),
+        ("sync_pairing", ""),
+        ("sync_pair_cancel", ""),
+        ("sync_unpair", ""),
     ];
 
     /// The M3 commands that take no arguments.
@@ -1547,7 +1590,8 @@ mod tests {
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
         expected.extend(M5_KEYS.iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 37 + 1 + 1);
+        expected.extend(M8_KEYS.iter().map(|(n, _)| *n));
+        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 37 + 1 + 1 + 1 + 9);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1564,7 +1608,7 @@ mod tests {
             .chain(m3_calls())
             .chain(m9_calls())
         {
-            if ["app_bootstrap", "settings_get"].contains(&name)
+            if ["app_bootstrap", "settings_get", "backup_status"].contains(&name)
                 || M4_NO_ARGS.contains(&name)
                 || M3_NO_ARGS.contains(&name)
             {
@@ -1838,10 +1882,15 @@ mod tests {
             .chain(m3_calls())
             .chain(m9_calls())
             .chain([("money_parse", json!({ "input": {} }))])
-            .chain(M5_KEYS.map(|(name, key)| match key {
-                "" => (name, json!({})),
-                _ => (name, json!({ key: {} })),
-            }));
+            .chain(
+                M5_KEYS
+                    .into_iter()
+                    .chain(M8_KEYS)
+                    .map(|(name, key)| match key {
+                        "" => (name, json!({})),
+                        _ => (name, json!({ key: {} })),
+                    }),
+            );
         for (name, args) in calls {
             let signature = source
                 .split(&format!("fn {name}("))
@@ -1851,7 +1900,7 @@ mod tests {
             let mut params: Vec<&str> = signature
                 .split(',')
                 .filter_map(|p| p.split_once(':').map(|(name, _)| name.trim()))
-                .filter(|p| !["core", "imports"].contains(p))
+                .filter(|p| !["core", "imports", "sync"].contains(p))
                 .collect();
             params.sort_unstable();
             let mut keys: Vec<&str> = args
@@ -1948,6 +1997,7 @@ mod tests {
             // M9 (REQ-903–905)
             .register::<crate::api::BackupCreateInput>()
             .register::<crate::api::BackupDto>()
+            .register::<crate::api::BackupStatusDto>()
             .register::<crate::api::BackupRestoreInput>()
             .register::<crate::api::RestoreDto>()
             // M5 (REQ-500)
@@ -1990,7 +2040,12 @@ mod tests {
             .register::<RuleProposeInput>()
             .register::<RuleSaveDto>()
             .register::<SuggestionIgnoreInput>()
-            .register::<UnknownCategoryDto>();
+            .register::<UnknownCategoryDto>()
+            // M8 (REQ-805, REQ-813)
+            .register::<AccountChangeDto>()
+            .register::<JoinCodeInput>()
+            .register::<PairingDto>()
+            .register::<SyncStatusDto>();
         let generated = specta_typescript::Typescript::default()
             .header(
                 "// Generated from crates/mr-krabs-core/src/api.rs by the `bindings_are_fresh` test.\n\

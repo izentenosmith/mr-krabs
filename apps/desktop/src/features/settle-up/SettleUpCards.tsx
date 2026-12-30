@@ -19,9 +19,9 @@ export function SettleCard({ title, busy, children }: { title: string; busy?: bo
   const id = useId();
   return (
     <section aria-labelledby={id} aria-busy={busy || undefined} className="bg-card flex flex-col gap-3 rounded-lg border p-4">
-      <h3 id={id} className="text-base font-semibold">
+      <h2 id={id} className="text-base font-semibold">
         {title}
-      </h3>
+      </h2>
       {children}
     </section>
   );
@@ -144,7 +144,7 @@ function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: P
               to="/transactions"
               search={{ entryId: e.entryId }}
               data-settle-focus={focusKey.entry(e.entryId)}
-              className="focus-visible:ring-ring/50 min-w-0 rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px]"
+              className="focus-visible:ring-focus-ring min-w-0 rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px]"
             >
               <CutText className="block">
                 {settleDescription(t, e.description, { settlement: e.kind === "settlement", shared: e.kind === "shared" })}

@@ -51,5 +51,8 @@ describe("⌘Z after deleting a payment", () => {
     const wasFree = fireEvent.keyDown(document.body, { key: "z", metaKey: true });
     expect(wasFree).toBe(restores === 0);
     await waitFor(() => expect(api.tx.restore).toHaveBeenCalledTimes(restores));
+    // And says it did (F20).
+    if (restores) expect(await screen.findByText("Transacción restaurada")).toBeInTheDocument();
+    else expect(screen.queryByText("Transacción restaurada")).not.toBeInTheDocument();
   });
 });

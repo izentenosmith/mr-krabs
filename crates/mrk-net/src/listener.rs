@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, warn};
 
+use crate::discovery::{Interfaces, home_interfaces};
+use crate::door::Door;
 use crate::{Closer, Limits, NetError, Session, StaticKey, Trust, handshake, lock, wait_while};
 
 /// Between looks at an empty queue of connections, and after a failure to accept one.
@@ -22,6 +24,7 @@ pub struct Listener {
 }
 
 struct Shared {
+    door: Door,
     key: StaticKey,
     trust: Trust,
     limits: Limits,
@@ -75,18 +78,33 @@ impl Drop for Place {
 }
 
 impl Listener {
-    /// Listens on exactly this address; the caller chooses the interface.
+    /// Listens on exactly this address, and the caller chooses the interface; or on every one,
+    /// and then only the home network is served.
     pub fn start(
         address: SocketAddr,
         key: &StaticKey,
         trust: Trust,
         limits: Limits,
     ) -> Result<Self, NetError> {
+        Self::start_among(Some(home_interfaces()), address, key, trust, limits)
+    }
+
+    /// For the tests: with these interfaces as this Mac's, or with nobody turned away.
+    #[doc(hidden)]
+    pub fn start_among(
+        interfaces: Option<Interfaces>,
+        address: SocketAddr,
+        key: &StaticKey,
+        trust: Trust,
+        limits: Limits,
+    ) -> Result<Self, NetError> {
+        let door = interfaces.map_or(Door::Open, |all| Door::of(address, all));
         let socket = TcpListener::bind(address)?;
         // Waiting for a connection can't be interrupted, and closing must be prompt.
         socket.set_nonblocking(true)?;
         let address = socket.local_addr()?;
         let shared = Arc::new(Shared {
+            door,
             key: key.clone(),
             trust,
             limits,
@@ -171,8 +189,13 @@ impl Shared {
         }
     }
 
-    /// Greets a guest on a thread of its own, or hangs up when there is no place left.
+    /// Greets a guest on a thread of its own, or hangs up on one from outside the home network, or
+    /// when there is no place left.
     fn admit(self: &Arc<Self>, stream: TcpStream, from: IpAddr) {
+        if !self.door.admits(&stream) {
+            debug!("a connection from outside the home network");
+            return;
+        }
         let guest = Arc::new(Guest {
             stream: Arc::new(stream),
             address: from,

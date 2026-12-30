@@ -89,6 +89,7 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(group).toHaveAccessibleName(/solo lectura en Todo$/);
     act(() => cell.focus());
     fireEvent.keyDown(cell, { key: "Enter" });
+    fireEvent.click(cell);
     fireEvent.doubleClick(cell);
     fireEvent.keyDown(cell, { key: "5" });
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -319,6 +320,6 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     const cell = plannedButton("Supermercado");
     act(() => cell.focus());
     fireEvent.keyDown(cell, { key: "1", metaKey: true });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Presupuesto" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Presupuesto" })).toHaveFocus());
   });
 });

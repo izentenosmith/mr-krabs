@@ -142,7 +142,7 @@ const detail: TxDetailDto = {
 let state: SettleUpDto;
 let boot: BootstrapDto;
 
-const title = () => screen.findByRole("heading", { level: 2, name: "Liquidar cuentas" });
+const title = () => screen.findByRole("heading", { level: 1, name: "Liquidar cuentas" });
 const card = async (name: string) => screen.findByRole("region", { name });
 const between = () => card("Entre ustedes");
 const since = () => card("Movimientos desde que quedaron a mano");
@@ -230,7 +230,7 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     // The UI language follows the household's locale unless this device chose one (DEC-16).
     boot = { ...twoMembers, household: { ...twoMembers.household!, locale: "en" }, settings: { ...twoMembers.settings!, locale: "en" } };
     renderApp("/settle-up");
-    await screen.findByRole("heading", { level: 2, name: "Settle up" });
+    await screen.findByRole("heading", { level: 1, name: "Settle up" });
     const b = within(await card("Between you"));
     await b.findByText("$45.000");
     expect(b.getAllByRole("listitem")[0]).toHaveTextContent("Pareja Prueba owes Persona Prueba");
@@ -588,7 +588,7 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     state = { balances: [], entries: [], receivables: [] };
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await screen.findByText("Nadie te debe nada.");
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Liquidar cuentas" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Liquidar cuentas" })).toHaveFocus());
   });
 
   it.each([
@@ -630,7 +630,7 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     act(() => go.focus());
     fireEvent.click(go);
     await waitFor(() => expect(history.location.pathname).toBe("/settings"));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Ajustes" })).toHaveFocus());
   });
 
   // ---------- edge cases ----------
@@ -1314,7 +1314,7 @@ describe("Design P4 — Liquidar cuentas", () => {
   it("SC-13, SC-21: card titles are 16/24, 600; names in a sentence align to its baseline", async () => {
     await shown();
     for (const name of ["Entre ustedes", "Movimientos desde que quedaron a mano", "Lo que te deben"])
-      expect(screen.getByRole("heading", { level: 3, name })).toHaveClass("text-base", "font-semibold");
+      expect(screen.getByRole("heading", { level: 2, name })).toHaveClass("text-base", "font-semibold");
     const row = within(await between()).getAllByRole("listitem")[0]!;
     expect(row.querySelector(".rounded-full")!.parentElement).toHaveClass("inline-flex", "items-baseline");
   });

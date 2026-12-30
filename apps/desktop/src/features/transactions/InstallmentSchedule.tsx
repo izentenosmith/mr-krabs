@@ -22,6 +22,9 @@ export function useInstallmentPreview(
   return useLivePreview(input, preview);
 }
 
+/** The schedule's columns, in order (`tx.form.preview.*`). */
+const COLUMNS = ["colNumber", "colMonth", "colAmount"] as const;
+
 /** The schedule's rows and the total line, all from Rust's `display` strings. */
 export function InstallmentSchedule({
   schedule,
@@ -40,6 +43,16 @@ export function InstallmentSchedule({
     <>
       <ScheduleRegion busy={busy}>
         <table className="w-full text-sm">
+          {/* Read, not seen: the text is hidden and not the row, which would stop being one in WebKit. */}
+          <thead>
+            <tr>
+              {COLUMNS.map((col) => (
+                <th key={col} scope="col" className="relative p-0">
+                  <span className="sr-only">{t(`tx.form.preview.${col}`)}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
           <tbody>
             {schedule.map((i) => (
               <tr key={i.number} className="h-7">
@@ -76,7 +89,7 @@ export function ScheduleRegion({ children, busy = false }: { children: React.Rea
       aria-labelledby={titleId}
       aria-busy={busy || undefined}
       tabIndex={overflows ? 0 : undefined}
-      className="focus-visible:ring-ring/50 max-h-36 overflow-y-auto rounded-md border px-3 py-1 outline-none focus-visible:ring-[3px]"
+      className="focus-visible:ring-focus-ring max-h-36 overflow-y-auto rounded-md border px-3 py-1 outline-none focus-visible:ring-[3px]"
     >
       <p id={titleId} className="bg-popover sticky top-0 py-1 text-sm font-medium">
         {t("tx.form.preview.title")}

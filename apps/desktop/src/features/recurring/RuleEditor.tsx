@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -20,6 +20,7 @@ import type {
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -269,11 +270,12 @@ function CategorySelectOptions({ options }: { options: CategoryOption[] }) {
 }
 
 /** A short whole number with its unit beside it ("Cada [1] meses"). */
-function UnitInput({ unit, ...props }: ComponentProps<"input"> & { unit: string }) {
+function UnitInput({ unit, "aria-describedby": describedBy, ...props }: ComponentProps<"input"> & { unit: string }) {
+  const unitId = useId();
   return (
     <div className="flex items-center gap-2">
-      <input inputMode="numeric" className={cn(controlClass, "w-16")} aria-description={unit} {...props} />
-      <span aria-hidden className="text-muted-foreground text-sm">
+      <input inputMode="numeric" className={cn(controlClass, "w-16")} aria-describedby={[unitId, describedBy].filter(Boolean).join(" ")} {...props} />
+      <span id={unitId} aria-hidden className="text-muted-foreground text-sm">
         {unit}
       </span>
     </div>
@@ -315,7 +317,8 @@ export function RuleEditor({
   const { t } = useTranslation();
   const rule = source.type === "rule" ? source.rule : undefined;
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, formState } =
-    useForm<RuleFormValues>({ resolver: zodResolver(schema), defaultValues: editorDefaults(source) });
+    useForm<RuleFormValues>({ resolver: zodResolver(schema), shouldFocusError: false, defaultValues: editorDefaults(source) });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const err = (f: RuleField) => fieldMessage(t, formState.errors[f]?.message);
   const kind = watch("kind");
   const freq = watch("freq");
@@ -360,15 +363,7 @@ export function RuleEditor({
     if (currency) lastCurrency.current = currency;
   }, [currency, setValue]);
 
-  // A refused save brings its first field with an error into view, message included; focus stays on
-  // Guardar (recurring.md Scrolling, X-113). Counted, so the same refusal twice scrolls twice.
-  const fields = useRef<HTMLDivElement>(null);
-  const [refusals, setRefusals] = useState(0);
-  useEffect(() => {
-    if (refusals === 0) return;
-    const invalid = fields.current?.querySelector('[aria-invalid="true"]');
-    invalid?.closest("[data-field]")?.scrollIntoView({ block: "nearest" });
-  }, [refusals]);
+  const freqHintId = useId();
 
   // M3: a Gasto rule paid from a personal account is shared by weights (pages/recurring.md).
   const members = household?.status === "ready" ? household.members : NO_MEMBERS;
@@ -397,12 +392,12 @@ export function RuleEditor({
       // A split refusal shows itself: focus on the part it names, or a form message (transactions.md).
       if (!(sharing && splitField.refused(raw, sent, payerId, { message: ruleSplitMessage }))) {
         applyServerErrors(raw, setError, FIELD_MAP);
-        setRefusals((n) => n + 1);
+        refused();
       }
     } finally {
       setSubmitting(false);
     }
-  }, () => setRefusals((n) => n + 1));
+  }, refused);
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
@@ -414,8 +409,8 @@ export function RuleEditor({
         <DialogHeader>
           <DialogTitle>{t(rule ? "recurring.editor.editTitle" : "recurring.editor.newTitle")}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
-          <DialogBody ref={fields}>
+        <form ref={form} onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
             <Field label={t("recurring.editor.name")} error={err("name")}>
               <input {...register("name")} className={controlClass} />
             </Field>
@@ -490,7 +485,7 @@ export function RuleEditor({
               <input {...register("description")} className={controlClass} />
             </Field>
             <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4">
-              <Field label={t("recurring.editor.frequency")} error={err("freq")}>
+              <Field label={t("recurring.editor.frequency")} describedBy={freq === "weekly" ? freqHintId : undefined} error={err("freq")}>
                 <select {...register("freq")} className={controlClass}>
                   {FREQS.map((f) => (
                     <option key={f} value={f}>
@@ -503,7 +498,7 @@ export function RuleEditor({
                 <UnitInput {...register("interval")} unit={t(`recurring.editor.unit.${freq}`, { count: countOf(interval) })} />
               </Field>
               {freq !== "weekly" && (
-                <Field label={t("recurring.editor.day")} error={err("monthDay")}>
+                <Field label={t("recurring.editor.day")} describedBy={freqHintId} error={err("monthDay")}>
                   <select {...register("monthDay")} className={controlClass}>
                     {DAYS.map((d) => (
                       <option key={d} value={d}>
@@ -515,7 +510,7 @@ export function RuleEditor({
                 </Field>
               )}
             </div>
-            <p className="text-muted-foreground -mt-2 text-xs">
+            <p id={freqHintId} className="text-muted-foreground -mt-2 text-xs">
               {t(freq === "weekly" ? "recurring.editor.weeklyHint" : "recurring.editor.dayHint")}
             </p>
             <Field label={t("recurring.editor.nextDate")} error={err("startDate")}>

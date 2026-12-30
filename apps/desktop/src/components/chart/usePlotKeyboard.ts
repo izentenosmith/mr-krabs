@@ -21,7 +21,8 @@ export function usePlotKeyboard<M extends { month: string }>({ months, shownMont
   const [plotFocused, setPlotFocused] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+  /** The month last reached, with the amounts it had then, read out in the language shown. */
+  const [announced, setAnnounced] = useState<M | null>(null);
 
   const indexOf = (month: string | null) => months.findIndex((m) => m.month === month);
   const focusedIndex = indexOf(focused) >= 0 ? indexOf(focused) : indexOf(shownMonth);
@@ -34,7 +35,7 @@ export function usePlotKeyboard<M extends { month: string }>({ months, shownMont
     if (!m) return;
     setFocused(m.month);
     setHidden(false);
-    setAnnouncement(summary(m));
+    setAnnounced(m);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -57,7 +58,7 @@ export function usePlotKeyboard<M extends { month: string }>({ months, shownMont
   return {
     active,
     activeMonth,
-    announcement,
+    announcement: announced ? summary(announced) : "",
     /** Spread on the plot's `role="group"` element. */
     plotProps: {
       tabIndex: 0,
