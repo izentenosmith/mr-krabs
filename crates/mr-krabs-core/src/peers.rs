@@ -1,7 +1,7 @@
 //! Whom this Mac trusts (docs/05): the rows a pairing saves, and what is known of them without
 //! waiting for the app, which an import may hold for long.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use mrk_net::{OtherMac, PublicKey};
 use mrk_store::{DeviceRow, Store};
@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::api::{AccountChangeDto, WhatStays};
 use crate::shares::RECEIVABLE;
-use crate::support::command;
+use crate::support::{command, lock};
 use crate::{ApiError, App, ErrorCode};
 
 /// What the database says of this Mac and the other one.
@@ -66,10 +66,6 @@ impl Peers {
             f();
         }
     }
-}
-
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// How things were before a pairing was saved.

@@ -11,7 +11,7 @@ mod run;
 mod window;
 
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,7 @@ use crate::api::{JoinCodeInput, PairedMacDto, PairingDto, SyncProblem, SyncStatu
 use crate::commands::{self, Input, from_args, to_value};
 use crate::key_store::{KeyStore, StoredKey};
 use crate::peers::{Peers, already_paired, conflict};
-use crate::support::command;
+use crate::support::{command, lock};
 use crate::{ApiError, App};
 use link::Link;
 use run::{Role, Run};
@@ -131,10 +131,6 @@ enum KeyState {
     Refused,
     /// Another device's, or not the one it paired with.
     Foreign,
-}
-
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl SyncService {
