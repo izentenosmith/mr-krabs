@@ -1030,6 +1030,8 @@ describe("M3 U3 — Liquidar cuentas, remediation of iteration 1 (REQ-215)", () 
     fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
     const d = await dialog(/Registrar reembolso de Amiga Prueba/);
     api.reimbursement.create.mockRejectedValueOnce(new ApiError("VALIDATION", "bad", { shareIds: "errors.field.required" }));
+    // From outside the group: focus comes in and reads the message, so it isn't announced as well.
+    act(() => d.getByRole("button", { name: "Guardar" }).focus());
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     const partes = d.getByRole("group", { name: "Partes" });
     await waitFor(() => expect(partes).toHaveAccessibleDescription(/Este campo es obligatorio/));

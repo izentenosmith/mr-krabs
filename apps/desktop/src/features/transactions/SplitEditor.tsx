@@ -245,12 +245,16 @@ export function SplitEditor(props: SplitEditorProps) {
                   autoComplete="off"
                   aria-label={t("tx.split.percentOf", { name: nameOf(r) })}
                   aria-invalid={rowError(r) ? true : undefined}
-                  aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
+                  aria-describedby={`split-percent-${r.key}${rowError(r) ? ` split-error-${r.key}` : ""}`}
                   value={r.value}
                   onChange={(e) => update(r.key, { value: e.target.value })}
                   className={cn(controlClass, "pr-6 text-right tabular-nums")}
                 />
-                <span aria-hidden className="text-muted-foreground pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs">
+                <span
+                  id={`split-percent-${r.key}`}
+                  aria-hidden
+                  className="text-muted-foreground pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs"
+                >
                   {t("tx.split.percentSign")}
                 </span>
               </div>

@@ -19,7 +19,7 @@ import { isNotImplemented } from "@/lib/api-errors";
 import { requestTitleFocusOnArrival } from "@/lib/page-focus";
 import { cn } from "@/lib/utils";
 
-/** pages/dashboard.md "Próximos": always from today, 30 days (proposed), at most 8 rows. */
+/** pages/dashboard.md "Próximos": always from today, 30 days, at most 8 rows. */
 export const UPCOMING_DAYS = 30;
 const MAX_ROWS = 8;
 

@@ -244,7 +244,8 @@ describe("Resumen (REQ-30)", () => {
     renderApp("/");
     expect(await screen.findByRole("heading", { level: 2, name: "Flujo de caja · dic 2025 – nov 2026" })).toBeInTheDocument();
     const spending = screen.getByRole("heading", { level: 2, name: "Gastos por grupo · noviembre 2026" });
-    expect(within(spending).getByText("·")).toHaveClass("sr-only");
+    // The dot is seen too, muted with the period (Design/DEC-1065).
+    expect(within(spending).getByText("· noviembre 2026")).toHaveClass("text-muted-foreground");
   });
 
   it("Gastos por grupo lists the top-level groups in order with bars from the share, credits without one", async () => {
