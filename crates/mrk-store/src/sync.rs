@@ -742,10 +742,9 @@ fn mask_for(conn: &Connection, row: &mut Row, viewer: Viewer<'_>) -> Result<()> 
         hide_account(row);
         if row.table == "posting"
             && let Some(left) = left_what_they_see(conn, &row.id, viewer)?
+            && let Some(field) = row.fields.get_mut("account_id")
         {
-            if let Some(field) = row.fields.get_mut("account_id") {
-                field.stamp = Some(left);
-            }
+            field.stamp = Some(left);
         }
     }
     Ok(())
@@ -1222,9 +1221,9 @@ impl Write<'_> {
             if is_lost_here(conn, rows, member)? {
                 // Slice 11 decides what the person sees of it.
                 tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
-            } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
-                open.push(rows);
-            } else if self.is_yielded(payload, &rows[0], (member, viewer))? {
+            } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str()))
+                || self.is_yielded(payload, &rows[0], (member, viewer))?
+            {
                 open.push(rows);
             } else if takes_over(conn, &rows[0], peer, member, viewer)? {
                 tracing::warn!(account = %rows[0].id, "only its owner changes who sees an account");
