@@ -16,6 +16,7 @@ import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
 import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
+import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
@@ -234,6 +235,13 @@ describe("Resumen (REQ-30)", () => {
     expect(next).toHaveFocus();
   });
 
+  it("T1: the titles of Flujo de caja and Gastos are read with a separation before their period", async () => {
+    renderApp("/");
+    expect(await screen.findByRole("heading", { level: 3, name: "Flujo de caja · dic 2025 – nov 2026" })).toBeInTheDocument();
+    const spending = screen.getByRole("heading", { level: 3, name: "Gastos por grupo · noviembre 2026" });
+    expect(within(spending).getByText("·")).toHaveClass("sr-only");
+  });
+
   it("Gastos por grupo lists the top-level groups in order with bars from the share, credits without one", async () => {
     renderApp("/");
     const table = await screen.findByRole("table", { name: "Gastos por grupo, noviembre 2026" });
@@ -246,7 +254,11 @@ describe("Resumen (REQ-30)", () => {
     expect(bar.style.getPropertyValue("--share-bp")).toBe("7500");
     expect(within(rows[0]!).getByText("75,0 %")).toBeInTheDocument();
     expect(within(rows[2]!).queryByTestId("share-bar")).toBeNull(); // a credit draws no bar
-    expect(within(rows[2]!).getByText("crédito")).toBeInTheDocument();
+    // Its row's link opens the explanation, so the word takes no tab stop (DS-16).
+    expect(within(rows[2]!).getByText("crédito")).not.toHaveAttribute("tabindex");
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => within(rows[2]!).getByRole("link").focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Las devoluciones superaron los gastos");
   });
 
   it("X-907: percentages follow the active language at once, without asking Rust again", async () => {
@@ -398,6 +410,18 @@ describe("Resumen (REQ-30)", () => {
     }
     const gastosTile = screen.getAllByText("Gastos").find((el) => el.tagName === "P")!.parentElement!;
     expect(within(gastosTile).getByText("crédito")).toBeInTheDocument();
+    // DS-16: nothing in the tile takes focus, so the word itself is the tab stop of its explanation.
+    const word = within(gastosTile).getByText("crédito");
+    expect(word).toHaveAttribute("tabindex", "0");
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => word.focus());
+    expect(await screen.findByRole("tooltip", { name: "Las devoluciones superaron los gastos" })).toBeInTheDocument();
+    act(() => word.blur());
+    // The same in the table view, whose rows have no control either.
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    const table = await screen.findByRole("table", { name: /^Flujo de caja, / });
+    expect(within(table).getByText("crédito")).toHaveAttribute("tabindex", "0");
+    expect(document.querySelector("main [title]")).toBeNull();
   });
 
   it("F35: End and ⌘→ jump to the last month, ⌘← to the first", async () => {
@@ -546,5 +570,33 @@ describe("X-214: a cut group name in Gastos por grupo shows a tooltip (DEC-247, 
     fireEvent.mouseOver(link);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+describe("A1 — axe on Resumen (REQ-908)", () => {
+  it("the chart with a month's tooltip open", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "ArrowLeft" });
+    screen.getByRole("tooltip");
+    await expectNoAxeViolations();
+  });
+
+  it("the table view", async () => {
+    renderApp("/");
+    await plot();
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    await screen.findByRole("table", { name: /^Flujo de caja/ });
+    await expectNoAxeViolations();
+  });
+
+  it("the cash flow error, with spending not available", async () => {
+    api.report.cashFlow.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.report.spending.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"));
+    renderApp("/");
+    await screen.findByRole("button", { name: "Reintentar" });
+    await screen.findByText("Aún no disponible");
+    await expectNoAxeViolations();
   });
 });

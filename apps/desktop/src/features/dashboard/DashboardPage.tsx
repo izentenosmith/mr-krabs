@@ -66,6 +66,9 @@ function Empty({ member }: { member?: MemberDto }) {
   );
 }
 
+/** Read between a card's title and its period, so they aren't one word; the eye gets a gap. */
+const Separation = () => <span className="sr-only"> · </span>;
+
 function Loading({ className }: { className?: string }) {
   const { t } = useTranslation();
   return (
@@ -141,6 +144,7 @@ export function DashboardPage() {
   const cashFlowHeading = (
     <h2 className="text-base font-semibold">
       {t("dashboard.cashFlow")}
+      <Separation />
       <span className="text-muted-foreground ml-2 text-sm font-normal">{windowText}</span>
     </h2>
   );
@@ -211,6 +215,7 @@ export function DashboardPage() {
         <div className="flex items-center gap-3">
           <h2 className="text-base font-semibold">
             {t("dashboard.spending")}
+            <Separation />
             <span className="text-muted-foreground ml-2 text-sm font-normal">{names.inText(month)}</span>
           </h2>
           {members.length > 1 && (

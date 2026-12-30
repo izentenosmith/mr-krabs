@@ -16,6 +16,7 @@ import {
 import { launchBanner } from "@/features/recurring/bannerState";
 import i18n from "@/i18n";
 import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
+import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
@@ -1977,7 +1978,7 @@ describe("Design P4 — Recurrentes", () => {
     await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
     fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
     const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
-    for (const [label, unit] of [["Cada", "meses"], ["Ventana", "días"]] as const) {
+    for (const [label, unit] of [["Cada", "mes"], ["Ventana", "días"]] as const) {
       const input = d.getByLabelText(label);
       expect(input).toHaveClass("w-16");
       expect(input).not.toHaveClass("w-full");
@@ -1985,9 +1986,29 @@ describe("Design P4 — Recurrentes", () => {
       expect(input).toHaveAttribute("aria-description", unit);
     }
     fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: "yearly" } });
-    expect(d.getByLabelText("Cada").nextElementSibling).toHaveTextContent("años");
+    expect(d.getByLabelText("Cada").nextElementSibling?.textContent).toBe("año");
     const described = document.getElementById(d.getByLabelText("Ventana").getAttribute("aria-describedby")!);
     expect(described).toHaveTextContent(/^Puede llegar hasta/);
+  });
+
+  it("DS-30: the unit is singular beside 1 and plural beside anything else, on screen and for a screen reader", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
+    const says = (label: string, value: string, unit: string) => {
+      const input = d.getByLabelText(label);
+      fireEvent.change(input, { target: { value } });
+      expect(input.nextElementSibling?.textContent).toBe(unit);
+      expect(input).toHaveAttribute("aria-description", unit);
+    };
+    for (const [freq, one, other] of [["weekly", "semana", "semanas"], ["monthly", "mes", "meses"], ["yearly", "año", "años"]] as const) {
+      fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: freq } });
+      says("Cada", "1", one);
+      for (const v of ["2", "0", "", "1,5", "x", "1000000"]) says("Cada", v, other);
+    }
+    says("Ventana", "1", "día");
+    for (const v of ["0", "5", "", "-1"]) says("Ventana", v, "días");
   });
 
   it("DS-13: in both dialogs only the fields scroll, and a refused save's message stays by the buttons", async () => {
@@ -2028,5 +2049,64 @@ describe("Design P4 — Recurrentes", () => {
     expect(dismiss).toHaveFocus();
     expect(dismiss).toHaveAttribute("aria-disabled", "true");
     expect(dismiss).not.toBeDisabled();
+  });
+});
+
+describe("A1 — axe on Recurrentes, the launch banner and Próximos (REQ-908)", () => {
+  const loaded = async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    await within(sinceCard()).findByText("Arriendo · Gasto fijo");
+  };
+
+  it("the page with rules, pending occurrences and suggestions", async () => {
+    api.recurring.detect.mockResolvedValue([suggestion("s-1", "SPOTIFY")]);
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    await screen.findByRole("region", { name: "Sugerencias" });
+    await expectNoAxeViolations();
+  });
+
+  it("the page with no rules and nothing pending", async () => {
+    rules = [];
+    pending = [];
+    await page();
+    await within(rulesCard()).findByText(/Aún no hay reglas/);
+    await within(sinceCard()).findByText(/Todo al día/);
+    await expectNoAxeViolations();
+  });
+
+  it("the Registrar dialog, with a movement to link", async () => {
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    await loaded();
+    fireEvent.click(within(sinceCard()).getAllByRole("button", { name: "Registrar" })[1]!);
+    await within(await screen.findByRole("dialog")).findByLabelText(/ENEL PAGO EN LINEA/);
+    await expectNoAxeViolations();
+  });
+
+  it("the Omitir question", async () => {
+    await loaded();
+    fireEvent.click(within(sinceCard()).getAllByRole("button", { name: "Omitir" })[0]!);
+    await screen.findByRole("dialog", { name: "¿Omitir Arriendo del 5 nov?" });
+    await expectNoAxeViolations();
+  });
+
+  it("a rule's menu, then the Eliminar question", async () => {
+    await loaded();
+    fireEvent.keyDown(within(rulesCard()).getByRole("button", { name: "Más acciones para Arriendo" }), { key: "ArrowDown" });
+    const remove = await screen.findByRole("menuitem", { name: "Eliminar…" });
+    // Alone: the open menu hides the page behind it, and its portal sits outside the landmarks.
+    await expectNoAxeViolations(screen.getByRole("menu"));
+    fireEvent.click(remove);
+    await screen.findByRole("dialog", { name: "Eliminar «Arriendo»" });
+    await expectNoAxeViolations();
+  });
+
+  it("Resumen with the launch banner and Próximos", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule(), light, salary));
+    renderApp("/");
+    await screen.findByText(/pendientes desde la última vez/, { selector: "p" });
+    await within(await screen.findByRole("region", { name: "Próximos" })).findByText("Luz");
+    await expectNoAxeViolations();
   });
 });

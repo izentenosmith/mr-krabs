@@ -291,7 +291,7 @@ export function CashFlowTable({ months, range }: { months: CashFlowMonthDto[]; r
             </th>
             <td className="px-3 text-right tabular-nums">{m.income.display}</td>
             <td className="px-3 text-right">
-              <ReportAmount money={m.expense} expense />
+              <ReportAmount money={m.expense} expense tabStop />
             </td>
             <td className="px-3 text-right tabular-nums">{m.saved.display}</td>
             <td className="px-3 text-right tabular-nums">{m.freeCashFlow.display}</td>
