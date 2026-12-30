@@ -33,14 +33,16 @@ function BootstrapGate() {
   const bootstrap = useBootstrap();
 
   // Once the user has acted here (Comenzar, Reintentar), the screen that takes this one's place
-  // takes its focus too, never the body (MASTER §7.3 R11 d). A plain start moves nothing.
+  // takes its focus too, never the body (MASTER §7.3 R11). A plain start moves nothing.
+  const hasHousehold = !!bootstrap.data?.household;
   const acted = useRef(false);
-  const retry = useRef<HTMLButtonElement>(null);
+  const target = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!acted.current || document.activeElement !== document.body) return;
-    if (retry.current) retry.current.focus();
-    else focusPageTitle();
-  }, [bootstrap.status]);
+    if (target.current) target.current.focus();
+    else if (hasHousehold) focusPageTitle();
+    else document.querySelector<HTMLElement>("main [type=submit]")?.focus(); // the first screen's primary button (R11 c)
+  }, [bootstrap.status, bootstrap.error, hasHousehold]); // a quick second failure never shows the loading status
 
   if (bootstrap.isPending) {
     return (
@@ -54,7 +56,9 @@ function BootstrapGate() {
     if (failure.status === "notAvailable") {
       return (
         <StatusScreen>
-          <NotAvailable />
+          <div ref={(el) => void (target.current = el)} tabIndex={-1} className="outline-none">
+            <NotAvailable />
+          </div>
         </StatusScreen>
       );
     }
@@ -65,7 +69,7 @@ function BootstrapGate() {
           <p>{t(errorCopyKey(failure.code))}</p>
         </ErrorAlert>
         <Button
-          ref={retry}
+          ref={(el) => void (target.current = el)}
           variant="outline"
           size="sm"
           className="mt-4"

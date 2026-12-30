@@ -1053,12 +1053,30 @@ describe("X-214: a cut card name in the page title shows a tooltip (DEC-247, DEC
     expect(heading.querySelector("[title]")).toBeNull();
     fireEvent.mouseOver(leafWith(long, heading));
     expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
-    fireEvent.mouseLeave(heading);
+    // The title's row is the whole header: its buttons are the row's controls (MASTER §5.1).
+    fireEvent.mouseLeave(heading.closest("header")!);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Tab" });
     act(() => heading.focus());
     expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+  });
+
+  it("Design P4: keyboard focus on the header's controls shows the cut title and the cut owner", async () => {
+    const owner = { id: "m2", displayName: "Pareja Prueba de Nombre Larguísimo", color: "member_b" };
+    const boot = await api.app.bootstrap();
+    api.app.bootstrap.mockResolvedValue({ ...boot, members: [...boot.members, owner] });
+    const named = { ...card, name: long, scope: "personal" as const, ownerMemberId: "m2" };
+    api.account.get.mockResolvedValue(detailOf(named));
+    cut.add(long);
+    cut.add(owner.displayName);
+    renderAt("/cards/k1");
+    await screen.findByText(owner.displayName);
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("link", { name: "Ver movimientos" }).focus());
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(long);
+    expect(tip).toHaveTextContent(owner.displayName);
   });
 
   it("AC4 edge: a title that fits shows none", async () => {

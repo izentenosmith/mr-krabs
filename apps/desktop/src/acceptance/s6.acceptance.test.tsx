@@ -152,6 +152,20 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     await waitFor(() => expect(screen.getByRole("button", { name: "Reintentar" })).toHaveFocus());
   });
 
+  it.each([
+    ["the first screen takes it on Comenzar", async () => api.app.bootstrap.mockResolvedValueOnce(noHousehold), () => screen.getByRole("button", { name: "Comenzar" })],
+    ["a screen with no control takes it itself", async () => api.app.bootstrap.mockRejectedValueOnce(new ApiError("NOT_IMPLEMENTED", "x")), () => screen.getByRole("status").parentElement],
+  ])("X-1024: after Reintentar, %s", async (_, answer, target) => {
+    api.app.bootstrap.mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
+    await answer();
+    renderApp();
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    await waitFor(() => expect(target()).toHaveFocus());
+  });
+
   it("X-1024: an ordinary start moves no focus", async () => {
     renderApp();
     await screen.findByRole("heading", { level: 2, name: "Resumen" });

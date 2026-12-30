@@ -102,7 +102,7 @@ describe("X-1007: a refetch takes the row that is being scrolled in", () => {
   });
 
   /** Opens the last of 80 rules by its link and cancels; `left` is the list once its row scrolls in. */
-  async function cancelWhile(left: number[]) {
+  async function cancelWhile(left: number[], meanwhile?: () => void) {
     db.rules = Array.from({ length: 80 }, (_, i) => ruleAt(i));
     const qc = testQueryClient();
     renderApp("/rules?rule=r-79", qc);
@@ -113,10 +113,19 @@ describe("X-1007: a refetch takes the row that is being scrolled in", () => {
       void act(async () => {
         qc.setQueryData(rulesQuery.queryKey, db.rules);
         setScroll(o.top!);
-      });
+      }).then(() => meanwhile?.());
     }) as never);
     fireEvent.click(dialog.getByRole("button", { name: "Cancelar" }));
   }
+
+  it("focus the user moved meanwhile stays where they put it (R10)", async () => {
+    const newButton = () => screen.getByRole("button", { name: "Nueva regla" });
+    const moved = vi.fn(() => newButton().focus());
+    await cancelWhile(Array.from({ length: 79 }, (_, i) => i), moved);
+    await afterTurns(() => expect(moved).toHaveBeenCalled());
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(newButton()).toHaveFocus();
+  });
 
   it("focus lands on the row in its place", async () => {
     await cancelWhile(Array.from({ length: 79 }, (_, i) => i));
