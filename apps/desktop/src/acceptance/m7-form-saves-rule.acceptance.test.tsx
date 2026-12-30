@@ -1,6 +1,6 @@
 // REQ-720 (DEC-760, DEC-781), the rule form: it saves next to its values the rule as it was when it
 // opened. Through the whole App against a mocked `api`. Synthetic data.
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError } from "@mr-krabs/api-client";
 
 import { renderApp, testQueryClient } from "./harness";
@@ -26,6 +26,7 @@ async function renameWhileItChanges() {
   await arrives(qc);
   expect(condition(d, 1).getByLabelText("Descripción")).toHaveValue("SUPERMERCADOS");
   type(d.getByLabelText("Nombre"), "Compras");
+  act(() => d.getByRole("button", { name: "Guardar" }).focus());
   save(d);
   await waitFor(() => expect(api.rule.save).toHaveBeenCalledTimes(1));
   return d;
@@ -50,6 +51,27 @@ it("criterion 20: a rule deleted meanwhile is said in the form, which keeps what
   api.rule.save.mockRejectedValue(new ApiError("NOT_FOUND", "x"));
   const d = await renameWhileItChanges();
   expect(await d.findByText("Esa regla ya no existe.")).toBeInTheDocument();
+  expect(d.getByLabelText("Nombre")).toHaveValue("Compras");
+  expectSavedAsOpened();
+});
+
+it("criterion 21: a condition the person didn't touch, refused, shows its message, takes focus and keeps the text it opened with", async () => {
+  api.rule.save.mockRejectedValue(new ApiError("VALIDATION", "x", { memo: "errors.field.unknown", "conditions.0.text": "errors.field.unknown" }));
+  const d = await renameWhileItChanges();
+  const text = condition(d, 1).getByLabelText("Descripción");
+  await waitFor(() => expect(text).toHaveFocus());
+  expect(text).toBeInvalid();
+  expect(text).toHaveValue("SUPERMERCADOS");
+  expect(d.getByLabelText("Nombre")).toHaveValue("Compras");
+  expectSavedAsOpened();
+});
+
+it("criterion 22: a refused condition the form isn't showing is said by the general message and focus stays", async () => {
+  // Rust judges the rule as it is now, which has a second condition.
+  api.rule.save.mockRejectedValue(new ApiError("VALIDATION", "x", { "conditions.1.text": "errors.field.unknown" }));
+  const d = await renameWhileItChanges();
+  expect(await d.findByRole("alert")).toHaveTextContent("Revisa los datos ingresados.");
+  expect(d.getByRole("button", { name: "Guardar" })).toHaveFocus();
   expect(d.getByLabelText("Nombre")).toHaveValue("Compras");
   expectSavedAsOpened();
 });
