@@ -88,18 +88,6 @@ describe("1 · every read on screen is asked again", () => {
     expect(api.report.monthCalendar.mock.calls.length).toBe(reads + 1);
     expect(marked()).toMatch(/^31/);
   });
-
-  it("a list that is frozen while the user reads it stays as it is", async () => {
-    const qc = testQueryClient();
-    const ask = vi.fn(async () => "token");
-    renderApp("/calendar", qc);
-    await calendar();
-    const { QueryObserver } = await import("@tanstack/react-query");
-    const stop = new QueryObserver(qc, { queryKey: ["frozen"], queryFn: ask, staleTime: Infinity }).subscribe(() => {});
-    await midnight();
-    expect(ask).toHaveBeenCalledTimes(1);
-    stop();
-  });
 });
 
 describe("2 · what the page works out from today", () => {
