@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { LoadError } from "@/components/LoadError";
 import { Field, controlClass } from "@/components/form/Field";
 import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
@@ -21,10 +22,58 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { applyServerErrors, errorCopyKey, fieldMessage } from "@/lib/api-errors";
+
+import { backupStatusQuery } from "./backupStatus";
 
 /** The last segment of a picked path, for display only (the full path is never shown). */
 const lastSegment = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** The last backup's date (settings.md "M9: Respaldo", REQ-910). Its failure never blocks the buttons. */
+function LastBackup({ afterRetry }: { /** Reintentar worked and took itself, and focus, away. */ afterRetry: () => void }) {
+  const { t } = useTranslation();
+  const names = usePeriodNames();
+  const status = useQuery(backupStatusQuery);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const [retrying, setRetrying] = useState(false);
+  // Reintentar unmounts while it runs; focus never stays on the body (MASTER §7.3 R11 d), and
+  // never moves if the user moved it meanwhile (R10).
+  useEffect(() => {
+    if (!retrying || status.isFetching) return;
+    setRetrying(false);
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (retryRef.current) retryRef.current.focus();
+    else afterRetry();
+  }, [retrying, status.isFetching, afterRetry]);
+
+  if (status.data) {
+    const { lastBackup } = status.data;
+    return (
+      <p className="flex gap-6 text-sm">
+        <span className="text-muted-foreground">{t("backup.last")}</span>
+        <span>{lastBackup ? names.dayInText(lastBackup) : t("backup.lastNone")}</span>
+      </p>
+    );
+  }
+  if (status.isError) {
+    return (
+      <LoadError
+        error={status.error}
+        retryRef={retryRef}
+        onRetry={() => {
+          setRetrying(true);
+          void status.refetch();
+        }}
+      />
+    );
+  }
+  return (
+    <p aria-busy className="text-muted-foreground text-sm">
+      {t("shell.loading")}
+    </p>
+  );
+}
 
 /**
  * Ajustes → Respaldo (settings.md "M9: Respaldo", DEC-908). The passphrase lives only in the
@@ -60,6 +109,7 @@ export function BackupSection() {
     <div className="flex flex-col gap-3">
       <p className="text-muted-foreground text-sm">{t("backup.desc")}</p>
       <p className="text-muted-foreground text-xs">{t("backup.reviewText")}</p>
+      <LastBackup afterRetry={() => createRef.current?.focus()} />
       <div className="flex gap-2">
         <Button
           ref={createRef}
@@ -98,6 +148,7 @@ export function BackupSection() {
           onDone={(fileName) => {
             setSavedFile(fileName);
             setFolder(null);
+            void qc.invalidateQueries({ queryKey: backupStatusQuery.queryKey });
           }}
           onCancel={() => setFolder(null)}
           returnFocus={() => createRef.current?.focus()}

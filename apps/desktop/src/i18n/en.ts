@@ -180,6 +180,8 @@ export const en: Messages<typeof esCL> = {
     /** What a backup made during an import's review keeps (DEC-936). */
     reviewText:
       "If you create a backup while an import is under review, the file keeps its bank text, even if you later finish or discard the review.",
+    last: "Last backup",
+    lastNone: "None recorded",
     create: "Create backup…",
     restore: "Restore…",
     createTitle: "Create backup",

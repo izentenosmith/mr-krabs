@@ -67,6 +67,8 @@ beforeEach(() => {
   answers("settings.get", withHousehold.settings);
   answers("recurring.sinceLastRun", []);
   answers("dialog.openFolder", "/Users/persona/Respaldos");
+  // Cancelled: unanswered, its own error toast would outlive the test.
+  answers("dialog.openFile", null);
   status("2026-11-28", true);
   localStorage.clear();
 });

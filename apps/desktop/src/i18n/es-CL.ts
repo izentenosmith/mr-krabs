@@ -181,6 +181,8 @@ export const esCL = {
     /** What a backup made during an import's review keeps (DEC-936). */
     reviewText:
       "Si creas un respaldo con una importación en revisión, el archivo conserva su texto del banco, aunque después termines o descartes la revisión.",
+    last: "Último respaldo",
+    lastNone: "Ninguno registrado",
     create: "Crear respaldo…",
     restore: "Restaurar…",
     createTitle: "Crear respaldo",
