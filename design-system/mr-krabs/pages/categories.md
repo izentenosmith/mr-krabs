@@ -47,7 +47,9 @@ Categorías                    [Gastos | Ingresos]   [Reglas]   [+ Nueva categor
   focus: `Plus` "Nueva subcategoría en {name}", `Pencil` "Renombrar {name}", and
   `MoreHorizontal` "Más acciones para {name}", a menu with "Mover…", "Archivar" or
   "Desarchivar", a separator, and "Eliminar…" in `destructive` text (MASTER §5: destructive
-  actions live in menus).
+  actions live in menus). On hover the icon button's fill is `background`, since the row's own hover is already `accent`;
+  the menu's button keeps that fill while its menu is open. *(approved, Design/DEC-1048)* The row keeps its `accent` while its menu is
+  open, wherever the pointer is. *(approved, Design/DEC-1049)*
 - **Archived** rows (hidden unless "Mostrar archivadas"): name in `muted-foreground` + Lucide
   `Archive` with a visually hidden "Archivada" (MASTER §5.1). A row is shown archived when its
   own `isArchived` is true or an ancestor's is (DEC-30 Q10: archiving cascades for pickers).
