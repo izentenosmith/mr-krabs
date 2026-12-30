@@ -122,6 +122,42 @@ describe("S6 onboarding", () => {
 });
 
 describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landmark", () => {
+  it("X-1024: if the first read after creating the household fails, focus goes to Reintentar, then to the page's title", async () => {
+    api.app.bootstrap.mockResolvedValueOnce(noHousehold).mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
+    api.household.create.mockResolvedValue(household);
+    renderApp();
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    submit.focus();
+    fireEvent.click(submit);
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    await waitFor(() => expect(retry).toHaveFocus());
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+  });
+
+  it("X-1024: a start that fails moves no focus until Reintentar is used; a second failure gives it back", async () => {
+    let refuse!: (e: unknown) => void;
+    api.app.bootstrap
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "boom"))
+      .mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    renderApp();
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    expect(document.body).toHaveFocus();
+    retry.focus();
+    fireEvent.click(retry);
+    await screen.findByText("Cargando…");
+    await act(async () => refuse(new ApiError("INTERNAL", "boom")));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reintentar" })).toHaveFocus());
+  });
+
+  it("X-1024: an ordinary start moves no focus", async () => {
+    renderApp();
+    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    expect(document.body).toHaveFocus();
+  });
+
   it("Comenzar keeps focus while it saves, ignores a second press, and still has it after a server error", async () => {
     api.app.bootstrap.mockResolvedValue(noHousehold);
     let refuse!: (e: unknown) => void;
