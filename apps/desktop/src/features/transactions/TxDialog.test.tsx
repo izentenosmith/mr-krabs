@@ -62,7 +62,9 @@ describe("TxDialog", () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
     // R4: aria-disabled while in flight, so Eliminar keeps focus (M3 U2 F30).
     expect(button).toHaveAttribute("aria-disabled", "true");
-    expect(d.getByRole("button", { name: "Guardar" })).toBeDisabled();
+    const save = d.getByRole("button", { name: "Guardar" });
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).not.toHaveAttribute("disabled"); // Design/DEC-1005
     finish();
     await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
   });
@@ -336,11 +338,16 @@ describe("M1 follow-ups in the dialog (X-14)", () => {
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    const cancel = d.getByRole("button", { name: "Cancelar" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    expect(cancel).not.toHaveAttribute("disabled"); // Design/DEC-1005
+    fireEvent.click(cancel);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
     finish();
-    await waitFor(() => expect(d.getByRole("button", { name: "Cancelar" })).toBeEnabled());
+    await waitFor(() => expect(cancel).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(cancel);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
 

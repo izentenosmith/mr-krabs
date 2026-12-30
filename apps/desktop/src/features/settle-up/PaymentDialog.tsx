@@ -9,8 +9,7 @@ import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { requiredText } from "@/components/form/required";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, fieldMessage, firstServerField } from "@/lib/api-errors";
 
@@ -132,44 +131,46 @@ export function PaymentDialog({ people, accounts, prefill, watched, today, onOpe
         showCloseButton={false}
         aria-describedby={undefined}
         onCloseAutoFocus={onCloseAutoFocus}
-        className="max-h-[calc(100vh-4rem)] overflow-y-auto sm:max-w-md"
+        className="sm:max-w-md"
       >
         <DialogHeader>
           <DialogTitle>{t("settleUp.recordPayment")}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="grid gap-4">
-          <Field label={t("settleUp.from")} error={err("from")}>
-            <select className={controlClass} {...register("from")}>
-              {options}
-            </select>
-          </Field>
-          <Field label={t("settleUp.to")} error={err("to")}>
-            <select className={controlClass} {...register("to")}>
-              {options}
-            </select>
-          </Field>
-          <div className="flex flex-col gap-1.5">
-            <Field label={t("settleUp.amount")} error={err("amount")} hint={t("settleUp.partialHint")}>
-              <MoneyInput currency={currency} {...register("amount")} />
+        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
+            <Field label={t("settleUp.from")} error={err("from")}>
+              <select className={controlClass} {...register("from")}>
+                {options}
+              </select>
             </Field>
-            {changed && (
-              <p role="status" className="text-muted-foreground text-xs">
-                {t("settleUp.balanceChanged", { balance: sentence(watched.current) })}
-                {flipped && ` ${t("settleUp.directionFlipped")}`}
-              </p>
-            )}
-          </div>
-          <Field label={t("settleUp.date")} error={err("date")}>
-            <input type="date" className={controlClass} {...register("date")} />
-          </Field>
-          <Field label={t("settleUp.description")} error={err("description")}>
-            <input type="text" autoComplete="off" placeholder={t("settleUp.paymentDefault")} className={controlClass} {...register("description")} />
-          </Field>
+            <Field label={t("settleUp.to")} error={err("to")}>
+              <select className={controlClass} {...register("to")}>
+                {options}
+              </select>
+            </Field>
+            <div className="flex flex-col gap-1.5">
+              <Field label={t("settleUp.amount")} error={err("amount")} hint={t("settleUp.partialHint")}>
+                <MoneyInput currency={currency} {...register("amount")} />
+              </Field>
+              {changed && (
+                <p role="status" className="text-muted-foreground text-xs">
+                  {t("settleUp.balanceChanged", { balance: sentence(watched.current) })}
+                  {flipped && ` ${t("settleUp.directionFlipped")}`}
+                </p>
+              )}
+            </div>
+            <Field label={t("settleUp.date")} error={err("date")}>
+              <input type="date" className={controlClass} {...register("date")} />
+            </Field>
+            <Field label={t("settleUp.description")} error={err("description")}>
+              <input type="text" autoComplete="off" placeholder={t("settleUp.paymentDefault")} className={controlClass} {...register("description")} />
+            </Field>
+          </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} messageKey={formState.errors.root?.server?.message} />
           <DialogFooter>
-            <Button type="button" variant="outline" aria-disabled={busy || undefined} onClick={() => busy || onOpenChange(false)}>
+            <LockedButton type="button" variant="outline" locked={busy} onClick={() => onOpenChange(false)}>
               {t("settleUp.cancel")}
-            </Button>
+            </LockedButton>
             <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
               {t("settleUp.save")}
             </LockedButton>

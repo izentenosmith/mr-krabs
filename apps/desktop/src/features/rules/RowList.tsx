@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type HTMLAttributes, type LiHTMLAttributes, type ReactNode, type Ref, type RefObject } from "react";
 
 import { CUT_ROW } from "@/components/CutText";
+import { focusPageTitle } from "@/lib/page-focus";
 import { cn } from "@/lib/utils";
 import { useWindowRows } from "@/lib/windowRows";
 
@@ -45,33 +46,46 @@ export function Rows<T extends { id: string }>({
   );
 }
 
-/** Brings the row with this id into the window; says whether it scrolled. */
-type Reveal = (id: string) => boolean;
-export type RevealRef = RefObject<Set<Reveal>>;
+/** A list as it is now: its rows' ids, and how to bring one into the window (says whether it scrolled). */
+interface ShownList {
+  ids: string[];
+  reveal: (index: number) => boolean;
+}
+export type RevealRef = RefObject<Set<ShownList>>;
 
 /** A row scrolled into view renders a frame or more later. */
 const FIND_FRAMES = 5;
 
 /**
  * Focus by row id on this page's lists. A row marks the control that takes it with
- * `data-row-focus={id}`; one outside the window is scrolled in first.
+ * `data-row-focus={id}`; one outside the window is scrolled in first. If a refetch takes that row
+ * meanwhile, the row now in its place takes focus, else `fallback`, the page's title by default
+ * (MASTER §7.3 R11).
  */
-export function useRowFocus() {
-  const lists: RevealRef = useRef(new Set<Reveal>());
-  const focusRow = useCallback((id: string) => {
+export function useRowFocus(fallback: () => void = focusPageTitle) {
+  const lists: RevealRef = useRef(new Set<ShownList>());
+  const focusRow = (id: string): boolean => {
     const attempt = () => {
       const el = document.querySelector<HTMLElement>(`[data-row-focus="${CSS.escape(id)}"]`);
       el?.focus();
       return !!el;
     };
     if (attempt()) return true;
-    if (![...lists.current].some((reveal) => reveal(id))) return false;
+    const list = [...lists.current].find((l) => l.ids.includes(id));
+    const at = list?.ids.indexOf(id) ?? -1;
+    if (!list?.reveal(at)) return false;
+    const before = document.activeElement;
     const later = (left: number) => {
-      if (!attempt() && left > 0) requestAnimationFrame(() => later(left - 1));
+      const active = document.activeElement;
+      if (active !== before && active !== document.body) return; // the user moved it meanwhile (R10)
+      if (attempt()) return;
+      if (left > 0) return void requestAnimationFrame(() => later(left - 1));
+      const next = lists.current.has(list) ? list.ids[Math.min(at, list.ids.length - 1)] : undefined;
+      if (next === undefined || next === id || !focusRow(next)) fallback();
     };
     requestAnimationFrame(() => later(FIND_FRAMES));
     return true;
-  }, []);
+  };
   return { lists, focusRow };
 }
 
@@ -91,14 +105,16 @@ export function WindowList<T extends { id: string }>({
   const rowId = useCallback((index: number) => items[index]?.id ?? String(index), [items]);
   const rows = useWindowRows<HTMLUListElement>(items.length, rowHeight, rowId);
   const { scrollToIndex } = rows;
+  const shown = useRef<ShownList>({ ids: [], reveal: () => false });
+  useEffect(() => {
+    shown.current.ids = items.map((i) => i.id);
+    shown.current.reveal = scrollToIndex;
+  }, [items, scrollToIndex]);
   useEffect(() => {
     const all = lists.current;
-    const reveal: Reveal = (id) => {
-      const at = items.findIndex((i) => i.id === id);
-      return at >= 0 && scrollToIndex(at);
-    };
-    all.add(reveal);
-    return () => void all.delete(reveal);
-  }, [items, lists, scrollToIndex]);
+    const list = shown.current;
+    all.add(list);
+    return () => void all.delete(list);
+  }, [lists]);
   return <Rows window={rows} items={items} {...rest} />;
 }
