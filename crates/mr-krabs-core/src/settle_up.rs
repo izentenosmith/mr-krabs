@@ -161,6 +161,8 @@ impl App {
             f.finish()?;
             let chosen = self.open_shares(&input.participant_id, &input.share_ids)?;
             let receivable = self.receivable_holding(&chosen)?;
+            // What a friend owes the partner is collected on their Mac (DEC-759).
+            self.ensure_open_to_me([receivable.id.as_str()])?;
             let mut amount = Money::zero(currency_code(&receivable.currency_code)?);
             for s in &chosen {
                 amount = amount

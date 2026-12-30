@@ -219,13 +219,7 @@ impl Store {
     /// A Mac of this member is paired, or its join was final: then they decide about their own
     /// accounts for good, also once that Mac is gone (DEC-747).
     pub fn has_joined(&self, member: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM device d WHERE d.member_id = ?1 AND d.is_local = 0 \
-             AND d.paired_at IS NOT NULL AND (d.revoked_at IS NULL OR EXISTS \
-                 (SELECT 1 FROM local_setting s WHERE s.key = ?2 || d.id)))",
-            [member, JOINED],
-            |r| r.get(0),
-        )?)
+        had_joined(&self.conn, member, i64::MAX)
     }
 
     /// The member another device belongs to.
@@ -713,17 +707,24 @@ fn mask_for(conn: &Connection, row: &mut Row, viewer: Viewer<'_>) -> Result<()> 
     let is_seen = |id: &str| -> Result<bool> {
         Ok(account(conn, id)?.is_some_and(|a| a.is_whole_for(viewer)))
     };
-    if let Some(link) = text(row, "linked_account_id")
-        && !is_seen(link)?
-    {
-        mask(row, &["linked_account_id"]);
+    let link = text(row, "linked_account_id");
+    let is_link_seen = link.map(is_seen).transpose()?.unwrap_or(false);
+    if row.table == "account" && !is_link_seen {
+        // One that ended is told as one that is there: neither shows more than a card without any.
+        let stamp = left_what_they_see(conn, row, viewer)?;
+        if let Some(field) = row.fields.get_mut("linked_account_id") {
+            *field = Field {
+                value: Value::Null,
+                stamp,
+            };
+        }
     }
     if let Some(id) = text(row, "account_id")
         && !is_seen(id)?
     {
         hide_account(row);
         if row.table == "posting"
-            && let Some(left) = left_what_they_see(conn, &row.id, viewer)?
+            && let Some(left) = left_what_they_see(conn, row, viewer)?
             && let Some(field) = row.fields.get_mut("account_id")
         {
             field.stamp = Some(left);
@@ -734,13 +735,20 @@ fn mask_for(conn: &Connection, row: &mut Row, viewer: Viewer<'_>) -> Result<()> 
 
 /// When this posting last left what `viewer` sees, an account or a category, for an account they
 /// may not see: the one thing they are told of it (DEC-758). `None` for one that was never there. A
-/// later move between two hidden accounts changes nothing.
-fn left_what_they_see(conn: &Connection, id: &str, viewer: Viewer<'_>) -> Result<Option<Stamp>> {
+/// later move between two hidden accounts changes nothing. The same for a card and its link, which
+/// has no category to go to.
+fn left_what_they_see(conn: &Connection, row: &Row, viewer: Viewer<'_>) -> Result<Option<Stamp>> {
+    let is_posting = row.table == "posting";
+    let column = if is_posting {
+        "account_id"
+    } else {
+        "linked_account_id"
+    };
     let (mut leg, mut account_id): (Option<String>, Option<String>) = (None, None);
     let (mut was_seen, mut left) = (false, None);
-    for (stamp, fields) in logged_changes(conn, "posting", id)? {
+    for (stamp, fields) in logged_changes(conn, &row.table, &row.id)? {
         let new = |f: &str| fields.get(f).map(|c| c["new"].as_str().map(str::to_owned));
-        let (new_leg, new_account) = (new("leg"), new("account_id"));
+        let (new_leg, new_account) = (new("leg"), new(column));
         if new_leg.is_none() && new_account.is_none() {
             continue;
         }
@@ -748,7 +756,7 @@ fn left_what_they_see(conn: &Connection, id: &str, viewer: Viewer<'_>) -> Result
         account_id = new_account.unwrap_or(account_id);
         let is_seen = match &account_id {
             Some(a) => account(conn, a)?.is_some_and(|a| a.is_whole_for(viewer)),
-            None => leg.as_deref() != Some("hidden"),
+            None => is_posting && leg.as_deref() != Some("hidden"),
         };
         if is_seen {
             left = None;
@@ -898,7 +906,8 @@ fn read(conn: &Connection, table: &Table, id: &str) -> Result<Option<Row>> {
 
 /// The last change of an entry's `rows` that this Mac knows, per device, from its log: a clock
 /// keeps only the change that won. A change of nothing but columns that don't go, or go masked, is
-/// not mentioned: a masked one has no stamp, and one that ever changed has. Of a deleted hidden
+/// not mentioned: a masked one has no stamp, and one that ever changed has. One told as it was
+/// earlier has the stamp of then, and nothing after it is mentioned. Of a deleted hidden
 /// part, what the other Mac was told while it was live counts too.
 /// Empty for a row by itself, which has no money side.
 fn seen(conn: &Connection, rows: &[Row]) -> Result<Position> {
@@ -916,14 +925,18 @@ fn seen(conn: &Connection, rows: &[Row]) -> Result<Position> {
         for change in found {
             let (device, hlc, fields) = change?;
             let fields: Map<String, Json> = serde_json::from_str(&fields).unwrap_or_default();
+            let change = Stamp {
+                hlc: stored_hlc(hlc),
+                device,
+            };
             let is_sent = |f: &String| {
                 let was_told = is_deleted_hidden(row) && !HIDDEN.contains(&f.as_str());
-                row.fields
-                    .get(f)
-                    .is_some_and(|f| f.stamp.is_some() || was_told)
+                let field = row.fields.get(f);
+                let told = field.and_then(|f| f.stamp.as_ref());
+                told.is_some_and(|told| change <= *told) || (was_told && field.is_some())
             };
             if fields.keys().any(is_sent) {
-                seen.raise(&device, stored_hlc(hlc));
+                seen.raise(&change.device, change.hlc);
             }
         }
     }
@@ -1055,7 +1068,7 @@ impl Write<'_> {
                     mask_for(conn, row, viewer)?;
                 }
                 let told = mine.as_ref().zip(shown.as_ref());
-                let told = told.map(|(mine, shown)| only_told(mine, shown, theirs));
+                let told = told.map(|(mine, shown)| only_told(mine, shown, theirs, me));
                 let mut won = winners(told.as_ref(), theirs, me, self.store().now_ms())?;
                 let is_moved = mine
                     .as_ref()
@@ -1071,6 +1084,16 @@ impl Write<'_> {
                         });
                     }
                 }
+                let both = mine.as_ref().zip(shown.as_ref());
+                if both.is_some_and(|(mine, shown)| ends_hidden_link(mine, shown, theirs, &won)) {
+                    won.push("linked_account_id");
+                    // The end is this Mac's own change: the bytes don't say it.
+                    kept.push(Kept {
+                        entity: table.name,
+                        theirs,
+                        fields: vec!["linked_account_id"],
+                    });
+                }
                 group.push(Change {
                     table,
                     theirs,
@@ -1080,7 +1103,7 @@ impl Write<'_> {
                     is_moved,
                 });
             }
-            if keep_money(conn, rows, &mut group, (member, viewer))? {
+            if keep_money(conn, payload, rows, &mut group, (member, viewer))? {
                 held_here.insert(rows[0].id.as_str());
             }
             changes.append(&mut group);
@@ -1457,9 +1480,17 @@ fn logged_changes(
 /// The account of a posting says when the money moved, to a hidden account or back from one. Its leg
 /// and status go along whatever their stamps: by parts it would be on no account and still
 /// confirmed. Whether they do.
+///
+/// A hidden part may have the stamp of the change that the real account has: the account was opened
+/// since, and it is taken.
 fn take_move_whole<'p>(mine: &Row, theirs: &'p Row, won: &mut Vec<&'p str>) -> bool {
     if !is_hidden(theirs) && !is_hidden(mine) {
         return false;
+    }
+    let moved = |r: &Row| r.fields.get("account_id").and_then(|f| f.stamp.clone());
+    let is_opened = is_hidden(mine) && !is_hidden(theirs) && moved(theirs).is_some();
+    if is_opened && moved(theirs) == moved(mine) {
+        won.push("account_id");
     }
     let is_moved = won.contains(&"account_id");
     // Nor when an older batch comes late: a hidden part has no stamp of its own there to lose to.
@@ -1481,15 +1512,34 @@ fn is_my_budget(row: &Row, member: Viewer<'_>, sender: Viewer<'_>) -> bool {
 }
 
 /// This Mac's row as it is compared with `theirs`. What the other Mac isn't told never loses to it,
-/// and never answers for the date it came with: two answers would tell when it changed.
-fn only_told(mine: &Row, shown: &Row, theirs: &Row) -> Row {
+/// and never answers for the date it came with: two answers would tell when it changed. A value
+/// they were told, such as no link, loses as they were told it.
+fn only_told(mine: &Row, shown: &Row, theirs: &Row, me: &str) -> Row {
     let mut told = mine.clone();
     for (name, field) in &mut told.fields {
-        if mine.fields.get(name) != shown.fields.get(name) {
-            field.stamp = theirs.fields.get(name).and_then(|f| f.stamp.clone());
-        }
+        let Some(shown) = shown.fields.get(name).filter(|s| *s != field) else {
+            continue;
+        };
+        let their = theirs.fields.get(name).and_then(|f| f.stamp.clone());
+        let is_from_here = their.as_ref().is_some_and(|s| s.device == me);
+        field.stamp = if shown.value == field.value && !is_from_here {
+            shown.stamp.clone()
+        } else {
+            their
+        };
     }
     told
+}
+
+/// An account that stops being a card with `won`, while it has a link here that the other Mac isn't
+/// told of: its member couldn't end it, and a refusal would say that it is there.
+fn ends_hidden_link(mine: &Row, shown: &Row, theirs: &Row, won: &[&str]) -> bool {
+    let has_link = |r: &Row| text(r, "linked_account_id").is_some();
+    won.contains(&"kind")
+        && text(theirs, "kind") != Some("credit_card")
+        && has_link(mine)
+        && !has_link(shown)
+        && !has_link(theirs)
 }
 
 /// Of the fields of an account that `won`, those that the member who sends them may not change: what
@@ -1542,6 +1592,7 @@ fn was_claimed_here(conn: &Connection, mine: &Row, me: &str) -> Result<bool> {
 /// Whether something was left out.
 fn keep_money(
     conn: &Connection,
+    payload: &Payload,
     rows: &[Row],
     group: &mut [Change<'_>],
     (member, viewer): (Viewer<'_>, Viewer<'_>),
@@ -1582,11 +1633,13 @@ fn keep_money(
     if !takes_mine && group.iter().all(is_taken) {
         return Ok(false);
     }
+    let is_retyped = is_retyped(conn, payload, &parts, rows)?;
     for c in group {
-        let is_whole = c.won.iter().all(|f| is_free(c, f));
+        let is_moved = ["leg", "account_id"].iter().any(|f| c.won.contains(f));
         let won = std::mem::take(&mut c.won);
-        // A posting changes its leg, account and category together.
-        if is_whole || c.table.name != "posting" {
+        // A posting changes its leg, account and category together, and its sign with its type. One
+        // that stays where it is takes its words though its amount is left out, now or before.
+        if c.table.name != "posting" || !(is_moved || is_retyped) {
             c.won = won.into_iter().filter(|f| is_free(c, f)).collect();
         }
     }
@@ -1667,8 +1720,20 @@ fn takes_over(
     Ok(is_mine && OWNERS.iter().any(is_theirs))
 }
 
+/// Whether [`Store::has_joined`] was so at `millis`. A Mac whose join was cancelled by then is none.
+fn had_joined(conn: &Connection, member: &str, millis: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM device d WHERE d.member_id = ?1 AND d.is_local = 0 \
+         AND unixepoch(d.paired_at) * 1000 <= ?3 \
+         AND (d.revoked_at IS NULL OR unixepoch(d.revoked_at) * 1000 > ?3 OR EXISTS \
+             (SELECT 1 FROM local_setting s WHERE s.key = ?2 || d.id)))",
+        params![member, JOINED, millis],
+        |r| r.get(0),
+    )?)
+}
+
 /// This Mac's own change made the account its member's, taking it from the member who claims it
-/// back in `theirs`, when their Mac was already paired. Only bytes nobody's app writes do that, and
+/// back in `theirs`, when their Mac had already joined. Only bytes nobody's app writes do that, and
 /// defending it would go back and forth forever.
 fn was_taken_here(conn: &Connection, mine: &Row, theirs: &Row, me: &str) -> Result<bool> {
     let Some(claimant) = text(theirs, "owner_member_id") else {
@@ -1697,13 +1762,7 @@ fn was_taken_here(conn: &Connection, mine: &Row, theirs: &Row, me: &str) -> Resu
         return Ok(false);
     };
     let millis = i64::try_from(stamp.hlc.millis()).unwrap_or(i64::MAX);
-    let was_paired: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM device WHERE member_id = ?1 AND is_local = 0 \
-         AND unixepoch(paired_at) * 1000 <= ?2)",
-        params![claimant, millis],
-        |r| r.get(0),
-    )?;
-    Ok(was_paired)
+    had_joined(conn, claimant, millis)
 }
 
 /// An entry this Mac never had comes deleted, with a hidden part that doesn't say its amount. There
@@ -1890,15 +1949,17 @@ fn check_result(
     member: Viewer<'_>,
 ) -> SyncResult<()> {
     for (table, id) in changed_roots(payload, changed)? {
+        // A Mac that is joining doesn't know yet whose it is, but nothing deletes these.
+        if matches!(
+            table.name,
+            "household" | "member" | "account" | "external_participant"
+        ) && read(conn, table, id)?.is_some_and(|r| is_dead(&r))
+        {
+            return Err(SyncError::Malformed);
+        }
         // What names a friend may come in a later batch.
         if table.name == "external_participant" {
             continue;
-        }
-        // A Mac that is joining doesn't know yet whose it is, but nothing deletes these.
-        if matches!(table.name, "household" | "member" | "account")
-            && read(conn, table, id)?.is_some_and(|r| is_dead(&r))
-        {
-            return Err(SyncError::Malformed);
         }
         if member.is_some() && shared_rows(conn, table, id, member)?.is_none() {
             return Err(SyncError::Malformed);

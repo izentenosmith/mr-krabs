@@ -7,7 +7,7 @@ use mrk_sync::{Hlc, SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
-use super::mac::{Mac, food};
+use super::mac::{Mac, food, link_partner, pair};
 use super::seed_id;
 use super::visibility::*;
 
@@ -1388,6 +1388,117 @@ fn probe(
         .collect()
 }
 
+/// F47. The friend's part of an expense on Beto's account is on his "Por cobrar": he collects it.
+#[test]
+fn a_friends_part_on_the_partners_account_is_collected_on_their_mac() {
+    let (a, b) = home("r47");
+    let theirs = b.account("De Beto", "shared_full");
+    exchange(&a, &b);
+    let entry = split_expense(&a, &theirs, "9000", &with_everyone(&a, "Caro"));
+    exchange(&a, &b);
+    let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+    let input = |mac: &Mac| {
+        json!({ "input": { "participantId": friend_id(mac, "Caro"), "shareIds": [share],
+            "toAccountId": theirs, "date": "2026-11-25" } })
+    };
+    let before = a.everything();
+    let here = a.call("reimbursement_create", input(&a));
+    assert_eq!(code(here), Some(ErrorCode::Conflict));
+    assert_eq!(a.everything(), before);
+    b.ok("reimbursement_create", input(&b));
+    exchange(&a, &b);
+    assert_eq!(get(&a, &entry)["split"], get(&b, &entry)["split"]);
+}
+
+/// F56. Read by anybody who asks from the start, with no crafted bytes.
+#[test]
+fn what_a_batch_says_it_has_seen_leaves_out_moves_between_hidden_accounts() {
+    let (mut a, b) = home("r56");
+    let open = a.account("Corriente", "shared_full");
+    let (one, two) = (
+        a.account("SECRETA", "private"),
+        a.account("SECRETA dos", "private"),
+    );
+    let entry = split_expense(&a, &open, "20000", &a.halves());
+    a.edit(&entry, json!({ "accountId": one }));
+    let leg = part(&a, &entry, "account");
+    let told = hlc_of(&a, &leg, "account_id");
+    a.tick();
+    a.edit(&entry, json!({ "accountId": two }));
+    let mut state: Value = serde_json::from_slice(&b.hello_for(&a)).unwrap();
+    state["position"] = json!({});
+    let batch = a
+        .batch_for(&b, &serde_json::to_vec(&state).unwrap())
+        .unwrap();
+    let batch: Value = serde_json::from_slice(&batch.bytes).unwrap();
+    let mut groups = batch["groups"].as_array().unwrap().iter();
+    let group = groups.find(|g| g["rows"][0]["id"] == *entry).unwrap();
+    assert_eq!(group["seen"][&a.device], json!(told));
+}
+
+/// F57. A card that never had a link looks the same as one whose hidden link ended.
+#[test]
+fn the_end_of_a_hidden_link_is_not_told() {
+    let (a, b) = home("r57");
+    let card = |name: &str, visibility: &str, more: Value| {
+        let mut all = json!({ "kind": "credit_card" });
+        for (key, value) in more.as_object().unwrap() {
+            all[key] = value.clone();
+        }
+        account_of(&a, &a.me(), name, visibility, all)
+    };
+    let usd = card("SECRETA", "private", json!({ "currency": "USD" }));
+    let main = card("Tarjeta", "shared_full", json!({ "linkedAccountId": usd }));
+    exchange(&a, &b);
+    let sql = format!("UPDATE account SET linked_account_id = NULL WHERE id = '{main}'");
+    a.forge("account", &main, &sql);
+    assert_eq!(super::push(&a, &b), 0);
+}
+
+/// F63.
+#[test]
+fn money_on_an_account_that_is_opened_later_is_seen_on_it() {
+    let (a, b) = home("r63");
+    let (open, secret) = (
+        a.account("Corriente", "shared_full"),
+        a.account("SECRETA", "private"),
+    );
+    let entry = split_expense(&a, &open, "20000", &a.halves());
+    exchange(&a, &b);
+    a.edit(&entry, json!({ "accountId": secret }));
+    exchange(&a, &b);
+    change(&a, &secret, json!({ "visibility": "shared_full" })).unwrap();
+    a.edit(&entry, json!({ "description": "feria" }));
+    exchange(&a, &b);
+    let seen = get(&b, &entry);
+    assert_eq!(
+        (&seen["isAccountHidden"], &seen["accountId"]),
+        (&json!(false), &json!(secret))
+    );
+    assert_eq!(balance(&b, &secret), balance(&a, &secret));
+}
+
+/// F64, F58. The amount stays the owner's, however the setting changes later; the category arrives.
+#[test]
+fn after_an_amount_that_was_not_taken_the_words_still_arrive() {
+    let (mut a, mut b) = home("r64");
+    let open = a.account("Corriente", "shared_full");
+    let entry = split_expense(&a, &open, "20000", &a.halves());
+    exchange(&a, &b);
+    change(&a, &open, json!({ "visibility": "private" })).unwrap();
+    b.tick();
+    b.edit(&entry, json!({ "amount": clp("30000") }));
+    exchange(&a, &b);
+    a.set_now(a.now() + 5_000);
+    b.set_now(b.now() + 9_000);
+    change(&a, &open, json!({ "visibility": "shared_summary" })).unwrap();
+    let delivery = seed_id("expense.food.delivery");
+    b.edit(&entry, json!({ "categoryId": delivery }));
+    assert_eq!(try_push(&b, &a).err(), None);
+    assert_eq!(balance(&a, &open), "-20000");
+    assert_eq!(get(&a, &entry)["categoryId"], json!(delivery));
+}
+
 /// F48.
 #[test]
 fn a_private_account_is_never_given_up_to_a_claim_by_an_unknown_device() {
@@ -1497,4 +1608,146 @@ fn a_deleted_payment_is_not_brought_back_by_the_other_mac() {
     }
     let answer = try_push(&b, &a);
     assert_eq!(get(&a, &paid)["deleted"], true, "{answer:?}");
+}
+
+/// F62. N-723 is about the name.
+#[test]
+fn the_other_mac_cant_delete_a_friend_who_owes_money_here() {
+    let (a, b) = home("r62");
+    let open = a.account("Corriente", "shared_full");
+    split_expense(&a, &open, "9000", &with_everyone(&a, "Caro"));
+    exchange(&a, &b);
+    let caro = friend_id(&b, "Caro");
+    let sql = format!("UPDATE external_participant SET deleted = 1 WHERE id = '{caro}'");
+    b.forge("external_participant", &caro, &sql);
+    let answer = try_push(&b, &a);
+    assert_eq!(friends(&a), ["Caro"], "{answer:?}");
+}
+
+// ── Beside those fixes ──
+
+/// F57. A visible card of the household with Ana's private section. Beto isn't told of it, and may
+/// say that the account is no card.
+#[test]
+fn a_card_with_a_hidden_link_can_stop_being_a_card() {
+    let (a, b) = home("r57-kind");
+    let card = |name: &str, more: Value| {
+        let mut all = json!({ "kind": "credit_card" });
+        for (key, value) in more.as_object().unwrap() {
+            all[key] = value.clone();
+        }
+        account_of(&a, &a.me(), name, "private", all)
+    };
+    let usd = card("SECRETA", json!({ "currency": "USD" }));
+    let joint = card(
+        "Tarjeta de la casa",
+        json!({ "scope": "household", "ownerMemberId": null, "visibility": "shared_full",
+            "linkedAccountId": usd }),
+    );
+    exchange(&a, &b);
+    change(&b, &joint, json!({ "kind": "savings" })).unwrap();
+    assert_eq!(try_push(&b, &a).err(), None);
+    let kept = a.ok("account_get", json!({ "id": joint }))["account"].clone();
+    assert_eq!(
+        (&kept["kind"], &kept["linkedAccountId"]),
+        (&json!("savings"), &Value::Null)
+    );
+    exchange(&a, &b);
+}
+
+/// F57. A link both saw ends on both, also when it goes to a section only its owner sees; and once
+/// there is none, the other Mac can give the card another.
+#[test]
+fn a_link_both_saw_ends_on_the_other_mac_and_another_can_follow() {
+    let (mut a, mut b) = home("r57-seen");
+    let card = |name: &str, scope: Value| {
+        let mut all = json!({ "kind": "credit_card", "currency": "USD" });
+        for (key, value) in scope.as_object().unwrap() {
+            all[key] = value.clone();
+        }
+        account_of(&a, &a.me(), name, "private", all)
+    };
+    let joint = json!({ "scope": "household", "ownerMemberId": null, "visibility": "shared_full" });
+    let (first, next) = (card("Dólares", joint.clone()), card("Otros dólares", joint));
+    let secret = card("SECRETA", json!({}));
+    let main = card(
+        "Tarjeta",
+        json!({ "scope": "household", "ownerMemberId": null, "visibility": "shared_full",
+            "currency": "CLP", "linkedAccountId": first }),
+    );
+    exchange(&a, &b);
+    let set = |mac: &Mac, link: Option<&str>| {
+        let link = link.map_or_else(|| "NULL".to_owned(), |l| format!("'{l}'"));
+        let sql = format!("UPDATE account SET linked_account_id = {link} WHERE id = '{main}'");
+        mac.forge("account", &main, &sql);
+    };
+    let link = |mac: &Mac| {
+        mac.ok("account_get", json!({ "id": main }))["account"]["linkedAccountId"].clone()
+    };
+    assert_eq!(link(&b), json!(first));
+    set(&a, Some(&secret));
+    exchange(&a, &b);
+    assert_eq!((link(&a), link(&b)), (json!(secret), Value::Null));
+    a.set_now(a.now() + 5_000);
+    set(&a, None);
+    assert_eq!(super::push(&a, &b), 0);
+    b.set_now(b.now() + 9_000);
+    set(&b, Some(&next));
+    exchange(&a, &b);
+    assert_eq!((link(&a), link(&b)), (json!(next), json!(next)));
+}
+
+/// F64. The category carries the entry's type, and with it the sign of an amount that wasn't taken.
+#[test]
+fn a_type_changed_after_an_amount_that_was_not_taken_is_left_out() {
+    let (mut a, mut b) = home("r64-type");
+    let open = a.account("Corriente", "shared_full");
+    let entry = split_expense(&a, &open, "20000", &a.halves());
+    exchange(&a, &b);
+    change(&a, &open, json!({ "visibility": "private" })).unwrap();
+    b.tick();
+    b.edit(&entry, json!({ "amount": clp("30000") }));
+    exchange(&a, &b);
+    a.set_now(a.now() + 5_000);
+    b.set_now(b.now() + 9_000);
+    let leg = part(&b, &entry, "category");
+    let salary = seed_id("income.salary");
+    let sql = format!("UPDATE posting SET category_id = '{salary}' WHERE id = '{leg}'");
+    b.forge("posting", &leg, &sql);
+    let _ = try_push(&b, &a);
+    assert_eq!(get(&a, &entry)["categoryId"], json!(food()));
+    assert_eq!(balance(&a, &open), "-20000");
+}
+
+/// F60. While no Mac of Beto's has joined, an account entered for him may become Ana's (DEC-747). A
+/// Mac whose join was cancelled is none, so the next one can't take the account back.
+#[test]
+fn an_account_taken_after_a_cancelled_join_stays_with_who_took_it() {
+    let (mut a, cancelled) = home("r60");
+    let beto = cancelled.me();
+    let account = account_of(&a, &beto, "De Beto", "shared_full", json!({}));
+    a.exec("UPDATE device SET revoked_at = '2026-11-02T00:00:00Z' WHERE is_local = 0");
+    change(&a, &account, json!({ "ownerMemberId": a.me() })).unwrap();
+    a.tick();
+    let mut next = Mac::new("r60-next", 3);
+    pair(&a, &next);
+    // Later than the change: the tests start in January of 2027.
+    a.exec(&format!(
+        "UPDATE device SET member_id = '{beto}', paired_at = '2027-02-01T00:00:00Z' \
+         WHERE id = '{}'",
+        next.device
+    ));
+    super::push(&a, &next);
+    link_partner(&a, &next);
+    next.exec(&format!(
+        "UPDATE device SET member_id = '{}' WHERE is_local = 0",
+        a.me()
+    ));
+    next.set_now(a.now() + 5_000);
+    let sql = format!("UPDATE account SET owner_member_id = '{beto}' WHERE id = '{account}'");
+    next.forge("account", &account, &sql);
+    exchange(&a, &next);
+    for mac in [&a, &next] {
+        assert_eq!(settings(mac, &account)[1], json!(a.me()));
+    }
 }
