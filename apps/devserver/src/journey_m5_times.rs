@@ -1,0 +1,140 @@
+//! REQ-519: a bank's file within DEC-505's times, as the user meets them: over HTTP, on a database
+//! file, with 20,000 transactions that an import recorded. One request at a time and nothing else
+//! running. A time says nothing in a debug build, so it only counts with `--release`:
+//!
+//! `cargo test --release -p mrk-devserver journey_m5_times -- --nocapture`
+
+use std::time::Instant;
+
+use axum::Router;
+use mr_krabs_core::seed::seed_id;
+use mrk_fixtures::sized;
+use serde_json::{Value, json};
+
+use crate::journey_m5::{commit, create, input, list, onboard, query, with_amount, write};
+use crate::journey_support::{TempDir, post, serve_on};
+
+const FILTERS: [&str; 5] = ["unresolved", "duplicates", "transfers", "errors", "all"];
+
+/// The times of one file, against the most that DEC-505 allows for its rows.
+struct Clock {
+    rows: usize,
+    missed: Vec<String>,
+}
+
+impl Clock {
+    /// Notes how long something took, since `start`.
+    fn stop(&mut self, what: &str, start: Instant, most: u128) {
+        let took = start.elapsed().as_millis();
+        let line = format!("{what}, {} rows: {took} ms of {most}", self.rows);
+        println!("{line}");
+        if took > most {
+            self.missed.push(line);
+        }
+    }
+}
+
+/// Every row that isn't a match is new and in one category, whatever the app made of it.
+fn every_row(batch: &Value) -> Value {
+    json!({ "batchId": batch["id"],
+        "rows": { "type": "filter", "filter": "all", "exceptIds": [] },
+        "patch": { "choice": { "type": "create" }, "categoryId": seed_id("expense.food") } })
+}
+
+fn page(batch: &Value, filter: &str) -> Value {
+    json!({ "batchId": batch["id"], "filter": filter, "limit": 500 })
+}
+
+/// Leaves the format known and 20,000 transactions recorded.
+async fn record_20_000(app: &Router, dir: &TempDir, account: &str) -> Value {
+    let path = write(dir, "antes.csv", &sized::csv_of_movements(1, 20_000).bytes);
+    let detected = input(app, "import_detect", json!({ "path": path })).await;
+    let signed = json!({ "type": "single", "column": 2, "charges": "negative" });
+    let format = json!({ "type": "new", "name": "Corriente ficticia", "scope": "household",
+                         "mapping": with_amount(&detected, signed) });
+    let stage = json!({ "path": path, "accountId": account, "profile": format });
+    let batch = input(app, "import_stage", stage).await;
+    input(app, "import_rows_update", every_row(&batch)).await;
+    let done = commit(app, &batch).await;
+    assert_eq!(done["createdCount"], 20_000);
+    done["profileId"].clone()
+}
+
+#[tokio::test]
+#[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
+async fn req_519_a_bank_file_goes_in_and_comes_back_out_in_time() {
+    let dir = TempDir::new("req-519");
+    let app = serve_on(&dir.0.join("mrkrabs.sqlite"), "2026-12-02");
+    onboard(&app).await;
+    let account = json!({ "name": "Cuenta corriente", "kind": "checking", "currency": "CLP" });
+    let account = create(&app, "account_create", account).await;
+    let format = record_20_000(&app, &dir, &account).await;
+
+    let mut missed = Vec::new();
+    for (rows, prepare, open, save) in [
+        (500_usize, 1_000, 1_000, 2_000),
+        (20_000, 10_000, 1_000, 30_000),
+    ] {
+        let seed = u64::try_from(rows).unwrap();
+        let file = sized::csv_of_movements(seed, rows);
+        let path = write(&dir, &format!("{rows}.csv"), &file.bytes);
+        let mut clock = Clock {
+            rows,
+            missed: Vec::new(),
+        };
+
+        // With a format it knows, the user waits for both at once.
+        let start = Instant::now();
+        let detected = input(&app, "import_detect", json!({ "path": path })).await;
+        assert_eq!(detected["profiles"][0]["id"], format);
+        let stage = json!({ "path": path, "accountId": account,
+                            "profile": { "type": "saved", "id": format } });
+        let batch = input(&app, "import_stage", stage).await;
+        clock.stop("read and prepare", start, prepare);
+        assert_eq!(batch["counts"]["all"], rows);
+
+        // What the page asks for when it opens.
+        let id = json!({ "id": batch["id"] });
+        let start = Instant::now();
+        post(&app, "import_get", id.clone()).await;
+        post(&app, "import_unknown_categories", id.clone()).await;
+        query(&app, "import_rows", page(&batch, "unresolved")).await;
+        clock.stop("open the review", start, open);
+        let mut first = Value::Null;
+        for filter in FILTERS {
+            let start = Instant::now();
+            let shown = query(&app, "import_rows", page(&batch, filter)).await;
+            clock.stop(&format!("filter {filter}"), start, open);
+            if filter == "all" {
+                first = list(&shown["items"])[0]["id"].clone();
+            }
+        }
+
+        let one = json!({ "batchId": batch["id"], "rows": { "type": "ids", "ids": [first] },
+            "patch": { "categoryId": seed_id("expense.food") } });
+        for (what, change) in [("edit one row", one), ("edit every row", every_row(&batch))] {
+            let start = Instant::now();
+            let answer = input(&app, "import_rows_update", change).await;
+            clock.stop(what, start, open);
+            assert_ne!(answer["changed"], 0, "{what}");
+        }
+
+        let start = Instant::now();
+        let done = commit(&app, &batch).await;
+        clock.stop("commit", start, save);
+        assert_eq!(done["createdCount"], rows);
+
+        let start = Instant::now();
+        let preview = post(&app, "import_undo_preview", id).await;
+        clock.stop("undo preview", start, save);
+        assert_eq!(preview["deletedCount"], rows);
+        let token = json!({ "batchId": batch["id"], "token": preview["token"] });
+        let start = Instant::now();
+        let answer = input(&app, "import_undo", token).await;
+        clock.stop("undo", start, save);
+        // So the next file finds the same 20,000 recorded.
+        assert_eq!(answer["type"], "undone");
+        missed.append(&mut clock.missed);
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}

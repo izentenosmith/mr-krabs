@@ -262,6 +262,10 @@ mod journey_m3;
 #[cfg(test)]
 mod journey_m4;
 #[cfg(test)]
+mod journey_m5;
+#[cfg(test)]
+mod journey_m5_times;
+#[cfg(test)]
 mod journey_support;
 #[cfg(test)]
 mod m5_contract_acceptance;

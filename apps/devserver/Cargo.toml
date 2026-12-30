@@ -27,6 +27,9 @@ age.workspace = true
 jiff.workspace = true
 # REQ-905 builds a schema N-1 file from the real migration list, so it can't drift from it.
 mrk-store.workspace = true
+# M5's journeys import files that it writes (invented, rule 7).
+mrk-fixtures.workspace = true
+pretty_assertions.workspace = true
 
 [lints]
 workspace = true
