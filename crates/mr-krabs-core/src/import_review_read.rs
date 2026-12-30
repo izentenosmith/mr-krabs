@@ -513,7 +513,7 @@ impl App {
         self.imported_rows(batch, self.store.import_rows(&batch.id)?)
     }
 
-    /// The same, whether a workbook is opened or not.
+    /// The same out of `all` its rows, whether a workbook is opened or not.
     pub(crate) fn imported_rows(
         &self,
         batch: &ImportBatchRow,

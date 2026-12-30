@@ -191,6 +191,35 @@ pub fn household_loose(seed: u64) -> HouseholdYear {
     }
 }
 
+/// A year with an amount every day in each of its labels, so 365 times as many rows.
+pub fn household_full(seed: u64, labels: usize) -> HouseholdYear {
+    let names = (1..=labels).map(|n| &*Box::leak(format!("Gasto inventado {n}").into_boxed_str()));
+    let heading = expenses("GASTOS", Box::leak(names.collect()));
+    let mut random = Random::new(seed, "household");
+    let mut rows = Vec::new();
+    for month in 1..=12 {
+        for label in heading.labels {
+            for day in 1..=Date::constant(YEAR, month, 1).days_in_month() {
+                rows.push(HouseholdRow {
+                    month,
+                    day,
+                    part: heading.part,
+                    heading: heading.name,
+                    label,
+                    written: (*label).into(),
+                    amount_minor: random.between(1_000, 1_999),
+                    note: None,
+                });
+            }
+        }
+    }
+    HouseholdYear {
+        year: YEAR,
+        bytes: write(&[&heading], &rows, None),
+        rows,
+    }
+}
+
 /// The empty template: the same, with a heading of income and no amounts.
 pub fn household_template(_seed: u64) -> HouseholdYear {
     let headings: Vec<&Heading> = std::iter::once(&INCOME).chain(&HEADINGS).collect();

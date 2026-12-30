@@ -7,7 +7,7 @@ use mrk_domain::normalize_name;
 use mrk_store::{ImportBatchRow, ImportLabelRow, ImportMonthRow, ImportRowRow};
 use serde::{Deserialize, Serialize};
 
-use crate::api::{ImportLabelKind, ImportSheetPart, ImportStatus};
+use crate::api::{ImportLabelInput, ImportLabelKind, ImportSheetPart, ImportStatus};
 use crate::support::{from_wire, wire};
 use crate::{ApiError, App};
 
@@ -73,6 +73,11 @@ pub(crate) type LabelKey = (String, String);
 
 pub(crate) fn key_of(label: &ImportLabelRow) -> LabelKey {
     (label.name_key.clone(), label.sheet_part.clone())
+}
+
+pub(crate) fn key_of_input(label: &ImportLabelInput) -> LabelKey {
+    let part = label.part.map(wire).unwrap_or_default();
+    (normalize_name(&label.name), part)
 }
 
 pub(crate) fn key_of_row(row: &ImportRowRow) -> LabelKey {

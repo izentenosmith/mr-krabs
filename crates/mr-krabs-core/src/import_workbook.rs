@@ -22,7 +22,9 @@ use crate::api::{
     ShareScope, Visibility,
 };
 use crate::import_edit::refused as not_taken;
-use crate::import_places::{LabelKey, Places, SheetCell, key_of, key_of_row, kind_of, part_of};
+use crate::import_places::{
+    LabelKey, Places, SheetCell, key_of, key_of_input, key_of_row, kind_of, part_of,
+};
 use crate::import_read::{HEADINGS_MISSING, ImportFile, YEAR_EMPTY, open_import_file, refused};
 use crate::import_review::new_row;
 use crate::import_review_read::show_all;
@@ -215,6 +217,8 @@ impl App {
             key: name.key,
             name: name.name,
         });
+        // A cancel that was accepted has no answer.
+        run.finish()?;
         Ok(ImportWorkbookHeadingsDto {
             fingerprint: file.sha256().to_owned(),
             headings: headings.collect(),
@@ -607,34 +611,7 @@ impl App {
             }
             _ => old_account.clone(),
         };
-        let mut new = Prepared {
-            labels: old.labels.clone(),
-            months: old.months.clone(),
-        };
-        let mut given = HashSet::new();
-        for (i, label) in input.labels.iter().flatten().enumerate() {
-            if !given.insert((normalize_name(&label.name), label.part.map(wire))) {
-                return Err(not_taken(
-                    &format!("labels.{i}.name"),
-                    FieldReason::Duplicate,
-                ));
-            }
-            self.change_label(&mut new.labels, i, label, &targets, currency)?;
-        }
-        let mut with_rows = HashSet::new();
-        for row in rows.iter().filter(|_| input.months.is_some()) {
-            with_rows.extend(SheetCell::of(row)?.map(|cell| cell.month));
-        }
-        let mut given = HashSet::new();
-        for (i, month) in input.months.iter().flatten().enumerate() {
-            if !given.insert(&month.period) {
-                return Err(not_taken(
-                    &format!("months.{i}.period"),
-                    FieldReason::Duplicate,
-                ));
-            }
-            change_month(&mut new.months, i, month, &with_rows)?;
-        }
+        let new = self.changed(&old, input, &rows, &targets, currency)?;
         let is_missing = !new.missing(&rows, &targets)?.is_empty();
         if input.is_prepared == Some(true) && is_missing {
             return Err(not_taken("isPrepared", FieldReason::NotAllowed));
@@ -687,6 +664,43 @@ impl App {
         self.workbook_dto(id)
     }
 
+    /// The labels and months as the update leaves them. Each is said once.
+    fn changed(
+        &self,
+        old: &Prepared,
+        input: &ImportWorkbookUpdateInput,
+        rows: &[ImportRowRow],
+        targets: &Targets,
+        currency: Currency,
+    ) -> Result<Prepared, ApiError> {
+        let (mut labels, mut months) = (old.labels.clone(), old.months.clone());
+        let mut given = HashSet::new();
+        for (i, label) in input.labels.iter().flatten().enumerate() {
+            if !given.insert(key_of_input(label)) {
+                return Err(not_taken(
+                    &format!("labels.{i}.name"),
+                    FieldReason::Duplicate,
+                ));
+            }
+            self.change_label(&mut labels, i, label, targets, currency)?;
+        }
+        let mut with_rows = HashSet::new();
+        for row in rows.iter().filter(|_| input.months.is_some()) {
+            with_rows.extend(SheetCell::of(row)?.map(|cell| cell.month));
+        }
+        let mut given = HashSet::new();
+        for (i, month) in input.months.iter().flatten().enumerate() {
+            if !given.insert(&month.period) {
+                return Err(not_taken(
+                    &format!("months.{i}.period"),
+                    FieldReason::Duplicate,
+                ));
+            }
+            change_month(&mut months, i, month, &with_rows)?;
+        }
+        Ok(Prepared { labels, months })
+    }
+
     /// Checks a label as the page now shows it. What it already had stays, also when it was archived
     /// since.
     fn change_label(
@@ -698,13 +712,10 @@ impl App {
         currency: Currency,
     ) -> Result<(), ApiError> {
         let field = |name: &str| format!("labels.{at}.{name}");
-        let key = (
-            normalize_name(&input.name),
-            input.part.map(wire).unwrap_or_default(),
-        );
+        let key = key_of_input(input);
         let label = labels
             .iter_mut()
-            .find(|l| l.name_key == key.0 && l.sheet_part == key.1)
+            .find(|l| key_of(l) == key)
             .ok_or_else(|| not_taken(&field("name"), FieldReason::NotFound))?;
         if let Some(id) = &input.category_id {
             let reason = match input.kind {
@@ -753,12 +764,13 @@ fn touched(rows: Vec<ImportRowRow>, before: &Places, after: &Places) -> Result<T
     };
     for row in rows {
         let was = before.has(&row)?;
-        let has_left = was && !after.has(&row)?;
+        // One that comes in may have missed a rule, and one out of the review has no choices.
+        let comes_or_goes = was != after.has(&row)?;
         let (old, new) = (before.label(&row), after.label(&row));
         let is_other_kind = old.map(|l| &l.kind) != new.map(|l| &l.kind);
         let is_elsewhere = before.usual_account(&row) != after.usual_account(&row);
         let is_other_category = old.map(|l| &l.category_id) != new.map(|l| &l.category_id);
-        if has_left || is_other_kind || is_elsewhere {
+        if comes_or_goes || is_other_kind || is_elsewhere {
             out.again.push(row);
             continue;
         }
@@ -827,7 +839,7 @@ fn workbook_rows(
             ..new_row(
                 batch_id,
                 line,
-                recorded_description(&label.name).to_owned(),
+                label.name.clone(),
                 currency.code,
                 &issues.collect::<Vec<_>>(),
             )?

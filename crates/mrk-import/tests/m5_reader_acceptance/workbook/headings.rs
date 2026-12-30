@@ -456,7 +456,7 @@ fn workbook_ac43_nothing_is_read_without_an_answer_for_each_heading() {
     assert_eq!(read.err(), changed);
 }
 
-/// F200, F201: the list can be stopped before each sheet, like a reading.
+/// F202, F212: the list can be stopped before each sheet, like a reading.
 #[test]
 fn workbook_ac49_listing_the_headings_can_be_stopped() {
     let file = open_bytes(&bytes(&all_year(&[light()])), "xlsx", &mut Spent::default()).unwrap();
@@ -475,7 +475,7 @@ fn workbook_ac49_listing_the_headings_can_be_stopped() {
     }
 }
 
-/// Two names that only differ past the longest description are one label (its rows keep it whole).
+/// Two names that only differ past the longest description are one label.
 #[test]
 fn workbook_ac09_a_label_is_no_longer_than_a_description() {
     let long = |end: &str| &*Box::leak(format!("{}{end}", "ñ".repeat(500)).into_boxed_str());

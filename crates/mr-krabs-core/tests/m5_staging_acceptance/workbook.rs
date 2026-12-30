@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use mrk_fixtures::{
-    HouseholdYear, household_loose, household_mixed, household_template, household_year,
+    HouseholdYear, household_full, household_loose, household_mixed, household_template,
+    household_year,
 };
 use pretty_assertions::{assert_eq, assert_ne};
 
@@ -449,6 +450,15 @@ fn workbook_ac23_a_row_that_leaves_or_moves_loses_what_was_chosen() {
     assert_eq!(kept["batch"]["hasChoices"], true);
     let moved = env.update(&book, json!({ "accountId": other }));
     assert_eq!(moved["batch"]["hasChoices"], false);
+
+    // Nor with every month left out: the rows that were never in it keep nothing.
+    let row = env.rows(&book["batch"])[0].clone();
+    let answer = env.patch(&book, &row, json!({ "accountId": savings }));
+    assert_eq!(answer["batch"]["hasChoices"], true);
+    let months = array(&book["months"]).into_iter();
+    let months = months.map(|m| json!({ "period": m["period"], "isIncluded": false }));
+    let none = env.update(&book, json!({ "months": months.collect::<Vec<_>>() }));
+    assert_eq!(none["batch"]["hasChoices"], false);
 }
 
 #[test]
@@ -956,6 +966,17 @@ fn workbook_ac49_reading_a_workbook_can_be_cancelled() {
         );
         assert!(control.progress().is_none());
     }
+    // The list ends by refusing a cancel, so that one that was accepted always stops it.
+    let last = Arc::new(Mutex::new(true));
+    let seen = Arc::clone(&last);
+    control.on_progress(move |p| {
+        if let Some(p) = p {
+            *seen.lock().unwrap() = p.cancellable;
+        }
+    });
+    let headings = heading_input(&text(&input["input"]["path"]), &json!([]));
+    env.ok("import_workbook_headings", headings);
+    assert!(!*last.lock().unwrap());
     control.on_progress(|_| ());
     env.ok("import_workbook_stage", input);
 }
@@ -1234,6 +1255,13 @@ fn workbook_ac24_a_rule_made_from_the_review_changes_only_what_it_shows() {
     assert_eq!(saved["reviewRowsChanged"], shown);
     let kept = "SELECT count(*) FROM import_row WHERE memo = 'De la regla'";
     assert_eq!(env.count(kept), shown);
+    // The rest takes it when it comes in.
+    let january = json!({ "months": [{ "period": "2026-01", "isIncluded": true }] });
+    env.update(&book, january);
+    let all = year.rows.iter().filter(|r| r.label == MARKET);
+    let all = all.filter(|r| r.note.is_none()).count();
+    assert!(all > shown);
+    assert_eq!(env.count(kept), all);
 }
 
 #[test]
@@ -1251,59 +1279,50 @@ fn workbook_ac19_a_statement_of_the_same_file_is_not_its_open_review() {
     assert_eq!(seen["openBatchId"], Value::Null);
 }
 
-/// Criterion 41, for what PR 2 adds, at the most rows a workbook can have. A debug time says nothing.
+/// Criterion 41, for what PR 2 adds: every month ticked, and transactions recorded on every day.
+/// A debug time says nothing.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
 fn workbook_ac41_a_workbook_is_prepared_and_read_within_its_budget() {
-    let mut env = Env::new("wb-35");
+    let mut env = Env::new("wb-41");
     env.record_many();
     let mut slow = Vec::new();
-    let book = env.opened(&household_mixed(3));
-    let id = text(&book["batch"]["id"]);
-    let per_row = env.count("SELECT count(*) FROM import_row");
-    let columns = env.lines("SELECT name FROM pragma_table_info('import_row')");
-    let list = columns.join(",");
-    let copied = columns.iter().map(|c| match c.as_str() {
-        "id" => "r.id || '-' || n.i".to_owned(),
-        "row_no" => format!("r.row_no + {per_row} * 1000 * n.i"),
-        "line_key" => "NULL".to_owned(),
-        c => format!("r.{c}"),
-    });
-    let copied = copied.collect::<Vec<_>>().join(",");
-    let copies = 20_000 / per_row - 1;
-    env.sql(&format!(
-        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {copies})
-         INSERT INTO import_row ({list}) SELECT {copied} FROM import_row r, n"
-    ));
-    let rows = env.count("SELECT count(*) FROM import_row");
-    assert!(rows > 19_000, "{rows}");
-    let page = json!({ "id": id });
-    timed(
-        &mut env,
-        &mut slow,
-        rows,
-        ("import_workbook_get", page),
-        1_000,
-    );
-    let change = |changes: Value| {
-        let mut input = changes;
-        input["batchId"] = json!(id);
-        json!({ "input": input })
-    };
-    let other = label(MARKET, "expense", "expense", Some(pharmacy()));
-    let one = change(json!({ "labels": [other] }));
-    timed(
-        &mut env,
-        &mut slow,
-        rows,
-        ("import_workbook_update", one),
-        10_000,
-    );
-    // Every row again, away from what is recorded and back to it.
-    for name in ["savings", "checking"] {
-        let all = change(json!({ "accountId": env.accounts[name] }));
-        let call = ("import_workbook_update", all);
-        timed(&mut env, &mut slow, rows, call, 10_000);
+    for (labels, most) in [(2, 1_000), (54, 10_000)] {
+        let year = household_full(3, labels);
+        let rows = year.rows.len();
+        let input = json!({ "input": env.workbook_input(&year) });
+        let mut time = |command: &str, args: Value, most: u128| {
+            timed(&mut env, &mut slow, rows, (command, args), most)
+        };
+        let book = time("import_workbook_stage", input, most);
+        let id = &book["batch"]["id"];
+        let months = array(&book["months"]).into_iter();
+        let months = months.map(|m| json!({ "period": m["period"], "isIncluded": true }));
+        let placed = array(&book["labels"]).into_iter().map(|l| {
+            let name = text(&l["name"]);
+            label(&name, "expense", "expense", Some(food()))
+        });
+        let (months, placed): (Vec<Value>, Vec<Value>) = (months.collect(), placed.collect());
+        let open = json!({ "input": { "batchId": id, "months": months, "labels": placed,
+            "isPrepared": true } });
+        let book = time("import_workbook_update", open, most);
+        assert_eq!(book["batch"]["counts"]["all"], rows);
+        let seen = array(&time("import_workbook_get", json!({ "id": id }), 1_000)["balances"]);
+        assert_eq!(seen.len(), 1);
+        let one = label("Gasto inventado 1", "expense", "expense", Some(pharmacy()));
+        let one = json!({ "input": { "batchId": id, "labels": [one] } });
+        time("import_workbook_update", one, most);
+        // Every row again, away from what is recorded and back to it.
+        let accounts = [
+            env.accounts["savings"].clone(),
+            env.accounts["checking"].clone(),
+        ];
+        for account in accounts {
+            let all = json!({ "input": { "batchId": id, "accountId": account } });
+            let call = ("import_workbook_update", all);
+            timed(&mut env, &mut slow, rows, call, most);
+        }
+        env.ok("import_discard", json!({ "id": id }));
     }
     assert!(slow.is_empty(), "{slow:#?}");
 }
@@ -1440,10 +1459,20 @@ fn workbook_ac25_a_side_that_a_row_brings_is_not_counted_twice() {
     assert_eq!(env.saldos(&book, &savings), None);
 
     // Of another workbook, which will find it recorded: this one's to count.
+    let statement = text(&statement["id"]);
+    let year_of = |env: &Env, year: &str| {
+        env.sql(&format!(
+            "UPDATE import_batch_local SET workbook_year = {year}, is_prepared = 1
+                 WHERE batch_id = '{statement}'"
+        ));
+    };
+    year_of(&env, "2025");
+    assert_eq!(env.saldos(&book, &savings), Some([0, -amount, 0]));
+    year_of(&env, "NULL");
+    assert_eq!(env.saldos(&book, &savings), None);
+    // Nor when the statement's row is no longer its other side.
     env.sql(&format!(
-        "UPDATE import_batch_local SET workbook_year = 2025, is_prepared = 1
-             WHERE batch_id = '{}'",
-        text(&statement["id"])
+        "UPDATE import_row SET paired_row_id = NULL WHERE batch_id = '{statement}'"
     ));
     assert_eq!(env.saldos(&book, &savings), Some([0, -amount, 0]));
 }
@@ -1458,4 +1487,65 @@ fn workbook_ac27_the_other_account_of_a_transfer_cannot_change_its_currency() {
     env.patch(&book, &row, to);
     let input = json!({ "name": "savings", "kind": "savings", "currency": "USD" });
     env.refused("account_update", json!({ "id": savings, "input": input }));
+}
+
+/// Each side is of its own account, and both are recorded as one, on the day of either.
+#[test]
+fn workbook_ac25_both_sides_of_a_transfer_in_the_same_workbook_count_once() {
+    let mut env = Env::new("wb-25e");
+    let year = household_mixed(3);
+    let first = year.rows.iter().find(|r| r.label == MARKET).unwrap();
+    let (day, amount) = (first.day, first.amount_minor);
+    let book = env.stage_workbook(&year);
+    // The only other income is the day after, for as much.
+    let income = format!("source_category = '{OTHERS}' AND sheet_part = 'income'");
+    env.sql(&format!(
+        "DELETE FROM import_row WHERE {income}
+             AND row_no > (SELECT min(row_no) FROM import_row WHERE {income});
+         UPDATE import_row SET txn_date = '2026-01-{:02}', amount_minor = {amount},
+             raw_json = json_set(raw_json, '$.minor', {amount}) WHERE {income}",
+        day + 1
+    ));
+    let savings = env.accounts["savings"].clone();
+    let mut labels = all_labels();
+    labels[1]["accountId"] = json!(savings);
+    let book = env.update(&book, json!({ "labels": labels, "isPrepared": true }));
+    let rows = env.rows(&book["batch"]);
+    let of = |name: &str, account: &str| {
+        let mut found = rows.iter();
+        let found = found.find(|r| r["fileDescription"] == name && r["accountId"] == account);
+        found.unwrap().clone()
+    };
+    let checking = env.accounts["checking"].clone();
+    let (out, side) = (of(MARKET, &checking), of(OTHERS, &savings));
+    assert_eq!(minor(&out["amount"]), -minor(&side["amount"]));
+    let pair = json!({ "type": "transfer", "accountId": savings, "rowId": side["id"] });
+    env.patch(&book, &out, json!({ "choice": pair }));
+    assert_eq!(env.line(&book, &side)["pairedRowId"], out["id"]);
+    let rest = net(&year, |r| {
+        r.label != OTHERS || r.part != mrk_fixtures::Part::Income
+    });
+    assert_eq!(env.saldos(&book, &savings), Some([0, -amount, 0]));
+    assert_eq!(env.saldos(&book, &checking), Some([0, -rest, 0]));
+    let page = env.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }));
+    let after = find(&page["balances"], "accountId", &savings)["openingAfterDate"].clone();
+    assert_eq!(after, format!("2026-01-{day:02}"));
+}
+
+#[test]
+fn workbook_ac25_a_row_of_zero_moves_no_date() {
+    let mut env = Env::new("wb-25f");
+    let book = env.stage_workbook(&household_mixed(3));
+    let book = env.update(&book, json!({ "labels": all_labels() }));
+    let before = book["balances"][0]["openingAfterDate"].clone();
+    // Before every other row of the account.
+    env.sql(&format!(
+        "INSERT INTO import_row (id, batch_id, row_no, txn_date, description, source_category,
+             sheet_part, amount_minor, currency_code, raw_json)
+             SELECT 'zero', batch_id, 90000, '2025-12-31', description, source_category,
+                 sheet_part, 0, currency_code, json_set(raw_json, '$.minor', 0)
+             FROM import_row WHERE source_category = '{MARKET}' ORDER BY row_no LIMIT 1"
+    ));
+    let page = env.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }));
+    assert_eq!(page["balances"][0]["openingAfterDate"], before);
 }

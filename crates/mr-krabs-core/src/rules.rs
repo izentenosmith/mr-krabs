@@ -109,8 +109,9 @@ impl App {
                 .as_deref()
                 .map(|id| {
                     let review = self.review(id)?;
-                    // A workbook leaves out what isn't imported, and everything until it opens.
-                    let (rows, _) = self.rows_in_context(&self.batch(id)?)?;
+                    // A workbook leaves out what isn't imported. It takes the rule if it comes in.
+                    let (rows, _) =
+                        self.imported_rows(&self.batch(id)?, self.store.import_rows(id)?)?;
                     let seen = rows.into_iter().map(|row| row.id).collect();
                     Ok::<_, ApiError>((id, review, seen))
                 })

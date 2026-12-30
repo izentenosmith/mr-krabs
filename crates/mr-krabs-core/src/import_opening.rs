@@ -2,7 +2,7 @@
 //! opening balance of each account that receives them, so that today's balance stays the same. The
 //! other account of a transfer receives its side too (N-565).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mrk_domain::recurring::Date;
 use mrk_domain::{OpeningBalance, opening_after};
@@ -55,15 +55,29 @@ impl App {
         rows: &[Shown<'_>],
     ) -> Result<Vec<OpeningChange>, ApiError> {
         let mut movements: BTreeMap<&str, Vec<(Date, Money)>> = BTreeMap::new();
-        let ids: HashSet<&str> = rows.iter().map(|s| s.row.id.as_str()).collect();
+        let dates: HashMap<&str, &str> = rows
+            .iter()
+            .filter_map(|s| Some((s.row.id.as_str(), s.row.txn_date.as_deref()?)))
+            .collect();
+        let brought = self.sides_in_statements(rows)?;
         for shown in rows {
-            let Some((date, amount)) = shown.movement()? else {
+            let Some((mut date, amount)) = shown.movement()? else {
                 continue;
             };
+            let outcome = &shown.row.outcome;
+            let other = outcome.transfer_account_id.as_deref();
+            let mut other = other.filter(|_| shown.decision == ImportDecision::Transfer);
+            let pair = outcome.paired_row_id.as_deref().filter(|_| other.is_some());
+            if let Some(of_pair) = pair.and_then(|id| dates.get(id)) {
+                // Its other side is another of these rows, which counts itself. They are recorded as
+                // one, on the day of either.
+                date = date.min(of_pair.parse().map_err(ApiError::internal)?);
+                other = None;
+            }
             if let Some(account) = context.places.account_of(shown.row) {
                 movements.entry(account).or_default().push((date, amount));
             }
-            if let Some(other) = self.unseen_side(shown, &ids)? {
+            if let Some(other) = other.filter(|_| !brought.contains(&shown.row.id)) {
                 let amount = amount.checked_neg().map_err(ApiError::internal)?;
                 movements.entry(other).or_default().push((date, amount));
             }
@@ -82,29 +96,22 @@ impl App {
         Ok(changes)
     }
 
-    /// The other account of a transfer, unless a row brings that side: one of these, or one of a
-    /// statement, whose account is the bank's to say. Another workbook would find it recorded, and
-    /// leave its opening balance as it is.
-    fn unseen_side<'a>(
-        &self,
-        shown: &Shown<'a>,
-        ids: &HashSet<&str>,
-    ) -> Result<Option<&'a str>, ApiError> {
-        let outcome = &shown.row.outcome;
-        let other = outcome.transfer_account_id.as_deref();
-        let other = other.filter(|_| shown.decision == ImportDecision::Transfer);
-        let (Some(_), Some(pair)) = (other, outcome.paired_row_id.as_deref()) else {
-            return Ok(other);
-        };
-        if ids.contains(pair) {
-            return Ok(None);
+    /// The rows whose other side is a row of an open statement, which says so too. Another workbook
+    /// would find the transfer recorded, and leave its opening balance as it is.
+    fn sides_in_statements(&self, rows: &[Shown<'_>]) -> Result<HashSet<String>, ApiError> {
+        let pairs = rows
+            .iter()
+            .filter_map(|s| s.row.outcome.paired_row_id.clone());
+        let pairs: Vec<String> = pairs.collect();
+        if pairs.is_empty() {
+            return Ok(HashSet::new());
         }
-        let batch = match self.store.review_row(pair)? {
-            Some(row) => self.store.import_batch(&row.batch_id)?,
-            None => None,
-        };
-        let is_of_statement = batch.is_some_and(|b| b.workbook_year.is_none());
-        Ok(other.filter(|_| !is_of_statement))
+        let open = self.store.open_import_batches()?.into_iter();
+        let statements = open.filter(|b| b.workbook_year.is_none()).map(|b| b.id);
+        let statements: HashSet<String> = statements.collect();
+        let pairs = self.store.import_rows_of(&pairs)?.into_iter();
+        let pairs = pairs.filter(|row| statements.contains(&row.batch_id));
+        Ok(pairs.filter_map(|row| row.outcome.paired_row_id).collect())
     }
 
     /// What the page of a workbook shows, before its review is opened too.
