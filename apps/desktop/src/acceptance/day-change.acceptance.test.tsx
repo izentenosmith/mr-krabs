@@ -223,7 +223,7 @@ describe("5 · the launch banner follows the date (pages/recurring.md)", () => {
 
   it("stays hidden once the user visited Recurrentes", async () => {
     renderApp("/recurring");
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     fireEvent.click(screen.getByRole("link", { name: "Calendario" }));
     await calendar();
     api.recurring.sinceLastRun.mockResolvedValue(pending(2));

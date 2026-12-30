@@ -40,9 +40,9 @@ export function AppLayout() {
     const land = () => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected) return true;
-      const title = box.querySelector<HTMLElement>('h2[tabindex="-1"]');
+      const title = box.querySelector<HTMLElement>('h1[tabindex="-1"]');
       title?.focus();
-      return !!title || !!box.querySelector("h2");
+      return !!title || !!box.querySelector("h1");
     };
     // After the new page has rendered; a page still loading renders its title later.
     let observer: MutationObserver | undefined;

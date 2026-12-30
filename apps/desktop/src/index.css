@@ -178,6 +178,13 @@
   }
 }
 
+/* WebKit drops `box-shadow` from a native select, so its focus ring is an outline (MASTER §5, F16).
+   Outside the layers: a class's `outline-none` must not win over it. */
+select:focus-visible {
+  outline: 3px solid color-mix(in oklab, var(--ring) 50%, transparent);
+  box-shadow: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -382,9 +382,9 @@ export function RecurringPage() {
   return (
     <section className="flex flex-col gap-6" onFocus={focusRest.onFocus}>
       <header className="flex h-11 items-center gap-3">
-        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+        <h1 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
           {t("recurring.title")}
-        </h2>
+        </h1>
         <div className="ml-auto flex gap-2">
           <LockedButton
             ref={detectButton}

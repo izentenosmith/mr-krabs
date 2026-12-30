@@ -246,7 +246,9 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 | ⌘Z | Undo (Design/DEC-1003): runs the `Deshacer` of the most recent undo toast still showing (a delete, import or archive, FR-TX-08, FR-IM-05); with none showing it does nothing. For an import, that action opens its undo preview and undoes nothing by itself (DEC-502 Q4, §7.2). Actions that show no undo toast (a category delete) are not undoable and leave an earlier toast's undo in place |
 
 Focus ring always visible on controls: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`).
-A page title that takes focus programmatically (`h2 tabIndex=-1`) is not a control and shows
+A native `<select>` draws the same ring as an outline, by one rule in `index.css`, because WebKit
+drops its shadow *(approved, M9/DEC-967)*.
+A page title that takes focus programmatically (`h1 tabIndex=-1`) is not a control and shows
 no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outline) (DEC-66).
 
 ---
@@ -279,7 +281,7 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   are unchanged (they have no page in M4). While the CLP card's page is shown only the CLP row
   takes the active style and `aria-current="page"`; the USD row stays plain. *(approved, M4/DEC-115)*
 - Archived toggle: ghost small button at the end of the section, "Mostrar archivadas" /
-  "Ocultar archivadas", `aria-pressed`. Archived rows: name in `muted-foreground` plus the
+  "Ocultar archivadas"; its text is its state, so it has no `aria-pressed` *(approved, M9/DEC-967)*. Archived rows: name in `muted-foreground` plus the
   `Archive` icon with a visually hidden "Archivada" label.
 - **Desarchivar** *(X-118; approved, Design/DEC-1004)*: the
   account dialog of an archived account shows "Desarchivar" ("Unarchive") in Archivar's place, a
@@ -562,6 +564,7 @@ and Dueño shown (M9/DEC-903 Q8).
   Patrimonio.
   A year view (Presupuesto's "Año") shows that month's year and steps it by a year, keeping
   the month number.
+- **Headings:** a page has one `h1`, its title; its sections, and the sidebar's "Cuentas", are `h2` *(approved, M9/DEC-967)*.
 - **Page header row** (44px): page title (§3) on the left, the page's controls after it,
   the page's single primary button last (if it has one). No page has a second toolbar, stepper or primary above it.
 - **Period helper** (X-17): one tested module, `apps/desktop/src/lib/period.ts`, holds the
@@ -778,7 +781,7 @@ writing another:
 | `CutText` | A name that truncates and shows its full text in a tooltip (§5.1). |
 | `MemberDot` | A member's mark (§2); the name goes beside it. |
 | `ScopeLabel` | "Hogar" or "Solo en este Mac" with its icon (§2). In `features/rules/`. |
-| `PageTitle` | The page's `h2`, the last target of R11. |
+| `PageTitle` | The page's `h1`, the last target of R11. |
 | `LoadError` / `ErrorAlert` | A failed load with "Reintentar" / a form-level error (§7.1). |
 | `NotAvailable` | §7.2's not-yet-available block. |
 | `LockedButton` | A button whose write is in flight (§7.3 R4). It lives in `src/components/`. |
@@ -820,6 +823,7 @@ Lists over 50 rows are virtualized (NFR-05).
 - **It worked** (a file saved, a rule deleted): the plain Sonner default toast, with no icon *(approved, Design/DEC-1007)*.
 - **Not yet available from an action outside a form** (an in-cell edit, a copy, a keyboard move answering `NOT_IMPLEMENTED`): Sonner default toast (never `toast.error`) with the `Hourglass` icon and "Aún no disponible" + "Esta función llega en una próxima versión."
 - **Cell error popover** (an in-cell edit answering `VALIDATION`): a popover anchored under the cell (`bg-popover`, border, `shadow-md`, `text-xs`) with `CircleAlert` + the field message in `text-destructive`. It never takes focus (the input keeps it). The input has `aria-invalid` and `aria-describedby` pointing at it (as §7.1), so the message is read whenever focus returns to the input; the popover is `role="alert"` only when focus never left the input (Enter commit), so it is announced once either way. It closes when the edit is committed, cancelled, or its text changes.
+- **Hidden announcements** (a live region's text) follow the language: keep what was announced as data and write the words when drawing. Give the region an `aria-live`, not only `role="status"`: an open dialog hides from screen readers every region without one *(approved, M9/DEC-967)*.
 - **Undo toast:** Sonner default toast. The text says what happened ("Transacción eliminada"), with one `Deshacer` action and an 8 s duration.
   After an import (M5) `Deshacer` opens the undo preview (`pages/importar.md`) instead of undoing at once,
   because undoing one can delete transactions edited since (DEC-502 Q4). The preview stays reachable from
@@ -930,7 +934,7 @@ these rules apply. R4's rule for a button that started a write holds on every pa
   `Plus` or its actions menu) returns to the row itself (categories.md, M2/DEC-70); in a plain
   table, a dialog opened from a row's menu returns to the row's first focusable control or the
   one the page names; (c) the page's primary button, when it is shown
-  and enabled; (d) the page title, `h2 tabIndex=-1`, which shows no ring (M2/DEC-66, §5). Never
+  and enabled; (d) the page title, `h1 tabIndex=-1`, which shows no ring (M2/DEC-66, §5). Never
   the page body. (a), (b) for treegrid rows and (d) are M2's; *(approved, M4/DEC-115)*: the order, and (b) for plain tables, on every M4 page.
   *(approved, DEC-127, from rates.md's F72 note)*: when a refetch the user did not cause (sync,
   another window) removes the row that holds focus, R10's "focus returns to the same row … or the
@@ -942,7 +946,7 @@ these rules apply. R4's rule for a button that started a write holds on every pa
   Back goes to where the user came from. *(approved, M4/DEC-115)*: the same for any
   later page that offers a clear-filter action.
 - **R13 — Navigation from content lands on the new page's title (approved, M4/DEC-115).** When a link or button inside the content (not the sidebar) navigates to another
-  page — and so unmounts the element that had focus — focus moves to the new page's title (`h2
+  page — and so unmounts the element that had focus — focus moves to the new page's title (`h1
   tabIndex=-1`, no ring, R11 d) once it renders, so it never stays on the body. Sidebar links keep
   focus on the link (the sidebar is not unmounted). Back and Forward follow the same rule.
 

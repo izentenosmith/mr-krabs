@@ -306,7 +306,7 @@ describe("U1 Categories page", () => {
     expect(g.queryByRole("rowheader", { name: /^Ocio/ })).not.toBeInTheDocument();
 
     await showArchived();
-    expect(page().getByRole("button", { name: "Ocultar archivadas" })).toHaveAttribute("aria-pressed", "true");
+    expect(page().getByRole("button", { name: "Ocultar archivadas" })).not.toHaveAttribute("aria-pressed");
     expect(screen.getByRole("rowheader", { name: "Ocio Archivada" })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "Cine Archivada" })).toBeInTheDocument();
     // No Plus or Pencil on archived rows; Enter on the name does nothing.

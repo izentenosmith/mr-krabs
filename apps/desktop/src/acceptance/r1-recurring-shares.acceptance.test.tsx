@@ -171,7 +171,7 @@ afterEach(() => {
 
 const page = async () => {
   renderApp("/recurring");
-  await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+  await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
   await afterTurns(() => screen.getByRole("button", { name: "Editar Arriendo" }));
 };
 

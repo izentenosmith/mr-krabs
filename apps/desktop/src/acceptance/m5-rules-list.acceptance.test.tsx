@@ -68,11 +68,11 @@ it("C2: the sentence covers every condition and result, in both languages", asyn
 
 it("C3: Categorías opens it with focus on the title, and the sidebar has no item for it", async () => {
   renderApp("/categories");
-  await screen.findByRole("heading", { level: 2, name: "Categorías" });
+  await screen.findByRole("heading", { level: 1, name: "Categorías" });
   const link = screen.getByRole("link", { name: "Reglas" });
   link.focus();
   fireEvent.click(link);
-  const title = await screen.findByRole("heading", { level: 2, name: "Reglas de movimientos" });
+  const title = await screen.findByRole("heading", { level: 1, name: "Reglas de movimientos" });
   await waitFor(() => expect(title).toHaveFocus());
   expect(screen.queryByRole("link", { name: "Reglas" })).not.toBeInTheDocument();
   expect(document.querySelector('nav [aria-current="page"]')).toBeNull();

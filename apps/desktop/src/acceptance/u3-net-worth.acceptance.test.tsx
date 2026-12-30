@@ -92,7 +92,7 @@ describe("U3 C — Patrimonio", () => {
     // The period is muted, as in Resumen's card titles (Design/DEC-1016).
     const period = screen.getByText("· dic 2025 – nov 2026");
     expect(period).toHaveClass("text-muted-foreground", "text-sm");
-    expect(period.closest("h3")).toHaveTextContent("Patrimonio neto · dic 2025 – nov 2026");
+    expect(period.closest("h2")).toHaveTextContent("Patrimonio neto · dic 2025 – nov 2026");
   });
 
   it("C3: the plot names the shown month in its label and walks months with the keyboard", async () => {
@@ -241,7 +241,7 @@ describe("U3 C — Patrimonio", () => {
     fireEvent.keyDown(p, { key: "Enter" });
     await screen.findByText("Aún no hay saldos para mostrar. Crea una cuenta con su saldo inicial.");
     expect(screen.getByRole("button", { name: "Mes anterior" })).toBeEnabled();
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Patrimonio" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Patrimonio" })).toHaveFocus());
   });
 
   it("F40: Enter on the plot into a NOT_IMPLEMENTED window gives focus to the page title", async () => {
@@ -252,7 +252,7 @@ describe("U3 C — Patrimonio", () => {
     fireEvent.keyDown(p, { key: "ArrowLeft" });
     fireEvent.keyDown(p, { key: "Enter" });
     expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Patrimonio" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Patrimonio" })).toHaveFocus());
   });
 
   it("F40: the empty state shows no tiles", async () => {
@@ -274,7 +274,7 @@ describe("U3 C — Patrimonio", () => {
     await act(async () => first.reject(new ApiError("NOT_IMPLEMENTED", "x")));
     expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
     expect(prev).toBeDisabled();
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Patrimonio" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Patrimonio" })).toHaveFocus());
   });
 });
 
@@ -304,6 +304,6 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     const group = await plot();
     act(() => group.focus());
     fireEvent.keyDown(group, { key: "1", metaKey: true });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Patrimonio" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Patrimonio" })).toHaveFocus());
   });
 });

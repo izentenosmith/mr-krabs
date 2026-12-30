@@ -9,7 +9,7 @@ export function focusPageTitle() {
 }
 
 /**
- * A page's `h2` (MASTER §5): focusable by script only, without a ring (M2/DEC-66). With
+ * A page's `h1` (MASTER §5.4), its only one: focusable by script only, without a ring (M2/DEC-66). With
  * `takeLostFocus`, it takes focus on mount when nothing holds it — a link inside the content
  * navigated here and unmounted itself (R13); a sidebar link keeps its focus.
  */
@@ -23,9 +23,9 @@ export const PageTitle = forwardRef<HTMLHeadingElement, { children: ReactNode; t
       if (!active || active === document.body) ref.current?.focus();
     }, [takeLostFocus]);
     return (
-      <h2 ref={ref} {...{ [TITLE_ATTR]: "" }} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+      <h1 ref={ref} {...{ [TITLE_ATTR]: "" }} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
         {children}
-      </h2>
+      </h1>
     );
   },
 );

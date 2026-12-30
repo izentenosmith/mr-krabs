@@ -29,17 +29,19 @@ export function PeriodStepper({ month, onChange, unit = "month", disabled, label
   const { t } = useTranslation();
   const names = usePeriodNames();
   const yearly = unit === "year";
-  const label = (ym: string) => (yearly ? String(monthParts(ym).year) : names.label(ym));
+  const labelIn = (inYears: boolean, ym: string) => (inYears ? String(monthParts(ym).year) : names.label(ym));
+  const label = (ym: string) => labelIn(yearly, ym);
   const step = (n: number) => (yearly ? addYears(month, n) : addMonths(month, n));
   const now = monthOf(useToday());
   // Year mode keeps the shown month number when it returns to the current year.
   const current = yearly ? addYears(month, monthParts(now).year - monthParts(month).year) : now;
   const isCurrent = label(month) === label(now);
-  const [announcement, setAnnouncement] = useState("");
+  /** The last step, read out in the language shown. */
+  const [announced, setAnnounced] = useState<{ month: string; yearly: boolean } | null>(null);
 
   const go = (next: string) => {
     if (disabled || next === month) return;
-    setAnnouncement(label(next));
+    setAnnounced({ month: next, yearly });
     onChange(next);
   };
 
@@ -74,7 +76,7 @@ export function PeriodStepper({ month, onChange, unit = "month", disabled, label
         <ChevronRight aria-hidden />
       </Button>
       <span className="sr-only" aria-live="polite">
-        {announcement}
+        {announced && labelIn(announced.yearly, announced.month)}
       </span>
     </div>
   );

@@ -26,7 +26,7 @@ const gridRoute = createRoute({
   staticData: gridPage,
   component: () => (
     <GridPage>
-      <h2>Grilla</h2>
+      <h1>Grilla</h1>
       <GridRegion aria-label="región" data-treegrid-scroll={undefined} />
       <Outlet />
     </GridPage>
@@ -35,13 +35,13 @@ const gridRoute = createRoute({
 const plainRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: "/plain",
-  component: () => <h2>Página</h2>,
+  component: () => <h1>Página</h1>,
 });
 // A non-grid child under a grid route: the leaf decides (F1).
 const gridChildRoute = createRoute({
   getParentRoute: () => gridRoute,
   path: "detail",
-  component: () => <h2>Detalle</h2>,
+  component: () => <h1>Detalle</h1>,
 });
 const routeTree = rootRoute.addChildren([
   appLayoutRoute.addChildren([gridRoute.addChildren([gridChildRoute]), plainRoute]),

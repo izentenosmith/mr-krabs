@@ -56,7 +56,7 @@ Reglas de movimientos
 - **Editing** a rule never changes a review that is open, also when it was opened from the review's "Regla" link: the toast says "Regla
   guardada. Se usa desde la próxima importación." The review's row is corrected there.
 - **Eliminar…** asks: "¿Eliminar «{nombre}»?" / "Deja de usarse en las próximas importaciones. Tus movimientos no cambian."
-  (DEC-505).
+  (DEC-505). After it, the message "Regla eliminada" (MASTER §7.2), as in Recurrentes *(approved, M9/DEC-967)*.
 
 ### Rule dialog
 

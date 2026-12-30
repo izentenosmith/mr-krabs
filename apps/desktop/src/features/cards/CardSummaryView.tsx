@@ -128,7 +128,7 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; n
       aria-busy={busy || undefined}
       className="bg-card flex flex-col gap-2 rounded-lg border p-4"
     >
-      <h3 className="text-base font-semibold">{t("cards.usdSection", { name })}</h3>
+      <h2 className="text-base font-semibold">{t("cards.usdSection", { name })}</h2>
       <p className="text-sm tabular-nums">
         {t("cards.usdBilledLine", { billed: billed(linked.closed), open: billed(linked.open) })}
       </p>
@@ -182,9 +182,9 @@ export function PlansCard({
   useImperativeHandle(reveal, () => rows.scrollToIndex, [rows.scrollToIndex]);
   return (
     <div ref={planRef} className="bg-card flex flex-col gap-3 rounded-lg border p-4" aria-busy={busy || undefined}>
-      <h3 id={titleId} className="text-base font-semibold">
+      <h2 id={titleId} className="text-base font-semibold">
         {t("cards.installments")}
-      </h3>
+      </h2>
       {plans.length === 0 ? (
         <p className="text-muted-foreground flex items-center gap-2 text-sm">
           <InboxIcon aria-hidden className="size-4" />

@@ -104,7 +104,7 @@ describe("C9: Cancelar", () => {
     await noBar();
     expect(at()).toBe("/import");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Importar" }));
   });
 
   it("on Asociar columnas keeps the fields", async () => {

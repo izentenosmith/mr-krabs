@@ -272,7 +272,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   (singular "Tienes 1 movimiento recurrente pendiente desde la última vez.", DEC-108: transfers
   count too), a link-styled ghost small "Revisar" (a
   TanStack `Link` to Recurrentes), and a ghost icon `X` "Ocultar aviso".
-- Its text sits in a visually hidden `role="status"` region that is filled once, when the banner
+- Its text sits in a visually hidden `role="status"` region (with `aria-live="polite"`, so it is heard under an open dialog too: MASTER §7.2) that is filled once, when the banner
   first appears in a launch, so it is announced once; later count changes update the visible text
   only. Information, never `warning`.
 - "Ocultar aviso" hides it for the rest of this launch (kept in memory, never stored or synced).

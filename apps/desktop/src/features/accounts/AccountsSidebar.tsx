@@ -138,7 +138,6 @@ export function AccountsSidebar({
         variant="ghost"
         size="sm"
         className="text-muted-foreground self-start"
-        aria-pressed={showArchived}
         onClick={onToggleArchived}
       >
         {showArchived ? t("accounts.hideArchived") : t("accounts.showArchived")}

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
-import "@/i18n";
+import i18n from "@/i18n";
 import { currentMonth } from "@/lib/period";
 
 import { PeriodStepper } from "./PeriodStepper";
@@ -52,5 +52,19 @@ describe("PeriodStepper year mode", () => {
     expect(onChange).toHaveBeenLastCalledWith("2025-03");
     fireEvent.click(screen.getByRole("button", { name: /^Ir al período actual/ }));
     expect(onChange).toHaveBeenLastCalledWith(`${currentMonth().slice(0, 4)}-03`);
+  });
+});
+
+describe("PeriodStepper announcement (F8)", () => {
+  afterEach(async () => void (await i18n.changeLanguage("es-CL")));
+
+  it("follows the language, and keeps saying what was announced when the unit changes", async () => {
+    const { container, rerender } = render(<PeriodStepper month="2026-01" onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mes anterior" }));
+    const region = container.querySelector("[aria-live]")!;
+    await act(() => i18n.changeLanguage("en"));
+    expect(region).toHaveTextContent("December 2025");
+    rerender(<PeriodStepper month="2025-12" unit="year" onChange={vi.fn()} />);
+    expect(region).toHaveTextContent("December 2025");
   });
 });

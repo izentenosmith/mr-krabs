@@ -510,7 +510,7 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     const group = await plot();
     act(() => group.focus());
     fireEvent.keyDown(group, { key: "1", metaKey: true });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus());
   });
 });
 

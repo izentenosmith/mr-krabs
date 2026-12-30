@@ -369,9 +369,9 @@ export function TransactionsPage({
     >
       {/* One row inside the window: the account select gives way first, and cuts its text (SB-1). */}
       <header className="flex h-11 items-center gap-3">
-        <h2 ref={title} tabIndex={-1} className="shrink-0 text-xl font-semibold focus-visible:outline-hidden">
+        <h1 ref={title} tabIndex={-1} className="shrink-0 text-xl font-semibold focus-visible:outline-hidden">
           {t("tx.title")}
-        </h2>
+        </h1>
         <label htmlFor="tx-filter" className="sr-only">
           {t("tx.filterLabel")}
         </label>

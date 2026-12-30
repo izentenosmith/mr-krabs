@@ -139,10 +139,10 @@ export function DashboardPage() {
     ) : null;
   const spendingNotAvailable = spending.isError && isNotImplemented(spending.error);
   const cashFlowHeading = (
-    <h3 className="text-base font-semibold">
+    <h2 className="text-base font-semibold">
       {t("dashboard.cashFlow")}
       <span className="text-muted-foreground ml-2 text-sm font-normal">{windowText}</span>
-    </h3>
+    </h2>
   );
 
   return (
@@ -209,10 +209,10 @@ export function DashboardPage() {
 
       <Section busy={spending.isFetching && !spending.isPending}>
         <div className="flex items-center gap-3">
-          <h3 className="text-base font-semibold">
+          <h2 className="text-base font-semibold">
             {t("dashboard.spending")}
             <span className="text-muted-foreground ml-2 text-sm font-normal">{names.inText(month)}</span>
-          </h3>
+          </h2>
           {members.length > 1 && (
             <>
               <label htmlFor="spending-member" className="sr-only">

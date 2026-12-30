@@ -54,7 +54,7 @@ describe("C13: Sin terminar", () => {
     expect(await rowOf("enero.csv")).toHaveTextContent("28 dic 2026 – 27 ene 2027");
     expect(heading("Importaciones")).not.toBeInTheDocument();
     await press("Continuar con cartola-dic.csv");
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Revisar importación" }));
     expect(at()).toBe("/import/b-1");
   });
 
