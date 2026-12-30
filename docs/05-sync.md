@@ -226,10 +226,10 @@ Each stops that direction until the data changes, and both copies stay as they w
 - Undoing an import says nothing about lines of the other Mac's imports that were joined to it, and its preview can miss an edit made with a slower clock (slice 10).
 - A backup from before a Mac was revoked brings that Mac back (slice 11).
 - A backup restored after an exchange was cut short: the other Mac may hold a change that the backup lacks, and nothing says so (slice 11).
-- What the owner changed after the backup in an account's visibility or type comes back through the partner's Mac. The restored Mac has a new device id, so it would take that for the partner's own change and keep the backup's old value (slice 11).
+- What the owner changed after the backup in an account's visibility or type comes back through the partner's Mac. If the restored Mac gets a new device id, it would take that for the partner's own change and keep the backup's old value (slice 11).
 - A clock that was once years ahead: a restore keeps its last stamp, so the other Mac refuses every change made after it (slice 11).
 - A backup restored on a new Mac: it never had the last stamps the old one gave, and may give them again (slice 11).
-- A backup restored with a new device id, when the partner's Mac ignored the deletion of an expense it never had: the restored Mac keeps the expense, and isn't told (part 2 of slice 5, before slice 11; DEC-778).
+- A backup restored with a new device id, when the partner's Mac ignored the deletion of an expense it never had: the restored Mac keeps the expense, and isn't told (part 2 of slice 5, before slice 11; DEC-778). Today's restore doesn't get there: it ends the pairing, and paired again under the backup's own id, the Mac stops with `IdentityReset`.
 
 **Only with a third Mac:**
 - What the Mac in the middle keeps to itself never reaches the third one from its author either, because the batch claims it (before a third Mac is allowed, DEC-730).
@@ -261,7 +261,7 @@ Each stops that direction until the data changes, and both copies stay as they w
     - **Open for M7:** two budget lines can also meet when rule 10 re-points one to a merged category. Merging categories on one device sums such lines; whether sync does too is not decided. This rule does not cover it.
 
 ## Open for M7
-- **Restoring a backup on a paired Mac** takes that Mac's clock and change log back to the backup's. The restored database keeps the last stamp that Mac gave, so none is given twice. When the other Mac holds a change that the backup lacks, the exchange stops with `IdentityReset`; what the user does then is still to decide (slice 11, [ADR-0017](adr/0017-backup-file-format.md#consequences)). Copying a database file back by hand, with the app closed, keeps nothing: a stamp may be given twice, and that goes unnoticed.
+- **Restoring a backup on a paired Mac** takes that Mac's clock and change log back to the backup's, and ends the pairing (REQ-813). The restored database keeps the last stamp that Mac gave, so none is given twice. Once they are paired again, if the other Mac holds a change that the backup lacks, the exchange stops with `IdentityReset`; what the user does then is still to decide (slice 11, [ADR-0017](adr/0017-backup-file-format.md#consequences)). Copying a database file back by hand, with the app closed, keeps nothing: a stamp may be given twice, and that goes unnoticed.
 - **Two "Por cobrar" for one owner and currency**, when each Mac made one before they synced. Their ids are random and rule 12 doesn't cover them ([ADR-0020](adr/0020-por-cobrar-system-account.md#consequences)).
 - The points marked M7 above: snapshots, `tree_cycle`, and budget lines that meet through rule 10.
 
