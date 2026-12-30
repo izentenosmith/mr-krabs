@@ -60,7 +60,7 @@ export function PeriodStepper({ month, onChange, unit = "month", disabled, label
       <Button
         ref={labelRef}
         variant="ghost"
-        // Wide enough for the longest month with the arrow beside it, so no step changes its width.
+        // Wide enough for the arrow to stay inside, beside the longest month.
         className={cn("min-w-44 justify-center text-sm font-medium", isCurrent && !disabled && "aria-disabled:opacity-100")}
         aria-label={t(isCurrent ? "period.current" : "period.goToCurrent", { shown: label(month), period: label(now) })}
         aria-disabled={isCurrent || disabled || undefined}

@@ -178,9 +178,9 @@ describe("F7, X-1034 · the launch banner", () => {
   });
 
   /** jsdom has no layout: the banner and its gap take 82 of the window's 768. */
-  const layout = (el: HTMLElement, bottom: number) => {
+  const layout = (el: HTMLElement, bottom: number, height = 36) => {
     el.scrollIntoView = vi.fn();
-    el.getBoundingClientRect = () => new DOMRect(0, bottom - 36, 300, 36);
+    el.getBoundingClientRect = () => new DOMRect(0, bottom - height, 300, height);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(58);
     return el.scrollIntoView;
   };
@@ -189,10 +189,10 @@ describe("F7, X-1034 · the launch banner", () => {
     ["behind its region's edge", 706, true],
     ["shown but for a border before it", 711, true],
     ["already behind the footer rows", 720, false],
-    ["under its header, scrolled past before it", 200, false],
+    ["taller than the view, cut at the top before it", 660, false, 500],
     ["behind its region's footer rows", 660, true],
     ["still shown", 620, false],
-  ])("in a page that scrolls in a region, brings back a focused row %s", async (_, bottom, scrolls) => {
+  ])("in a page that scrolls in a region, brings back a focused row %s", async (_, bottom, scrolls, height = 36) => {
     let answer: (due: unknown) => void = () => {};
     api.recurring.sinceLastRun.mockReturnValue(new Promise((r) => (answer = r)));
     renderApp("/categories");
@@ -204,7 +204,7 @@ describe("F7, X-1034 · the launch banner", () => {
     region.scrollLeft = 40;
     const row = within(region).getAllByRole("row").find((r) => r.tabIndex === 0)!;
     row.focus();
-    const scrolled = layout(row, bottom);
+    const scrolled = layout(row, bottom, height);
     row.scrollIntoView = vi.fn(() => void (region.scrollLeft = 0)); // it may move sideways too
     await act(async () => answer([occurrence]));
     await waitFor(() => expect(spoken()).toBeDefined());

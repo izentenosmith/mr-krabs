@@ -75,6 +75,7 @@ describe("PeriodStepper look (F17, Design/DEC-1058)", () => {
     // Out of the flow, and not the button's own child, which would change its padding: nothing moves.
     expect(arrow()).toHaveClass("absolute");
     expect(arrow()!.parentElement).not.toBe(label());
+    expect(label()).toHaveClass("min-w-44"); // room for it inside, beside "Septiembre 2026"
   });
 
   it("is dimmed and has no arrow while not available: pressing it does nothing", () => {
