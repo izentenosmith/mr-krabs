@@ -165,11 +165,15 @@ sequenceDiagram
 
 **A friend's share that is reimbursed** goes as still open while its reimbursement is not on the other Mac nor in the same batch, and the next batch closes it.
 
-**Only the owner changes** who sees a personal account, whose it is, its currency and its type, once their Mac has joined (DEC-739, DEC-747). `account_update` answers `CONFLICT`. A change that arrives anyway is not taken: the owner's Mac stamps its own values again. When that is the currency, the credit limit and the entries of that account that came with it stay as they were too. An account never becomes a "Por cobrar"; a new one for this Mac's member is taken (N-721).
+**Only the owner changes** who sees a personal account, whose it is and its type, once their Mac has joined (DEC-739, DEC-747). `account_update` answers `CONFLICT`. A change that arrives anyway is not taken: the owner's Mac stamps its own values again. An account never becomes a "Por cobrar"; a new one for this Mac's member is taken (N-721).
 
-**Two claims on an account of the household:** when both members make it theirs while apart, the earlier change keeps it, and the other Mac gives it up with a change of its own (DEC-757). A clock a few minutes off can decide it. A claim dated before the last change that came from that Mac is not taken for the first. A Mac hears of a claim only while the account is one both see: "Completa". Otherwise each keeps its own until part 2.
+**No account changes its currency once both Macs are paired** (DEC-767): not its owner's either. If it is wrong, a new account. One that arrives changed was forged: a personal account's owner stamps theirs again, and one of the household is `Malformed`.
 
-**The partner's private account, or one of which this member sees only the balance:** once their Mac has joined, what is on it is theirs to correct. Deleting or restoring an entry there, changing its money, and changing or archiving the account answer `CONFLICT` (DEC-759); so does changing its words when this member no longer sees the entry. One they still see, because it is shared or touches an account they see whole, keeps its date, description, note and category open to them (DEC-706, N-725). New entries still go in and arrive (DEC-749).
+**Only who created an account of the household can make it somebody's**, their own or the other person's (DEC-766, N-726). The default accounts are of whoever set up the household. The account keeps its creator in `created_by_member_id`, written once; a row that names another is `Malformed`. The other Mac answers `CONFLICT`, and a claim that arrives anyway is not taken: this Mac stamps the household's values again.
+
+**The partner's private account, or one of which this member sees only the balance:** once their Mac has joined, what is on it is theirs to correct. Deleting or restoring an entry there, changing its money, and changing or archiving the account answer `CONFLICT` (DEC-759); so does changing its words when this member no longer sees the entry. One they still see, because it is shared or touches an account they see whole, keeps its date, description, note and category open to them (DEC-706, N-725). New entries still go in and arrive (DEC-765). **Money the other member changed there before it was hidden is left out too** (DEC-765): when it was changed is a date their Mac writes. It stays on their Mac until conflicts exist (slice 6).
+
+**A transfer between the two people's private accounts** can be deleted from either Mac, as a payment between them, and recorded again. Its amount isn't edited, and neither side alone restores it (DEC-768).
 
 **A personal budget of this Mac's own member** that comes from the other member's Mac is left out, with a line in the log (DEC-762).
 
@@ -189,8 +193,7 @@ Each stops that direction until the data changes, and both copies stay as they w
 - An account handed to the other person or to the household on one Mac, while the other records on it a shared expense or a payment between the two: who paid would no longer own it (slice 6). It stops both directions. **The way out:** delete that expense or payment, or undo its split, on the Mac that recorded it, or hand the account back. In one rare case the first batch is refused over an expense both knew: the Mac that hands the account over got that expense in a batch cut short and never got the rest, and has over 1,000 rows waiting. It passes once the other direction has finished.
 - A partner added on both Macs before they synced: the household would have three members. Pairing (M8) is to prevent it, and this refusal is the safety net. When the two Macs have different households, the one that joins gets its data replaced, members included (M8/DEC-805, DEC-823). When they have the same one, because a backup from before the partner was added was restored and the partner was added again, pairing is refused and nothing changes on either Mac. **The way out:** restore the backup again, and pair without adding anyone; what was entered since the restore is lost (M8/DEC-825).
 - A change by the Mac that still has the copy of an account or an entry that has stopped being shared (slice 5): an edit, even one that had already arrived and lost to a later one; a new entry on that account; or merging two categories when a hidden entry uses one. A first join also stops when the person who joins makes an account private before its entries have arrived. Deleting the new entry doesn't help. **The way out:** its owner shares it again.
-- A change that rows or columns the other Mac was never sent don't allow, such as an account's currency when it has unsent entries (slices 5 and 6).
-- Two right changes that together break a rule of one account, such as its currency against its first entry, or a card's currency against its limit (slice 6).
+- A change that rows or columns the other Mac was never sent don't allow, such as an account's type (slices 5 and 6).
 - A budget line deleted, and its category and month given to an older line, when the deletion goes in a later batch than that line. One person alone can cause it, by merging categories with over 1,000 rows waiting (slice 8).
 
 ### Not refused, and not handled either
@@ -200,6 +203,7 @@ Each stops that direction until the data changes, and both copies stay as they w
 - An account's scope, owner or kind changed although entries that were never sent forbid it on the other Mac (slice 5).
 - An entry that pays a recurring item here and is turned into something else on the other Mac: it still counts as the payment (slice 5).
 - A split undone on a private account: the other Mac keeps the expense and the debt until part 2 (slice 5, DEC-763).
+- A shared expense moved to a private account and deleted before the next exchange: the other person can still restore it on their Mac, and the two then differ, until part 2 (slice 5, DEC-769).
 - A shared expense deleted, or a friend taken out of a split, before the other Mac had it: its words, amounts and friends still go, marked as deleted, until part 2 (slice 5, DEC-763).
 - What was held back while the other Mac's member wasn't known, and a card's link whose section is opened later: neither is sent until part 2 (slice 5, DEC-763).
 - A modified partner that opens an account already private keeps its forged copy until part 2 removes it. The owner's Mac keeps the right values (slice 5, DEC-761).
@@ -210,7 +214,7 @@ Each stops that direction until the data changes, and both copies stay as they w
 - Undoing an import says nothing about lines of the other Mac's imports that were joined to it, and its preview can miss an edit made with a slower clock (slice 10).
 - A backup from before a Mac was revoked brings that Mac back (slice 11).
 - A backup restored after an exchange was cut short: the other Mac may hold a change that the backup lacks, and nothing says so (slice 11).
-- What the owner changed after the backup in an account's visibility, type or currency comes back through the partner's Mac. The restored Mac has a new device id, so it would take that for the partner's own change and keep the backup's old value (slice 11).
+- What the owner changed after the backup in an account's visibility or type comes back through the partner's Mac. The restored Mac has a new device id, so it would take that for the partner's own change and keep the backup's old value (slice 11).
 - A clock that was once years ahead: a restore keeps its last stamp, so the other Mac refuses every change made after it (slice 11).
 - A backup restored on a new Mac: it never had the last stamps the old one gave, and may give them again (slice 11).
 
@@ -218,7 +222,7 @@ Each stops that direction until the data changes, and both copies stay as they w
 - What the Mac in the middle keeps to itself never reaches the third one from its author either, because the batch claims it (before a third Mac is allowed, DEC-730).
 - A Mac passes on what its author has made private since (before a third Mac is allowed, DEC-730).
 - A deleted `hidden` part is ignored by a Mac that never had it, so that Mac doesn't pass the deletion on: the third one keeps the part, and refuses the entry until it hears from its author (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
-- Two Macs of one person don't know they are one person's: when the type or currency of one of that person's accounts changes on one of them, each keeps its own value and the exchange never ends (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
+- Two Macs of one person don't know they are one person's: when the type of one of that person's accounts changes on one of them, each keeps its own value and the exchange never ends (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
 - Two changes made in turn can look like changes made at once (slice 6).
 - A database put back is not noticed when a change relayed by another Mac hides the gap (slice 11).
 

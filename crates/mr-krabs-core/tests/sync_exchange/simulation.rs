@@ -17,15 +17,15 @@
 //!   is on a private account stays shared;
 //! - the type of an entry changed on one copy and its category on another (6): an entry gets one
 //!   or the other;
-//! - the currency of an account changed while another copy posts to it: only an account that
-//!   nothing else posts to changes it.
+//! - the currency of an account: once two copies are paired nothing changes it (DEC-767), so with
+//!   two the runs ask for it and are refused, and with three they don't ask.
 //!
 //! It also can't produce these, so its passing says nothing about them:
 //! - with three copies, before a third Mac is allowed (DEC-730): one in the middle that keeps back
 //!   an entry it got, or passes on one that its author has hidden since;
 //! - with three copies, by the owner's ruling and only until then (DEC-754): a friend's part deleted,
 //!   by itself or with its entry, after a batch had it, which a copy that never had it doesn't
-//!   pass on; and the type or currency of an account changed on the second or the third, which are
+//!   pass on; and the type of an account changed on the second or the third, which are
 //!   one person's and don't know it, so each would keep its own. Two copies do both;
 //! - with three copies, changes of money made in turn by two that reach the third from the last
 //!   one (6);
@@ -49,8 +49,8 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
 
-use mr_krabs_core::ErrorCode;
 use mr_krabs_core::seed::seed_id;
+use mr_krabs_core::{ApiError, ErrorCode};
 
 use super::mac::{Mac, couple, food, pair, push};
 
@@ -67,7 +67,7 @@ enum Edit {
         account: Index,
         kind: Index,
     },
-    /// Of the copy's own account that has nothing but an opening balance.
+    /// Refused (DEC-767). Of the copy's own account that has nothing but an opening balance.
     ChangeCurrency {
         amount: u32,
         usd: bool,
@@ -271,7 +271,7 @@ struct World {
     made: Vec<Vec<Batch>>,
     /// Makes every name of the run its own.
     names: u32,
-    /// Each copy's own account whose currency changes.
+    /// Each copy's own account whose currency would change.
     coins: Vec<String>,
     retyped: BTreeSet<String>,
     recategorized: BTreeSet<String>,
@@ -421,8 +421,9 @@ impl World {
                 | Edit::DeletePayment(_)
                 | Edit::Buy { .. }
                 | Edit::Reimburse { .. }
+                | Edit::ChangeCurrency { .. }
         );
-        let of_the_first = matches!(edit, Edit::ChangeKind { .. } | Edit::ChangeCurrency { .. });
+        let of_the_first = matches!(edit, Edit::ChangeKind { .. });
         self.macs.len() == 3 && (of_two || (of_the_first && on != 0))
     }
 
@@ -590,7 +591,9 @@ impl World {
                 let opening = json!({ "date": "2026-11-01",
                     "amount": { "amount": amount.to_string(), "currency": currency } });
                 let changes = json!({ "currency": currency, "openingBalance": opening });
-                self.save_account(on, &self.coins[on], changes);
+                let answer = self.try_save_account(on, &self.coins[on], changes);
+                // Asked for the one it has, there is nothing to refuse.
+                assert_eq!(answer.is_err(), *usd);
             }
             Edit::ArchiveAccount(at) => {
                 // Not the ones the run posts to.
@@ -829,6 +832,10 @@ impl World {
 
     /// Saves an account with these fields changed, as the dialog does.
     fn save_account(&self, on: usize, id: &str, changes: Value) {
+        self.try_save_account(on, id, changes).unwrap();
+    }
+
+    fn try_save_account(&self, on: usize, id: &str, changes: Value) -> Result<Value, ApiError> {
         let mac = &self.macs[on];
         let account = &mac.ok("account_get", json!({ "id": id }))["account"];
         let mut input = json!({
@@ -838,7 +845,7 @@ impl World {
         for (key, value) in changes.as_object().unwrap() {
             input[key] = value.clone();
         }
-        mac.ok("account_update", json!({ "id": id, "input": input }));
+        mac.call("account_update", json!({ "id": id, "input": input }))
     }
 
     fn transfer_target(&self, on: usize) -> Option<String> {

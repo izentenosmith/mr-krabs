@@ -33,6 +33,27 @@ fn craft(from: &Mac, to: &Mac, edit: impl FnOnce(&mut Value, u64)) -> Result<u64
     to.engine.apply(&from.peer(), &bytes).map(|a| a.changed)
 }
 
+/// What the other Mac hears: the receipt, or one word for every refusal that private data may cause
+/// (M8's condition).
+fn heard(to: &Mac, from: &Mac, batch: &Value) -> Result<Vec<u8>, String> {
+    let bytes = serde_json::to_vec(batch).unwrap();
+    match to.engine.apply(&from.peer(), &bytes) {
+        Ok(applied) => Ok(applied.receipt),
+        Err(SyncError::ClockAhead | SyncError::Malformed | SyncError::Storage) => {
+            Err("refused".to_owned())
+        }
+        Err(e) => Err(format!("{e:?}")),
+    }
+}
+
+/// The next batch of `from`, to be changed before it is sent.
+fn next(from: &Mac, to: &Mac) -> (Value, u64) {
+    let good = from.batch_for(to, &to.hello_for(from)).unwrap().bytes;
+    let batch: Value = serde_json::from_slice(&good).unwrap();
+    let late = batch["to"][&from.device].as_u64().unwrap();
+    (batch, late)
+}
+
 fn row<'b>(batch: &'b mut Value, id: &str) -> &'b mut Value {
     let is_catalogue = batch["catalogue"]
         .as_array()
@@ -256,38 +277,36 @@ fn a_dead_entry_cant_rewrite_the_plan_of_another() {
     assert_eq!(a.int(&live), 1, "{answer:?}");
 }
 
+/// DEC-767. The app refuses it on both Macs, of a personal account and of the household's. Bytes that
+/// change it anyway change nothing here.
 #[test]
-fn a_currency_kept_by_the_owner_doesnt_stop_the_direction() {
-    let (mut a, b) = home("f10");
-    let opening = |amount: &str, currency: &str| {
-        json!({ "date": "2026-11-01",
-        "amount": { "amount": amount, "currency": currency } })
-    };
-    let joint = id(&a.ok(
-        "account_create",
-        json!({ "input": { "name": "Casa", "kind": "checking",
-        "currency": "CLP", "scope": "household", "visibility": "shared_full",
-        "openingBalance": opening("1000", "CLP") } }),
-    ));
+fn no_currency_changes_once_both_macs_are_paired() {
+    let (a, b) = home("currency");
+    let (open, joint) = (a.account("Corriente", "shared_full"), household(&a, "Casa"));
     exchange(&a, &b);
-    change(
-        &b,
-        &joint,
-        json!({ "scope": "personal", "ownerMemberId": b.me(),
-        "openingBalance": opening("1000", "CLP") }),
-    )
-    .unwrap();
-    a.tick();
-    change(
-        &a,
-        &joint,
-        json!({ "currency": "USD", "openingBalance": opening("10", "USD") }),
-    )
-    .unwrap();
-    assert_eq!(try_push(&a, &b).err(), None);
-    exchange(&a, &b);
-    assert_eq!(settings(&a, &joint), settings(&b, &joint));
-    assert_eq!(balance(&a, &joint), "1000");
+    for mac in [&a, &b] {
+        let before = mac.everything();
+        for account in [&open, &joint] {
+            let changed = change(mac, account, json!({ "currency": "USD" }));
+            assert_eq!(code(changed), Some(ErrorCode::Conflict));
+        }
+        assert_eq!(mac.everything(), before);
+    }
+    let sql = format!("UPDATE account SET currency_code = 'USD' WHERE id = '{joint}'");
+    b.forge("account", &joint, &sql);
+    let before = a.everything();
+    assert_eq!(try_push(&b, &a), Err(SyncError::Malformed));
+    assert_eq!(a.everything(), before);
+}
+
+/// Before the other person's Mac is paired there is nobody to disagree with.
+#[test]
+fn a_currency_still_changes_while_no_other_mac_is_paired() {
+    let (a, _b) = home("currency-alone");
+    let open = a.account("Corriente", "shared_full");
+    a.exec("UPDATE device SET paired_at = NULL WHERE is_local = 0");
+    change(&a, &open, json!({ "currency": "USD" })).unwrap();
+    assert_eq!(settings(&a, &open)[2], json!("USD"));
 }
 
 // ── One answer, whatever is stored here ──
@@ -659,9 +678,10 @@ fn what_the_partner_may_change_of_an_entry_with_a_hidden_part_arrives() {
     assert_eq!(balance(&a, &secret), "-20000");
 }
 
-/// DEC-749: made before the owner hid the account, it counts.
+/// DEC-765: made before the owner hid the account, it isn't applied either: that date could be made
+/// up. Until entry-merge offers it as a conflict it stays on the partner's Mac.
 #[test]
-fn an_amount_corrected_before_the_account_was_hidden_counts() {
+fn an_amount_corrected_before_the_account_was_hidden_waits() {
     let (mut a, b) = home("before-hiding");
     let open = a.account("Corriente", "shared_full");
     let entry = split_expense(&a, &open, "20000", &a.halves());
@@ -670,7 +690,11 @@ fn an_amount_corrected_before_the_account_was_hidden_counts() {
     a.tick();
     change(&a, &open, json!({ "visibility": "private" })).unwrap();
     assert_eq!(try_push(&b, &a).err(), None);
-    assert_eq!(balance(&a, &open), "-30000");
+    assert_eq!(balance(&a, &open), "-20000");
+    // A new entry always arrives (DEC-765).
+    b.spend(&open, &food(), "1000", "pan");
+    assert_eq!(try_push(&b, &a).err(), None);
+    assert_eq!(balance(&a, &open), "-21000");
 }
 
 /// The same, made after: the owner's amount holds and nothing stops.
@@ -932,36 +956,61 @@ fn money_never_leaves_an_account_of_this_member_for_a_hidden_one() {
     assert_eq!(get(&b, &entry)["description"], "feria");
 }
 
-// ── Whose an account is (DEC-757, DEC-759, DEC-762) ──
+// ── Whose an account is (DEC-759, DEC-762, DEC-766) ──
 
-/// Both exchange orders, and each person first once.
+/// DEC-766, N-726: whoever created it, on either Mac, and for either person. The default accounts are
+/// of whoever started the household.
 #[test]
-fn a_household_account_both_make_theirs_is_the_first_ones() {
-    for (n, (is_ana_first, is_ana_sending)) in
-        [(true, true), (true, false), (false, true), (false, false)]
-            .into_iter()
-            .enumerate()
-    {
-        let (mut a, mut b) = home(&format!("claims-{n}"));
-        let joint = household(&a, "Casa");
-        exchange(&a, &b);
-        let later = if is_ana_first { &mut b } else { &mut a };
-        later.tick();
-        for mac in [&a, &b] {
-            let mine = json!({ "scope": "personal", "ownerMemberId": mac.me() });
-            change(mac, &joint, mine).unwrap();
+fn only_who_created_a_household_account_makes_it_somebodys() {
+    let (a, b) = home("creator");
+    let (hers, his) = (household(&a, "De Ana"), household(&b, "De Beto"));
+    let default = a.text("SELECT id FROM account WHERE hlc = 0 ORDER BY id LIMIT 1");
+    exchange(&a, &b);
+    let to = |mac: &Mac| json!({ "scope": "personal", "ownerMemberId": mac.me() });
+    for (mac, account) in [(&b, &hers), (&b, &default), (&a, &his)] {
+        let before = mac.everything();
+        for whose in [&a, &b] {
+            let answer = change(mac, account, to(whose));
+            assert_eq!(code(answer), Some(ErrorCode::Conflict));
         }
-        let first = if is_ana_first { a.me() } else { b.me() };
-        if is_ana_sending {
-            exchange(&a, &b);
-        } else {
-            exchange(&b, &a);
-        }
-        for mac in [&a, &b] {
-            assert_eq!(settings(mac, &joint)[1], json!(first), "{n}");
-        }
-        assert_eq!(super::push(&a, &b) + super::push(&b, &a), 0);
+        assert_eq!(mac.everything(), before);
     }
+    change(&a, &hers, to(&b)).unwrap();
+    change(&a, &default, to(&a)).unwrap();
+    change(&b, &his, to(&b)).unwrap();
+    exchange(&a, &b);
+    for mac in [&a, &b] {
+        let owners = [&hers, &default, &his].map(|id| settings(mac, id)[1].clone());
+        assert_eq!(owners, [json!(b.me()), json!(a.me()), json!(b.me())]);
+    }
+}
+
+/// A changed app makes it its member's, or says that they created it.
+#[test]
+fn a_household_account_claimed_by_the_other_member_stays_the_households() {
+    let (a, b) = home("claimed");
+    let joint = household(&a, "Casa");
+    exchange(&a, &b);
+    let beto = b.me();
+    let sql = format!(
+        "UPDATE account SET scope = 'personal', owner_member_id = '{beto}', \
+         visibility = 'private' WHERE id = '{joint}'"
+    );
+    b.forge("account", &joint, &sql);
+    // Their Mac doesn't send one that it says is private.
+    exchange(&a, &b);
+    assert_eq!(settings(&a, &joint)[1], Value::Null);
+    let sql = format!("UPDATE account SET visibility = 'shared_full' WHERE id = '{joint}'");
+    b.forge("account", &joint, &sql);
+    exchange(&a, &b);
+    for mac in [&a, &b] {
+        assert_eq!(settings(mac, &joint)[1], Value::Null);
+    }
+    let sql = format!("UPDATE account SET created_by_member_id = '{beto}' WHERE id = '{joint}'");
+    b.forge("account", &joint, &sql);
+    let before = a.everything();
+    assert_eq!(try_push(&b, &a), Err(SyncError::Malformed));
+    assert_eq!(a.everything(), before);
 }
 
 /// A changed app says that it claimed the account before its owner did, long after both agreed.
@@ -1190,4 +1239,262 @@ fn money_on_the_partners_account_isnt_moved_to_one_they_cant_see() {
     assert_eq!(balance(&b, &theirs), balance(&a, &theirs));
     a.exec("UPDATE device SET paired_at = NULL WHERE is_local = 0");
     a.edit(&shared, json!({ "accountId": hidden[0] }));
+}
+
+// ── A transfer between two private accounts (DEC-768) ──
+
+/// Either deletes it, with the other side hidden or, until part 2, still as it was before. Where it
+/// is hidden nobody edits its amount, nor restores it from one side.
+#[test]
+fn a_transfer_between_two_private_accounts_is_deleted_from_either_mac() {
+    for (n, (is_ana_deleting, is_side_hidden)) in
+        [(true, true), (true, false), (false, true), (false, false)]
+            .into_iter()
+            .enumerate()
+    {
+        let (a, mut b) = home(&format!("transfer-{n}"));
+        let hers = a.account("De Ana", "shared_full");
+        let his = b.account("De Beto", "shared_full");
+        exchange(&a, &b);
+        let moved = id(&a.ok(
+            "tx_create",
+            json!({ "input": transfer(&hers, &his, "4000") }),
+        ));
+        exchange(&a, &b);
+        change(&a, &hers, json!({ "visibility": "private" })).unwrap();
+        change(&b, &his, json!({ "visibility": "private" })).unwrap();
+        for (mac, theirs) in [(&a, &his), (&b, &hers)] {
+            if is_side_hidden {
+                mac.exec(&format!(
+                    "UPDATE posting SET leg = 'hidden', account_id = NULL, status = NULL \
+                     WHERE account_id = '{theirs}'"
+                ));
+            }
+        }
+        b.tick();
+        let (from, to) = if is_ana_deleting { (&a, &b) } else { (&b, &a) };
+        if is_side_hidden {
+            let input = transfer(&hers, &his, "5000");
+            let edited = from.call("tx_update", json!({ "id": moved, "input": input }));
+            assert!(edited.is_err());
+        }
+        from.delete(&moved);
+        assert_eq!(try_push(from, to).err(), None);
+        for (mac, account) in [(&a, &hers), (&b, &his)] {
+            assert_eq!(get(mac, &moved)["deleted"], true, "{n}");
+            assert_eq!(balance(mac, account), "0", "{n}");
+        }
+        if is_side_hidden {
+            assert!(to.call("tx_restore", json!({ "id": moved })).is_err());
+        }
+    }
+}
+
+/// A friend paid Ana back on an account that she then gave to Beto. His Mac has the same two sides,
+/// one hidden, but it closes a share.
+#[test]
+fn a_reimbursement_is_not_a_transfer_between_two_private_accounts() {
+    let (a, b) = home("not-a-transfer");
+    let open = a.account("Corriente", "shared_full");
+    let given = a.account("Regalada", "shared_full");
+    split_expense(&a, &open, "9000", &with_everyone(&a, "Caro"));
+    let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+    let paid = id(&a.ok(
+        "reimbursement_create",
+        json!({ "input": { "participantId": friend_id(&a, "Caro"), "shareIds": [share],
+            "toAccountId": given, "date": "2026-11-25" } }),
+    ));
+    exchange(&a, &b);
+    change(&a, &given, json!({ "ownerMemberId": b.me() })).unwrap();
+    exchange(&a, &b);
+    change(&b, &given, json!({ "visibility": "private" })).unwrap();
+    assert_eq!(balance(&b, &given), "3000");
+    assert!(b.call("tx_delete", json!({ "id": paid })).is_err());
+}
+
+// ── How many devices (F61) ──
+
+/// Each device a batch names stays in what this Mac says it holds, for good.
+#[test]
+fn a_batch_that_names_hundreds_of_devices_is_malformed() {
+    let (a, b) = home("devices");
+    for (count, is_taken) in [(100, true), (300, false)] {
+        for n in 0..60 {
+            b.category(&format!("Categoría {count} {n}"));
+        }
+        let before = a.everything();
+        let answer = craft(&b, &a, |batch, late| {
+            let mut named = Vec::new();
+            for row in batch["catalogue"].as_array_mut().unwrap() {
+                for (_, field) in row["fields"].as_object_mut().unwrap() {
+                    // The last change stays Beto's, which the batch claims.
+                    if named.len() < count && field[1].is_u64() && field[1] != json!(late) {
+                        let device = format!("0190d000-0000-7000-8000-{:012}", 100 + named.len());
+                        field[2] = json!(device);
+                        named.push((device, field[1].clone()));
+                    }
+                }
+            }
+            assert_eq!(named.len(), count);
+            for (device, hlc) in named {
+                batch["held"][&device] = hlc.clone();
+                batch["to"][&device] = hlc;
+            }
+        });
+        if is_taken {
+            assert_eq!(answer.err(), None);
+        } else {
+            assert_eq!(answer, Err(SyncError::Malformed));
+            assert_eq!(a.everything(), before);
+        }
+    }
+}
+
+// ── The second review: red until each is fixed ──
+
+/// A device that nobody knows.
+const STRANGER: &str = "0190d000-0000-7000-8000-00000000abcd";
+
+fn hlc_of(mac: &Mac, id: &str, field: &str) -> u64 {
+    let sql = format!("SELECT hlc FROM field_clock WHERE entity_id = '{id}' AND field = '{field}'");
+    mac.int(&sql) as u64
+}
+/// What `b` hears for the same batch with each of these stamps on the account of `hidden`. The new
+/// description keeps the batch from being an old one.
+fn probe(
+    b: &Mac,
+    a: &Mac,
+    entry: &str,
+    hidden: &str,
+    stamps: &[(u64, &str)],
+    name: &str,
+) -> Vec<Result<Vec<u8>, String>> {
+    b.ok(
+        "tx_edit_details",
+        details(b, entry, json!({ "description": "x" })),
+    );
+    let asked = stamps.iter().enumerate();
+    asked
+        .map(|(n, (hlc, device))| {
+            let to = a.twin(&format!("{name}-{n}"));
+            let (mut batch, _) = next(b, &to);
+            batch["groups"][0]["seen"] = json!({});
+            let fields = &mut row(&mut batch, hidden)["fields"];
+            fields["leg"] = json!(["hidden"]);
+            fields["status"] = json!([null]);
+            fields["account_id"] = json!([null, hlc, device]);
+            heard(&to, b, &batch)
+        })
+        .collect()
+}
+
+/// F48.
+#[test]
+fn a_private_account_is_never_given_up_to_a_claim_by_an_unknown_device() {
+    let (a, b) = home("r48");
+    let joint = household(&a, "Casa");
+    exchange(&a, &b);
+    change(
+        &a,
+        &joint,
+        json!({ "scope": "personal", "ownerMemberId": a.me() }),
+    )
+    .unwrap();
+    let claimed = hlc_of(&a, &joint, "owner_member_id");
+    exchange(&a, &b);
+    change(&a, &joint, json!({ "visibility": "private" })).unwrap();
+    let sql = format!("UPDATE account SET sort_order = 7 WHERE id = '{joint}'");
+    b.forge("account", &joint, &sql);
+    let answer = craft(&b, &a, |batch, _| {
+        batch["held"][&a.device] = json!(i64::MAX);
+        let fields = &mut row(batch, &joint)["fields"];
+        fields["scope"] = json!(["personal", claimed - 1, STRANGER]);
+        fields["owner_member_id"] = json!([b.me(), claimed - 1, STRANGER]);
+    });
+    assert_eq!(settings(&a, &joint)[1], json!(a.me()), "{answer:?}");
+}
+
+/// F50, F51. Dated by the partner's Mac, by a stranger and by this very one.
+#[test]
+fn no_date_on_a_hidden_account_gets_another_answer() {
+    let (a, mut b) = home("r50");
+    let secret = a.account("SECRETA", "private");
+    let entry = split_expense(&a, &secret, "20000", &a.halves());
+    exchange(&a, &b);
+    b.tick();
+    let hidden = part(&a, &entry, "account");
+    let real = hlc_of(&a, &hidden, "account_id");
+    let (one, two, three) = (a.device.clone(), b.device.clone(), STRANGER.to_owned());
+    let mut stamps = Vec::new();
+    for device in [&one, &two, &three] {
+        for hlc in [real - 1, real + 1] {
+            stamps.push((hlc, device.as_str()));
+        }
+    }
+    let answers = probe(&b, &a, &entry, &hidden, &stamps, "r50");
+    // Who it says changed it may get another answer: that is in the bytes, not here.
+    for pair in answers.chunks(2) {
+        assert_eq!(pair[0], pair[1]);
+    }
+}
+
+/// F52, F55. An entry older than the hiding, changed with a date from before it.
+#[test]
+fn an_old_date_doesnt_change_money_on_a_private_account() {
+    let (mut a, mut b) = home("r52");
+    let open = a.account("Corriente", "shared_full");
+    let entry = split_expense(&a, &open, "20000", &a.halves());
+    exchange(&a, &b);
+    a.set_now(a.now() + 60_000);
+    change(&a, &open, json!({ "visibility": "private" })).unwrap();
+    let hidden_at = hlc_of(&a, &open, "visibility");
+    b.set_now(b.now() + 120_000);
+    b.edit(&entry, json!({ "description": "x" }));
+    let parts = b.lines(&format!(
+        "SELECT id FROM posting WHERE entry_id = '{entry}' UNION \
+         SELECT id FROM entry_share WHERE entry_id = '{entry}'"
+    ));
+    let answer = craft(&b, &a, |batch, _| {
+        for id in &parts {
+            let amount = &mut row(batch, id)["fields"]["amount_minor"];
+            let tenfold = amount[0].as_i64().unwrap() * 10;
+            *amount = json!([tenfold, hidden_at - 1, STRANGER]);
+        }
+    });
+    assert_eq!(balance(&a, &open), "-20000", "{answer:?}");
+    // Something new, or there would be no batch.
+    b.edit(&entry, json!({ "description": "y" }));
+    let deleted = craft(&b, &a, |batch, _| {
+        for id in parts.iter().chain([&entry]) {
+            row(batch, id)["fields"]["deleted"] = json!([1, hidden_at - 1, STRANGER]);
+        }
+    });
+    assert_eq!(get(&a, &entry)["deleted"], false, "{deleted:?}");
+}
+
+/// F59.
+#[test]
+fn a_deleted_payment_is_not_brought_back_by_the_other_mac() {
+    let (a, mut b) = home("r59");
+    let theirs = b.account("De Beto", "shared_full");
+    exchange(&a, &b);
+    let secret = a.account("SECRETA", "private");
+    let paid = pay(&a, &secret, &theirs, "4000");
+    exchange(&a, &b);
+    a.delete(&paid);
+    exchange(&a, &b);
+    b.tick();
+    for (table, id) in [("journal_entry", paid.clone())].into_iter().chain(
+        b.lines(&format!("SELECT id FROM posting WHERE entry_id = '{paid}'"))
+            .into_iter()
+            .map(|id| ("posting", id)),
+    ) {
+        b.forge(
+            table,
+            &id,
+            &format!("UPDATE {table} SET deleted = 0 WHERE id = '{id}'"),
+        );
+    }
+    let answer = try_push(&b, &a);
+    assert_eq!(get(&a, &paid)["deleted"], true, "{answer:?}");
 }

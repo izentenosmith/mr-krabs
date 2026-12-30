@@ -179,33 +179,49 @@ impl App {
         })
     }
 
-    /// Who sees a personal account, whose it is, its currency and its type are its owner's to
-    /// change, once their Mac has joined (DEC-739, DEC-747).
+    /// Once both Macs are paired, who sees a personal account, whose it is and its type are its
+    /// owner's to change (DEC-739, DEC-747); an account of the household becomes somebody's only by
+    /// who created it (DEC-766); and no currency changes (DEC-767).
     fn ensure_mine_to_change(
         &self,
         old: &AccountRow,
         new: &AccountRow,
         me: &str,
     ) -> Result<(), ApiError> {
+        let has_joined = |member: &Option<String>| -> Result<bool, ApiError> {
+            Ok(match member {
+                Some(m) if m != me => self.store.has_joined(m)?,
+                _ => false,
+            })
+        };
+        let conflict = |message: &str| Err(ApiError::new(ErrorCode::Conflict, message));
         let of = |a: &AccountRow| {
             [
                 a.scope.clone(),
                 a.visibility.clone(),
-                a.currency_code.clone(),
                 a.kind.clone(),
                 a.owner_member_id.clone().unwrap_or_default(),
             ]
         };
-        match &old.owner_member_id {
-            Some(owner) if owner != me && of(old) != of(new) && self.store.has_joined(owner)? => {
-                Err(ApiError::new(
-                    ErrorCode::Conflict,
-                    "only its owner changes who sees the account, whose it is, its currency and \
-                     its type",
-                ))
-            }
-            _ => Ok(()),
+        if of(old) != of(new) && has_joined(&old.owner_member_id)? {
+            return conflict(
+                "only its owner changes who sees the account, whose it is and its type",
+            );
         }
+        if old.scope != new.scope
+            && old.scope == "household"
+            && has_joined(&self.store.account_creator(&old.id)?)?
+        {
+            return conflict("only who created an account of the household can make it somebody's");
+        }
+        if old.currency_code != new.currency_code {
+            for member in self.store.members()? {
+                if has_joined(&Some(member.id))? {
+                    return conflict("an account's currency is fixed once both Macs are paired");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The other member's private account, or one of which this member sees only the balance, once

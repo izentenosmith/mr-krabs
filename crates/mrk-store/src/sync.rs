@@ -57,8 +57,9 @@ static TABLES: [Table; 12] = [
         ..table("category", Place::Catalogue)
     },
     Table {
-        // Only the app makes a "Por cobrar", and only as a new account (N-721).
-        fixed: &["system_role"],
+        // Only the app makes a "Por cobrar", and only as a new account (N-721). Who created an
+        // account decides whose it becomes (DEC-766).
+        fixed: &["system_role", "created_by_member_id"],
         ..table("account", Place::Catalogue)
     },
     table("external_participant", Place::Catalogue),
@@ -99,7 +100,8 @@ const fn table(name: &'static str, place: Place) -> Table {
     }
 }
 
-/// What only its owner decides about a personal account (DEC-739).
+/// What only its owner decides about a personal account (DEC-739). Once both Macs are paired not
+/// even they change its currency (DEC-767): one that comes changed was forged.
 const OWNERS: [&str; 5] = [
     "scope",
     "owner_member_id",
@@ -107,6 +109,13 @@ const OWNERS: [&str; 5] = [
     "currency_code",
     "kind",
 ];
+
+/// What makes an account of the household somebody's: for who created it only (DEC-766).
+const CLAIM: [&str; 3] = ["scope", "owner_member_id", "visibility"];
+
+/// Most devices whose changes this Mac follows. A batch may name any, and each stays for good in
+/// what this Mac says it holds, which has to fit in a hello.
+const MAX_DEVICES: usize = 200;
 
 /// `local_setting` key of a device whose join is final.
 const JOINED: &str = "sync.join_final.";
@@ -286,8 +295,6 @@ impl Store {
         let can_claim = |s: &Stamp| s.device == me || held.holds(s);
         let mut lacks = Vec::new();
         let mut pending = Vec::new();
-        // Accounts whose currency the peer has to change.
-        let mut converted = HashSet::new();
         let mut changed = changed_since(conn, peer, &payload.from)?;
         if is_joining {
             changed.extend(catalogue(conn)?);
@@ -303,21 +310,7 @@ impl Store {
             }
             let claimed: Vec<Stamp> = lacking.iter().filter(|s| can_claim(s)).cloned().collect();
             if table.place == Place::Catalogue {
-                let currency = rows[0].fields.get("currency_code");
-                if table.name == "account"
-                    && currency
-                        .and_then(|f| f.stamp.as_ref())
-                        .is_some_and(|s| lacking.contains(s))
-                {
-                    converted.insert(id);
-                }
                 payload.catalogue.extend(rows);
-                lacks.extend(claimed);
-            } else if follows_a_currency(&rows, &converted) {
-                payload.groups.push(Group {
-                    seen: seen(conn, &rows)?,
-                    rows,
-                });
                 lacks.extend(claimed);
             } else if !claimed.is_empty() {
                 pending.push(Pending {
@@ -541,17 +534,6 @@ fn knows(peer: &str, held: &Position, rows: &[Row]) -> bool {
     stamps.all(|s| s.device == peer || held.holds(s))
 }
 
-/// One of these postings took a new currency from an account in `converted`. The two must arrive
-/// together: a posting's currency is its account's.
-fn follows_a_currency(rows: &[Row], converted: &HashSet<String>) -> bool {
-    rows.iter().any(|r| {
-        text(r, "account_id").is_some_and(|a| converted.contains(a))
-            // `entry_id` keeps the stamp the posting was made with.
-            && r.fields.get("currency_code").map(|f| &f.stamp)
-                != r.fields.get("entry_id").map(|f| &f.stamp)
-    })
-}
-
 /// A row, or an entry with its parts, as `viewer` may see it; `None` when they may not.
 ///
 /// A member sees an entry when they see one of its accounts whole, or when it is household data
@@ -754,22 +736,9 @@ fn mask_for(conn: &Connection, row: &mut Row, viewer: Viewer<'_>) -> Result<()> 
 /// may not see: the one thing they are told of it (DEC-758). `None` for one that was never there. A
 /// later move between two hidden accounts changes nothing.
 fn left_what_they_see(conn: &Connection, id: &str, viewer: Viewer<'_>) -> Result<Option<Stamp>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT hlc, device_id, fields_json FROM change_log \
-         WHERE entity = 'posting' AND entity_id = ?1 ORDER BY hlc, device_id",
-    )?;
-    let found = stmt.query_map([id], |r| {
-        let stamp = Stamp {
-            hlc: stored_hlc(r.get(0)?),
-            device: r.get(1)?,
-        };
-        Ok((stamp, r.get::<_, String>(2)?))
-    })?;
     let (mut leg, mut account_id): (Option<String>, Option<String>) = (None, None);
     let (mut was_seen, mut left) = (false, None);
-    for change in found {
-        let (stamp, fields) = change?;
-        let fields: Map<String, Json> = serde_json::from_str(&fields).unwrap_or_default();
+    for (stamp, fields) in logged_changes(conn, "posting", id)? {
         let new = |f: &str| fields.get(f).map(|c| c["new"].as_str().map(str::to_owned));
         let (new_leg, new_account) = (new("leg"), new("account_id"));
         if new_leg.is_none() && new_account.is_none() {
@@ -1005,14 +974,6 @@ impl Change<'_> {
         let is_there = self.shown.as_ref().is_some_and(is_hidden);
         is_there && !self.mine.as_ref().is_some_and(is_hidden)
     }
-
-    /// What this Mac masks in this row for the other one.
-    fn is_masked(&self, field: &str) -> bool {
-        match (&self.mine, &self.shown) {
-            (Some(mine), Some(shown)) => mine.fields.get(field) != shown.fields.get(field),
-            _ => false,
-        }
-    }
 }
 
 /// Fields of a row that stay as they are here, stamped again so that the other Mac takes them back.
@@ -1020,8 +981,6 @@ struct Kept<'p> {
     entity: &'static str,
     theirs: &'p Row,
     fields: Vec<&'p str>,
-    /// What was not taken, to log it first: an entry sent back has to say that it was seen.
-    lost: Option<Change<'p>>,
 }
 
 impl Write<'_> {
@@ -1039,6 +998,13 @@ impl Write<'_> {
             self.store().member_of(peer)?,
         );
         let (member, viewer) = (mine.as_deref(), theirs.as_deref());
+        let mut devices = self.store().held()?;
+        for (device, hlc) in payload.to.iter() {
+            devices.raise(device, hlc);
+        }
+        if devices.iter().count() > MAX_DEVICES {
+            return Err(SyncError::Malformed);
+        }
         // Also of the rows that are left out: the batch's position counts them.
         if is_clock_ahead(payload.rows().flat_map(Row::stamps), self.store().now_ms()) {
             return Err(SyncError::ClockAhead);
@@ -1049,8 +1015,6 @@ impl Write<'_> {
         let mut kept: Vec<Kept<'_>> = Vec::new();
         // Entries whose money is this Mac's alone to change.
         let mut held_here: HashSet<&str> = HashSet::new();
-        // Accounts the other member made theirs before this one did.
-        let mut yielded: Vec<&Row> = Vec::new();
         for rows in self.open_rows(payload, (peer, viewer), (me, member))? {
             let mut group = Vec::new();
             for theirs in rows {
@@ -1074,44 +1038,38 @@ impl Write<'_> {
                         .iter()
                         .any(|f| m.fields[*f].value != theirs.fields[*f].value)
                 };
-                if mine.as_ref().is_some_and(is_refixed) {
-                    return Err(SyncError::Malformed);
-                }
-                let mut won = winners(mine.as_ref(), theirs, me, self.store().now_ms())?;
-                let is_moved = mine
+                // Of a personal one, its owner's Mac gives it back: see `not_theirs`.
+                let is_recoined = |m: &Row| {
+                    m.table == "account"
+                        && text(m, "scope") == Some("household")
+                        && text(m, "currency_code") != text(theirs, "currency_code")
+                };
+                if mine
                     .as_ref()
-                    .is_some_and(|mine| take_move_whole(mine, theirs, &mut won));
-                if let Some(mine) = mine.as_ref().filter(|m| is_of(m, member, viewer))
-                    && !was_taken_here(conn, mine, theirs, me)?
+                    .is_some_and(|m| is_refixed(m) || is_recoined(m))
                 {
-                    let mut owners = owners_fields(mine, theirs, &won);
-                    match self.contest(payload, mine, theirs, viewer)? {
-                        Some(Claim::Theirs) => {
-                            won.retain(|f| !OWNERS.contains(f));
-                            owners.clear();
-                            yielded.push(theirs);
-                        }
-                        // They find out from the claim itself. Stamped again, it would look later
-                        // than theirs. The currency has entries that depend on it.
-                        Some(Claim::MineUnknown) => {
-                            won.retain(|f| !owners.contains(f));
-                            owners.retain(|f| *f == "currency_code");
-                        }
-                        Some(Claim::Mine) | None => {}
-                    }
-                    if !owners.is_empty() {
-                        won.retain(|f| !owners.contains(f));
-                        kept.push(Kept {
-                            entity: table.name,
-                            theirs,
-                            fields: owners,
-                            lost: None,
-                        });
-                    }
+                    return Err(SyncError::Malformed);
                 }
                 let mut shown = mine.clone();
                 if let Some(row) = &mut shown {
                     mask_for(conn, row, viewer)?;
+                }
+                let told = mine.as_ref().zip(shown.as_ref());
+                let told = told.map(|(mine, shown)| only_told(mine, shown, theirs));
+                let mut won = winners(told.as_ref(), theirs, me, self.store().now_ms())?;
+                let is_moved = mine
+                    .as_ref()
+                    .is_some_and(|mine| take_move_whole(mine, theirs, &mut won));
+                if let Some(mine) = &mine {
+                    let fields = not_theirs(conn, mine, theirs, &won, (me, member, viewer))?;
+                    if !fields.is_empty() {
+                        won.retain(|f| !fields.contains(f));
+                        kept.push(Kept {
+                            entity: table.name,
+                            theirs,
+                            fields,
+                        });
+                    }
                 }
                 group.push(Change {
                     table,
@@ -1125,23 +1083,13 @@ impl Write<'_> {
             if keep_money(conn, rows, &mut group, (member, viewer))? {
                 held_here.insert(rows[0].id.as_str());
             }
-            for c in &mut group {
-                c.won = std::mem::take(&mut c.won)
-                    .into_iter()
-                    .filter(|f| !c.is_masked(f))
-                    .collect();
-            }
             changes.append(&mut group);
         }
-        keep_currencies(payload, &mut changes, &mut kept);
         changes.retain(|c| !c.won.is_empty());
         let changed: HashSet<(&str, &str)> = changes
             .iter()
             .map(|c| (c.table.name, c.theirs.id.as_str()))
             .collect();
-        if changes.iter().any(mixes_currencies) {
-            return Err(SyncError::Storage);
-        }
         let is_open = |g: &&Group| !held_here.contains(g.rows[0].id.as_str());
         for group in payload.groups.iter().filter(is_open) {
             if money_side_met(conn, payload, group, viewer)? {
@@ -1161,15 +1109,8 @@ impl Write<'_> {
             self.write_change(c)?;
         }
 
-        for theirs in &yielded {
-            self.yield_account(theirs)?;
-        }
-
         // Stamped again, so that the other Mac takes them back.
         for k in &kept {
-            if let Some(lost) = &k.lost {
-                self.log_change(lost)?;
-            }
             let after = k.theirs.stamps().map(|s| s.hlc).max().unwrap_or_default();
             self.store()
                 .restamp(self.tx(), k.entity, &k.theirs.id, &k.fields, after)?;
@@ -1177,14 +1118,14 @@ impl Write<'_> {
 
         check_result(conn, payload, &changed, member)?;
         let handed_over = changes.iter().filter(|c| is_handed_over(c));
-        for account in handed_over.map(|c| c.theirs).chain(yielded.iter().copied()) {
+        for account in handed_over.map(|c| c.theirs) {
             if has_unknown_payment(conn, &account.id, (peer, viewer), &payload.held)? {
                 return Err(SyncError::Storage);
             }
         }
         self.hold(&payload.to, me)?;
         Ok(Merged {
-            changed: (changes.len() + yielded.len()) as u64,
+            changed: changes.len() as u64,
             entries: payload
                 .groups
                 .iter()
@@ -1221,9 +1162,7 @@ impl Write<'_> {
             if is_lost_here(conn, rows, member)? {
                 // Slice 11 decides what the person sees of it.
                 tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
-            } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str()))
-                || self.is_yielded(payload, &rows[0], (member, viewer))?
-            {
+            } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
                 open.push(rows);
             } else if takes_over(conn, &rows[0], peer, member, viewer)? {
                 tracing::warn!(account = %rows[0].id, "only its owner changes who sees an account");
@@ -1234,116 +1173,36 @@ impl Write<'_> {
         Ok(open)
     }
 
-    /// Both members made the same account of the household theirs, neither knowing. The first one
-    /// keeps it (DEC-757). `None` when that is not what happened.
-    fn contest(
-        &self,
-        payload: &Payload,
-        mine: &Row,
-        theirs: &Row,
-        viewer: Viewer<'_>,
-    ) -> Result<Option<Claim>> {
-        let is_claim =
-            text(theirs, "scope") == Some("personal") && text(theirs, "owner_member_id") == viewer;
-        let stamp = &theirs.fields["owner_member_id"].stamp;
-        let (true, Some(stamp)) = (is_claim, stamp) else {
-            return Ok(None);
-        };
-        let Some(claim) = claimed_from_household(self.tx(), mine)? else {
-            return Ok(None);
-        };
-        // One this Mac should have had already is not news: its date was made up.
-        let is_first = *stamp < claim && !self.store().held()?.holds(stamp);
-        Ok(Some(if is_first {
-            Claim::Theirs
-        } else if payload.held.holds(&claim) {
-            Claim::Mine
-        } else {
-            Claim::MineUnknown
-        }))
-    }
-
-    /// A private account of this Mac that the other member had claimed first.
-    fn is_yielded(
-        &self,
-        payload: &Payload,
-        theirs: &Row,
-        (member, viewer): (Viewer<'_>, Viewer<'_>),
-    ) -> Result<bool> {
-        let Some(table) = Table::named(&theirs.table).filter(|t| t.name == "account") else {
-            return Ok(false);
-        };
-        match read(self.tx(), table, &theirs.id)?.filter(|m| is_of(m, member, viewer)) {
-            Some(mine) => Ok(matches!(
-                self.contest(payload, &mine, theirs, viewer)?,
-                Some(Claim::Theirs)
-            )),
-            None => Ok(false),
-        }
-    }
-
-    /// Takes what an account's owner decides from `theirs`, as a change of this Mac: its claim was
-    /// later, and only a later change yet undoes it on both.
-    fn yield_account(&self, theirs: &Row) -> Result<()> {
-        let sets: Vec<String> = (2..)
-            .zip(OWNERS)
-            .map(|(n, f)| format!("{f} = ?{n}"))
-            .collect();
-        let sql = format!("UPDATE account SET {} WHERE id = ?1", sets.join(", "));
-        let values = OWNERS
-            .iter()
-            .map(|f| column_value(&theirs.fields[*f].value));
-        let values = std::iter::once(Sql::Text(theirs.id.clone())).chain(values);
-        self.store().track(
-            self.tx(),
-            "account",
-            &theirs.id,
-            Visibility::Household,
-            |tx| {
-                tx.execute(&sql, params_from_iter(values))?;
-                Ok(())
-            },
-        )
-    }
-
     /// An entry of an older batch that comes late: all of it is known. What was deleted before this
     /// Mac had it, a part or the entry, left nothing here, and would come back to life.
     fn is_late(&self, payload: &Payload, rows: &[Row]) -> Result<bool> {
         let Some(table) = Table::named(&rows[0].table).filter(|t| t.place == Place::Entry) else {
             return Ok(false);
         };
-        let held = self.store().held()?;
-        let mut logged = self.tx().prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM change_log WHERE device_id = ?1 AND hlc = ?2)",
-        )?;
-        for s in rows.iter().flat_map(Row::stamps) {
-            let is_known = held.holds(s)
-                || logged.query_row(params![s.device, column_hlc(s.hlc)], |r| {
-                    r.get::<_, bool>(0)
-                })?;
-            if !is_known {
-                return Ok(false);
-            }
+        if !self.are_known(rows.iter().flat_map(Row::stamps))? {
+            return Ok(false);
         }
-        Ok(held.covers(&payload.to) || read(self.tx(), table, &rows[0].id)?.is_some())
+        let brings_nothing = self.store().held()?.covers(&payload.to);
+        Ok(brings_nothing || read(self.tx(), table, &rows[0].id)?.is_some())
     }
 
     /// These rows hold no change this Mac hasn't had. It is told from what the sender knows already,
     /// never from the stamps here: about a row this Mac keeps to itself, the answer to one stamp
     /// after another would say when it changed.
     fn is_old_news(&self, rows: &[Row], me: &str) -> Result<bool> {
+        let stamps = rows.iter().flat_map(Row::stamps);
+        self.are_known(stamps.filter(|s| s.device != me))
+    }
+
+    /// This Mac has had all of these changes: it holds them, or one came with a batch that could not
+    /// claim it yet, and won.
+    fn are_known<'s>(&self, stamps: impl Iterator<Item = &'s Stamp>) -> Result<bool> {
         let held = self.store().held()?;
-        // One that came with a batch that could not claim it yet, and won.
         let mut logged = self.tx().prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM change_log WHERE device_id = ?1 AND hlc = ?2)",
         )?;
-        for s in rows.iter().flat_map(Row::stamps) {
-            if s.device != me
-                && !held.holds(s)
-                && !logged.query_row(params![s.device, column_hlc(s.hlc)], |r| {
-                    r.get::<_, bool>(0)
-                })?
-            {
+        for s in stamps.filter(|s| !held.holds(s)) {
+            if !logged.query_row(params![s.device, column_hlc(s.hlc)], |r| r.get(0))? {
                 return Ok(false);
             }
         }
@@ -1570,34 +1429,17 @@ fn is_of(row: &Row, member: Viewer<'_>, sender: Viewer<'_>) -> bool {
     row.table == "account" && member != sender && Account::of_row(row).belongs_to(member)
 }
 
-/// Who made an account of the household theirs first.
-enum Claim {
-    Theirs,
-    /// And their Mac knew.
-    Mine,
-    MineUnknown,
-}
-
-/// The last change by which this account of the household became its owner's.
-fn claimed_from_household(conn: &Connection, mine: &Row) -> Result<Option<Stamp>> {
-    let owner = text(mine, "owner_member_id");
-    for (stamp, fields) in account_changes(conn, &mine.id)? {
-        let was = |f: &str| fields.get(f).and_then(|c| c["old"].as_str());
-        let is = |f: &str| fields.get(f).and_then(|c| c["new"].as_str());
-        if was("scope") == Some("household") && is("scope") == Some("personal") {
-            return Ok((is("owner_member_id") == owner).then_some(stamp));
-        }
-    }
-    Ok(None)
-}
-
-/// The logged changes of an account, newest first.
-fn account_changes(conn: &Connection, id: &str) -> Result<Vec<(Stamp, Map<String, Json>)>> {
+/// The logged changes of a row, oldest first.
+fn logged_changes(
+    conn: &Connection,
+    entity: &str,
+    id: &str,
+) -> Result<Vec<(Stamp, Map<String, Json>)>> {
     let mut stmt = conn.prepare_cached(
         "SELECT hlc, device_id, fields_json FROM change_log \
-         WHERE entity = 'account' AND entity_id = ?1 ORDER BY hlc DESC, device_id DESC",
+         WHERE entity = ?1 AND entity_id = ?2 ORDER BY hlc, device_id",
     )?;
-    let found = stmt.query_map([id], |r| {
+    let found = stmt.query_map([entity, id], |r| {
         let stamp = Stamp {
             hlc: stored_hlc(r.get(0)?),
             device: r.get(1)?,
@@ -1638,17 +1480,64 @@ fn is_my_budget(row: &Row, member: Viewer<'_>, sender: Viewer<'_>) -> bool {
         && text(row, "member_id") == member
 }
 
-/// Of the fields that `won`, those that only its owner may change and would change.
-fn owners_fields<'p>(mine: &Row, theirs: &Row, won: &[&'p str]) -> Vec<&'p str> {
-    let is_owners =
-        |f: &&str| OWNERS.contains(f) && mine.fields[*f].value != theirs.fields[*f].value;
-    won.iter().copied().filter(is_owners).collect()
+/// This Mac's row as it is compared with `theirs`. What the other Mac isn't told never loses to it,
+/// and never answers for the date it came with: two answers would tell when it changed.
+fn only_told(mine: &Row, shown: &Row, theirs: &Row) -> Row {
+    let mut told = mine.clone();
+    for (name, field) in &mut told.fields {
+        if mine.fields.get(name) != shown.fields.get(name) {
+            field.stamp = theirs.fields.get(name).and_then(|f| f.stamp.clone());
+        }
+    }
+    told
+}
+
+/// Of the fields of an account that `won`, those that the member who sends them may not change: what
+/// its owner decides (DEC-739), and whose an account of the household becomes, for who created it
+/// (DEC-766).
+fn not_theirs<'p>(
+    conn: &Connection,
+    mine: &Row,
+    theirs: &Row,
+    won: &[&'p str],
+    (me, member, viewer): (&str, Viewer<'_>, Viewer<'_>),
+) -> Result<Vec<&'p str>> {
+    let is_claim = mine.table == "account"
+        && text(mine, "scope") == Some("household")
+        && text(theirs, "scope") == Some("personal");
+    let fields: &[&str] = if is_claim && text(mine, "created_by_member_id") != viewer {
+        &CLAIM
+    } else if is_of(mine, member, viewer)
+        && !was_taken_here(conn, mine, theirs, me)?
+        && !was_claimed_here(conn, mine, me)?
+    {
+        &OWNERS
+    } else {
+        &[]
+    };
+    let is_kept = |f: &&str| fields.contains(f) && mine.fields[*f].value != theirs.fields[*f].value;
+    Ok(won.iter().copied().filter(is_kept).collect())
+}
+
+/// This Mac made an account of the household its member's, who had not created it (DEC-766). Only
+/// bytes nobody's app writes do that, and defending it would go back and forth forever.
+fn was_claimed_here(conn: &Connection, mine: &Row, me: &str) -> Result<bool> {
+    if text(mine, "created_by_member_id") == text(mine, "owner_member_id") {
+        return Ok(false);
+    }
+    let changes = logged_changes(conn, "account", &mine.id)?;
+    let claim = changes.iter().rev().find(|(_, fields)| {
+        let scope = fields.get("scope");
+        scope.is_some_and(|c| c["old"] == "household" && c["new"] == "personal")
+    });
+    Ok(claim.is_some_and(|(stamp, _)| stamp.device == me))
 }
 
 /// The Mac that has an account the other may not see is the one that changes the money of its
-/// entries: the amount, the account, the split and their deletion (DEC-706 Q8). A payment between
-/// the two can be deleted from either. What the other changed before the account was hidden counts
-/// (DEC-749), but for which account it is. The rest is left out: the sender gets the same answer.
+/// entries: the amount, the account, the split and their deletion (DEC-706 Q8), also when the other
+/// changed it before the account was hidden: that date could be made up (DEC-765). A payment between
+/// the two, or a transfer between their private accounts, can be deleted from either (DEC-768). The
+/// rest is left out: the sender gets the same answer.
 ///
 /// Whether something was left out.
 fn keep_money(
@@ -1663,13 +1552,11 @@ fn keep_money(
     let Some(entry) = read(conn, table, &rows[0].id)? else {
         return Ok(false);
     };
-    let mut hidden_since: Option<Hlc> = None;
-    for part in parts(conn, &entry)? {
-        let is_leg = part.table == "posting" && (is_dead(&entry) || !is_dead(&part));
-        if let Some(id) = text(&part, "account_id").filter(|_| is_leg)
-            && let Some(since) = not_seen_since(conn, id, viewer)?
-        {
-            hidden_since = Some(hidden_since.map_or(since, |s| s.min(since)));
+    let parts = parts(conn, &entry)?;
+    let mut is_hidden_there = false;
+    for part in parts.iter().filter(|p| is_leg_of(&entry, p)) {
+        if let Some(id) = text(part, "account_id") {
+            is_hidden_there |= account(conn, id)?.is_some_and(|a| !a.is_whole_for(viewer));
         }
     }
     // Money leaves an account for a hidden one of the other member's, never one of this member's.
@@ -1680,22 +1567,18 @@ fn keep_money(
             takes_mine |= account(conn, id)?.is_some_and(|a| a.belongs_to(member));
         }
     }
-    if hidden_since.is_none() && !takes_mine {
+    if !is_hidden_there && !takes_mine {
         return Ok(false);
     }
-    let since = hidden_since.unwrap_or_default();
-    let is_payment = text(&entry, "kind") == Some("settlement");
+    let is_eithers = text(&entry, "kind") == Some("settlement")
+        || is_between_private(conn, &entry, &parts, (member, viewer))?;
     let is_free = |c: &Change<'_>, field: &str| {
         let is_words = c.table.descriptive.contains(&field);
         let is_confirmed = c.table.name == "posting" && field == "status";
         let is_open = c.mine.is_some() && !c.is_hidden_there() && (is_words || is_confirmed);
-        is_open || (is_payment && c.mine.is_some() && field == "deleted")
+        is_open || (is_eithers && c.mine.is_some() && field == "deleted" && is_dead(c.theirs))
     };
-    let is_early = |c: &Change<'_>, field: &str| {
-        let stamp = c.theirs.fields[field].stamp.as_ref();
-        !c.is_masked(field) && stamp.is_none_or(|s| s.hlc < since)
-    };
-    let is_taken = |c: &Change<'_>| c.won.iter().all(|f| is_free(c, f) || is_early(c, f));
+    let is_taken = |c: &Change<'_>| c.won.iter().all(|f| is_free(c, f));
     if !takes_mine && group.iter().all(is_taken) {
         return Ok(false);
     }
@@ -1711,69 +1594,43 @@ fn keep_money(
     Ok(true)
 }
 
-/// Since when `viewer` may not see this account, by the last change of what decides it; `None` when
-/// they may. A "Por cobrar" was never seen.
-fn not_seen_since(conn: &Connection, id: &str, viewer: Viewer<'_>) -> Result<Option<Hlc>> {
-    let row = Table::named("account").map(|t| read(conn, t, id));
-    let Some(row) = row.transpose()?.flatten() else {
-        return Ok(None);
-    };
-    let account = Account::of_row(&row);
-    if account.is_whole_for(viewer) {
-        return Ok(None);
-    }
-    if account.is_receivable {
-        return Ok(Some(Hlc::default()));
-    }
-    let decides = ["scope", "owner_member_id", "visibility"];
-    let stamps = decides.iter().filter_map(|f| row.fields[*f].stamp.as_ref());
-    Ok(Some(stamps.map(|s| s.hlc).max().unwrap_or_default()))
+/// A posting that counts: of a deleted entry, those it was deleted with.
+fn is_leg_of(entry: &Row, part: &Row) -> bool {
+    part.table == "posting" && (is_dead(entry) || !is_dead(part))
 }
 
-/// An account whose currency stays as it is here keeps its credit limit and its entries in it too.
-/// Taken by halves they would not fit together, and that direction would stop.
-fn keep_currencies<'p>(payload: &'p Payload, changes: &mut [Change<'p>], kept: &mut Vec<Kept<'p>>) {
-    let accounts: HashSet<&str> = kept
-        .iter()
-        .filter(|k| k.fields.contains(&"currency_code"))
-        .map(|k| k.theirs.id.as_str())
-        .collect();
-    if accounts.is_empty() {
-        return;
-    }
-    let is_on_one = |r: &Row| text(r, "account_id").is_some_and(|a| accounts.contains(a));
-    let groups = payload.groups.iter().map(|g| &g.rows);
-    let left_out: HashSet<(&str, &str)> = groups
-        .filter(|rows| rows.iter().any(is_on_one))
-        .flatten()
-        .map(|r| (r.table.as_str(), r.id.as_str()))
-        .collect();
-    for c in changes {
-        let is_account = c.table.name == "account" && accounts.contains(c.theirs.id.as_str());
-        let is_left_out = |f: &str| {
-            left_out.contains(&(c.table.name, c.theirs.id.as_str()))
-                || (is_account && f == "credit_limit_minor")
-        };
-        let (fields, won): (Vec<_>, Vec<_>) = std::mem::take(&mut c.won)
-            .into_iter()
-            .partition(|f| is_left_out(f));
-        c.won = won;
-        if c.mine.is_some() && !fields.is_empty() {
-            kept.push(Kept {
-                entity: c.table.name,
-                theirs: c.theirs,
-                lost: (!is_account).then(|| Change {
-                    table: c.table,
-                    theirs: c.theirs,
-                    mine: c.mine.clone(),
-                    shown: None,
-                    won: fields.clone(),
-                    is_moved: false,
-                }),
-                fields,
-            });
+/// A transfer from the private account of one member to the other's (DEC-768). Until part 2 this Mac
+/// may still have the other's as it was before it was hidden, so it doesn't ask. A friend's reimbursement looks the same on the Mac that has only its hidden part, but
+/// closes a share.
+fn is_between_private(
+    conn: &Connection,
+    entry: &Row,
+    parts: &[Row],
+    (member, viewer): (Viewer<'_>, Viewer<'_>),
+) -> Result<bool> {
+    let (mut has_mine, mut has_theirs) = (false, false);
+    for leg in parts.iter().filter(|p| is_leg_of(entry, p)) {
+        match (text(leg, "leg"), text(leg, "account_id")) {
+            (Some("category"), _) => return Ok(false),
+            (Some("hidden"), _) => has_theirs = true,
+            (_, Some(id)) => {
+                let Some(a) = account(conn, id)?.filter(|a| !a.is_receivable) else {
+                    continue;
+                };
+                has_mine |= a.belongs_to(member) && !a.is_whole_for(viewer);
+                has_theirs |= a.belongs_to(viewer);
+            }
+            _ => {}
         }
     }
+    let closes_a_share = || -> Result<bool> {
+        Ok(conn
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM entry_share WHERE settled_entry_id = ?1)",
+            )?
+            .query_row([&entry.id], |r| r.get(0))?)
+    };
+    Ok(has_mine && has_theirs && !closes_a_share()?)
 }
 
 /// An entry that names the plan of another one of this Mac. Each purchase has its own, and with it
@@ -1820,7 +1677,7 @@ fn was_taken_here(conn: &Connection, mine: &Row, theirs: &Row, me: &str) -> Resu
     let member = text(mine, "owner_member_id");
     // The last owner before this one, perhaps by way of the household.
     let mut last = None;
-    for (stamp, fields) in account_changes(conn, &mine.id)? {
+    for (stamp, fields) in logged_changes(conn, "account", &mine.id)?.into_iter().rev() {
         let Some(change) = fields.get("owner_member_id") else {
             continue;
         };
@@ -1932,21 +1789,6 @@ fn has_unknown_payment(
         }
     }
     Ok(false)
-}
-
-/// An account's currency from one Mac and its credit limit from the other: the limit would become
-/// another amount.
-fn mixes_currencies(c: &Change<'_>) -> bool {
-    let Some(mine) = c.mine.as_ref().filter(|_| c.table.name == "account") else {
-        return false;
-    };
-    // Whether the other Mac's value is taken, where the two differ.
-    let taken = |name: &str| {
-        let differs = mine.fields[name].value != c.theirs.fields[name].value;
-        differs.then(|| c.won.contains(&name))
-    };
-    let both = taken("currency_code").zip(taken("credit_limit_minor"));
-    both.is_some_and(|(currency, limit)| currency != limit)
 }
 
 /// The money side of this entry changed on both Macs, neither knowing the other's change. Its

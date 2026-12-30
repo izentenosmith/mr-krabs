@@ -447,10 +447,15 @@ fn only_its_owner_changes_a_personal_accounts_visibility_owner_currency_and_type
         // What isn't one of the four stays open to both, and so does a household account.
         change(&b, &account, json!({ "name": "Corriente" })).unwrap();
         change(&b, &joint, json!({ "kind": "savings" })).unwrap();
-        change(&b, &joint, json!({ "currency": "USD" })).unwrap();
         // Before the account is hidden: what comes after is part 2's.
         exchange(&a, &b);
-        change(&a, &account, changes.clone()).unwrap();
+        let own = change(&a, &account, changes.clone());
+        if changes.get("currency").is_some() {
+            // Once both Macs are paired, not even its owner (DEC-767).
+            assert_eq!(code(own), Some(ErrorCode::Conflict));
+        } else {
+            own.unwrap();
+        }
     }
 }
 

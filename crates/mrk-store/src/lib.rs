@@ -99,6 +99,11 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0011_hidden_leg",
         include_str!("../migrations/0011_hidden_leg.sql"),
     ),
+    // The nexus gives the number (N-726).
+    (
+        "NNNN_account_creator",
+        include_str!("../migrations/NNNN_account_creator.sql"),
+    ),
 ];
 
 #[derive(Debug)]

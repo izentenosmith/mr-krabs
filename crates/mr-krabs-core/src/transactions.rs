@@ -432,6 +432,27 @@ impl App {
         }
     }
 
+    /// A transfer between this member's private account and the other one's, which neither sees whole
+    /// (DEC-768). On this Mac a friend's reimbursement may look the same, but it closes a share.
+    fn is_between_private(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<bool, ApiError> {
+        let is_category = |l: &StoredLeg| matches!(l.posting.leg, Leg::Category(_));
+        if entry.kind != REGULAR || !legs.iter().any(is_hidden) || legs.iter().any(is_category) {
+            return Ok(false);
+        }
+        let me = self.store.local_member_id()?;
+        let mut has_mine = false;
+        for id in accounts_of(legs) {
+            has_mine |= self.store.account(id)?.is_some_and(|a| {
+                a.scope == "personal"
+                    && a.owner_member_id == me
+                    && a.visibility != "shared_full"
+                    && a.system_role.is_none()
+            });
+        }
+        let closed = std::slice::from_ref(&entry.id);
+        Ok(has_mine && self.store.shares_settled_by(closed)?.is_empty())
+    }
+
     /// Whether this member may change only the words of this entry: part of it is on an account of
     /// the other one's that they don't see whole, and the entry is one they still see (DEC-706).
     /// `CONFLICT` when they no longer see it (DEC-759, N-725).
@@ -537,11 +558,12 @@ impl App {
             if entry.deleted {
                 return Ok(());
             }
-            // Either member of a settlement may delete it, from the Mac with their side of it
-            // (DEC-712); any other entry, only from the Mac with its account.
+            // Either member may delete a settlement, or a transfer between their private accounts,
+            // from the Mac with their side of it (DEC-712, DEC-768); any other entry, only from the
+            // Mac with its account.
             let is_my_settlement =
                 entry.kind == SETTLEMENT && legs.iter().any(|l| account_of(&l.posting).is_some());
-            if !is_my_settlement {
+            if !is_my_settlement && !self.is_between_private(&entry, &legs)? {
                 ensure_no_hidden(&legs)?;
                 self.ensure_open_to_me(accounts_of(&legs))?;
             }

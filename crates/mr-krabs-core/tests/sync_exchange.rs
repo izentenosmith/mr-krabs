@@ -270,17 +270,13 @@ fn an_entry_is_never_split_and_no_batch_passes_a_cap() {
 fn a_batch_cut_anywhere_applies() {
     let (a, b) = couple("cuts");
     let account = a.account("Corriente", "shared_full");
-    let opening = |currency: &str, amount: &str| {
-        json!({ "name": "Viajes", "kind": "savings", "currency": currency, "scope": "personal",
+    let opening = |amount: &str| {
+        json!({ "name": "Viajes", "kind": "savings", "currency": "CLP", "scope": "personal",
                 "visibility": "shared_full",
-                "openingBalance": { "amount": { "amount": amount, "currency": currency },
+                "openingBalance": { "amount": { "amount": amount, "currency": "CLP" },
                                     "date": "2026-11-01" } })
     };
-    let trips = a.ok(
-        "account_create",
-        json!({ "input": opening("CLP", "50000") }),
-    )["id"]
-        .clone();
+    let trips = a.ok("account_create", json!({ "input": opening("50000") }))["id"].clone();
     let (one, two) = (a.category("Uno"), a.category("Dos"));
     let merged = a.category("Por fusionar");
     let moved = a.spend(&account, &merged, "2000", "se mueve");
@@ -295,7 +291,7 @@ fn a_batch_cut_anywhere_applies() {
         &|| {
             a.ok(
                 "account_update",
-                json!({ "id": trips, "input": opening("USD", "60") }),
+                json!({ "id": trips, "input": opening("60") }),
             );
         },
         &|| {
@@ -999,34 +995,6 @@ fn removing_one_of_two_opening_balances_releases_both_macs() {
     assert_eq!((a.int(openings), b.int(openings)), (1, 1));
 }
 
-/// A limit is an amount in the card's currency.
-#[test]
-fn what_is_not_merged_yet_the_currency_of_a_card_and_its_limit() {
-    let (a, mut b) = couple("limit");
-    let card = |currency: &str, limit: &str| {
-        json!({ "name": "Tarjeta", "kind": "credit_card", "currency": currency,
-                "scope": "personal", "visibility": "shared_full",
-                "creditLimit": { "amount": limit, "currency": currency } })
-    };
-    let made = a.ok("account_create", json!({ "input": card("CLP", "500000") }));
-    let id = made["id"].as_str().unwrap();
-    sync(&a, &b);
-    let change = |mac: &Mac, input: Value| {
-        mac.ok("account_update", json!({ "id": id, "input": input }));
-    };
-    // One after the other is no conflict.
-    change(&a, card("USD", "5000"));
-    sync(&a, &b);
-    change(&b, card("USD", "900"));
-    sync(&a, &b);
-    assert_eq!(a.shared(), b.shared());
-    // 900,00 and 90.000 are one stored number, so here only the currency changes.
-    change(&a, card("CLP", "90000"));
-    b.tick();
-    change(&b, card("USD", "700"));
-    assert_neither_takes(&a, &b);
-}
-
 /// The second Mac moved an entry to its own private account, and the third one gets everything
 /// else from it. The third then never asks the first for that entry.
 #[test]
@@ -1128,19 +1096,26 @@ fn a_rate_and_its_source_win_together() {
 /// A household account has no owner, so an owner given to it on the other Mac brings its scope along.
 #[test]
 fn the_scope_of_an_account_and_its_owner_win_together() {
-    let (a, mut b) = couple("scope-owner");
+    let (mut a, b) = couple("scope-owner");
     let id = a.account("Corriente", "shared_full");
     sync(&a, &b);
     let checking = json!({ "name": "Corriente", "kind": "checking", "currency": "CLP" });
     let mut household = checking.clone();
     household["scope"] = json!("household");
-    a.ok("account_update", json!({ "id": id, "input": household }));
-    b.tick();
+    b.ok("account_update", json!({ "id": id, "input": household }));
+    a.tick();
     let mut handed_over = checking;
     handed_over["scope"] = json!("personal");
     handed_over["visibility"] = json!("shared_full");
     handed_over["ownerMemberId"] = json!(b.me());
-    b.ok("account_update", json!({ "id": id, "input": handed_over }));
+    a.ok("account_update", json!({ "id": id, "input": handed_over }));
+    // Now each Mac knows whose the other is: only who created an account gives it to somebody.
+    for (mac, other) in [(&a, &b), (&b, &a)] {
+        mac.exec(&format!(
+            "UPDATE device SET member_id = '{}' WHERE is_local = 0",
+            other.me()
+        ));
+    }
     sync(&a, &b);
     let account = format!("SELECT scope, owner_member_id FROM account WHERE id = '{id}'");
     assert_eq!(a.lines(&account), [format!("personal|{}", b.me())]);
@@ -1492,7 +1467,7 @@ fn a_private_account_of_this_mac_is_not_changed_by_the_other() {
             assert_eq!(offer(&b, &a).unwrap().changed, 0);
             assert_eq!(a.lines("SELECT * FROM account"), before);
         } else if what == "post" {
-            // The partner didn't know, and the owner gets what is on their account (DEC-749).
+            // The partner didn't know, and the owner gets what is on their account (DEC-765).
             assert_eq!(offer(&b, &a).unwrap().changed, 3);
         } else {
             assert_offer_refused(&b, &a, &SyncError::Malformed);
