@@ -292,23 +292,13 @@ impl App {
             run.advance(done)?;
             preparer.prepare(row)?;
         }
-        let saved = self.store.write(|w| {
-            if let Some(id) = &input.replaces_batch_id {
-                w.delete_import_review(id)?;
-            }
+        self.keep_new_review(&run, input.replaces_batch_id.as_deref(), |w| {
             w.insert_import_batch(&batch)?;
             w.insert_import_rows(&rows)?;
             w.insert_import_labels(&batch.id, &prepared.labels)?;
             w.set_import_months(&batch.id, &prepared.months)?;
-            self.match_reviews(w, Some(&run))?;
-            // Before the commit: a cancel that was accepted leaves nothing.
-            run.finish()
-        });
-        // One that failed can have left the file's text in the log too.
-        if saved.is_err() || input.replaces_batch_id.is_some() {
-            self.forget_deleted_text();
-        }
-        saved?;
+            Ok(())
+        })?;
         self.workbook_dto(&batch.id)
     }
 

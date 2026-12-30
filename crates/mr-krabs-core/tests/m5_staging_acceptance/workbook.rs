@@ -960,16 +960,29 @@ fn workbook_ac49_reading_a_workbook_can_be_cancelled() {
     env.ok("import_workbook_stage", input);
 }
 
-/// A preparation that ends badly leaves nothing of the file, not even in the log.
+/// A preparation that ends badly leaves nothing of the file, not even in the log. Both kinds of file
+/// are saved by the same code; only a long one is written to the log before it ends.
 #[test]
 fn workbook_ac28_a_preparation_that_fails_leaves_no_text() {
     let mut env = Env::new("wb-28b");
-    let year = household_mixed(3);
-    let input = json!({ "input": env.workbook_input(&year) });
-    env.sql("CREATE UNIQUE INDEX stop ON import_row(currency_code, source_category, sheet_part)");
-    let error = env.refused("import_workbook_stage", input);
-    assert_eq!(error.code, ErrorCode::Internal);
-    for gone in [MARKET, SALARY, "Compra ficticia"] {
+    let file = sized::csv_of_movements(7, 20_000);
+    let input = env.stage_input("a.csv", "checking", &file.bytes, month_mapping(CHECKING));
+    let control = env.app.import_control();
+    let stop = control.clone();
+    control.on_progress(move |p| {
+        if p.is_some_and(|p| json!(p.step) == "preparing" && p.done > 0) {
+            stop.cancel();
+        }
+    });
+    let error = env.refused("import_stage", json!({ "input": input }));
+    assert_eq!(error.code, ErrorCode::ImportCancelled);
+    let content = String::from_utf8_lossy(&file.bytes).into_owned();
+    let cells = content.lines().skip(content.lines().count() / 2);
+    let words = cells.take(5).flat_map(|line| line.split([';', ' ']));
+    let words = words.filter(|w| w.len() > 5 && w.chars().all(|c| c.is_ascii_alphabetic()));
+    let words: BTreeSet<&str> = words.collect();
+    assert!(!words.is_empty());
+    for gone in words {
         assert!(!env.has_text(gone), "{gone}");
     }
 }
@@ -1032,6 +1045,18 @@ fn workbook_ac20_a_row_without_a_date_waits_and_moves_no_balance() {
     assert_eq!(book["batch"]["canCommit"], false);
     let after = minor(&book["balances"][0]["openingAfter"]);
     assert_eq!(after, minor(&undated[0]["amount"]) - net(&year, |_| true));
+    // Also once the user gives it a day of a month that is left out: it is still matched.
+    let february = json!({ "months": [{ "period": "2026-02", "isIncluded": false }] });
+    env.update(&book, february);
+    env.spend(
+        "checking",
+        "2026-02-10",
+        MARKET,
+        -minor(&undated[0]["amount"]),
+    );
+    env.patch(&book, undated[0], json!({ "date": "2026-02-10" }));
+    let dated = env.line(&book, undated[0]);
+    assert!(!array(&dated["candidates"]).is_empty(), "{dated}");
     // It is of its sheet's month all the same.
     let january = json!({ "months": [{ "period": "2026-01", "isIncluded": false }] });
     let book = env.update(&book, january);
@@ -1274,15 +1299,12 @@ fn workbook_ac41_a_workbook_is_prepared_and_read_within_its_budget() {
         ("import_workbook_update", one),
         10_000,
     );
-    let savings = env.accounts["savings"].clone();
-    let all = change(json!({ "accountId": savings }));
-    timed(
-        &mut env,
-        &mut slow,
-        rows,
-        ("import_workbook_update", all),
-        10_000,
-    );
+    // Every row again, away from what is recorded and back to it.
+    for name in ["savings", "checking"] {
+        let all = change(json!({ "accountId": env.accounts[name] }));
+        let call = ("import_workbook_update", all);
+        timed(&mut env, &mut slow, rows, call, 10_000);
+    }
     assert!(slow.is_empty(), "{slow:#?}");
 }
 

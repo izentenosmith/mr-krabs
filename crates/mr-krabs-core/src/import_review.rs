@@ -69,27 +69,40 @@ impl App {
             self.share_as_usual(&mut row, &account, usual.as_ref())?;
             rows.push(row);
         }
-        let saved = self.store.write(|w| {
+        self.keep_new_review(&run, input.replaces_batch_id.as_deref(), |w| {
             let profile_id = App::keep_import_format(w, &format)?;
             if file.layout().is_some() {
                 w.set_local_setting(&last_account_key(&profile_id), &account.id)?;
             }
             batch.profile_id = Some(profile_id);
-            if let Some(id) = &input.replaces_batch_id {
-                w.delete_import_review(id)?;
-            }
             w.insert_import_batch(&batch)?;
             w.insert_import_rows(&rows)?;
-            self.match_reviews(w, Some(&run))?;
+            Ok(())
+        })?;
+        self.import_batch_dto(&batch.id)
+    }
+
+    /// Saves a new review with its rows, in place of the one it `replaces`, and matches it.
+    pub(crate) fn keep_new_review(
+        &self,
+        run: &ImportRun,
+        replaces: Option<&str>,
+        insert: impl FnOnce(&Write<'_>) -> Result<(), ApiError>,
+    ) -> Result<(), ApiError> {
+        let saved = self.store.write(|w| {
+            if let Some(id) = replaces {
+                w.delete_import_review(id)?;
+            }
+            insert(w)?;
+            self.match_reviews(w, Some(run))?;
             // Before the commit: a cancel that was accepted leaves nothing.
             run.finish()
         });
         // One that failed can have left the file's text in the log too.
-        if saved.is_err() || input.replaces_batch_id.is_some() {
+        if saved.is_err() || replaces.is_some() {
             self.forget_deleted_text();
         }
-        saved?;
-        self.import_batch_dto(&batch.id)
+        saved
     }
 
     pub(crate) fn importable_account(&self, field: &str, id: &str) -> Result<AccountRow, ApiError> {
