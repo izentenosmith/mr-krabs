@@ -18,6 +18,7 @@ const cellOf = (el: Element) => el.closest("[data-cut-cell]");
 let pointerLast = false;
 // The rows whose keyboard focus shows a list, for a name that a refetch mounts in one of them later.
 const focusedRows = new WeakSet<Element>();
+const FIELD = "input, select, textarea";
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", () => (pointerLast = true), true);
   document.addEventListener("mousedown", () => (pointerLast = true), true);
@@ -129,7 +130,7 @@ export function CutText({
     const focusIn = (e: FocusEvent) => {
       // A form field holds the user's typing: it opens no row tooltip, and closes one, whether
       // reached by keyboard or by a click (DEC-275).
-      if ((e.target as Element).matches("input, select, textarea")) blurred();
+      if ((e.target as Element).matches(FIELD)) blurred();
       else if (!pointerLast) focused();
       // A click moved focus inside a grid's row: the explanation of the cell it left goes.
       else if (row.querySelector("[data-cut-cell]")) blurred();
@@ -142,6 +143,9 @@ export function CutText({
       blurred();
       setHint((h) => ({ ...h, hover: false }));
     };
+    // Focus may have left while the row had no name to hear it (a rename took its place).
+    const active = document.activeElement;
+    if (!row.contains(active) || active?.matches(FIELD)) focusedRows.delete(row);
     if (focusedRows.has(row)) focused();
     row.addEventListener("mouseover", over);
     row.addEventListener("mouseenter", enter);

@@ -1,4 +1,5 @@
 // X-213 (DEC-247, DEC-251, DEC-256): every list a cut name sits in shows it whole in a tooltip.
+import { useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { MoneyDto, OccurrenceDto, RecurringSuggestionDto } from "@mr-krabs/api-client";
 
@@ -56,6 +57,56 @@ describe("CategoryTree", () => {
     render(<CategoryTree {...props("Luz")} />);
     fireEvent.mouseOver(leafWith("Luz"));
     await settle();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+// The rename replaces the row's only name, whose listeners are gone when focus leaves the row.
+describe("CategoryTree, a rename left by clicking elsewhere", () => {
+  const long = "Mantención y reparaciones del hogar";
+  function Tree() {
+    const [renaming, setRenaming] = useState(false);
+    const end = () => setRenaming(false);
+    return (
+      <>
+        <CategoryTree
+          rows={visibleRows(
+            [{ id: "a", parentId: null, kind: "expense", name: long, icon: null, isArchived: false, sortOrder: 0, children: [] }],
+            "expense",
+            { showArchived: false, collapsed: new Set() },
+          )}
+          renaming={renaming ? { id: "a" } : null}
+          focusRequest={null}
+          onFocused={noop}
+          onToggle={noop}
+          onAdd={noop}
+          onStartRename={() => setRenaming(true)}
+          onRename={end}
+          onCancelRename={end}
+          onReorder={noop}
+          onMove={noop}
+          onArchive={noop}
+          onDelete={noop}
+        />
+        <button type="button">fuera</button>
+      </>
+    );
+  }
+
+  it("opens no tooltip on the row focus has left", async () => {
+    cut.add(long);
+    render(<Tree />);
+    const cell = leafWith(long).closest("[tabindex]") as HTMLElement;
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    act(() => cell.focus());
+    expect(await tip(long)).toBeInTheDocument();
+    fireEvent.keyDown(cell, { key: "Enter" });
+    await settle();
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    act(() => screen.getByRole("button", { name: "fuera" }).focus());
+    await settle();
+    expect(leafWith(long)).toBeInTheDocument();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 });
