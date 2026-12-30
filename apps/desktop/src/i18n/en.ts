@@ -1047,6 +1047,7 @@ export const en: Messages<typeof esCL> = {
       title: "Delete “{{name}}”?",
       body: "It stops being used in future imports. Your transactions don't change.",
       submit: "Delete",
+      done: "Rule deleted",
     },
     cancel: "Cancel",
     save: "Save",

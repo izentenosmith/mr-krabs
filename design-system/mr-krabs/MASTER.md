@@ -60,6 +60,7 @@ purpose: a warning must not read as good or bad, and series and members must sta
 | `muted-foreground` | `#475A5D` | `#9DB3B5` | Labels, currency codes, metadata |
 | `border` | `#D3E4E5` | `white / 10%` | Hairlines: cards, tables, separators |
 | `input` | `#7D9092` | `white / 35%` | The border of fields and outlined toggles, and the track of a switch that is off: 3:1 or more on every surface *(approved, Design/DEC-1057)* |
+| `focus-ring` | `#045B5F` at 75% | `#ADDFE1` at 75% | Every focus ring and outline (§5). Lowest contrast 3.34:1 in light, 4.71:1 in dark, both on `accent` *(approved, Design/DEC-1056)* |
 | `primary` | `#045B5F` | `#ADDFE1` | The single main action, the focus ring at 75% (§5), links, switches that are on, meters. Selection is `accent` |
 | `brand` (Krab rose) | `#C55054` | `#E1AFAD` | Active-nav marker, onboarding art. **Never text, never amounts** |
 | `success` (positive) | `#1B6628` | `#ACE1AF` | Income, under budget, reconciled, synced |

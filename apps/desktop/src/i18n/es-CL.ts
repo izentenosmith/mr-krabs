@@ -1054,6 +1054,7 @@ export const esCL = {
       title: "¿Eliminar «{{name}}»?",
       body: "Deja de usarse en las próximas importaciones. Tus movimientos no cambian.",
       submit: "Eliminar",
+      done: "Regla eliminada",
     },
     cancel: "Cancelar",
     save: "Guardar",

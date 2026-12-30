@@ -204,7 +204,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       if (!isOpen(dialog)) actionError(raw);
       throw raw;
     });
-    toast(t("recurring.deleteDialog.done"));
+    toast(t("rules.deleteDialog.done"));
     finishDialog(rule.id);
   };
 
