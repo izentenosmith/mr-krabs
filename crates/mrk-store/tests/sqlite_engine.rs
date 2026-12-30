@@ -1,5 +1,6 @@
-//! The SQLite that the app builds in: its version, and the disk settings a database file gets from
-//! it without asking (X-925). An update of `rusqlite` that changes either one fails here.
+//! The SQLite that the app builds in: its version, and the disk settings of a database file (X-925).
+//! The app asks for WAL and `secure_delete`; the other settings are SQLite's defaults, so an update
+//! of `rusqlite` that changes one of them fails here.
 
 use mrk_store::Store;
 
