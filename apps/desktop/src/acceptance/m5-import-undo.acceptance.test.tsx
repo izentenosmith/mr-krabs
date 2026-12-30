@@ -125,7 +125,7 @@ describe("C33: undoing", () => {
     await dialogGone();
     await screen.findByRole("progressbar", { name: "Deshaciendo…" });
     expect(screen.queryByRole("button", { name: "Deshacer la importación de cartola-nov.csv" })).not.toBeInTheDocument();
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Importar" }));
     await act(async () => {
       late.resolve();
       report(null);
@@ -245,7 +245,7 @@ describe("C36: a review that isn't open any more", () => {
   ])("%s goes to Importar and says so", async (_, arrange) => {
     arrange();
     const { at } = open("/import/b-9");
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Importar" }));
     expect(at()).toBe("/import");
     expect(await screen.findByText("Esa revisión ya no existe.")).toBeInTheDocument();
     expect(await button("Elegir archivo")).toBeInTheDocument();

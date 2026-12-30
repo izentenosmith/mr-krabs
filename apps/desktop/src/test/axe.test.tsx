@@ -20,4 +20,31 @@ describe("expectNoAxeViolations", () => {
       expectNoAxeViolations(container, { rules: { "button-name": { enabled: false } } }),
     ).resolves.toBeUndefined();
   });
+
+  it("passes a page with one main and one h1", async () => {
+    render(<main><h1>Reglas</h1></main>);
+    await expect(expectNoAxeViolations()).resolves.toBeUndefined();
+  });
+
+  it("fails a page that loses its h1", async () => {
+    render(<main><h2>Reglas</h2></main>);
+    await expect(expectNoAxeViolations()).rejects.toThrow(/page-has-heading-one/);
+  });
+
+  it("fails a page that loses its main", async () => {
+    render(<div><h1>Reglas</h1></div>);
+    await expect(expectNoAxeViolations()).rejects.toThrow(/landmark-one-main/);
+  });
+
+  it("asks neither while a dialog hides the page", async () => {
+    render(
+      <>
+        <main aria-hidden data-aria-hidden="true" />
+        <div role="dialog" aria-label="Nueva regla">
+          Texto
+        </div>
+      </>,
+    );
+    await expect(expectNoAxeViolations()).resolves.toBeUndefined();
+  });
 });

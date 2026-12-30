@@ -103,7 +103,7 @@ describe("2 · what the page works out from today", () => {
     vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 50));
     renderApp("/calendar");
     await calendar();
-    const label = () => screen.getByRole("button", { name: /^Ir a/ });
+    const label = () => screen.getByRole("button", { name: /período actual/ });
     expect(label()).toHaveAttribute("aria-disabled", "true");
     await midnight();
     expect(label()).not.toHaveAttribute("aria-disabled", "true");
@@ -223,7 +223,7 @@ describe("5 · the launch banner follows the date (pages/recurring.md)", () => {
 
   it("stays hidden once the user visited Recurrentes", async () => {
     renderApp("/recurring");
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     fireEvent.click(screen.getByRole("link", { name: "Calendario" }));
     await calendar();
     api.recurring.sinceLastRun.mockResolvedValue(pending(2));

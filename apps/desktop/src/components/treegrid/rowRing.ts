@@ -3,11 +3,11 @@ import type { CSSProperties } from "react";
 /**
  * A focused treegrid row draws MASTER §5's ring on its cells, not on the `<tr>`: cell
  * backgrounds (sticky ones included) paint over anything drawn on the row (kit F10). The row
- * carries `group/row`; the table sets `ROW_RING_STYLE`, the ring color at 50%. Shared by
+ * carries `group/row`; the table sets `ROW_RING_STYLE`, the focus ring's color. Shared by
  * `ReportGrid` and the Categories tree (Q-ui-categories-9).
  */
 export const ROW_RING_STYLE = {
-  ["--row-ring" as string]: "color-mix(in oklab, var(--color-ring) 50%, transparent)",
+  ["--row-ring" as string]: "var(--focus-ring)",
 } as CSSProperties;
 
 export type RowRingEdge = "first" | "middle" | "last" | "only";

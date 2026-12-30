@@ -10,6 +10,7 @@ import { useLaunchBanner } from "@/features/recurring/bannerState";
 import { RECURRING_PATH } from "@/features/recurring/LaunchBanner";
 import { sinceLastRunQuery } from "@/features/recurring/queries";
 import { focusPageTitle } from "@/lib/page-focus";
+import { useKeepFocusInView } from "@/lib/useKeepFocusInView";
 
 import { backupStatusQuery } from "./backupStatus";
 
@@ -39,27 +40,17 @@ function useLaunchBannerComesFirst(path: string) {
 
 /**
  * Says the notice once per launch, when it first appears, and stops once what it says (`subject`)
- * changes: another date is only shown. An open dialog hides
- * the page from screen readers, so the announcement waits until the dialog closes.
+ * changes: another date is only shown.
  */
 function useAnnouncedOnce(shown: boolean, subject: string | null) {
-  const region = useRef<HTMLDivElement>(null);
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => {
     if (!shown || announced) return;
-    const announce = () => {
-      if (region.current?.closest('[aria-hidden="true"]')) return false;
-      announced = true;
-      setSaid(subject);
-      return true;
-    };
-    if (announce()) return;
-    const uncovered = new MutationObserver(() => announce() && uncovered.disconnect());
-    uncovered.observe(document.body, { attributes: true, attributeFilter: ["aria-hidden"], subtree: true });
-    return () => uncovered.disconnect();
+    announced = true;
+    setSaid(subject);
   }, [shown, subject]);
   useEffect(() => setSaid((s) => (s === subject ? s : null)), [subject]);
-  return { region, isSaid: said !== null && said === subject };
+  return said !== null && said === subject;
 }
 
 /** The notice went away while focus was inside: the page title takes it (R11 d). Ajustes places its own. */
@@ -96,16 +87,19 @@ export function BackupNotice() {
   const lastBackup = status.data?.lastBackup;
   const text = lastBackup ? t("backup.notice.old", { date: names.dayInText(lastBackup) }) : t("backup.notice.none");
 
-  const announcement = useAnnouncedOnce(shown, due ? (lastBackup ?? "none") : null);
+  const isSaid = useAnnouncedOnce(shown, due ? (lastBackup ?? "none") : null);
   const focus = useTitleFocusWhenGone(shown, path);
+  const box = useRef<HTMLDivElement>(null);
+  useKeepFocusInView(box, shown);
 
   return (
     <>
-      <div ref={announcement.region} role="status" className="sr-only">
-        {announcement.isSaid ? text : ""}
+      {/* `aria-live` is also what an open dialog leaves readable (MASTER §7.2). */}
+      <div role="status" aria-live="polite" className="sr-only">
+        {isSaid ? text : ""}
       </div>
       {shown && (
-        <div {...focus} className="bg-card flex items-center gap-2 rounded-lg border p-3 text-sm">
+        <div ref={box} {...focus} className="bg-card flex items-center gap-2 rounded-lg border p-3 text-sm">
           <DatabaseBackup aria-hidden className="text-muted-foreground size-4 shrink-0" />
           <p className="min-w-0 flex-1">{text}</p>
           <Button asChild variant="link" size="sm">

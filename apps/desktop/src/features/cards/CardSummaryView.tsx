@@ -128,7 +128,7 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; n
       aria-busy={busy || undefined}
       className="bg-card flex flex-col gap-2 rounded-lg border p-4"
     >
-      <h3 className="text-base font-semibold">{t("cards.usdSection", { name })}</h3>
+      <h2 className="text-base font-semibold">{t("cards.usdSection", { name })}</h2>
       <p className="text-sm tabular-nums">
         {t("cards.usdBilledLine", { billed: billed(linked.closed), open: billed(linked.open) })}
       </p>
@@ -141,7 +141,7 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; n
               {" "}
               <a
                 href="#/rates"
-                className="text-primary focus-visible:ring-ring/50 rounded-sm underline outline-none focus-visible:ring-[3px]"
+                className="text-primary focus-visible:ring-focus-ring rounded-sm underline outline-none focus-visible:ring-[3px]"
               >
                 {t("cards.addRates")}
               </a>
@@ -182,9 +182,9 @@ export function PlansCard({
   useImperativeHandle(reveal, () => rows.scrollToIndex, [rows.scrollToIndex]);
   return (
     <div ref={planRef} className="bg-card flex flex-col gap-3 rounded-lg border p-4" aria-busy={busy || undefined}>
-      <h3 id={titleId} className="text-base font-semibold">
+      <h2 id={titleId} className="text-base font-semibold">
         {t("cards.installments")}
-      </h3>
+      </h2>
       {plans.length === 0 ? (
         <p className="text-muted-foreground flex items-center gap-2 text-sm">
           <InboxIcon aria-hidden className="size-4" />
@@ -217,7 +217,7 @@ export function PlansCard({
                         aria-haspopup="dialog"
                         aria-label={t("cards.seePurchase", { description: plan.description, date })}
                         onClick={() => onView(plan)}
-                        className="focus-visible:ring-ring/50 flex max-w-full items-baseline gap-1 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
+                        className="focus-visible:ring-focus-ring flex max-w-full items-baseline gap-1 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
                       >
                         <CutText label={t("cards.colPurchase")}>{plan.description}</CutText>{" "}
                         <span className="text-muted-foreground text-xs">{names.dayOfMonth(plan.purchaseDate)}</span>

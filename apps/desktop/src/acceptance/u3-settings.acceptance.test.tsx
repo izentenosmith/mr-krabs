@@ -51,7 +51,7 @@ describe("U3 D — Ajustes", () => {
   it("D1: reached from the sidebar footer's Ajustes button; shows the saved budget mode with its descriptions", async () => {
     renderApp("/");
     fireEvent.click(await screen.findByRole("link", { name: "Ajustes" }));
-    expect(await screen.findByRole("heading", { level: 2, name: "Ajustes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Ajustes" })).toBeInTheDocument();
     const g = await group();
     expect(within(g).getByRole("radio", { name: /En cada cuota/ })).toBeChecked();
     expect(within(g).getByRole("radio", { name: /Al comprar/ })).not.toBeChecked();
@@ -127,7 +127,7 @@ describe("U3 D — Ajustes", () => {
     const pending = deferred<SettingsDto>();
     api.settings.get.mockReturnValue(pending.promise);
     renderApp("/settings");
-    await screen.findByRole("heading", { level: 2, name: "Ajustes" });
+    await screen.findByRole("heading", { level: 1, name: "Ajustes" });
     await screen.findByText("Ninguno registrado"); // the Respaldo card has its own read
     const loading = within(screen.getByRole("main")).getAllByText("Cargando…");
     expect(loading).toHaveLength(2);

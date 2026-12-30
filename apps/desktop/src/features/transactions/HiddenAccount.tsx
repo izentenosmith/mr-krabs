@@ -16,7 +16,7 @@ export function HiddenAccount({ name, label, isTabStop = false }: { name: string
   return (
     <span
       {...(isTabStop ? { ...CUT_ROW, tabIndex: 0, "aria-describedby": hint ? hintId : undefined } : {})}
-      className="text-muted-foreground focus-visible:ring-ring/50 flex min-w-0 items-center gap-1 rounded-sm outline-none focus-visible:ring-[3px]"
+      className="text-muted-foreground focus-visible:ring-focus-ring flex min-w-0 items-center gap-1 rounded-sm outline-none focus-visible:ring-[3px]"
     >
       <EyeOff aria-hidden="true" className="size-3.5 shrink-0" />
       <CutText label={label} explanation={hint}>

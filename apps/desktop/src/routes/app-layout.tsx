@@ -10,6 +10,7 @@ import { BackupNotice } from "@/features/settings/BackupNotice";
 import { LensSwitcher } from "@/features/lens/LensSwitcher";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
 import { useNewTxKey } from "@/features/shell/newTx";
+import { SkipLink } from "@/features/shell/SkipLink";
 import { useNewDayRefetch } from "@/lib/civilDay";
 import { useUndoKey } from "@/lib/undoToast";
 import { cn } from "@/lib/utils";
@@ -41,9 +42,9 @@ export function AppLayout() {
     const land = () => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected) return true;
-      const title = box.querySelector<HTMLElement>('h2[tabindex="-1"]');
+      const title = box.querySelector<HTMLElement>('h1[tabindex="-1"]');
       title?.focus();
-      return !!title || !!box.querySelector("h2");
+      return !!title || !!box.querySelector("h1");
     };
     // After the new page has rendered; a page still loading renders its title later.
     let observer: MutationObserver | undefined;
@@ -59,6 +60,7 @@ export function AppLayout() {
   }, [path]);
   return (
     <div className={cn("bg-background text-foreground flex", gridPage ? "h-screen overflow-hidden" : "min-h-screen")}>
+      <SkipLink />
       {/* As tall as the window and always in it, whatever scrolls (MASTER §5, §5.1). */}
       <aside className="bg-muted sticky top-0 z-20 flex h-screen w-60 shrink-0 flex-col border-r p-3">
         <div className="mb-6 flex items-center gap-2 px-2 pt-1">
@@ -85,7 +87,7 @@ export function AppLayout() {
                 <li key={item.labelKey}>
                   <Link
                     to={item.to}
-                    className="hover:bg-accent flex h-8 items-center gap-2 rounded-md border-l-[3px] px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="hover:bg-accent flex h-8 items-center gap-2 rounded-md border-l-[3px] px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-focus-ring"
                     activeProps={{ className: "bg-accent border-brand font-medium" }}
                     inactiveProps={{ className: "border-transparent" }}
                     // "/" (Resumen) is a prefix of every path: it is current only on itself.
@@ -106,7 +108,7 @@ export function AppLayout() {
             to="/settings"
             aria-label={t("shell.settings")}
             title={t("shell.settings")}
-            className="hover:bg-accent inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="hover:bg-accent inline-flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-focus-ring"
             // One text colour per state: two on one element would let CSS order decide.
             activeProps={{ className: "bg-accent text-foreground" }}
             inactiveProps={{ className: "text-muted-foreground" }}
@@ -117,6 +119,7 @@ export function AppLayout() {
         </div>
       </aside>
       <main
+        id="main"
         ref={main}
         data-layout={gridPage ? "grid-page" : "page"}
         // `overflow-auto`, not hidden: in a window smaller than the page needs (Tauri allows

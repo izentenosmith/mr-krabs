@@ -444,7 +444,7 @@ it("C26: another import that takes the table that had focus leaves it on the tit
   const el = await rowOf("CINE");
   act(() => el.focus());
   await act(async () => report(step({ step: "matching" })));
-  await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
+  await focused(() => screen.getByRole("heading", { level: 1, name: "Revisar importación" }));
 });
 
 it("C9: a review prepared again elsewhere is read again", async () => {

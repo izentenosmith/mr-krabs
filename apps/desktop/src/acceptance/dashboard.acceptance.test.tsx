@@ -12,6 +12,7 @@ import {
   type ReportCategoryDto,
 } from "@mr-krabs/api-client";
 
+import i18n from "@/i18n";
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
 import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
@@ -200,7 +201,11 @@ describe("Resumen (REQ-30)", () => {
     expect(within(screen.getByRole("tooltip")).getByText("Noviembre 2026")).toBeInTheDocument();
     fireEvent.keyDown(group, { key: "ArrowLeft" });
     expect(within(screen.getByRole("tooltip")).getByText("Octubre 2026")).toBeInTheDocument();
-    expect(screen.getByText(/^octubre 2026: ingresos/)).toHaveAttribute("aria-live", "polite");
+    const heard = screen.getByText(/^octubre 2026: ingresos/);
+    expect(heard).toHaveAttribute("aria-live", "polite");
+    await act(() => i18n.changeLanguage("en")); // F8: it follows the language
+    expect(heard).toHaveTextContent(/^October 2026: income/);
+    await act(() => i18n.changeLanguage("es-CL"));
     fireEvent.keyDown(group, { key: "Home" });
     expect(within(screen.getByRole("tooltip")).getByText("Diciembre 2025")).toBeInTheDocument();
     fireEvent.keyDown(group, { key: "Escape" });
@@ -230,15 +235,15 @@ describe("Resumen (REQ-30)", () => {
     await waitFor(() =>
       expect(api.report.cashFlow).toHaveBeenLastCalledWith({ from: "2025-11", to: "2026-10", view: "combined" }),
     );
-    expect(screen.getByRole("button", { name: /^Ir al período actual/ })).toHaveTextContent("Octubre 2026");
+    expect(screen.getByRole("button", { name: /^Octubre 2026, ir al período actual/ })).toHaveTextContent("Octubre 2026");
     const next = await screen.findByRole("group", { name: /^Flujo de caja de noviembre 2025 a octubre 2026/ });
     expect(next).toHaveFocus();
   });
 
   it("T1: the titles of Flujo de caja and Gastos are read with a separation before their period", async () => {
     renderApp("/");
-    expect(await screen.findByRole("heading", { level: 3, name: "Flujo de caja · dic 2025 – nov 2026" })).toBeInTheDocument();
-    const spending = screen.getByRole("heading", { level: 3, name: "Gastos por grupo · noviembre 2026" });
+    expect(await screen.findByRole("heading", { level: 2, name: "Flujo de caja · dic 2025 – nov 2026" })).toBeInTheDocument();
+    const spending = screen.getByRole("heading", { level: 2, name: "Gastos por grupo · noviembre 2026" });
     expect(within(spending).getByText("·")).toHaveClass("sr-only");
   });
 
@@ -374,7 +379,7 @@ describe("Resumen (REQ-30)", () => {
     fireEvent.keyDown(group, { key: "ArrowLeft" });
     fireEvent.keyDown(group, { key: "Enter" });
     expect(await screen.findByText("No hay montos en este período.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Ir al período actual/ })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: /período actual/ })).toHaveFocus());
   });
 
   it("F4: a failed background refetch keeps the chart and tiles on screen", async () => {
@@ -534,7 +539,7 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     const group = await plot();
     act(() => group.focus());
     fireEvent.keyDown(group, { key: "1", metaKey: true });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus());
   });
 });
 

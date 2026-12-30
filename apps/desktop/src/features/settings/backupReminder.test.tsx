@@ -31,7 +31,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-const card = async () => (await screen.findByRole("heading", { level: 3, name: "Respaldo" })).closest("section")!;
+const card = async () => (await screen.findByRole("heading", { level: 2, name: "Respaldo" })).closest("section")!;
 
 async function pressRetry() {
   const button = await within(await card()).findByRole("button", { name: "Reintentar" });
@@ -69,7 +69,7 @@ it("arriving at Respaldo, the card comes into view only once the cards above it 
   api.settings.get.mockImplementation(() => new Promise<SettingsDto>((resolve) => (answer = resolve)));
   renderApp("/settings?section=respaldo");
   const respaldo = await card();
-  await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Ajustes" })).toHaveFocus());
   expect(shown).not.toContain(respaldo);
   await act(async () => answer(withHousehold.settings!));
   await waitFor(() => expect(shown).toContain(respaldo));
@@ -191,7 +191,7 @@ it("arriving at a card, the page does not move once the user has gone to another
   api.settings.get.mockImplementation(() => new Promise<SettingsDto>((resolve) => (answer = resolve)));
   renderApp("/settings?section=respaldo");
   const respaldo = await card();
-  await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Ajustes" })).toHaveFocus());
   act(() => within(respaldo).getByRole("button", { name: "Restaurar…" }).focus());
   await act(async () => answer(withHousehold.settings!));
   await screen.findByRole("radiogroup", { name: "Imputación de cuotas" });
@@ -207,7 +207,7 @@ it("the notice goes away while another app is in front: focus that was inside go
   status("2026-12-30", false);
   readAgain();
   await waitFor(() => expect(link).not.toBeInTheDocument());
-  await waitFor(() => expect(document.querySelector("main h2")).toHaveFocus());
+  await waitFor(() => expect(document.querySelector("main h1")).toHaveFocus());
 });
 
 it.each([
@@ -216,7 +216,7 @@ it.each([
 ])("arriving at %s, nothing scrolls the page back to the top", async (name, from, link) => {
   const scrolls: string[] = [];
   vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
-    scrolls.push(this.querySelector("h3")?.textContent ?? this.tagName);
+    scrolls.push(this.querySelector("h2")?.textContent ?? this.tagName);
   });
   vi.spyOn(window, "scrollTo").mockImplementation(() => void scrolls.push("top"));
   status("2026-11-28", true);
@@ -279,4 +279,23 @@ it("focus the user moved while Reintentar runs stays where it is", async () => {
   await within(await card()).findByText("28 de noviembre de 2026");
   await settled();
   expect(restore).toHaveFocus();
+});
+
+it("a notice that appears late brings back the focused control it pushed out of view", async () => {
+  status("2026-11-28", false);
+  renderApp("/");
+  await screen.findByRole("heading", { level: 1, name: "Resumen" });
+  await settled();
+  const control = within(screen.getByRole("main")).getAllByRole("button")[0]!;
+  act(() => control.focus());
+  // jsdom lays nothing out: the control lies just inside the window, and 82px lower under the notice.
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(58);
+  const top = () => window.innerHeight - 33 + (screen.queryByRole("link", { name: "Ver en Ajustes" }) ? 82 : 0);
+  vi.spyOn(control, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top(), 100, 32));
+  const back = vi.spyOn(control, "scrollIntoView");
+  status("2026-11-28", true);
+  readAgain();
+  await screen.findByRole("link", { name: "Ver en Ajustes" });
+  expect(back).toHaveBeenCalledWith({ block: "nearest" });
+  expect(control).toHaveFocus();
 });

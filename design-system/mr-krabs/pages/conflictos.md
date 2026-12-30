@@ -46,7 +46,7 @@ Al sincronizar hubo cambios que no calzan. Nada se perdió: elige con qué queda
 - **Order** *(approved, M7/DEC-714)*: first what changes balances, then the rest: money of an entry, edited and deleted, possible duplicates, equal
   names, category loops; the newest first in each.
 - **One card per conflict**, 16px apart; possible duplicates are one card per account. A card (`bg-card`, border) has:
-  - its title, an `h3` (`text-base font-semibold`): what it is about, by name;
+  - its title, an `h2` (`text-base font-semibold`): what it is about, by name;
   - one `text-sm` sentence: what happened and what holds now;
   - the versions and the choices.
 - **Two versions side by side** are a table: a `text-xs text-muted-foreground` label column (7rem) and two equal columns.

@@ -339,8 +339,8 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
 - **One notice at a time**, after the launch banner (MASTER §7.2).
 - **"Ver en Ajustes"** opens Ajustes at this card (`?section=respaldo`, Focus above).
 - **"Ocultar aviso"** hides it until the app is opened again: kept in memory, never stored or synced.
-- **Read out** once per launch from its own hidden `role="status"`, in the active language; a later change of date is only shown. If a dialog is open when it appears, once the dialog closes. It never takes focus.
-- **Focus:** when it goes away holding focus, the page title takes it (R11 d).
+- **Read out** once per launch from its own hidden `role="status"` with `aria-live="polite"`, so also under an open dialog (MASTER §7.2), in the active language; a later change of date is only shown. It never takes focus.
+- **Focus:** when it goes away holding focus, the page title takes it (R11 d). A focused control it pushes out of view as it appears comes back into view, as under the launch banner.
 - **Late results:** the latest answer decides. A failed read shows no notice and no toast.
 
 ## In the browser (devserver)

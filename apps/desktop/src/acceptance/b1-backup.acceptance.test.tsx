@@ -55,7 +55,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.resetAllMocks());
 
-const card = async () => (await screen.findByRole("heading", { level: 3, name: "Respaldo" })).closest("section")!;
+const card = async () => (await screen.findByRole("heading", { level: 2, name: "Respaldo" })).closest("section")!;
 const createButton = async () => within(await card()).getByRole("button", { name: "Crear respaldo…" });
 const restoreButton = async () => within(await card()).getByRole("button", { name: "Restaurar…" });
 
@@ -88,7 +88,7 @@ describe("B1 — Ajustes → Respaldo", () => {
   it("the third card, after Hogar, offers Crear respaldo… and Restaurar…; no axe violations", async () => {
     renderApp("/settings");
     const c = await card();
-    const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(titles.indexOf("Respaldo")).toBe(titles.indexOf("Hogar") + 1);
     expect(
       within(c).getByText(
@@ -103,7 +103,7 @@ describe("B1 — Ajustes → Respaldo", () => {
   it("the card says what a backup keeps of an import under review, under its description, in both languages (DEC-936)", async () => {
     const { default: i18n } = await import("@/i18n");
     const line = async (card: string, desc: RegExp) => {
-      const c = (await screen.findByRole("heading", { level: 3, name: card })).closest("section")!;
+      const c = (await screen.findByRole("heading", { level: 2, name: card })).closest("section")!;
       return within(c).getByText(desc).nextElementSibling?.textContent;
     };
     renderApp("/settings");
@@ -297,7 +297,7 @@ describe("B1 — Ajustes → Respaldo", () => {
     await act(async () => void (await i18n.changeLanguage("en")));
     try {
       renderApp("/settings");
-      expect(await screen.findByRole("heading", { level: 3, name: "Backup" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { level: 2, name: "Backup" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Create backup…" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Restore…" })).toBeInTheDocument();
     } finally {
