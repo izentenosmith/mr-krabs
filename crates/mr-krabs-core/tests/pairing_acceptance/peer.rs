@@ -27,7 +27,9 @@ pub fn peer(n: u8) -> ThisMac {
 /// A card as ours, filled up with spaces.
 pub fn card(name: &str) -> Vec<u8> {
     let text = serde_json::json!({ "computerName": name }).to_string();
-    format!("{text:<4096}").into_bytes()
+    let mut card = text.into_bytes();
+    card.resize(4_096, b' ');
+    card
 }
 
 /// Types the code that `mac` shows.
