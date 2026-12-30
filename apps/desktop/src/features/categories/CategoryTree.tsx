@@ -177,8 +177,9 @@ function Row({
   const id = node.id;
   const name = node.name;
   // The row's hover surface and the kit's focus ring are drawn on its cells, as in ReportGrid:
-  // a <tr> paints no rounded corners or ring of its own.
-  const surface = "p-0 align-middle group-hover/row:bg-accent";
+  // a <tr> paints no rounded corners or ring of its own. An open menu takes the pointer, so the row
+  // keeps its surface by the menu's state (DEC-1049).
+  const surface = "p-0 align-middle group-hover/row:bg-accent group-has-[button[data-state=open]]/row:bg-accent";
   const ringEdge = { first: cn("rounded-l-md", rowRing("first")), middle: rowRing("middle"), last: cn("rounded-r-md", rowRing("last")) };
   const cellClass = "flex h-9 items-center justify-center";
   // The row's hover is already `accent`, the ghost button's own fill, so its icons use the page's (DEC-1048).

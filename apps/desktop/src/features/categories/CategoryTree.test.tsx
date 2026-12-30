@@ -68,8 +68,11 @@ describe("CategoryTree", () => {
     fireEvent.keyDown(more, { key: "Enter" });
     expect(more).toHaveAttribute("data-state", "open");
     expect(more).toHaveClass("data-[state=open]:bg-background");
-    // The row's own hover stays as it was.
-    expect(container.querySelector('[role="rowheader"]')).toHaveClass("group-hover/row:bg-accent");
+    // The row's own hover stays as it was, and lasts while its menu is open (DEC-1049).
+    const cells = container.querySelectorAll('[role="rowheader"], [role="gridcell"]');
+    expect(cells).toHaveLength(4);
+    for (const cell of cells) expect(cell).toHaveClass("group-hover/row:bg-accent", "group-has-[button[data-state=open]]/row:bg-accent");
+    expect(container.querySelector('[role="row"]')).toContainElement(container.querySelector<HTMLElement>("button[data-state=open]"));
   });
 
   it("X-1007: a refetch that removes the row being scrolled in sends focus to a row in its place, never the body", async () => {
