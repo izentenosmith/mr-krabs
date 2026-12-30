@@ -942,7 +942,6 @@ fn workbook_ac48_nothing_is_lost_without_a_word() {
 /// A formula is kept once for each cell that copies it, and a name is looked at word by word.
 #[test]
 fn workbook_ac15_long_formulas_and_long_names_are_no_work() {
-    let start = std::time::Instant::now();
     let long = "$C$1*".repeat(9_000)
         + &(1..3_000)
             .map(|n| format!("B{}*", n * 2))
@@ -961,14 +960,15 @@ fn workbook_ac15_long_formulas_and_long_names_are_no_work() {
     parts.insert(april.into(), xml);
     let bytes = zipped(&parts);
     let answers = as_answers(&[("gastos", OUT), (NONE, OUT)]);
-    let read = read_exactly(&bytes, YEAR, &answers).expect("a workbook").0;
-    assert_eq!(read.rows.len(), 18_002);
-
     let words = "GASTOS ".repeat(14_000);
     let many = year(|_| vec![heading(&words), light()]);
-    let list = list_of(&super::bytes(&many), YEAR, &HeadingAnswers::new());
+    let many = super::bytes(&many);
+    let (read, list) = within(30, || {
+        let read = read_exactly(&bytes, YEAR, &answers);
+        (read, list_of(&many, YEAR, &HeadingAnswers::new()))
+    });
+    assert_eq!(read.expect("a workbook").0.rows.len(), 18_002);
     assert_eq!(list.headings[0].proposed, Some(OUT));
-    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }
 
 // ─── the probe ───

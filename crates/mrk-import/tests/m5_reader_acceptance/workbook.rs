@@ -1073,17 +1073,18 @@ fn workbook_ac15_a_long_heading_or_a_repeated_part_is_no_work() {
         .collect();
     let bytes = bytes(&only(4, &lines));
     // The file is read once for the list and again for the rows, each with the same limit.
-    let start = std::time::Instant::now();
     let mut spent = Spent::default();
-    let file = open_bytes(&bytes, "xlsx", &mut spent).unwrap();
-    let (_, answers) = answered(&file, YEAR).unwrap();
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
-    let start = std::time::Instant::now();
+    let (file, answers) = within(20, || {
+        let file = open_bytes(&bytes, "xlsx", &mut spent).unwrap();
+        let (_, answers) = answered(&file, YEAR).unwrap();
+        (file, answers)
+    });
     let go_on = &mut |_| ControlFlow::Continue(());
-    let read = file.read_workbook(YEAR, Currency::CLP, &answers, &mut spent, go_on);
+    let read = within(20, || {
+        file.read_workbook(YEAR, Currency::CLP, &answers, &mut spent, go_on)
+    });
     let read = read.expect("a workbook");
     assert_eq!((read.rows.len(), read.labels.len()), (12_000, 1));
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 
     // A sheet has one part of notes.
     let mut sheets = ordinary();
@@ -1363,10 +1364,8 @@ fn workbook_ac15_notes_nested_deep_are_read_in_one_pass() {
         parts
     };
     assert_eq!(notes_read(&deep(1, 3)), Ok(vec![(2, "<<<".into())]));
-    let start = std::time::Instant::now();
-    let read = notes_read(&deep(200_000, 90_000));
+    let read = within(10, || notes_read(&deep(200_000, 90_000)));
     assert_eq!(read, Ok(vec![(2, "<".repeat(MAX_NOTE))]));
-    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
 
 /// F17: twelve months can be the same large part.
@@ -1385,9 +1384,8 @@ fn workbook_ac15_each_month_gone_through_counts() {
             "month2.xml",
         );
     }
-    let start = std::time::Instant::now();
-    assert_eq!(refused(&zipped(&parts)), Some(Refusal::NotATable));
-    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+    let refusal = within(60, || refused(&zipped(&parts)));
+    assert_eq!(refusal, Some(Refusal::NotATable));
 }
 
 /// F15 and F29: what this reader and the library would take for two different sheets.
@@ -4564,10 +4562,7 @@ fn workbook_ac15_rows_that_add_up_in_many_ways_take_no_time() {
     let equal = vec![line("Pan", &[(1, "1")]); 19_999];
     for lines in [pairs, equal] {
         let bytes = bytes(&only(4, &lines));
-        let started = std::time::Instant::now();
-        assert_eq!(refused(&bytes), None);
-        let took = started.elapsed().as_secs();
-        assert!(took < 60, "{took} s");
+        assert_eq!(within(60, || refused(&bytes)), None);
     }
     // More amounts than rows are allowed aren't even compared.
     let many = vec![line("Pan", &[(1, "1"), (2, "-1")]); 10_001];
