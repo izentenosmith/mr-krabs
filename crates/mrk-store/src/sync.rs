@@ -1100,7 +1100,7 @@ fn column_value(value: &Value) -> Sql {
 fn refusal(conn: &Connection, e: rusqlite::Error, c: &Change<'_>) -> SyncError {
     let is_check = matches!(&e, rusqlite::Error::SqliteFailure(f, _)
         if f.code == ErrorCode::ConstraintViolation
-            && f.extended_code == ffi::SQLITE_CONSTRAINT_CHECK);
+            && f.extended_code.get() == ffi::SQLITE_CONSTRAINT_CHECK);
     let is_as_sent = c.mine.as_ref().is_none_or(|mine| {
         c.theirs.fields.iter().all(|(name, theirs)| {
             c.won.contains(&name.as_str())
