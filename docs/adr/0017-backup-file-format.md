@@ -61,11 +61,14 @@ read, so it has to be useless without a secret the owner holds.
   files in the data dir, like the live database itself. FileVault protects them (owner check,
   DEC-901 Q3).
 - **Cost.** age brings its crate tree (scrypt, ChaCha20-Poly1305, X25519, i18n-embed) into
-  `Cargo.lock`. A backup is always written with scrypt cost 2^18, which takes about a second and
-  256 MiB, and a restore accepts up to 2^22 (4 GiB). Both are fixed (M9/DEC-964). Until
+  `Cargo.lock`. A backup is always written with scrypt cost 2^18, which takes about half a second
+  and 256 MiB, and a restore accepts up to 2^22 (4 GiB). A file over that is refused as
+  `BACKUP_PASSPHRASE`, before any scrypt work. Both costs are fixed (M9/DEC-964). Until
   2026-12-30 age picked them from one timing of about 1 ms, so a busy Mac could refuse a good
-  backup or write one that is cheaper to guess. Files written before that still open: the highest
-  cost measured was 2^20. The Tauri commands run off the main thread.
+  backup, or write one that is cheaper to guess. The costs measured then went from 2^13 to 2^20,
+  and files at all of them open. A new backup takes up to 4 times less work to guess than an old
+  one at 2^20, and up to 32 times more than one at 2^13. The Tauri commands run off the main
+  thread.
 - **Sync.** A restore on a paired device rolls back that device's HLC and change log (X-901). M7
   decides the rule, behind the same single `backup_restore` command.
 

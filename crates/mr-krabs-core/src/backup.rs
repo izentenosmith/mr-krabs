@@ -431,21 +431,23 @@ fn read_header(reader: &mut impl Read) -> Result<Header, ApiError> {
     Ok(header)
 }
 
-/// The identity that opens a backup with `passphrase`, up to [`SCRYPT_COST_MAX`].
-fn identity_for(passphrase: &Passphrase) -> age::scrypt::Identity {
+/// Opens an age stream written with a scrypt cost of 2^`cost_max` at most. A higher one is
+/// refused before any scrypt work.
+fn open_stream(
+    reader: impl Read,
+    passphrase: &Passphrase,
+    cost_max: u8,
+) -> Result<impl Read, age::DecryptError> {
     let mut identity = age::scrypt::Identity::new(passphrase.0.clone());
-    identity.set_max_work_factor(SCRYPT_COST_MAX);
-    identity
+    identity.set_max_work_factor(cost_max);
+    age::Decryptor::new(reader)?.decrypt(std::iter::once(&identity as &dyn age::Identity))
 }
 
 /// Decrypts the age stream into a new file at `dest`. Any failure — wrong passphrase, a
 /// truncated or tampered stream — is `BACKUP_PASSPHRASE` (DEC-903: indistinguishable).
 fn decrypt_into(reader: impl Read, dest: &Path, passphrase: &Passphrase) -> Result<(), ApiError> {
-    let decryptor = age::Decryptor::new(reader).map_err(|_| passphrase_error())?;
-    let identity = identity_for(passphrase);
-    let mut stream = decryptor
-        .decrypt(std::iter::once(&identity as &dyn age::Identity))
-        .map_err(|_| passphrase_error())?;
+    let mut stream =
+        open_stream(reader, passphrase, SCRYPT_COST_MAX).map_err(|_| passphrase_error())?;
     let out = File::options()
         .write(true)
         .create_new(true)
@@ -578,6 +580,7 @@ mod tests {
     fn x920_a_file_written_at_cost_20_opens() {
         let passphrase = Passphrase::for_restore("correct horse battery".into());
         let file = age_stream(b"synthetic bytes", &passphrase, 20);
+        assert!(file.windows(4).any(|w| w == b" 20\n"), "not at cost 20");
         let dest = temp_dest();
         decrypt_into(&file[..], dest.path(), &passphrase).unwrap();
         assert_eq!(fs::read(dest.path()).unwrap(), b"synthetic bytes");
@@ -594,12 +597,7 @@ mod tests {
         file[at..at + 4].copy_from_slice(b" 23\n");
 
         // The code alone would not tell a refusal from a wrong key: read the cause.
-        let cause = age::Decryptor::new(&file[..])
-            .unwrap()
-            .decrypt(std::iter::once(
-                &identity_for(&passphrase) as &dyn age::Identity
-            ))
-            .err();
+        let cause = open_stream(&file[..], &passphrase, SCRYPT_COST_MAX).err();
         assert!(
             matches!(
                 cause,
@@ -612,6 +610,23 @@ mod tests {
         let e = decrypt_into(&file[..], dest.path(), &passphrase).unwrap_err();
         assert_eq!(e.code, ErrorCode::BackupPassphrase);
         assert!(!dest.path().exists());
+    }
+
+    /// DEC-964: the limit is the one given, never one timed on this machine. A timed one is 2^14
+    /// or more, so it would accept this file both times.
+    #[test]
+    fn x920_the_cost_limit_is_the_one_given() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let file = age_stream(b"synthetic bytes", &passphrase, 10);
+        let cause = open_stream(&file[..], &passphrase, 9).err();
+        assert!(
+            matches!(
+                cause,
+                Some(age::DecryptError::ExcessiveWork { required: 10, .. })
+            ),
+            "{cause:?}"
+        );
+        assert!(open_stream(&file[..], &passphrase, 10).is_ok());
     }
 
     #[test]
