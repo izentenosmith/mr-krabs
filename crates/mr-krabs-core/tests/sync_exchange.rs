@@ -766,6 +766,7 @@ fn a_restore_never_gives_a_stamp_twice() {
     let lost = a.spend(&account, &food(), "2000", "se pierde");
     push(&a, &b);
     a.restore(&file);
+    a.pair_again(&b);
     a.spend(&account, &food(), "3000", "nuevo");
     assert_eq!(
         b.lines(&format!(
@@ -792,6 +793,7 @@ fn a_restore_gives_no_stamp_twice_when_the_app_closes_before_the_next_change() {
     a.spend(&account, &food(), "2000", "se pierde");
     push(&a, &b);
     a.restore(&file);
+    a.pair_again(&b);
     a = a.reopened(|_| {});
     a.spend(&account, &food(), "3000", "nuevo");
     assert_eq!(
@@ -809,6 +811,7 @@ fn an_open_engine_goes_on_after_the_app_restores_a_backup() {
     let before = a.engine.position();
     a.restore(&file);
     assert_ne!(a.engine.position(), before, "the restore itself");
+    a.pair_again(&b);
     // Nothing was lost, so the exchange goes on.
     a.spend(&account, &food(), "1000", "pan");
     b.spend(&account, &food(), "2000", "queso");
@@ -816,6 +819,7 @@ fn an_open_engine_goes_on_after_the_app_restores_a_backup() {
     assert_eq!(a.shared(), b.shared());
     // The two entries are not in the backup.
     a.restore(&file);
+    a.pair_again(&b);
     assert_eq!(
         a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err(),
         Some(SyncError::IdentityReset)

@@ -1,34 +1,80 @@
 //! Development-only HTTP shell (docker compose `back` service).
 //!
 //! Mirrors the Tauri shell: it only deserializes requests, calls
-//! `mr_krabs_core::commands::dispatch`, and serializes the result. The React app talks to
+//! `mr_krabs_core::SyncService::dispatch`, and serializes the result. The React app talks to
 //! it through `@mr-krabs/api-client`'s HTTP transport when it is not running inside Tauri.
 //! It is never shipped to users.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::extract::{Path, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mr_krabs_core::{ApiError, App, ErrorCode, ImportControl, commands};
+use mr_krabs_core::{
+    ApiError, App, ErrorCode, ImportControl, KeyStore, KeyStoreError, Machine, StoredKey,
+    SyncNetwork, SyncService, commands,
+};
 use serde_json::Value;
 use tower_http::trace::TraceLayer;
 
 type Shared = Arc<Mutex<App>>;
 
-/// The app, and its imports' progress and cancel, which answer without waiting for it.
+/// Where two devservers look for each other, unless `MRK_SYNC_PORT` says another: on this machine
+/// only.
+const SYNC_PORT: u16 = 7_879;
+
+/// The app's service, which runs every command, and its imports' progress and cancel, which answer
+/// without waiting for the app.
 #[derive(Clone)]
 struct Shell {
-    app: Shared,
+    sync: Arc<SyncService>,
     imports: ImportControl,
 }
 
+/// The key of a devserver, gone when it stops: it must be paired again then.
+#[derive(Default)]
+struct KeysInMemory(Mutex<Option<StoredKey>>);
+
+impl KeyStore for KeysInMemory {
+    fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
+        Ok(self.entry().clone())
+    }
+    fn save(&self, key: &StoredKey) -> Result<(), KeyStoreError> {
+        *self.entry() = Some(key.clone());
+        Ok(())
+    }
+    fn delete(&self) -> Result<(), KeyStoreError> {
+        *self.entry() = None;
+        Ok(())
+    }
+}
+
+impl KeysInMemory {
+    fn entry(&self) -> MutexGuard<'_, Option<StoredKey>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn sync_service(app: Shared, computer_name: String, port: u16) -> Arc<SyncService> {
+    let machine = Machine {
+        keys: Arc::new(KeysInMemory::default()),
+        computer_name,
+    };
+    Arc::new(SyncService::new(app, machine, SyncNetwork::loopback(port)))
+}
+
+#[cfg(test)]
 pub fn router(app: Shared) -> Router {
+    let sync = sync_service(app.clone(), "Mac de prueba".into(), SYNC_PORT);
+    router_with(&app, sync)
+}
+
+fn router_with(app: &Shared, sync: Arc<SyncService>) -> Router {
     let imports = app
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -39,23 +85,46 @@ pub fn router(app: Shared) -> Router {
         .route("/api/invoke/{command}", post(invoke))
         .layer(middleware::from_fn(local_host_only))
         .layer(TraceLayer::new_for_http())
-        .with_state(Shell { app, imports })
+        .with_state(Shell { sync, imports })
 }
 
 /// Serves only requests addressed to this machine or to compose's `back` (the Vite proxy's
 /// target): a page from another name that re-resolves to 127.0.0.1 (DNS rebinding) gets 403
-/// and runs nothing (Q-fx-rates-exchange-3). Browsers always send Host; a request without
-/// one is not a browser's and passes.
+/// and runs nothing (Q-fx-rates-exchange-3). So does a page of another site, which its browser
+/// names in Origin (X-831). Browsers always send Host, and Origin with any POST; a request
+/// without them is not a browser's and passes.
 async fn local_host_only(req: Request, next: Next) -> Response {
-    match req.headers().get(header::HOST).map(|h| h.to_str()) {
-        None => next.run(req).await,
-        Some(Ok(host)) if is_local_host(host) => next.run(req).await,
-        Some(_) => StatusCode::FORBIDDEN.into_response(),
+    let headers = req.headers();
+    if is_each(headers, header::HOST, is_local_host)
+        && is_each(headers, header::ORIGIN, is_local_page)
+    {
+        next.run(req).await
+    } else {
+        StatusCode::FORBIDDEN.into_response()
     }
 }
 
-/// `name` or `name:port`, the name one of this machine's or `back`, any case.
+/// Whether every header of this name is fine; with none, it is.
+fn is_each(headers: &HeaderMap, name: HeaderName, is_fine: fn(&str) -> bool) -> bool {
+    let mut all = headers.get_all(name).iter();
+    all.all(|value| value.to_str().is_ok_and(is_fine))
+}
+
+/// Not `back`: only Vite calls it that, in Host, and it leaves the page's Origin as it is.
+fn is_local_page(origin: &str) -> bool {
+    let host = origin.strip_prefix("http://");
+    host.is_some_and(|host| is_named(host, &THIS_MACHINE))
+}
+
+/// One of this machine's names or `back`.
 fn is_local_host(host: &str) -> bool {
+    is_named(host, &THIS_MACHINE) || is_named(host, &["back"])
+}
+
+const THIS_MACHINE: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+
+/// `name` or `name:port`, with one of these names, in any case.
+fn is_named(host: &str, names: &[&str]) -> bool {
     let (name, rest) = match host.find(']') {
         Some(end) if host.starts_with('[') => host.split_at(end + 1),
         _ => host.split_at(host.find(':').unwrap_or(host.len())),
@@ -64,10 +133,7 @@ fn is_local_host(host: &str) -> bool {
         || rest
             .strip_prefix(':')
             .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    port_ok
-        && ["localhost", "127.0.0.1", "[::1]", "back"]
-            .iter()
-            .any(|n| name.eq_ignore_ascii_case(n))
+    port_ok && names.iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
 async fn health(State(shell): State<Shell>) -> Response {
@@ -98,12 +164,9 @@ async fn run(shell: Shell, command: String, args: Value) -> Response {
     let result = match commands::while_running(&shell.imports, &command) {
         Some(result) => result,
         // Waiting for the app must not hold a worker: progress and cancel need one.
-        None => tokio::task::spawn_blocking(move || match shell.app.lock() {
-            Ok(mut guard) => commands::dispatch(&mut guard, &command, args),
-            Err(_) => Err(ApiError::internal("core lock poisoned")),
-        })
-        .await
-        .unwrap_or_else(|_| Err(ApiError::internal("the command panicked"))),
+        None => tokio::task::spawn_blocking(move || shell.sync.dispatch(&command, args))
+            .await
+            .unwrap_or_else(|_| Err(ApiError::internal("the command panicked"))),
     };
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
@@ -143,13 +206,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "127.0.0.1:7878".into())
         .parse()?;
 
-    let app = App::open(&db_path)?;
+    let computer_name = std::env::var("MRK_COMPUTER_NAME").unwrap_or_default();
+    let sync_port = match std::env::var("MRK_SYNC_PORT") {
+        Ok(port) => port.parse()?,
+        Err(_) => SYNC_PORT,
+    };
+
+    let app = Arc::new(Mutex::new(App::open(&db_path)?));
+    let sync = sync_service(app.clone(), computer_name, sync_port);
     tracing::info!(db = %db_path.display(), %bind, "mr krabs devserver ready");
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    axum::serve(listener, router(Arc::new(Mutex::new(app))))
+    axum::serve(listener, router_with(&app, sync.clone()))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
+    sync.close();
     Ok(())
 }
 
@@ -435,6 +506,47 @@ mod tests {
             r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#,
         ))
         .unwrap()
+    }
+
+    /// X-831: a page of another site needs no preflight for a POST with no body, and the browser
+    /// addresses it to this machine by its right name.
+    #[tokio::test]
+    async fn a_foreign_page_is_refused_and_runs_nothing() {
+        let app = test_router();
+        let post = |origin: Option<&str>, command: &str| {
+            let mut req = Request::post(format!("/api/invoke/{command}"));
+            req = req.header("host", "127.0.0.1:7878");
+            if let Some(origin) = origin {
+                req = req.header("origin", origin);
+            }
+            app.clone().oneshot(req.body(Body::empty()).unwrap())
+        };
+        for origin in [
+            "https://evil.example",
+            "http://evil.example:7878",
+            "http://localhost.evil.example",
+            // Compose's name, which is somebody else's in another network.
+            "http://back",
+            "http://back:7878",
+            "null",
+            "",
+            "file://",
+        ] {
+            let resp = post(Some(origin), "sync_join_start").await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{origin}");
+        }
+        // No window was opened.
+        let resp = post(None, "sync_pairing").await.unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 1_000).await.unwrap();
+        assert_eq!(&body[..], b"null");
+        for origin in [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://[::1]:5173",
+        ] {
+            let resp = post(Some(origin), "sync_status").await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{origin}");
+        }
     }
 
     /// Q-fx-rates-exchange-3 (F2): a request naming another host (a DNS-rebinding page) is

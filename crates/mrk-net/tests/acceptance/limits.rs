@@ -90,7 +90,9 @@ fn a_place_comes_back_even_when_the_callers_answer_panics() {
 #[test]
 fn an_address_with_every_place_taken_leaves_room_for_another() {
     let anywhere = "[::]:0".parse().unwrap();
-    let listener = Listener::start(anywhere, &key(1), trusts(&key(2)), Limits::default()).unwrap();
+    // Two addresses of loopback, which isn't the home network.
+    let (mine, trust) = (key(1), trusts(&key(2)));
+    let listener = Listener::start_among(None, anywhere, &mine, trust, Limits::default()).unwrap();
     let port = listener.local_address().port();
     let one = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let _waiting = [Raw::connect(one), Raw::connect(one)];

@@ -41,6 +41,7 @@ mrk-store = { path = "crates/mrk-store" }
 mrk-import = { path = "crates/mrk-import" }
 mrk-ai = { path = "crates/mrk-ai" }
 mrk-sync = { path = "crates/mrk-sync" }
+mrk-net = { path = "crates/mrk-net" }
 mr-krabs-core = { path = "crates/mr-krabs-core" }
 # Synthetic files, for [dev-dependencies] only.
 mrk-fixtures = { path = "tools/fixtures" }

@@ -51,6 +51,7 @@ mod decision;
 mod dialer;
 #[doc(hidden)] // Its interfaces and port are for the tests; the rest is re-exported here.
 pub mod discovery;
+mod door;
 mod error;
 mod handshake;
 mod host;
@@ -77,7 +78,7 @@ pub use discovery::{
 };
 pub use error::NetError;
 pub use host::{Confirmed, Gone, HostEvent, HostPairing, PairingHost};
-pub use joiner::{Joiner, JoinerPairing, Refuser};
+pub use joiner::{Joiner, JoinerPairing, Refuser, Tries};
 pub use key::{PublicKey, StaticKey};
 pub use limits::Limits;
 pub use listener::Listener;
