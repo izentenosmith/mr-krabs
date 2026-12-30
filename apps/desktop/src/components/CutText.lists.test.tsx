@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { MoneyDto, OccurrenceDto, RecurringSuggestionDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { ReportAmount } from "@/components/report/ReportAmount";
 import { ReportGrid } from "@/components/report/ReportGrid";
 import { CategoryTree, type CategoryTreeProps } from "@/features/categories/CategoryTree";
@@ -97,28 +98,29 @@ describe("ReportGrid, credits", () => {
   const long = "Transporte público y estacionamientos";
   const credit: MoneyDto = { minor: "-1", currency: "CLP", display: "-$1" };
   const amounts: Record<string, MoneyDto> = { plain: money("$5"), first: credit, last: credit };
+  const grid = (shown = amounts) => (
+    <ReportGrid
+      label="Grilla"
+      firstColumnHeader="Categoría"
+      columns={Object.keys(shown).map((id) => ({
+        id,
+        header: id,
+        minWidth: 120,
+        cell: () => <ReportAmount money={shown[id]!} expense />,
+      }))}
+      rows={[
+        {
+          category: { id: "t", parentId: null, depth: 0, kind: "expense", name: long, isArchived: false, isGroup: false },
+          data: {},
+        },
+      ]}
+    />
+  );
   const cells = () => {
-    render(
-      <ReportGrid
-        label="Grilla"
-        firstColumnHeader="Categoría"
-        columns={Object.keys(amounts).map((id) => ({
-          id,
-          header: id,
-          minWidth: 120,
-          cell: () => <ReportAmount money={amounts[id]!} expense />,
-        }))}
-        rows={[
-          {
-            category: { id: "t", parentId: null, depth: 0, kind: "expense", name: long, isArchived: false, isGroup: false },
-            data: {},
-          },
-        ]}
-      />,
-    );
+    const { rerender } = render(grid());
     const name = leafWith(long).closest("th")!;
     const [plain, first, last] = [...name.closest("tr")!.querySelectorAll<HTMLElement>("[role=gridcell]")];
-    return { row: name.closest("tr")!, name, plain: plain!, first: first!, last: last! };
+    return { rerender, row: name.closest("tr")!, name, plain: plain!, first: first!, last: last! };
   };
   const focus = async (el: HTMLElement) => {
     fireEvent.keyDown(document, { key: "ArrowRight" });
@@ -176,6 +178,72 @@ describe("ReportGrid, credits", () => {
     await settle();
     expect(tips()).toEqual([why]);
     expect(opened(first)).toBeTruthy();
+  });
+
+  it("the pointer on a crédito explains it beside the cut name another cell's focus shows, in one tooltip", async () => {
+    cut.add(long);
+    const { rerender, row, plain, first, last } = cells();
+    await focus(plain);
+    fireEvent.mouseOver(leafWith("crédito", first));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+    expect(opened(first)).toBeTruthy();
+    // A change in the row reads its names again: the pointer is still on the word.
+    rerender(grid({ ...amounts, plain: money("$6") }));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+    fireEvent.mouseLeave(row);
+    await settle();
+    expect(tips()).toEqual([long]);
+    // The focused crédito keeps the tooltip while the pointer is on another one.
+    await focus(last);
+    fireEvent.mouseOver(leafWith("crédito", first));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+    expect(opened(last)).toBeTruthy();
+  });
+
+  it("the pointer anywhere on the row still shows its one cut name, and on a crédito only its explanation", async () => {
+    cut.add(long);
+    const { row, plain, first } = cells();
+    fireEvent.mouseOver(plain);
+    await settle();
+    expect(tips()).toEqual([long]);
+    fireEvent.mouseOver(leafWith("crédito", first));
+    // As a browser sends it; `fireEvent.mouseEnter` adds a mouseover on the row itself.
+    fireEvent(row, new MouseEvent("mouseenter"));
+    await settle();
+    expect(tips()).toEqual([why]);
+  });
+
+  it("a refetch that turns the focused cell into a credit explains it; after Escape it stays closed", async () => {
+    cut.add(long);
+    const { rerender, plain } = cells();
+    await focus(plain);
+    rerender(grid({ ...amounts, plain: credit }));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+    expect(opened(plain)).toBeTruthy();
+    rerender(grid());
+    await settle();
+    expect(tips()).toEqual([long]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    rerender(grid({ ...amounts, plain: credit }));
+    await settle();
+    expect(tips()).toEqual([]);
+  });
+
+  it("a cut group name outside a grid shows with the pointer anywhere on its credit row", async () => {
+    cut.add(long);
+    render(
+      <div {...CUT_ROW} data-testid="row">
+        <CutText>{long}</CutText>
+        <ReportAmount money={credit} expense />
+      </div>,
+    );
+    fireEvent.mouseOver(screen.getByTestId("row"));
+    await settle();
+    expect(tips()).toEqual([long]);
   });
 });
 

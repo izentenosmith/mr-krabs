@@ -1985,7 +1985,7 @@ describe("Design P4 — Recurrentes", () => {
       expect(input).toHaveAttribute("aria-description", unit);
     }
     fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: "yearly" } });
-    expect(d.getByLabelText("Cada").nextElementSibling).toHaveTextContent("año");
+    expect(d.getByLabelText("Cada").nextElementSibling?.textContent).toBe("año");
     const described = document.getElementById(d.getByLabelText("Ventana").getAttribute("aria-describedby")!);
     expect(described).toHaveTextContent(/^Puede llegar hasta/);
   });

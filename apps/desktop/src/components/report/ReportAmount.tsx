@@ -38,6 +38,7 @@ export function ReportAmount({ money, expense = false, tabStop = false }: { mone
       {isCredit(money, expense) && (
         <span {...(tabStop && CUT_ROW)}>
           <CutText
+            word
             explanation={t("report.creditHint")}
             className="text-muted-foreground focus-visible:ring-ring/50 ml-1 rounded-sm text-xs outline-none focus-visible:ring-[3px]"
             {...(tabStop && { tabIndex: 0 })}

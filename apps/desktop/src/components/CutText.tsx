@@ -16,40 +16,41 @@ const cellOf = (el: Element) => el.closest("[data-cut-cell]");
 // Whether the last input was a pointer press: focus that follows one (a click, a dialog closed by
 // a click handing focus back to its row) is not keyboard focus, so it opens no tooltips (DEC-256).
 let pointerLast = false;
+// Whether Escape closed the tooltips since focus last moved.
+let escaped = false;
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", () => (pointerLast = true), true);
   document.addEventListener("mousedown", () => (pointerLast = true), true);
-  document.addEventListener("keydown", () => (pointerLast = false), true);
+  document.addEventListener("keydown", (e) => {
+    pointerLast = false;
+    if (e.key === "Escape") escaped = true;
+  }, true);
+  document.addEventListener("focusin", () => (escaped = false), true);
 }
 
 /**
  * The row's cut names, in order, then its explanations, each said once (Design/DEC-1018). One name
- * alone holds the list: the focused grid cell's explained word, else the first name in the list.
+ * alone holds the list: the focused grid cell's explained word, else the `pointed` one, else the
+ * first name in the list.
  */
-function cutList(row: HTMLElement, el: HTMLElement): Pick<Hint, "list" | "listed"> {
+function cutList(row: HTMLElement, el: HTMLElement, pointed: Element | null): Item[] | null {
   const names = [...row.querySelectorAll<HTMLElement>("[data-cut-text]")];
   const cuts = names.filter(isCut);
-  const explained = names.filter(
-    (n) => n.dataset.cutExplanation && (cellOf(n)?.contains(document.activeElement) ?? true),
-  );
-  const holder = explained.find(cellOf) ?? cuts[0] ?? explained[0];
-  if (holder !== el) return { list: null, listed: !!holder };
-  const list = [
+  const inFocus = (n: Element) => !!cellOf(n)?.contains(document.activeElement);
+  const explained = names.filter((n) => n.dataset.cutExplanation && (!cellOf(n) || inFocus(n) || n === pointed));
+  const holder = explained.find(inFocus) ?? explained.find(cellOf) ?? cuts[0] ?? explained[0];
+  if (holder !== el) return null;
+  return [
     ...cuts.map((c) => ({ label: c.dataset.cutLabel ?? null, text: c.textContent ?? "" })),
     ...[...new Set(explained.map((n) => n.dataset.cutExplanation ?? ""))].map((text) => ({ label: null, text })),
   ];
-  return { list, listed: true };
 }
 
 type Item = { label: string | null; text: string };
-/**
- * `list`: on keyboard focus, the row's cut names, held by one of them alone (DEC-259).
- * `listed`: some name in the row holds a list.
- */
-type Hint = { hover: boolean; focus: boolean; cut: boolean; list: Item[] | null; listed: boolean };
-const NO_LIST = { list: null, listed: false };
+/** `list`: on keyboard focus, the row's cut names, held by one of them alone (DEC-259). */
+type Hint = { hover: boolean; focus: boolean; cut: boolean; list: Item[] | null };
 const same = (a: Hint, b: Hint) =>
-  a.hover === b.hover && a.focus === b.focus && a.cut === b.cut && a.listed === b.listed && JSON.stringify(a.list) === JSON.stringify(b.list);
+  a.hover === b.hover && a.focus === b.focus && a.cut === b.cut && JSON.stringify(a.list) === JSON.stringify(b.list);
 const isCut = (el: Element) =>
   el.scrollWidth > el.clientWidth || (el.hasAttribute("data-cut-lines") && el.scrollHeight > el.clientHeight);
 
@@ -60,8 +61,8 @@ const isCut = (el: Element) =>
  *   on the row counts (DEC-256);
  * - keyboard focus anywhere in its row shows one tooltip above the first cut name, listing every
  *   cut name in the row, each labelled by its column (`label`) when it has one; a single cut name
- *   shows alone (DEC-259); in a `CUT_CELL`, an explanation joins only while its cell holds focus,
- *   and the tooltip is then above that word (Design/DEC-1052); focus in a form field of the row
+ *   shows alone (DEC-259); in a `CUT_CELL`, an explanation joins only while its cell holds focus
+ *   or its `word` the pointer, and the tooltip is then above that word (Design/DEC-1052); focus in a form field of the row
  *   (input, select) shows none (DEC-275);
  * - Escape closes it, wherever focus is.
  * Its row is the nearest ancestor spread with `CUT_ROW`.
@@ -71,6 +72,7 @@ export function CutText({
   label,
   lines: maxLines,
   explanation,
+  word = false,
   className,
   ...rest
 }: {
@@ -82,9 +84,13 @@ export function CutText({
   lines?: 2;
   /** An explanatory hint (MASTER §5.1): shows whether or not the name is cut, after it. */
   explanation?: string;
+  /** Not a name but a word beside an amount ("crédito"): it doesn't count among the row's names. */
+  word?: boolean;
 } & Omit<ComponentProps<"span">, "children">) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [hint, setHintState] = useState<Hint>({ hover: false, focus: false, cut: false, ...NO_LIST });
+  // The row's word under the pointer: it shows only its own explanation, not the row's one name too.
+  const pointed = useRef<Element | null>(null);
+  const [hint, setHintState] = useState<Hint>({ hover: false, focus: false, cut: false, list: null });
   // A pointer crossing inside a row re-runs every name's handler: only a change re-renders.
   const setHint = (next: (h: Hint) => Hint) =>
     setHintState((h) => {
@@ -97,30 +103,44 @@ export function CutText({
     const row = el?.closest<HTMLElement>("[data-cut-row]");
     if (!el || !row) return;
     const cut = () => isCut(el);
-    const alone = () => row.querySelectorAll("[data-cut-text]").length === 1;
-    const over = (e: Event) =>
-      setHint((h) => ({ ...h, hover: alone() || el.contains(e.target as Node), cut: cut() }));
+    const alone = () => !word && row.querySelectorAll("[data-cut-text]:not([data-cut-word])").length === 1;
+    const over = (e: Event) => {
+      pointed.current = (e.target as Element).closest("[data-cut-word]");
+      setHint((h) => ({
+        ...h,
+        hover: (alone() && !pointed.current) || el.contains(e.target as Node),
+        cut: cut(),
+        list: h.focus ? cutList(row, el, pointed.current) : null,
+      }));
+    };
     // The row's own mouseenter follows the mouseover of the name under the pointer: in a row with
     // several names it must not undo that hover (N-209).
     const enter = () => {
-      if (alone()) setHint((h) => ({ ...h, hover: true, cut: cut() }));
+      if (alone() && !pointed.current) setHint((h) => ({ ...h, hover: true, cut: cut() }));
     };
-    const leave = () => setHint((h) => ({ ...h, hover: false }));
+    const leave = () => {
+      pointed.current = null;
+      setHint((h) => ({ ...h, hover: false, list: h.focus ? cutList(row, el, null) : null }));
+    };
     const focusIn = (e: FocusEvent) => {
       // A form field holds the user's typing: it opens no row tooltip, and closes one, whether
       // reached by keyboard or by a click (DEC-275).
       if ((e.target as Element).matches("input, select, textarea"))
-        setHint((h) => ({ ...h, focus: false, ...NO_LIST }));
-      else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), ...cutList(row, el) }));
+        setHint((h) => ({ ...h, focus: false, list: null }));
+      else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList(row, el, pointed.current) }));
       // A click moved focus inside a grid's row: the explanation of the cell it left goes.
-      else if (row.querySelector("[data-cut-cell]")) setHint((h) => ({ ...h, focus: false, ...NO_LIST }));
+      else if (row.querySelector("[data-cut-cell]")) setHint((h) => ({ ...h, focus: false, list: null }));
     };
     const focusOut = (e: FocusEvent) => {
-      if (!row.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false, ...NO_LIST }));
+      if (!row.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false, list: null }));
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setHint((h) => ({ ...h, hover: false, focus: false, ...NO_LIST }));
+      if (e.key === "Escape") setHint((h) => ({ ...h, hover: false, focus: false, list: null }));
     };
+    // A refetch turned the focused cell into a credit: its word mounts after the focus it answers to.
+    const cell = cellOf(el);
+    if (cell?.contains(document.activeElement) && !pointerLast && !escaped)
+      setHint((h) => ({ ...h, focus: true, list: cutList(row, el, null) }));
     row.addEventListener("mouseover", over);
     row.addEventListener("mouseenter", enter);
     row.addEventListener("mouseleave", leave);
@@ -135,7 +155,7 @@ export function CutText({
       row.removeEventListener("focusout", focusOut);
       document.removeEventListener("keydown", key);
     };
-  }, []);
+  }, [word]);
 
   // A row's button takes its width once the row holds focus or the pointer, and may cut a name only
   // then (X-1016), and a refetch may rename one: while either lasts, the names are read again whenever
@@ -146,7 +166,7 @@ export function CutText({
     const row = el?.closest<HTMLElement>("[data-cut-row]");
     if (!isActive || !el || !row) return;
     const read = () =>
-      setHint((h) => (h.focus || h.hover ? { ...h, cut: isCut(el), ...(h.focus ? cutList(row, el) : NO_LIST) } : h));
+      setHint((h) => (h.focus || h.hover ? { ...h, cut: isCut(el), list: h.focus ? cutList(row, el, pointed.current) : null } : h));
     const widths = new ResizeObserver(read);
     for (const name of row.querySelectorAll("[data-cut-text]")) widths.observe(name);
     const texts = new MutationObserver(read);
@@ -157,14 +177,14 @@ export function CutText({
     };
   }, [isActive]);
 
-  // While the row's list shows, only it shows; otherwise the hovered cut name.
-  const open = hint.listed ? !!hint.list : hint.hover && (hint.cut || !!explanation);
-  const lines = hint.list && hint.list.length > 1 ? hint.list : null;
+  // While the row holds keyboard focus only its list shows; otherwise the hovered cut name.
+  const open = hint.focus ? (hint.list?.length ?? 0) > 0 : hint.hover && (hint.cut || !!explanation);
+  const lines = hint.focus && hint.list && hint.list.length > 1 ? hint.list : null;
   return (
     // Driven by the row alone: Radix's own trigger closes would hide it while the row is hovered.
     <Tooltip open={open}>
       <TooltipTrigger asChild>
-        <span ref={ref} data-cut-text="" data-cut-label={label} data-cut-lines={maxLines} data-cut-explanation={explanation} className={cn(maxLines ? "line-clamp-2" : "truncate", className)} {...rest}>
+        <span ref={ref} data-cut-text="" data-cut-label={label} data-cut-lines={maxLines} data-cut-explanation={explanation} data-cut-word={word ? "" : undefined} className={cn(maxLines ? "line-clamp-2" : "truncate", className)} {...rest}>
           {children}
         </span>
       </TooltipTrigger>
