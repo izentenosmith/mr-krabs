@@ -343,7 +343,12 @@ export function useTreegridKeyboard({
       return;
     }
     const move = treegridMove(latest.current.rows, at, e);
-    if (move.type === "none") return;
+    if (move.type === "none") {
+      // No cell further on: the browser's own scroll would take the focused one out of view.
+      const isSideways = e.key === "ArrowLeft" || e.key === "ArrowRight";
+      if (at.col !== null && isSideways && !e.altKey && !e.shiftKey) e.preventDefault();
+      return;
+    }
     // ⌘/Ctrl+Enter is not an activation and toggles nothing: neither the page's action, the
     // default nor a widget's own (a menu trigger, a link) runs. It is not stopped, so outer
     // shortcuts still see it (F44, F55, F56).

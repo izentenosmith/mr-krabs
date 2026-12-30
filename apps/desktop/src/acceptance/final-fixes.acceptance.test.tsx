@@ -115,6 +115,20 @@ describe("FB-1 · a grid cell focused by ← or → is brought whole into view",
     expect(moved).toEqual({ how: { preventScroll: true }, shown: [[heads[2], NEAREST]], at: [555, 90] });
   });
 
+  it("with no cell further on, ← and → don't let the browser scroll the focused one away", async () => {
+    const { grid } = await open();
+    const heads = within(grid).getAllByRole("columnheader");
+    const isLeftToTheBrowser = (el: HTMLElement, init: object) => {
+      act(() => el.focus());
+      const left = fireEvent.keyDown(el, init); // false once the app has taken the key
+      expect(el).toHaveFocus();
+      return left;
+    };
+    expect(isLeftToTheBrowser(heads[30]!, { key: "ArrowRight" })).toBe(false);
+    expect(isLeftToTheBrowser(heads[1]!, { key: "ArrowLeft" })).toBe(false);
+    expect(isLeftToTheBrowser(heads[30]!, { key: "ArrowRight", altKey: true })).toBe(true);
+  });
+
   it("a footer row's day moves the grid sideways only; the pinned name and Total don't move it sideways", async () => {
     const { grid, press } = await open();
     const total = grid.querySelectorAll<HTMLElement>("tfoot tr")[0]!;
