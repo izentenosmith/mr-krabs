@@ -217,7 +217,9 @@ describe("TransactionsPage dialog identity", () => {
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "5" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalled());
-    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    // Locked, never natively disabled, which would drop its focus (Design/DEC-1005).
+    expect(d.getByRole("button", { name: "Cancelar" })).toHaveAttribute("aria-disabled", "true");
+    expect(d.getByRole("button", { name: "Cancelar" })).not.toHaveAttribute("disabled");
     fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
     expect(screen.getByRole("dialog", { name: "Nueva transacción" })).toBeInTheDocument();
     slow.resolve(detail("t9", "x"));

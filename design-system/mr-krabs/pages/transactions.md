@@ -483,7 +483,10 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     "{nombre}" after the description.
   - **Narrow rows:** only the description gives way: it truncates with "…" and its full text as
     a tooltip (DEC-247); the shared and attributed marks after it never truncate, so a payer is
-    never told by colour alone *(approved, DEC-248)*.
+    never told by colour alone *(approved, DEC-248)*. In a narrow list, whose description column is
+    under 256px, the shared mark is the payer's mark and the icon alone; "Compartido" moves to the
+    row's tooltip, by hover on the mark and by keyboard focus after the row's cut names, and a screen
+    reader still hears it. In a wide list the word stays *(approved, Design/DEC-1040)*.
   - **Blank shared description:** a shared row saved with no description reads "Gasto compartido"
     ("Shared expense"), the settle-up page's copy, before its marks *(approved, DEC-261, DEC-273)*.
   - **Settlement or reimbursement** (`isSettlement`): rendered as a transfer between own
