@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc ecd0907bad3a993bcf6e11e05e05cd277c5cd52455fd5b86e7f54b92befde4a3 # three copies: a relay claimed more than it held
+cc e4419228702854f9bcfe66e40067375ea998d1d7f89c10dab5f0851338bc9b6a # shrinks to [Exchange { from: Index(6148914691236524865), to: Index(4617256928898198371), deliveries: [Applied, Applied] }, Edit { on: Index(8665921778757426504), edit: Remark { entry: Index(15729275912483756112), text: 215 } }, Exchange { from: Index(9215375850969286337), to: Index(11941758835278061537), deliveries: [Dropped, Applied, AfterOld(Index(3630998275222819795)), ForAnother, Applied] }]

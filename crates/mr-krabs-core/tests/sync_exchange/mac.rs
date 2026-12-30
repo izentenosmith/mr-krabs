@@ -244,7 +244,8 @@ impl Mac {
         }
         self.ok("tx_update", json!({ "id": id, "input": input }));
     }
-    /// What `tx_update` takes to save an expense as it is.
+    /// What `tx_update` takes to save an expense as it is, with the people it is shared with. Every
+    /// split here is equal.
     fn stored_input(&self, id: &str) -> Value {
         let tx = self.ok("tx_get", json!({ "id": id }));
         let mut input = json!({
@@ -252,8 +253,13 @@ impl Mac {
             "amount": { "amount": tx["amount"]["minor"], "currency": tx["amount"]["currency"] },
             "date": tx["date"], "description": tx["description"], "memo": tx["memo"],
         });
-        if !tx["split"].is_null() {
-            input["split"] = self.halves();
+        if let Some(shares) = tx["split"]["shares"].as_array() {
+            let person = |s: &Value| match &s["memberId"] {
+                Value::Null => json!({ "participantId": s["participantId"] }),
+                member => json!({ "memberId": member }),
+            };
+            let parts: Vec<Value> = shares.iter().map(person).collect();
+            input["split"] = json!({ "mode": "equal", "parts": parts });
         }
         input
     }
