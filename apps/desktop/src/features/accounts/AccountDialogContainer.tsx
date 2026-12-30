@@ -76,10 +76,11 @@ export function AccountDialogContainer({
   );
 }
 
-type Load<T> = { isPending: boolean; isError: boolean; error: unknown; data: T | undefined };
+type Load<T> = { isPending: boolean; error: unknown; data: T | undefined };
 
 function dialogState(q: Load<AccountDetailDto>): AccountDialogState {
+  // Data first: a failed re-read must not replace a form being filled in.
+  if (q.data) return { mode: "edit", status: "ready", detail: q.data };
   if (q.isPending) return { mode: "edit", status: "loading" };
-  if (q.isError) return { mode: "edit", ...failureState(q.error) };
-  return { mode: "edit", status: "ready", detail: q.data! };
+  return { mode: "edit", ...failureState(q.error) };
 }

@@ -1,17 +1,17 @@
 // A new day while the app stays open (Design/DEC-1047, X-1029), through the whole App. Synthetic data only.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { CalendarDto, OccurrenceDto, ReportCategoryDto } from "@mr-krabs/api-client";
+import { ApiError, type CalendarDto, type OccurrenceDto, type ReportCategoryDto } from "@mr-krabs/api-client";
 
 import { setShownMonth } from "@/features/period/usePeriod";
 import { launchBanner } from "@/features/recurring/bannerState";
 import { monthBounds } from "@/lib/period";
 
-import { account, renderApp, testQueryClient, withHousehold } from "./harness";
+import { account, detail, renderApp, testQueryClient, withHousehold } from "./harness";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
   settings: { get: vi.fn() },
-  account: { list: vi.fn() },
+  account: { list: vi.fn(), get: vi.fn() },
   category: { tree: vi.fn() },
   budget: { matrix: vi.fn() },
   report: { monthCalendar: vi.fn() },
@@ -143,6 +143,23 @@ describe("4 · nothing the user holds moves", () => {
     expect(text).toHaveValue("A medio escribir");
     expect(d.getByLabelText("Fecha")).toHaveValue("2026-12-30");
   });
+});
+
+it("4 · an account being edited keeps its fields when its own re-read fails", async () => {
+  api.account.get.mockResolvedValueOnce(detail(account("a1", "Corriente Prueba", "checking", "$1"), null));
+  api.account.get.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  renderApp("/calendar");
+  fireEvent.click(await screen.findByRole("button", { name: "Editar Corriente Prueba" }));
+  const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
+  const name = await d.findByLabelText("Nombre");
+  fireEvent.change(name, { target: { value: "A medio escribir" } });
+  act(() => name.focus());
+  await midnight();
+  expect(api.account.get).toHaveBeenCalledTimes(2);
+  expect(name).toBeInTheDocument();
+  expect(name).toHaveValue("A medio escribir");
+  expect(name).toHaveFocus();
+  expect(d.queryByRole("alert")).toBeNull();
 });
 
 describe("5 · the launch banner follows the date (pages/recurring.md)", () => {
