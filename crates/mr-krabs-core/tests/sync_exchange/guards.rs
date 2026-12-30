@@ -165,7 +165,7 @@ fn the_partner_cant_make_the_owners_account_a_por_cobrar() {
     exchange(&a, &b);
     let sql = format!("UPDATE account SET system_role = 'receivable' WHERE id = '{open}'");
     b.forge("account", &open, &sql);
-    assert_eq!(try_push(&b, &a).err(), None);
+    assert_eq!(try_push(&b, &a), Err(SyncError::Malformed));
     let role = format!("SELECT ifnull(system_role, 'none') FROM account WHERE id = '{open}'");
     assert_eq!(a.text(&role), "none");
 }
@@ -2358,7 +2358,8 @@ fn a_deep_category_and_an_expense_on_a_deleted_one_can_be_shown() {
 }
 
 /// F76. Nobody is told of the partner's "Por cobrar", so each Mac makes him one. He is owed both
-/// debts, also with one of the two archived, and collects each on its own.
+/// debts, also with one of the two archived, and collects each on its own. The other Mac lists them
+/// apart: it has only the one it made.
 #[test]
 fn a_second_por_cobrar_loses_no_debt() {
     let (a, b) = home("f76");
@@ -2386,13 +2387,13 @@ fn a_second_por_cobrar_loses_no_debt() {
     };
     assert_eq!(
         (owed(&a), owed(&b)),
-        (vec![json!("5000")], vec![json!("5000")])
+        (vec![json!("2000"), json!("3000")], vec![json!("5000")])
     );
     b.ok("account_archive", json!({ "id": made[0] }));
     exchange(&a, &b);
     assert_eq!(
         (owed(&a), owed(&b)),
-        (vec![json!("5000")], vec![json!("5000")])
+        (vec![json!("2000"), json!("3000")], vec![json!("5000")])
     );
     for entry in entries {
         let share = b.text(&format!(
@@ -2409,39 +2410,49 @@ fn a_second_por_cobrar_loses_no_debt() {
     assert_eq!(b.broken(), Vec::<String>::new());
 }
 
-/// F82. A change of status that the other Mac wasn't told of is no conflict once the account opens.
+/// F82. What was confirmed while its account was private is news to the partner once it opens. If
+/// they confirmed their side before hearing of it, both changed the money side (docs/05, slice 6).
 #[test]
-fn a_status_confirmed_while_hidden_doesnt_stop_the_other_side() {
-    let (mut a, mut b) = home("f82");
-    let theirs = b.account("De Beto", "shared_full");
-    exchange(&a, &b);
-    let secret = a.account("SECRETA", "private");
-    let paid = pay(&a, &secret, &theirs, "4000");
-    let leg = |account: &str| {
-        a.text(&format!(
-            "SELECT id FROM posting WHERE entry_id = '{paid}' AND account_id = '{account}'"
-        ))
-    };
-    let (from, to) = (leg(&secret), leg(&theirs));
-    let set = |mac: &Mac, leg: &str, status: &str| {
-        let sql = format!("UPDATE posting SET status = '{status}' WHERE id = '{leg}'");
-        mac.forge("posting", leg, &sql);
-    };
-    set(&a, &from, "pending");
-    set(&a, &to, "pending");
-    exchange(&a, &b);
-    a.tick();
-    set(&a, &from, "cleared");
-    exchange(&a, &b);
-    a.tick();
-    change(&a, &secret, json!({ "visibility": "shared_full" })).unwrap();
-    b.tick();
-    set(&b, &to, "cleared");
-    assert_eq!(try_push(&a, &b).err(), None);
-    assert_eq!(try_push(&b, &a).err(), None);
-    exchange(&a, &b);
-    let statuses = format!("SELECT status FROM posting WHERE entry_id = '{paid}' AND deleted = 0");
-    for mac in [&a, &b] {
-        assert_eq!(mac.lines(&statuses), ["cleared", "cleared"]);
+fn what_is_not_merged_yet_a_side_confirmed_before_hearing_that_the_other_account_opened() {
+    for has_heard in [true, false] {
+        let (mut a, mut b) = home(&format!("f82-{has_heard}"));
+        let theirs = b.account("De Beto", "shared_full");
+        exchange(&a, &b);
+        let secret = a.account("SECRETA", "private");
+        let paid = pay(&a, &secret, &theirs, "4000");
+        let leg = |account: &str| {
+            a.text(&format!(
+                "SELECT id FROM posting WHERE entry_id = '{paid}' AND account_id = '{account}'"
+            ))
+        };
+        let (from, to) = (leg(&secret), leg(&theirs));
+        let set = |mac: &Mac, leg: &str, status: &str| {
+            let sql = format!("UPDATE posting SET status = '{status}' WHERE id = '{leg}'");
+            mac.forge("posting", leg, &sql);
+        };
+        set(&a, &from, "pending");
+        set(&a, &to, "pending");
+        exchange(&a, &b);
+        a.tick();
+        set(&a, &from, "cleared");
+        exchange(&a, &b);
+        a.tick();
+        change(&a, &secret, json!({ "visibility": "shared_full" })).unwrap();
+        if has_heard {
+            exchange(&a, &b);
+        }
+        b.tick();
+        set(&b, &to, "cleared");
+        if !has_heard {
+            assert_eq!(try_push(&a, &b), Err(SyncError::Storage));
+            assert_eq!(try_push(&b, &a), Err(SyncError::Storage));
+            continue;
+        }
+        exchange(&a, &b);
+        let statuses =
+            format!("SELECT status FROM posting WHERE entry_id = '{paid}' AND deleted = 0");
+        for mac in [&a, &b] {
+            assert_eq!(mac.lines(&statuses), ["cleared", "cleared"]);
+        }
     }
 }

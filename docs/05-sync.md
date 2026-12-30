@@ -195,7 +195,7 @@ Each stops that direction until the data changes, and both copies stay as they w
 
 - An entry whose money, or its deletion, changed on both Macs with neither knowing (slice 6). Deleted on both, it is no conflict, unless both had changed its money too.
 - An entry whose type changed on one Mac and its category on the other (slice 6).
-- A change of an entry's status, such as a statement that confirms a charge, against a change of its money on the other Mac; and an entry of which an earlier change arrived and lost to a later one, which counts as unknown (slice 6).
+- A change of an entry's status, such as a statement that confirms a charge, against a change of its money or status on the other Mac, also one made earlier on an account that was private and has just been shared; and an entry of which an earlier change arrived and lost to a later one, which counts as unknown (slice 6).
 - Two live rows with one name or one natural key, and category loops (slice 8: rules 8, 9 and 12).
 - An opening balance entered for the same account on both Macs (slice 8). It stops both directions. **The way out:** one of the two people removes theirs from the account, and both Macs go on with the other one. The app only allows that where the account has no other transaction. When it has some on both Macs, nothing releases them until slice 8. Afterwards the account's opening balance can't be changed on either Mac, because the removed one still counts as a transaction.
 - Two categories each merged into the other, one on each Mac: none would be left (slice 8). It stops both directions. **The way out:** on either Mac, merge the one that is left into a third category.
