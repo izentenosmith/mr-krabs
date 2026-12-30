@@ -1978,7 +1978,7 @@ describe("Design P4 — Recurrentes", () => {
     await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
     fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
     const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
-    for (const [label, unit] of [["Cada", "meses"], ["Ventana", "días"]] as const) {
+    for (const [label, unit] of [["Cada", "mes"], ["Ventana", "días"]] as const) {
       const input = d.getByLabelText(label);
       expect(input).toHaveClass("w-16");
       expect(input).not.toHaveClass("w-full");
@@ -1986,9 +1986,29 @@ describe("Design P4 — Recurrentes", () => {
       expect(input).toHaveAttribute("aria-description", unit);
     }
     fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: "yearly" } });
-    expect(d.getByLabelText("Cada").nextElementSibling).toHaveTextContent("años");
+    expect(d.getByLabelText("Cada").nextElementSibling?.textContent).toBe("año");
     const described = document.getElementById(d.getByLabelText("Ventana").getAttribute("aria-describedby")!);
     expect(described).toHaveTextContent(/^Puede llegar hasta/);
+  });
+
+  it("DS-30: the unit is singular beside 1 and plural beside anything else, on screen and for a screen reader", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
+    const says = (label: string, value: string, unit: string) => {
+      const input = d.getByLabelText(label);
+      fireEvent.change(input, { target: { value } });
+      expect(input.nextElementSibling?.textContent).toBe(unit);
+      expect(input).toHaveAttribute("aria-description", unit);
+    };
+    for (const [freq, one, other] of [["weekly", "semana", "semanas"], ["monthly", "mes", "meses"], ["yearly", "año", "años"]] as const) {
+      fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: freq } });
+      says("Cada", "1", one);
+      for (const v of ["2", "0", "", "1,5", "x", "1000000"]) says("Cada", v, other);
+    }
+    says("Ventana", "1", "día");
+    for (const v of ["0", "5", "", "-1"]) says("Ventana", v, "días");
   });
 
   it("DS-13: in both dialogs only the fields scroll, and a refused save's message stays by the buttons", async () => {
