@@ -61,7 +61,8 @@ const isCut = (el: Element) =>
  * - keyboard focus anywhere in its row shows one tooltip above the first cut name, listing every
  *   cut name in the row, each labelled by its column (`label`) when it has one; a single cut name
  *   shows alone (DEC-259); in a `CUT_CELL`, an explanation joins only while its cell holds focus,
- *   and the tooltip is then above that word (Design/DEC-1052); focus in a form field of the row (input, select) shows none (DEC-275);
+ *   and the tooltip is then above that word (Design/DEC-1052); focus in a form field of the row
+ *   (input, select) shows none (DEC-275);
  * - Escape closes it, wherever focus is.
  * Its row is the nearest ancestor spread with `CUT_ROW`.
  */
@@ -111,8 +112,8 @@ export function CutText({
       if ((e.target as Element).matches("input, select, textarea"))
         setHint((h) => ({ ...h, focus: false, ...NO_LIST }));
       else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), ...cutList(row, el) }));
-      // A click moved focus to another cell: the explanation of the one it left goes.
-      else if (cellOf(e.target as Element)) setHint((h) => ({ ...h, focus: false, ...NO_LIST }));
+      // A click moved focus inside a grid's row: the explanation of the cell it left goes.
+      else if (row.querySelector("[data-cut-cell]")) setHint((h) => ({ ...h, focus: false, ...NO_LIST }));
     };
     const focusOut = (e: FocusEvent) => {
       if (!row.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false, ...NO_LIST }));

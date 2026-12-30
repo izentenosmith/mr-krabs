@@ -158,13 +158,15 @@ describe("ReportGrid, credits", () => {
   });
 
   it("a click on another cell closes the explanation the keyboard opened", async () => {
-    const { plain, first } = cells();
-    await focus(first);
-    expect(tips()).toEqual([why]);
-    fireEvent.pointerDown(plain);
-    act(() => plain.focus());
-    await settle();
-    expect(tips()).toEqual([]);
+    const { name, plain, first } = cells();
+    for (const clicked of [plain, name]) {
+      await focus(first);
+      expect(tips()).toEqual([why]);
+      fireEvent.pointerDown(clicked);
+      act(() => clicked.focus());
+      await settle();
+      expect(tips()).toEqual([]);
+    }
   });
 
   it("the pointer still opens it, also while a cell without one holds keyboard focus", async () => {
