@@ -1,7 +1,8 @@
 //! What a workbook does to the opening balances (DEC-503 Q8, X-503): its movements come out of the
-//! opening balance of each account that receives them, so that today's balance stays the same.
+//! opening balance of each account that receives them, so that today's balance stays the same. The
+//! other account of a transfer receives its side too (N-565).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use mrk_domain::recurring::Date;
 use mrk_domain::{OpeningBalance, opening_after};
@@ -54,11 +55,17 @@ impl App {
         rows: &[Shown<'_>],
     ) -> Result<Vec<OpeningChange>, ApiError> {
         let mut movements: BTreeMap<&str, Vec<(Date, Money)>> = BTreeMap::new();
+        let ids: HashSet<&str> = rows.iter().map(|s| s.row.id.as_str()).collect();
         for shown in rows {
-            if let Some(account) = context.places.account_of(shown.row)
-                && let Some(movement) = shown.movement()?
-            {
-                movements.entry(account).or_default().push(movement);
+            let Some((date, amount)) = shown.movement()? else {
+                continue;
+            };
+            if let Some(account) = context.places.account_of(shown.row) {
+                movements.entry(account).or_default().push((date, amount));
+            }
+            if let Some(other) = self.unseen_side(shown, &ids)? {
+                let amount = amount.checked_neg().map_err(ApiError::internal)?;
+                movements.entry(other).or_default().push((date, amount));
             }
         }
         let mut changes = Vec::new();
@@ -73,6 +80,31 @@ impl App {
             }
         }
         Ok(changes)
+    }
+
+    /// The other account of a transfer, unless a row brings that side: one of these, or one of a
+    /// statement, whose account is the bank's to say. Another workbook would find it recorded, and
+    /// leave its opening balance as it is.
+    fn unseen_side<'a>(
+        &self,
+        shown: &Shown<'a>,
+        ids: &HashSet<&str>,
+    ) -> Result<Option<&'a str>, ApiError> {
+        let outcome = &shown.row.outcome;
+        let other = outcome.transfer_account_id.as_deref();
+        let other = other.filter(|_| shown.decision == ImportDecision::Transfer);
+        let (Some(_), Some(pair)) = (other, outcome.paired_row_id.as_deref()) else {
+            return Ok(other);
+        };
+        if ids.contains(pair) {
+            return Ok(None);
+        }
+        let batch = match self.store.review_row(pair)? {
+            Some(row) => self.store.import_batch(&row.batch_id)?,
+            None => None,
+        };
+        let is_of_statement = batch.is_some_and(|b| b.workbook_year.is_none());
+        Ok(other.filter(|_| !is_of_statement))
     }
 
     /// What the page of a workbook shows, before its review is opened too.

@@ -1294,3 +1294,138 @@ fn workbook_ac27_the_account_of_one_row_cannot_become_something_else() {
         env.refused("account_update", args(kind, currency));
     }
 }
+
+impl Env {
+    /// The opening balance of an account before and after the import, and its balance today.
+    fn saldos(&mut self, book: &Value, account: &str) -> Option<[i64; 3]> {
+        let id = json!({ "id": book["batch"]["id"] });
+        let page = self.ok("import_workbook_get", id);
+        let balances = array(&page["balances"]).into_iter();
+        let mut found = balances.filter(|b| b["accountId"] == account);
+        let of = |money: &Value| match money.is_null() {
+            true => 0,
+            false => minor(money),
+        };
+        let balance = found.next().map(|b| {
+            [
+                of(&b["openingBefore"]),
+                of(&b["openingAfter"]),
+                of(&b["today"]),
+            ]
+        });
+        assert!(found.next().is_none(), "an account is there once");
+        balance
+    }
+}
+
+/// N-565: Commit would move the other account of a transfer, so its opening balance takes that side.
+#[test]
+fn workbook_ac25_the_other_account_of_a_transfer_keeps_its_balance_of_today() {
+    let mut env = Env::new("wb-25c");
+    let year = household_mixed(3);
+    let wallet = env.account(
+        "wallet",
+        json!({ "kind": "checking",
+            "openingBalance": { "amount": clp(500_000), "date": "2025-01-01" } }),
+    );
+    env.spend("wallet", "2025-02-01", "Otra cosa", 20_000);
+    let checking = env.accounts["checking"].clone();
+    let all = net(&year, |_| true);
+    let book = env.opened(&year);
+    let rows = env.rows(&book["batch"]);
+    let of = |name: &'static str| rows.iter().filter(move |r| r["fileDescription"] == name);
+    let (out, pay) = (of(MARKET).next().unwrap(), of(SALARY).next().unwrap());
+    let to = |account: &str| json!({ "choice": { "type": "transfer", "accountId": account } });
+    assert_eq!(env.saldos(&book, &wallet), None);
+
+    // It gets what goes out of the row's account, whose side stays as it was.
+    env.patch(&book, out, to(&wallet));
+    let sent = -minor(&out["amount"]);
+    assert!(sent > 0);
+    assert_eq!(
+        env.saldos(&book, &wallet),
+        Some([500_000, 500_000 - sent, 480_000])
+    );
+    assert_eq!(env.saldos(&book, &checking), Some([0, -all, 0]));
+    let page = env.get(&book["batch"]);
+    let warning = find(&page["warnings"], "code", "opening_balance_changes");
+    let mut warned: Vec<String> = array(&warning["accountIds"]).iter().map(text).collect();
+    warned.sort();
+    let mut both = vec![wallet.clone(), checking.clone()];
+    both.sort();
+    assert_eq!(warned, both);
+
+    // Money in comes out of it.
+    env.patch(&book, pay, to(&wallet));
+    let received = minor(&pay["amount"]);
+    let after = 500_000 - sent + received;
+    assert_eq!(env.saldos(&book, &wallet), Some([500_000, after, 480_000]));
+
+    // Also with rows of its own.
+    let own = of(MARKET).nth(1).unwrap();
+    env.patch(&book, own, json!({ "accountId": wallet }));
+    let after = after - minor(&own["amount"]);
+    assert_eq!(env.saldos(&book, &wallet), Some([500_000, after, 480_000]));
+
+    // And when it is the default one, from a row that is in another: both sides cancel out there.
+    let last = of(MARKET).nth(2).unwrap();
+    let savings = env.accounts["savings"].clone();
+    env.patch(&book, last, json!({ "accountId": savings }));
+    let amount = minor(&last["amount"]);
+    let rest = all - minor(&own["amount"]) - amount;
+    assert_eq!(env.saldos(&book, &checking), Some([0, -rest, 0]));
+    env.patch(&book, last, to(&checking));
+    assert_eq!(env.saldos(&book, &savings), Some([0, -amount, 0]));
+    assert_eq!(env.saldos(&book, &checking), Some([0, amount - rest, 0]));
+
+    // Omitted, it moves neither.
+    env.patch(&book, out, json!({ "choice": { "type": "skip" } }));
+    let after = after + sent;
+    assert_eq!(env.saldos(&book, &wallet), Some([500_000, after, 480_000]));
+}
+
+#[test]
+fn workbook_ac25_a_side_that_a_row_brings_is_not_counted_twice() {
+    let mut env = Env::new("wb-25d");
+    let year = household_mixed(3);
+    let book = env.opened(&year);
+    let rows = env.rows(&book["batch"]);
+    let row = rows
+        .iter()
+        .find(|r| r["fileDescription"] == MARKET)
+        .unwrap();
+    let savings = env.accounts["savings"].clone();
+    let amount = -minor(&row["amount"]);
+    let date = text(&row["date"]);
+    let csv = format!(
+        "Fecha;Detalle;Monto\n{}/{}/2026;Abono inventado;{amount}\n",
+        &date[8..],
+        &date[5..7]
+    );
+    let statement = env.stage_csv("a.csv", "savings", &csv);
+    let side = env.rows(&statement)[0]["id"].clone();
+    let pair = json!({ "type": "transfer", "accountId": savings, "rowId": side });
+    env.patch(&book, row, json!({ "choice": pair }));
+    assert_eq!(env.line(&book, row)["pairedRowId"], side);
+    assert_eq!(env.saldos(&book, &savings), None);
+
+    // Of another workbook, which will find it recorded: this one's to count.
+    env.sql(&format!(
+        "UPDATE import_batch_local SET workbook_year = 2025, is_prepared = 1
+             WHERE batch_id = '{}'",
+        text(&statement["id"])
+    ));
+    assert_eq!(env.saldos(&book, &savings), Some([0, -amount, 0]));
+}
+
+#[test]
+fn workbook_ac27_the_other_account_of_a_transfer_cannot_change_its_currency() {
+    let mut env = Env::new("wb-27d");
+    let book = env.opened(&household_mixed(3));
+    let row = env.rows(&book["batch"])[0].clone();
+    let savings = env.accounts["savings"].clone();
+    let to = json!({ "choice": { "type": "transfer", "accountId": savings } });
+    env.patch(&book, &row, to);
+    let input = json!({ "name": "savings", "kind": "savings", "currency": "USD" });
+    env.refused("account_update", json!({ "id": savings, "input": input }));
+}

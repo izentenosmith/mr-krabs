@@ -88,7 +88,9 @@ impl Store {
                  OR EXISTS (SELECT 1 FROM import_label x \
                             WHERE x.batch_id = b.id AND x.account_id = ?1) \
                  OR EXISTS (SELECT 1 FROM import_row r \
-                            WHERE r.batch_id = b.id AND r.account_id = ?1))",
+                            WHERE r.batch_id = b.id AND (r.account_id = ?1 \
+                                OR l.workbook_year IS NOT NULL \
+                                   AND r.transfer_account_id = ?1)))",
         )?;
         Ok(stmt.exists([account_id])?)
     }

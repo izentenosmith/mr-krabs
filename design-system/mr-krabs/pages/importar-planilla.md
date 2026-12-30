@@ -159,7 +159,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 
 ### Saldos
 
-- Every account that receives rows: its opening balance before and after, with its date under each amount
+- Every account that receives rows, or the other side of a transfer that no row of an open statement brings: its opening balance before and after, with its date under each amount
   (`text-xs text-muted-foreground`) because it moves to before the first movement, and today's balance, the same before and
   after (DEC-503 Q8, X-503). An account without an opening balance shows "Sin saldo inicial" before. The amounts are
   asked again after each change to Filas or Meses, keeping the old ones `aria-busy` (R9 a).
