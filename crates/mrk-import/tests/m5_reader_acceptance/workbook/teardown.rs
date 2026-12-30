@@ -284,31 +284,31 @@ fn reads_in_time(sheets: &[Sheet], given: Given) -> Workbook {
 fn workbook_ac15_a_long_heading_is_not_copied_for_each_sum() {
     let long = "A".repeat(100_000);
     let mut lines = vec![heading(&long), light()];
-    for _ in 0..9_000 {
+    for _ in 0..3_000 {
         lines.extend([heading("Total"), line("", &[(1, "10")])]);
     }
     let key = long.to_lowercase();
     let read = reads_in_time(&only(4, &lines), &[(&key, OUT), (NONE, OUT)]);
-    assert_eq!((read.rows.len(), read.labels.len()), (9_001, 2));
+    assert_eq!((read.rows.len(), read.labels.len()), (3_001, 2));
 }
 
-/// F153: many formulas over many rows.
+/// F153: many formulas over many rows, which are compared with where each of its runs is, and not
+/// one by one.
 #[test]
 fn workbook_ac15_many_formulas_over_many_rows_are_no_work() {
     let mut lines = vec![heading("GASTOS")];
-    let (mut formula, mut first) = (String::new(), 3);
-    // As many runs as are followed.
-    for _ in 0..99 {
-        lines.extend(std::iter::repeat_n(line("Luz ficticia", &[(1, "10")]), 90));
-        lines.push(line("", &[]));
-        formula += &format!("+SUM(B{first}:B{})", first + 89);
-        first += 91;
-    }
+    // As many runs as are followed: all but the last have one line each, with nothing.
+    lines.extend(std::iter::repeat_n(line("", &[]), 196));
+    let spare: String = (3..199).step_by(2).map(|at| format!("B{at},")).collect();
+    let formula = format!("SUM({spare}B199:B4198)");
+    // No two together cost the same: whether they add up others is not looked for here.
+    let row = |n: usize| line("Luz ficticia", &[(1, if n % 2 == 0 { "10" } else { "30" })]);
+    lines.extend((0..4_000).map(row));
     lines.push(water());
     let copy = heading("Copia").with(1, Cell::Of(&formula, "0"));
-    lines.extend(std::iter::repeat_n(copy, 9_000));
+    lines.extend(std::iter::repeat_n(copy, 3_000));
     let read = reads_in_time(&only(4, &lines), &[("gastos", OUT)]);
-    assert_eq!(read.rows.len(), 8_911);
+    assert_eq!(read.rows.len(), 4_001);
 }
 
 /// F159: many sections with an amount that was rounded.

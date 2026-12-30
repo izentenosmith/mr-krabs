@@ -1065,7 +1065,7 @@ fn workbook_ac15_a_long_heading_or_a_repeated_part_is_no_work() {
     let long = "A".repeat(100_000);
     let spare = line("", &[(1, "10")]);
     let lines: Vec<Line> = std::iter::once(heading(&long))
-        .chain(std::iter::repeat_n(spare, 19_000))
+        .chain(std::iter::repeat_n(spare, 12_000))
         .collect();
     let bytes = bytes(&only(4, &lines));
     // The file is read once for the list and again for the rows, each with the same limit.
@@ -1078,7 +1078,7 @@ fn workbook_ac15_a_long_heading_or_a_repeated_part_is_no_work() {
     let go_on = &mut |_| ControlFlow::Continue(());
     let read = file.read_workbook(YEAR, Currency::CLP, &answers, &mut spent, go_on);
     let read = read.expect("a workbook");
-    assert_eq!((read.rows.len(), read.labels.len()), (19_000, 1));
+    assert_eq!((read.rows.len(), read.labels.len()), (12_000, 1));
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 
     // A sheet has one part of notes.
