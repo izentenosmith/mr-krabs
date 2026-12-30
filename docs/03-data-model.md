@@ -238,6 +238,8 @@ already held these tables; M3 added one column (`account.system_role`, migration
 
 ## Import and rules (M5)
 
+A workbook's budgets and savings transfers are not part of M5 (DEC-559, DEC-565). What this page still says of them is corrected when its commands are built.
+
 Migrations:
 - `0005_import`: the tables below.
 - `0006_entry_recurring_date`: `journal_entry.recurring_date`, the recurring date an entry paid.

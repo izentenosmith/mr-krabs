@@ -3,6 +3,7 @@
 > **Status:** approved by the owner (DEC-513). The behaviour is ruled by
 > DEC-503 Q9, DEC-504 Q11 and DEC-505 Q15; a detail no earlier ruling settled is marked *(DEC-513)*. Builder: U3,
 > which also owns the rule dialog other screens open and lands before U2 (N-503).
+> A workbook's budgets and savings transfers are not part of M5 (DEC-559, DEC-565): what this page still says of them comes out when the workbook's commands are built.
 
 Overrides and extends [MASTER.md](../MASTER.md). FR-TX-10, FR-TX-12, FR-IM-08. Data (C0's names): `rule_list`,
 `rule_save`, `rule_move`, `rule_delete`, `rule_apply_preview`, `rule_apply`, `import_mapping_list`,

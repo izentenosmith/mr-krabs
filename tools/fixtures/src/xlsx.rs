@@ -7,10 +7,24 @@ use crate::archive::{self, Entry};
 use crate::statement::Value;
 use crate::{Date, text};
 
+#[derive(Default)]
 pub(crate) struct Sheet<'a> {
     pub(crate) name: &'a str,
     pub(crate) lines: &'a [Vec<Value>],
+    pub(crate) notes: &'a [Note],
+    /// Rows and columns, from A1, where even an empty cell has its style.
+    pub(crate) styled: (usize, usize),
 }
+
+/// A cell's note. Counted from 0.
+pub(crate) struct Note {
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+    pub(crate) text: String,
+}
+
+/// Who wrote every note.
+const AUTHOR: &str = "Persona Imaginaria";
 
 /// What does not come from the cells.
 #[derive(Clone, Copy, Default)]
@@ -81,6 +95,12 @@ pub(crate) fn parts(sheets: &[Sheet], options: Options) -> Vec<Part> {
             "worksheet",
             &format!("worksheets/{file}"),
         );
+        if !sheet.notes.is_empty() {
+            let _ = write!(
+                types,
+                "<Override PartName=\"/xl/comments{id}.xml\" ContentType=\"{CONTENT}.comments+xml\"/>"
+            );
+        }
     }
     for (id, kind) in [("rIdStyles", "styles"), ("rIdStrings", "sharedStrings")] {
         relations += &relation(id, kind, &format!("{kind}.xml"));
@@ -128,9 +148,16 @@ pub(crate) fn parts(sheets: &[Sheet], options: Options) -> Vec<Part> {
         ),
     );
     add("xl/_rels/workbook.xml.rels", relationships(&relations));
-    for (sheet, file) in sheets.iter().zip(&sheet_names) {
-        let xml = sheet_xml(sheet.lines, options, &mut strings);
+    for (index, (sheet, file)) in sheets.iter().zip(&sheet_names).enumerate() {
+        let xml = sheet_xml(sheet, options, &mut strings);
         add(&format!("xl/worksheets/{file}"), xml);
+        if !sheet.notes.is_empty() {
+            let notes = format!("comments{}.xml", index + 1);
+            let relation = relation("rId1", "comments", &format!("../{notes}"));
+            let relations = format!("xl/worksheets/_rels/{file}.rels");
+            add(&relations, relationships(&relation));
+            add(&format!("xl/{notes}"), notes_xml(sheet.notes));
+        }
     }
     add("xl/styles.xml", styles());
     add("xl/sharedStrings.xml", strings.xml());
@@ -180,22 +207,46 @@ fn styles() -> String {
     )
 }
 
-fn sheet_xml(lines: &[Vec<Value>], options: Options, strings: &mut Strings) -> String {
+/// Each with its author's line first, as a spreadsheet saves it.
+fn notes_xml(notes: &[Note]) -> String {
+    let mut comments = String::new();
+    for Note { line, column, text } in notes {
+        let at = format!("{}{}", column_name(*column), line + 1);
+        let text = escape(text);
+        let _ = write!(
+            comments,
+            "<comment ref=\"{at}\" authorId=\"0\"><text><r><rPr><b/></rPr><t>{AUTHOR}:</t></r>\
+             <r><t xml:space=\"preserve\">\n{text}</t></r></text></comment>"
+        );
+    }
+    format!(
+        "<comments xmlns=\"{MAIN}\"><authors><author>{AUTHOR}</author></authors>\
+         <commentList>{comments}</commentList></comments>"
+    )
+}
+
+fn sheet_xml(sheet: &Sheet, options: Options, strings: &mut Strings) -> String {
+    let (styled_rows, styled_columns) = sheet.styled;
     let mut rows = String::new();
-    for (index, line) in lines.iter().enumerate() {
+    for index in 0..sheet.lines.len().max(styled_rows) {
         let row = index + 1;
-        let cells: String = line
-            .iter()
-            .enumerate()
-            .map(|(column, value)| {
-                cell(
-                    &format!("{}{row}", column_name(column)),
-                    value,
-                    options,
-                    strings,
-                )
-            })
-            .collect();
+        let line = sheet.lines.get(index).map_or(&[][..], Vec::as_slice);
+        let styled = if index < styled_rows {
+            styled_columns
+        } else {
+            0
+        };
+        let mut cells = String::new();
+        for column in 0..line.len().max(styled) {
+            let at = format!("{}{row}", column_name(column));
+            match line.get(column) {
+                None | Some(Value::Empty) if column < styled => {
+                    let _ = write!(cells, "<c r=\"{at}\" s=\"0\"/>");
+                }
+                Some(value) => cells += &cell(&at, value, options, strings),
+                None => {}
+            }
+        }
         if !cells.is_empty() {
             let _ = write!(rows, "<row r=\"{row}\">{cells}</row>");
         }

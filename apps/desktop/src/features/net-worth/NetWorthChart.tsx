@@ -9,7 +9,8 @@ import { createViewModeStore, type ViewMode } from "@/components/chart/useWindow
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { currentMonth } from "@/lib/period";
+import { useToday } from "@/lib/civilDay";
+import { monthOf } from "@/lib/period";
 
 // "Gráfico | Tabla" is kept per window (net-worth.md), like Resumen's.
 const viewStore = createViewModeStore();
@@ -93,7 +94,7 @@ function Plot({
     onShowMonth,
     summary: (p) => t("netWorth.monthSummary", { month: names.inText(p.month), ...figures(p) }),
   });
-  const thisMonth = currentMonth();
+  const thisMonth = monthOf(useToday());
 
   return (
     <div className="flex flex-col gap-2">
