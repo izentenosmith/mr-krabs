@@ -126,7 +126,7 @@ export function RateDialog({
                   {t("rates.replaceHint")}
                 </p>
               )}
-              {rateError && <FieldError id={errorId} controlId={rateId}>{rateError}</FieldError>}
+              {rateError && <FieldError key={rateError} id={errorId} controlId={rateId}>{rateError}</FieldError>}
             </div>
           </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />

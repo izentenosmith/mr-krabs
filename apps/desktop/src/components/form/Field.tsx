@@ -41,7 +41,8 @@ export function Field({ label, error, hint, describedBy: line, children }: Field
         </p>
       )}
       {error && (
-        <FieldError id={errorId} controlId={id}>
+        // Keyed: another message is a new line, announced as such.
+        <FieldError key={error} id={errorId} controlId={id}>
           {error}
         </FieldError>
       )}

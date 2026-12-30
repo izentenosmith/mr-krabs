@@ -237,6 +237,17 @@ describe("F1 · a save the form itself refuses", () => {
     await pressAndRead("Desde");
   });
 
+  it("a field with focus whose problem becomes another one announces the new message", async () => {
+    render(<RuleEditor source={{ type: "rule", rule }} accounts={[summary.account]} categories={categories} household={household} onCancel={noop} onSubmit={vi.fn()} />);
+    const every = screen.getByLabelText("Cada");
+    fireEvent.change(every, { target: { value: "" } });
+    await pressAndRead("Cada");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument(); // focus came and read it
+    fireEvent.change(every, { target: { value: "x" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Valor no válido");
+    expect(every).toHaveFocus();
+  });
+
   it("Enter in the field that Rust refuses: its message is announced", async () => {
     render(<PostDialog occurrence={occurrence} candidates={{ status: "ok", items: [] }} onCancel={noop} onPost={() => Promise.reject(new ApiError("VALIDATION", "x", { amount: invalid }))} onLink={vi.fn()} />);
     const amount = screen.getByLabelText("Monto");
