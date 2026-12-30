@@ -1452,6 +1452,16 @@ fn workbook_ac25_a_side_that_a_row_brings_is_not_counted_twice() {
         &date[5..7]
     );
     let statement = env.stage_csv("a.csv", "savings", &csv);
+    // Said without that row, nothing is guessed: it counts, and the row is still suggested.
+    let alone = json!({ "type": "transfer", "accountId": savings });
+    env.patch(&book, row, json!({ "choice": alone }));
+    assert_eq!(env.saldos(&book, &savings), Some([0, -amount, 0]));
+    let suggested = array(&env.line(&book, row)["candidates"]);
+    let side = env.rows(&statement)[0]["id"].clone();
+    assert!(
+        suggested.iter().any(|c| c["rowId"] == side),
+        "{suggested:?}"
+    );
     let side = env.rows(&statement)[0]["id"].clone();
     let pair = json!({ "type": "transfer", "accountId": savings, "rowId": side });
     env.patch(&book, row, json!({ "choice": pair }));
