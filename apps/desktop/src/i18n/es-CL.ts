@@ -361,7 +361,6 @@ export const esCL = {
     overLimit: "Sobre el cupo",
     usdSection: "Sección en dólares · {{name}}",
     usdBilledLine: "Facturado {{billed}} · Ciclo actual {{open}}",
-    usdNotIncluded: "No está incluida en el cupo utilizado hasta que haya conversión de monedas.",
     usdIncluded: "Incluida en el cupo utilizado, convertida con la última tasa hasta hoy.",
     usdNoRate: "Sin tasa hasta hoy: no está incluida en el cupo utilizado.",
     addRates: "Agregar tasas",

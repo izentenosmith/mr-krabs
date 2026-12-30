@@ -106,8 +106,16 @@ describe("F13 · an amount says its currency, a count its unit", () => {
     expect(screen.getByLabelText("Monto")).toHaveAccessibleDescription("USD Una pista Un error");
   });
 
+  it("the unidad de fomento is UF, on screen and read, never its code CLF (X-110)", () => {
+    render(<MoneyInput aria-label="Monto" currency="CLF" />);
+    expect(screen.getByText("UF")).toBeInTheDocument();
+    expect(screen.queryByText("CLF")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Monto")).toHaveAccessibleDescription("UF");
+  });
+
   it("without a currency yet, nothing extra is read", () => {
-    render(<MoneyInput aria-label="Monto" currency="" />);
+    const { container } = render(<MoneyInput aria-label="Monto" currency="" />);
+    expect(container).toHaveTextContent(/^$/);
     expect(screen.getByLabelText("Monto")).not.toHaveAttribute("aria-describedby");
   });
 

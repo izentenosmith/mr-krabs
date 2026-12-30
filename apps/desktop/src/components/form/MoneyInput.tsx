@@ -1,5 +1,7 @@
 import { useId, type ComponentProps } from "react";
+import { useTranslation } from "react-i18next";
 
+import { currencyLabel } from "@/lib/currency-label";
 import { cn } from "@/lib/utils";
 
 import { controlClass } from "./Field";
@@ -14,6 +16,7 @@ export function MoneyInput({
   "aria-describedby": describedBy,
   ...props
 }: ComponentProps<"input"> & { currency: string }) {
+  const { t } = useTranslation();
   const currencyId = useId();
   return (
     <div className="relative">
@@ -30,7 +33,7 @@ export function MoneyInput({
         aria-hidden
         className="text-muted-foreground pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs"
       >
-        {currency}
+        {currencyLabel(t, currency)}
       </span>
     </div>
   );

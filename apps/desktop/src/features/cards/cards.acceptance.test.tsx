@@ -119,7 +119,7 @@ function cardSummary(extra: Record<string, unknown> = {}): CardSummaryDto {
       used: money("US$155,00", "USD"),
       closed: { from: "2026-10-21", to: "2026-11-20", dueDate: "2026-12-05", billed: money("US$120,00", "USD") },
       open: { from: "2026-11-21", to: "2026-12-20", dueDate: "2027-01-05", billed: money("US$35,00", "USD") },
-      state: "notIncluded",
+      state: "noRate",
     },
     usedShare: percent(6200, "62,0 %"),
     limitState: "ok",
@@ -449,7 +449,7 @@ describe("U1 card fields and card page — acceptance", () => {
     expect(section.getByText(/US\$120,00/)).toBeInTheDocument();
     expect(section.getByText(/US\$35,00/)).toBeInTheDocument();
     expect(
-      section.getByText("No está incluida en el cupo utilizado hasta que haya conversión de monedas."),
+      section.getByText("Sin tasa hasta hoy: no está incluida en el cupo utilizado."),
     ).toBeInTheDocument();
 
     const table = within(screen.getByRole("table", { name: "Cuotas pendientes" }));
@@ -755,7 +755,6 @@ describe("U1 card page — remediation", () => {
   it.each([
     ["included", "Incluida en el cupo utilizado, convertida con la última tasa hasta hoy.", false],
     ["noRate", "Sin tasa hasta hoy: no está incluida en el cupo utilizado.", true],
-    ["notIncluded", "No está incluida en el cupo utilizado hasta que haya conversión de monedas.", false],
   ])("F6: the USD section with state %s shows its own note", async (state, note, addRates) => {
     const base = cardSummary();
     api.card.summary.mockResolvedValue(cardSummary({ linked: { ...base.linked!, state } }));

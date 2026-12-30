@@ -359,7 +359,6 @@ export const en: Messages<typeof esCL> = {
     overLimit: "Over the limit",
     usdSection: "Dollar section · {{name}}",
     usdBilledLine: "Billed {{billed}} · Current cycle {{open}}",
-    usdNotIncluded: "Not included in the limit used until currency conversion is available.",
     usdIncluded: "Included in the limit used, converted at the latest rate up to today.",
     usdNoRate: "No rate up to today: not included in the limit used.",
     addRates: "Add rates",
