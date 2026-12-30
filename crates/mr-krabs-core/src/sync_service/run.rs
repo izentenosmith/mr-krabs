@@ -7,8 +7,9 @@ use std::thread;
 use std::time::Duration;
 
 use mrk_net::{
-    Announcement, CANCELLED, Code, Discovery, Gone, HostEvent, Joiner, JoinerPairing, MAX_CARD,
-    NetError, OtherMac, PairingError, PairingHost, PublicKey, ReadableName, StaticKey, ThisMac,
+    Announcement, CANCELLED, Code, Discovery, Gone, HostEvent, HostPairing, Joiner, JoinerPairing,
+    MAX_CARD, NetError, OtherMac, PairingError, PairingHost, PublicKey, ReadableName, StaticKey,
+    ThisMac,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -137,6 +138,40 @@ impl Run<'_> {
     // ---- The first Mac ----
 
     fn show_code(&self, discovery: &Discovery, this: &ThisMac) -> Result<String, PairingEnd> {
+        let pairing = self.wait_for_code(discovery, this)?;
+        let confirmed = loop {
+            if self.is_cancelled() {
+                pairing.refuse(CANCELLED);
+                return Err(PairingEnd::Cancelled);
+            }
+            if let Some(confirmed) = pairing.next(LOOK).map_err(end_of)? {
+                break confirmed;
+            }
+        };
+        let name = name_in(pairing.other_mac());
+        let before = match self.save(this, pairing.other_mac(), &name) {
+            Ok(before) => before,
+            Err(why) => {
+                confirmed.refuse(NOT_SAVED);
+                return Err(why);
+            }
+        };
+        // Saving may have waited for the app.
+        if self.is_cancelled() {
+            confirmed.refuse(CANCELLED);
+            return Err(self.undo(&before, PairingEnd::Cancelled));
+        }
+        let accepted = confirmed.accept();
+        accepted.map_err(|e| self.undo(&before, end_of(e)))?;
+        Ok(name)
+    }
+
+    /// Shows a code until a Mac proves it.
+    fn wait_for_code(
+        &self,
+        discovery: &Discovery,
+        this: &ThisMac,
+    ) -> Result<HostPairing, PairingEnd> {
         self.check()?;
         let network = &self.shared.network;
         let address = SocketAddr::from((network.address, 0));
@@ -177,32 +212,7 @@ impl Run<'_> {
         drop(announcing);
         self.step(Step::WaitingForOther);
         drop(host);
-
-        let confirmed = loop {
-            if self.is_cancelled() {
-                pairing.refuse(CANCELLED);
-                return Err(PairingEnd::Cancelled);
-            }
-            if let Some(confirmed) = pairing.next(LOOK).map_err(end_of)? {
-                break confirmed;
-            }
-        };
-        let name = name_in(pairing.other_mac());
-        let before = match self.save(this, pairing.other_mac(), &name) {
-            Ok(before) => before,
-            Err(why) => {
-                confirmed.refuse(NOT_SAVED);
-                return Err(why);
-            }
-        };
-        // Saving may have waited for the app.
-        if self.is_cancelled() {
-            confirmed.refuse(CANCELLED);
-            return Err(self.undo(&before, PairingEnd::Cancelled));
-        }
-        let accepted = confirmed.accept();
-        accepted.map_err(|e| self.undo(&before, end_of(e)))?;
-        Ok(name)
+        Ok(pairing)
     }
 
     /// Until the window is closed: whoever types the code meanwhile is told that it is gone.
