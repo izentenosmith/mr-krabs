@@ -592,3 +592,95 @@ fn workbook_ac47_a_heading_that_is_there_fewer_times_is_missing() {
     let more = [&twice[..], &[gift()]].concat();
     assert!(asking(&in_march(&more, &twice[..4]), &given).is_empty());
 }
+
+/// F193: a row called as its heading, blank in most months, is no line that the others lack.
+#[test]
+fn workbook_ac47_a_row_called_as_its_heading_makes_none_missing() {
+    let year_with = |blank: Line<'static>, used: Line<'static>, fund: bool| {
+        year(|month| {
+            let mut lines = vec![heading("INGRESOS"), pay(), heading("GASTOS"), light()];
+            let has_own = [2, 3, 5, 7, 11].contains(&month);
+            if month == 3 {
+                lines.push(gift());
+            }
+            // Among the expenses, or right under its heading.
+            let own = if has_own { used.clone() } else { blank.clone() };
+            match fund {
+                true => lines.extend([own, heading("AHORRO"), line("Fondo ficticio", &[(9, "3")])]),
+                false => lines.extend([heading("AHORRO"), own]),
+            }
+            lines
+        })
+    };
+    let (blank, own) = (heading("Ahorro"), line("Ahorro", &[(4, "5")]));
+    for fund in [false, true] {
+        let sheets = year_with(blank.clone(), own.clone(), fund);
+        let asked = asking(&sheets, &[("ahorro", SAVED)]);
+        assert!(!asked.contains(&"Regalo inventado".to_owned()), "{asked:?}");
+    }
+    // Nor is a summary's, blank in the others.
+    let written = |last: [Line<'static>; 2], gift: &[Line<'static>]| {
+        let income = [&[heading("INGRESOS"), pay()], gift].concat();
+        [&income[..], &[heading("GASTOS"), light()], &last].concat()
+    };
+    let march = written(
+        [typed("INGRESOS", "1060"), typed("GASTOS", "20")],
+        &[gift()],
+    );
+    let others = written([heading("INGRESOS"), heading("GASTOS")], &[]);
+    let given = [("ingresos", IN), ("gastos", OUT)];
+    assert!(asking(&in_march(&march, &others), &given).is_empty());
+    // It doesn't hide one that is there fewer times either.
+    let twice = |last: &[Line<'static>]| {
+        let first = [heading("GASTOS"), light(), heading("INGRESOS"), pay()];
+        [&first[..], last, &[typed("GASTOS", "50")]].concat()
+    };
+    let sheets = in_march(&twice(&[gift()]), &twice(&[heading("GASTOS"), water()]));
+    assert_eq!(asking(&sheets, &given), ["Regalo inventado"]);
+}
+
+/// F194: nor does one with fewer lines than most, though it has more than this one.
+#[test]
+fn workbook_ac47_a_month_that_lacks_it_less_proves_nothing_either() {
+    let gastos = || [heading("GASTOS"), light()];
+    let income = |row: &[Line<'static>]| [&[heading("INGRESOS"), pay()], row].concat();
+    let spare = line("Regalo inventado", &[]);
+    let sheets = year(|month| match month {
+        3 => [&gastos()[..], &income(&[gift()])].concat(),
+        4 => {
+            let first = [&gastos()[..], &income(std::slice::from_ref(&spare))].concat();
+            [&first[..], &gastos()].concat()
+        }
+        _ => {
+            let first = [&gastos()[..], &income(&[])].concat();
+            [&first[..], &gastos(), &[heading("INGRESOS")], &gastos()].concat()
+        }
+    });
+    let given = [("ingresos", IN), ("gastos", OUT)];
+    assert_eq!(asking(&sheets, &given), ["Regalo inventado"]);
+}
+
+/// F195: each missing heading needs its own proof, and a name is under another by other months.
+#[test]
+fn workbook_ac47_each_missing_heading_is_proven_apart() {
+    let fund = || line("Fondo ficticio", &[(9, "3")]);
+    let sheets = year(|month| {
+        let mut lines = vec![heading("INGRESOS"), pay()];
+        match month {
+            3 => lines.push(gift()),
+            4 => lines.extend([gift(), heading("AHORRO"), fund()]),
+            _ => lines.extend([heading("GASTOS"), light(), heading("AHORRO"), fund()]),
+        }
+        lines
+    });
+    assert_eq!(asking(&sheets, &[]), ["Regalo inventado"]);
+
+    let first = [heading("GASTOS"), light(), heading("INGRESOS"), water()];
+    let twice = [&first[..], &[heading("GASTOS"), shop()]].concat();
+    let once = [&[heading("GASTOS"), light(), water()], &first[2..]].concat();
+    assert!(asking(&in_march(&once, &twice), &[("gastos", OUT)]).is_empty());
+}
+
+fn shop() -> Line<'static> {
+    line("Farmacia", &[(5, "7")])
+}

@@ -15,15 +15,43 @@ type Months = u16;
 
 /// What the year has of a heading, or of the rows that none has.
 struct Seen {
-    /// Its lines in each month, but for a summary's.
+    /// Its lines in each month.
     lines: [u32; 12],
+    /// Those with something under them or nothing beside them, which aren't a summary's.
+    written: [u32; 12],
     /// Whether it has some amount under it. Nobody was asked about one without any.
     is_used: bool,
     part: Option<SheetPart>,
 }
 
+impl Seen {
+    /// The months with more of its lines than this one.
+    fn with_more(&self, month: usize) -> Months {
+        let has_more = |other: &usize| {
+            let is_more = |lines: &[u32; 12]| lines[*other] > lines[month];
+            // A row or a summary called as it is counts where some line of it is written.
+            is_more(&self.written) && (self.written[month] == 0 || is_more(&self.lines))
+        };
+        (0..12)
+            .filter(has_more)
+            .fold(0, |months, other| months | 1 << other)
+    }
+
+    /// The months where it is there fewer times than in most of the others in use.
+    fn lacking(&self, in_use: Months) -> Months {
+        let is_lacking = |month: &usize| {
+            let others = in_use & !(1 << month);
+            let with_more = self.with_more(*month) & others;
+            self.is_used && with_more.count_ones() * 2 > others.count_ones()
+        };
+        (0..12)
+            .filter(is_lacking)
+            .fold(0, |months, month| months | 1 << month)
+    }
+}
+
 /// Asks about the rows of a month where a heading of another part is there fewer times than in most
-/// of the others in use: those that no month with more of it has under the heading they are under, and
+/// of the others in use: those that no month that has it whole has under the heading they are under, and
 /// those that others have under the missing one too.
 pub(super) fn ask_where_one_is_missing(months: &mut [Month], names: &RowNames) {
     let mut in_use: Months = 0;
@@ -39,6 +67,7 @@ pub(super) fn ask_where_one_is_missing(months: &mut [Month], names: &RowNames) {
             if place == headings.len() {
                 headings.push(Seen {
                     lines: [0; 12],
+                    written: [0; 12],
                     is_used: false,
                     part: section.part,
                 });
@@ -46,8 +75,10 @@ pub(super) fn ask_where_one_is_missing(months: &mut [Month], names: &RowNames) {
             let heading = &mut headings[place];
             // What no heading has can't lack its line.
             let is_heading = !section.key.is_empty();
-            if is_heading && (section.is_plain || section.has_amounts_under()) {
+            if is_heading {
                 heading.lines[number] += 1;
+                let is_written = section.is_plain || section.has_amounts_under();
+                heading.written[number] += u32::from(is_written);
             }
             for row in &section.rows {
                 if !row.cells.is_empty() {
@@ -63,22 +94,18 @@ pub(super) fn ask_where_one_is_missing(months: &mut [Month], names: &RowNames) {
             }
         }
     }
-    headings
-        .iter_mut()
-        .filter(|h| !h.is_used)
-        .for_each(|h| h.lines = [0; 12]);
+    let lacking: Vec<Months> = headings.iter().map(|h| h.lacking(in_use)).collect();
     for (number, month) in months.iter_mut().enumerate() {
         let others = in_use & !(1 << number);
-        // Those with more of a heading's lines than this month, if they are most.
-        let with_more = |heading: &Seen| {
-            let more = (0..12).filter(|at| heading.lines[*at] > heading.lines[number]);
-            let more = more.fold(0, |months: Months, at| months | 1 << at) & others;
-            (more.count_ones() * 2 > others.count_ones()).then_some(more)
-        };
+        // Those that have it whole say where a name is. The one with most lines always does.
         let missing: Vec<(usize, Months)> = headings
             .iter()
+            .zip(&lacking)
             .enumerate()
-            .filter_map(|(place, heading)| Some((place, with_more(heading)?)))
+            .filter(|(_, (_, lacking))| *lacking & 1 << number != 0)
+            .map(|(place, (heading, lacking))| {
+                (place, heading.with_more(number) & others & !lacking)
+            })
             .collect();
         if missing.is_empty() {
             continue;
@@ -88,8 +115,7 @@ pub(super) fn ask_where_one_is_missing(months: &mut [Month], names: &RowNames) {
             let of_others = missing
                 .iter()
                 .filter(|(at, _)| headings[*at].part != Some(part));
-            let (missing, with_more): (HashSet<usize>, BTreeSet<Months>) =
-                of_others.copied().unzip();
+            let (missing, whole): (HashSet<usize>, BTreeSet<Months>) = of_others.copied().unzip();
             if missing.is_empty() {
                 continue;
             }
@@ -109,7 +135,7 @@ pub(super) fn ask_where_one_is_missing(months: &mut [Month], names: &RowNames) {
                     let has = has.copied().unwrap_or_default();
                     let is_proven = *proven
                         .entry(has)
-                        .or_insert_with(|| with_more.iter().all(|months| has & months != 0));
+                        .or_insert_with(|| whole.iter().all(|months| has & months != 0));
                     !is_proven || of_missing.contains(&*name_key(row))
                 };
                 let asking: Vec<bool> = section.rows.iter().map(&mut is_asking).collect();
