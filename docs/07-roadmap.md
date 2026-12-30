@@ -39,7 +39,7 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
 | M8 Sync network | In progress: two Macs can be paired and unpaired by commands; the app's key store, the sync loop and the screens are to come |
-| M9 Hardening and release | In progress: encrypted backup and restore, CSV export and the `.dmg` build merged |
+| M9 Hardening and release | In progress: encrypted backup and restore with a reminder, CSV export, the `.dmg` build, the translations and most of the accessibility pass are merged; encryption at rest is to come |
 | Design alignment | In progress: the docs, the design system and every page but Importar were brought into line and checked; the fixes from that check, Importar's own check and two checks by the owner are to come |
 
 `main` received M2, M3, M4, M9's backup and M5's merged slices on 2026-12-24 (#57). No version has been tagged yet.
@@ -179,13 +179,14 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 - Encrypted backups/restore, CSV export, optional SQLCipher at rest, Touch ID app lock.
 - Signed & notarized `.dmg` (needs an Apple Developer account — the only potential cost, **optional**: unsigned builds work locally), GitHub Releases for distribution (free).
 - es-CL / en translations, accessibility pass.
-- **Progress (2026-12-28):** started before M5–M8 because these parts don't depend on them.
+- **Progress (2026-12-30):** started before M5–M8 because these parts don't depend on them.
   - Merged: encrypted backup and restore from Ajustes → Respaldo (#88, [ADR-0017](adr/0017-backup-file-format.md)); refusing a restored database whose schema is not the app's (#109); "Exportar CSV…" in Transacciones (#112, [format](04-command-boundary.md#csv-export-m9)). ✅
   - Merged: the universal `.dmg` release build, ad-hoc signed until Developer ID secrets exist (#86, [ADR-0018](adr/0018-release-signing.md)). No tagged release has been run yet.
-  - Built (REQ-910): a notice when the last backup is over 30 days old, and its date in Ajustes → Respaldo.
-  - In progress on its branch: the translations pass (`feat/i18n-pass`).
-  - Not started: the accessibility pass; encryption at rest with Touch ID, which waits for M5's schema.
-  - Owner checks on a real Mac are still open: the app window and file picker, and a backup and restore round trip.
+  - Merged: a notice when the last backup is over 30 days old, and its date in Ajustes → Respaldo (REQ-910, #166); a fixed scrypt cost for backup passwords (#164). ✅
+  - Merged: the translations pass. The app checks its own copy in es-CL and en (REQ-907, #137), Respaldo says what a backup keeps of an import under review (#144), and percentages follow the active language (#149). ✅
+  - Merged, from the accessibility pass: axe tests on the pages and dialogs that had none (REQ-908, #165), and fixes for screen readers and the keyboard in the frame, forms, lists and grids (REQ-1010, #167, #168). Importar's own check is still to come.
+  - Not built: encryption at rest with Touch ID. Its engine's plan is approved, and it waits for M5's last migration.
+  - Owner checks on a real Mac are still open: the app window and file picker, a backup and restore round trip, and VoiceOver.
 
 ### Design alignment (alongside M5 and M9)
 Makes the docs, the [design system](../design-system/mr-krabs/MASTER.md) and the app agree.
