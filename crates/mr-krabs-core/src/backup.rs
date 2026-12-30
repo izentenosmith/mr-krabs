@@ -18,11 +18,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use age::secrecy::SecretString;
+use mrk_domain::backup_reminder_due;
+use mrk_domain::recurring::Date;
 use mrk_store::Store;
 use serde::{Deserialize, Serialize};
 
 use crate::FieldReason;
-use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
+use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, BackupStatusDto, RestoreDto};
 use crate::support::command;
 use crate::{ApiError, App, ErrorCode, VERSION};
 
@@ -35,6 +37,9 @@ const PRE_RESTORE_PREFIX: &str = "mrkrabs.pre-restore-";
 const PRE_RESTORE_KEEP: usize = 3;
 /// DEC-907: at least 8 Unicode scalar values, no other rule.
 const PASSPHRASE_MIN: usize = 8;
+
+/// `local_setting` key of the last backup's day (`YYYY-MM-DD`), which is never synced (REQ-910).
+const LAST_BACKUP: &str = "backup.last_day";
 
 /// A backup passphrase (DEC-907). Never printable: `Debug` is redacted and there is no
 /// `Display`.
@@ -168,6 +173,7 @@ impl App {
                 .with_field("folder", FieldReason::NotFound));
         }
         let schema_version = self.store.schema_version()?;
+        let day = self.today()?;
         // The plaintext snapshot stays next to the live file (never in the user's folder).
         let scratch = self
             .data_dir()
@@ -185,11 +191,33 @@ impl App {
             TempFile::new(folder.join(format!(".mrkrabs-{}.partial", uuid::Uuid::now_v7())));
         encrypt_into(&header, snapshot.path(), partial.path(), &passphrase)?;
         let file_name = publish_without_overwrite(partial.path(), &folder)?;
+        record_backup_day(&self.store, day)?;
         Ok(BackupDto {
             file_name,
             schema_version,
             app_version: VERSION.to_owned(),
         })
+    }
+
+    /// The last recorded backup's day, and whether a reminder is due (REQ-910).
+    pub fn backup_status(&self) -> Result<BackupStatusDto, ApiError> {
+        command("backup_status", || {
+            let last = self.last_backup_day()?;
+            Ok(BackupStatusDto {
+                last_backup: last.map(|day| day.to_string()),
+                reminder_due: backup_reminder_due(last, self.today()?),
+            })
+        })
+    }
+
+    fn last_backup_day(&self) -> Result<Option<Date>, ApiError> {
+        self.store
+            .local_setting(LAST_BACKUP)?
+            .map(|day| {
+                day.parse()
+                    .map_err(|_| ApiError::internal("the last backup's day is not a date"))
+            })
+            .transpose()
     }
 
     /// Replaces the live database with the backup at `path` (REQ-904, REQ-905; DEC-903 Q7).
@@ -321,6 +349,10 @@ impl App {
             }
         }
     }
+}
+
+fn record_backup_day(store: &Store, day: Date) -> Result<(), ApiError> {
+    Ok(store.write(|w| w.set_local_setting(LAST_BACKUP, &day.to_string()))?)
 }
 
 /// Encrypts `snapshot` with `passphrase` into `dest`, header first.

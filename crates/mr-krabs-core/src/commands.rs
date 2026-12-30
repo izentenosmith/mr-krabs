@@ -93,6 +93,8 @@ pub const COMMANDS: &[&str] = &[
     // M9 (REQ-903–905)
     "backup_create",
     "backup_restore",
+    // M9 (REQ-910)
+    "backup_status",
     // M9 (DEC-902 Q5, REQ-906)
     "tx_export_csv",
     // M5 (REQ-500): NOT_IMPLEMENTED until each slice lands, except the last two.
@@ -374,6 +376,7 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
             let a: Input<BackupRestoreInput> = from_args(args)?;
             to_value(app.backup_restore(a.input)?)
         }
+        "backup_status" => to_value(app.backup_status()?),
         "tx_export_csv" => {
             let a: Input<TxExportCsvInput> = from_args(args)?;
             to_value(app.tx_export_csv(a.input)?)
@@ -820,6 +823,7 @@ mod tests {
                 "backup_restore",
                 json!({ "input": { "path": "/nonexistent.mrkbackup", "passphrase": "x" } }),
             ),
+            ("backup_status", json!({})),
         ]
     }
 
@@ -1942,6 +1946,7 @@ mod tests {
             // M9 (REQ-903–905)
             .register::<crate::api::BackupCreateInput>()
             .register::<crate::api::BackupDto>()
+            .register::<crate::api::BackupStatusDto>()
             .register::<crate::api::BackupRestoreInput>()
             .register::<crate::api::RestoreDto>()
             // M5 (REQ-500)

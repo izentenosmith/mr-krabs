@@ -11,7 +11,9 @@ use mr_krabs_core::api::{
     CategoryTreeQuery, CategoryUpdateInput, HouseholdDto, HouseholdInput, MonthCalendarQuery,
     NewTxInput, Page, SettingsDto, SpendingQuery, TxDetailDto, TxQuery, TxRowDto,
 };
-use mr_krabs_core::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
+use mr_krabs_core::api::{
+    BackupCreateInput, BackupDto, BackupRestoreInput, BackupStatusDto, RestoreDto,
+};
 use mr_krabs_core::api::{
     CardSummaryDto, CardSummaryQuery, FxImportInput, FxImportResultDto, FxRateDto, FxRateInput,
     FxRateQuery, InstallmentPreviewDto, InstallmentPreviewInput, NetWorthDto, NetWorthQuery,
@@ -453,6 +455,11 @@ fn backup_restore(
     with_core_mut(&core, |app| app.backup_restore(input))
 }
 
+#[tauri::command]
+fn backup_status(core: State<'_, Core>) -> Result<BackupStatusDto, ApiError> {
+    with_core(&core, App::backup_status)
+}
+
 // M5 (REQ-500): off the main thread, since reading or writing a large file takes seconds.
 
 #[tauri::command(async)]
@@ -796,6 +803,7 @@ pub fn run() {
             tx_export_csv,
             backup_create,
             backup_restore,
+            backup_status,
             import_detect,
             import_preview,
             import_profile_list,
