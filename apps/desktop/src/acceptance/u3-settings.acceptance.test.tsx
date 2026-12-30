@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   account: { list: vi.fn() },
   settings: { get: vi.fn(), update: vi.fn() },
   recurring: { sinceLastRun: vi.fn() },
+  backup: { status: vi.fn() },
 }));
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -38,6 +39,8 @@ beforeEach(() => {
   api.settings.get.mockResolvedValue(settings("per_installment"));
   // LaunchBanner (every shell page) reads this; NOT_IMPLEMENTED hides it, as in the shell suites.
   api.recurring.sinceLastRun.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
+  // The Respaldo card reads this on its own; here it always has its answer.
+  api.backup.status.mockResolvedValue({ lastBackup: null, reminderDue: false });
 });
 // Reset, not clear: a failed test's queued once-answers must not reach the next test.
 afterEach(() => vi.resetAllMocks());
@@ -125,6 +128,7 @@ describe("U3 D — Ajustes", () => {
     api.settings.get.mockReturnValue(pending.promise);
     renderApp("/settings");
     await screen.findByRole("heading", { level: 1, name: "Ajustes" });
+    await screen.findByText("Ninguno registrado"); // the Respaldo card has its own read
     const loading = within(screen.getByRole("main")).getAllByText("Cargando…");
     expect(loading).toHaveLength(2);
     for (const el of loading) expect(el).toHaveAttribute("aria-busy", "true");

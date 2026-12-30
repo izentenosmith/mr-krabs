@@ -93,6 +93,8 @@ pub const COMMANDS: &[&str] = &[
     // M9 (REQ-903–905)
     "backup_create",
     "backup_restore",
+    // M9 (REQ-910)
+    "backup_status",
     // M9 (DEC-902 Q5, REQ-906)
     "tx_export_csv",
     // M5 (REQ-500): NOT_IMPLEMENTED until each slice lands, except the last two.
@@ -374,6 +376,7 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
             let a: Input<BackupRestoreInput> = from_args(args)?;
             to_value(app.backup_restore(a.input)?)
         }
+        "backup_status" => to_value(app.backup_status()?),
         "tx_export_csv" => {
             let a: Input<TxExportCsvInput> = from_args(args)?;
             to_value(app.tx_export_csv(a.input)?)
@@ -820,6 +823,7 @@ mod tests {
                 "backup_restore",
                 json!({ "input": { "path": "/nonexistent.mrkbackup", "passphrase": "x" } }),
             ),
+            ("backup_status", json!({})),
         ]
     }
 
@@ -1541,7 +1545,7 @@ mod tests {
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
         expected.extend(M5_KEYS.iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36 + 1 + 1);
+        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36 + 1 + 1 + 1);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1558,7 +1562,7 @@ mod tests {
             .chain(m3_calls())
             .chain(m9_calls())
         {
-            if ["app_bootstrap", "settings_get"].contains(&name)
+            if ["app_bootstrap", "settings_get", "backup_status"].contains(&name)
                 || M4_NO_ARGS.contains(&name)
                 || M3_NO_ARGS.contains(&name)
             {
@@ -1942,6 +1946,7 @@ mod tests {
             // M9 (REQ-903–905)
             .register::<crate::api::BackupCreateInput>()
             .register::<crate::api::BackupDto>()
+            .register::<crate::api::BackupStatusDto>()
             .register::<crate::api::BackupRestoreInput>()
             .register::<crate::api::RestoreDto>()
             // M5 (REQ-500)

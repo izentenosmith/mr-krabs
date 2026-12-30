@@ -184,6 +184,14 @@ export const esCL = {
     /** What a backup made during an import's review keeps (DEC-936). */
     reviewText:
       "Si creas un respaldo con una importación en revisión, el archivo conserva su texto del banco, aunque después termines o descartes la revisión.",
+    last: "Último respaldo",
+    lastNone: "Ninguno registrado",
+    notice: {
+      old: "El último respaldo es del {{date}}, hace más de 30 días.",
+      none: "No hay ningún respaldo registrado de los datos de este Mac.",
+      open: "Ver en Ajustes",
+      hide: "Ocultar aviso",
+    },
     create: "Crear respaldo…",
     restore: "Restaurar…",
     createTitle: "Crear respaldo",
