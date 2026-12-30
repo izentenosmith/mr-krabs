@@ -192,7 +192,10 @@ impl App {
             TempFile::new(folder.join(format!(".mrkrabs-{}.partial", uuid::Uuid::now_v7())));
         encrypt_into(&header, snapshot.path(), partial.path(), &passphrase)?;
         let file_name = publish_without_overwrite(partial.path(), &folder)?;
-        record_backup_day(&self.store, day)?;
+        // The file is written and good: a day that can't be saved must not report it as failed.
+        if let Err(e) = record_backup_day(&self.store, day) {
+            tracing::warn!(code = ?e.code, "the backup's day was not saved");
+        }
         Ok(BackupDto {
             file_name,
             schema_version,
