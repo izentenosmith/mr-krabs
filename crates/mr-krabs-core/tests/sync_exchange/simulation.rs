@@ -9,7 +9,8 @@
 //!
 //! Left out by name, each with the slice that adds it:
 //! - the money side of one entry changed on two copies, and a delete against it (6): only the
-//!   copy that made an entry changes its money, deletes it or restores it;
+//!   copy that made an entry changes its money, deletes it or restores it. A payment between the
+//!   two is deleted from either;
 //! - equal names and keys, moved and deleted categories (8): names, budget months and rate dates
 //!   are each copy's own;
 //! - a change of an account's visibility; and an entry that the other person could see and can't any
@@ -34,6 +35,10 @@
 //! - with three copies, anything shared from a private account, purchases in cuotas, payments and
 //!   reimbursements: only two copies make those;
 //! - imports and recurring items (5, 10);
+//! - accounts of the household, and one of them made somebody's; an account entered for the other
+//!   person; a friend renamed; the usual split of an account; a split between more than two; a
+//!   friend's payment for an expense on the other person's account; a card's link. Each has its own
+//!   tests in `guards` or `visibility`;
 //! - currency exchanges, an entry moved between two shared accounts, another copy's change of a
 //!   transfer or an income, a change of a member or of the household's name, and a budget line
 //!   deleted;

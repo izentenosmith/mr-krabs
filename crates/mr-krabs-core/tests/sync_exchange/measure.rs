@@ -5,16 +5,19 @@
 //! `cargo test --release --locked -p mr-krabs-core --test sync_exchange -- --ignored --nocapture
 //! --test-threads=1 time_of`
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use mrk_store::Visibility;
 use mrk_sync::SyncEngine;
+use serde_json::json;
 
 use super::mac::{Mac, couple, food};
+use super::visibility::{details, home};
 
-/// `count` expenses of 1.000 on `account`, each logged as the app logs one: an entry and its two
-/// postings, and the two members' shares when `is_split`. The entry's memo is `note`.
-fn spend_many(mac: &Mac, account: &str, count: u64, note: &str, is_split: bool) {
+/// An expense of 1.000 on `account` for each of `rows`, logged as the app logs one: an entry and its
+/// two postings, and the two members' shares when `is_split`. The entry's memo is `note`.
+fn spend_many(mac: &Mac, account: &str, rows: Range<u64>, note: &str, is_split: bool) {
     let mut raw = mac.raw();
     raw.ensure_local_device().unwrap();
     raw.set_now_ms(Some(mac.now() + 1_000));
@@ -28,7 +31,7 @@ fn spend_many(mac: &Mac, account: &str, count: u64, note: &str, is_split: bool) 
         })
         .unwrap();
     };
-    for n in 0..count {
+    for n in rows {
         let [entry, spent, paid] =
             [1, 2, 3].map(|part| format!("0190e000-0000-7000-800{part}-{n:012x}"));
         add(
@@ -110,7 +113,7 @@ fn time_of_one_batch_at_the_caps() {
     for (what, count, note) in [("1,000 rows", 333, ""), ("4 MiB", 330, long.as_str())] {
         let (a, b) = couple(&format!("time-caps-{}", note.len()));
         let account = a.account("Corriente", "shared_full");
-        spend_many(&a, &account, count, note, false);
+        spend_many(&a, &account, 0..count, note, false);
         send_all(what, &a, &b);
     }
 }
@@ -120,7 +123,7 @@ fn time_of_one_batch_at_the_caps() {
 fn time_of_next_batch_over_20_000_private_changes() {
     let (a, b) = couple("time-private");
     let account = a.account("Reservada", "private");
-    spend_many(&a, &account, 20_000, "", false);
+    spend_many(&a, &account, 0..20_000, "", false);
     let state = b.hello_for(&a);
     for _ in 0..3 {
         let start = Instant::now();
@@ -135,7 +138,7 @@ fn time_of_next_batch_over_20_000_private_changes() {
 fn time_of_sending_20_000_transactions() {
     let (a, b) = couple("time-all");
     let account = a.account("Corriente", "shared_full");
-    spend_many(&a, &account, 20_000, "", false);
+    spend_many(&a, &account, 0..20_000, "", false);
     send_all("20,000 transactions", &a, &b);
     assert_eq!(a.shared(), b.shared());
 }
@@ -146,8 +149,35 @@ fn time_of_sending_2_000_split_transactions() {
     for is_split in [false, true] {
         let (a, b) = couple("time-split");
         let account = a.account("Corriente", "shared_full");
-        spend_many(&a, &account, 2_000, "", is_split);
+        spend_many(&a, &account, 0..2_000, "", is_split);
         send_all(&format!("2,000 transactions, split: {is_split}"), &a, &b);
         assert_eq!(a.shared(), b.shared());
     }
+}
+
+/// Each hidden part reads its own log. 300 changed on each Mac: a month of corrections at once.
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+fn time_of_sending_2_000_hidden_parts_among_20_000_transactions() {
+    let (a, b) = home("time-hidden");
+    let (open, secret) = (
+        a.account("Corriente", "shared_full"),
+        a.account("Reservada", "private"),
+    );
+    spend_many(&a, &open, 0..18_000, "", false);
+    spend_many(&a, &secret, 18_000..20_000, "", true);
+    send_all("joining, 2,000 of 20,000 with a hidden part", &a, &b);
+    let hidden = b.lines("SELECT entry_id FROM posting WHERE leg = 'hidden' ORDER BY entry_id");
+    assert_eq!(hidden.len(), 2_000);
+    for (what, from, to, entries) in [
+        ("300 changed by the owner", &a, &b, &hidden[..300]),
+        ("300 changed by the other", &b, &a, &hidden[300..600]),
+    ] {
+        for entry in entries {
+            let changes = json!({ "description": "corregida" });
+            from.ok("tx_edit_details", details(from, entry, changes));
+        }
+        send_all(what, from, to);
+    }
+    assert_eq!(a.shared(), b.shared());
 }

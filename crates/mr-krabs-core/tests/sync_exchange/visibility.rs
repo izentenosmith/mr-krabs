@@ -142,6 +142,34 @@ pub fn code(answer: Result<Value, ApiError>) -> Option<ErrorCode> {
     answer.err().map(|e| e.code)
 }
 
+/// Stages a bank's file with these lines on an account.
+pub fn stage(mac: &Mac, account: &str, lines: &str) -> Value {
+    let file = mac.dir.join("cartola.csv");
+    std::fs::write(&file, format!("Fecha;Detalle;Monto\n{lines}\n")).unwrap();
+    let mapping = json!({
+        "format": "csv", "sheet": null, "encoding": "utf8", "delimiter": ";", "headerRow": 1,
+        "dateColumn": 0, "dateFormat": "dd/mm/yyyy", "descriptionColumn": 1,
+        "amount": { "type": "single", "column": 2, "charges": "negative" },
+        "decimalSeparator": ",", "categoryColumn": null, "installmentColumn": null,
+        "balanceColumn": null
+    });
+    mac.ok(
+        "import_stage",
+        json!({ "input": { "path": file.to_str().unwrap(), "accountId": account,
+            "profile": { "type": "new", "name": "Banco", "scope": "device",
+                         "mapping": mapping } } }),
+    )
+}
+/// Gives every line of a review the same answer, and commits it.
+pub fn commit(mac: &Mac, batch: &Value, patch: Value) -> Value {
+    let rows = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+    mac.ok(
+        "import_rows_update",
+        json!({ "input": { "batchId": batch["id"], "rows": rows, "patch": patch } }),
+    );
+    mac.ok("import_commit", json!({ "id": batch["id"] }))
+}
+
 // ── Hidden parts, both ways ──
 
 #[test]
@@ -295,29 +323,9 @@ fn a_category_merge_and_a_bank_line_on_the_mac_without_the_account_reach_the_one
         "category_delete",
         json!({ "input": { "id": pets, "mergeIntoId": delivery() } }),
     );
-    let file = b.dir.join("cartola.csv");
-    std::fs::write(&file, "Fecha;Detalle;Monto\n20/11/2026;ABONO;4.000\n").unwrap();
-    let mapping = json!({
-        "format": "csv", "sheet": null, "encoding": "utf8", "delimiter": ";", "headerRow": 1,
-        "dateColumn": 0, "dateFormat": "dd/mm/yyyy", "descriptionColumn": 1,
-        "amount": { "type": "single", "column": 2, "charges": "negative" },
-        "decimalSeparator": ",", "categoryColumn": null, "installmentColumn": null,
-        "balanceColumn": null
-    });
-    let batch = b.ok(
-        "import_stage",
-        json!({ "input": { "path": file.to_str().unwrap(), "accountId": theirs,
-            "profile": { "type": "new", "name": "Banco", "scope": "device",
-                         "mapping": mapping } } }),
-    );
+    let batch = stage(&b, &theirs, "20/11/2026;ABONO;4.000");
     let choice = json!({ "choice": { "type": "merge", "entryId": paid } });
-    let rows = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
-    b.ok(
-        "import_rows_update",
-        json!({ "input": { "batchId": batch["id"], "rows": rows, "patch": choice } }),
-    );
-    let answer = b.ok("import_commit", json!({ "id": batch["id"] }));
-    assert_eq!(answer["type"], "committed");
+    assert_eq!(commit(&b, &batch, choice)["type"], "committed");
     exchange(&a, &b);
 
     assert_eq!(get(&a, &entry)["categoryId"], json!(delivery()));
@@ -541,15 +549,17 @@ fn a_personal_budget_reaches_its_own_members_mac_only() {
         &format!(
             "INSERT INTO budget_line (id, period, category_id, scope, member_id, amount_minor, \
              currency_code, hlc, hlc_device) VALUES ('{line}', '2026-11', '{}', 'personal', \
-             '{}', 30000, 'CLP', 0, 'seed')",
+             '{}', 3456789, 'CLP', 0, 'seed')",
             food(),
             b.me()
         ),
     );
-    assert!(!first_bytes(&a, &b).contains("7654321"));
+    let bytes = first_bytes(&a, &b);
+    assert!(!bytes.contains("7654321"));
+    assert!(bytes.contains("3456789"), "his own is sent");
     exchange(&a, &b);
     let lines = "SELECT scope || ' ' || amount_minor FROM budget_line WHERE deleted = 0 ORDER BY 1";
-    // Sent, and not taken: nobody writes another person's budget (DEC-762).
+    // It isn't taken: nobody writes another person's budget (DEC-762).
     assert_eq!(b.lines(lines), ["household 50000"]);
 }
 

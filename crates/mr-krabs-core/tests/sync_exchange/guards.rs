@@ -370,9 +370,7 @@ fn a_probe_that_changes_nothing_else_gets_one_answer() {
                     json!(["0190d000-0000-7000-8000-00000000dead", stamp, b.device]);
             }
             let to = a.twin(&format!("h08-{column}-{n}"));
-            to.engine
-                .apply(&b.peer(), &serde_json::to_vec(&batch).unwrap())
-                .map(|x| x.changed)
+            heard(&to, &b, &batch)
         };
         let answers: Vec<_> = [real - 100_000, real - 1, real + 1, real + 100_000]
             .into_iter()
@@ -381,10 +379,8 @@ fn a_probe_that_changes_nothing_else_gets_one_answer() {
             .collect();
         all.push((column, answers));
     }
-    println!("H08 {all:?}");
     assert!(
-        all.iter()
-            .all(|(_, x)| x.iter().all(|y| y.is_ok() == x[0].is_ok())),
+        all.iter().all(|(_, x)| x.iter().all(|y| *y == x[0])),
         "{all:?}"
     );
 }
@@ -449,6 +445,69 @@ fn only_a_reimbursement_closes_a_friends_share() {
         &format!("UPDATE entry_share SET settled_entry_id = '{entry}' WHERE id = '{share}'"),
     );
     assert_eq!(try_push(&b, &a), Err(SyncError::Malformed));
+}
+
+/// A payment of somebody else, a deleted one, and two that are no friend's payment: a transfer, and
+/// a payment between the two people, of which Ana's Mac has only one side.
+#[test]
+fn only_a_live_payment_of_that_friend_closes_their_share() {
+    let (a, b) = home("f72");
+    let hers = a.account("De Ana", "shared_full");
+    let (open, other) = (
+        b.account("De Beto", "shared_full"),
+        b.account("Otra de Beto", "shared_full"),
+    );
+    let secret = b.account("SECRETA", "private");
+    exchange(&a, &b);
+    let owed = |friend: &str| {
+        let entry = split_expense(&b, &open, "9000", &with_everyone(&b, friend));
+        b.text(&format!(
+            "SELECT id FROM entry_share WHERE entry_id = '{entry}' AND participant_id IS NOT NULL"
+        ))
+    };
+    let collect = |friend: &str, share: &str| {
+        id(&b.ok(
+            "reimbursement_create",
+            json!({ "input": { "participantId": friend_id(&b, friend), "shareIds": [share],
+                "toAccountId": open, "date": "2026-11-25" } }),
+        ))
+    };
+    let share = owed("Dani");
+    let of_caro = collect("Caro", &owed("Caro"));
+    let deleted = collect("Dani", &share);
+    let moved = id(&b.ok(
+        "tx_create",
+        json!({ "input": transfer(&open, &other, "3000") }),
+    ));
+    let settled = pay(&b, &secret, &hers, "3000");
+    exchange(&a, &b);
+    b.delete(&deleted);
+    // Its two sides stay, as no command leaves them: with them gone it is no payment anyway.
+    for leg in b.lines(&format!(
+        "SELECT id FROM posting WHERE entry_id = '{deleted}'"
+    )) {
+        let sql = format!("UPDATE posting SET deleted = 0 WHERE id = '{leg}'");
+        b.forge("posting", &leg, &sql);
+    }
+    exchange(&a, &b);
+    for (name, paid) in [
+        ("another friend's", &of_caro),
+        ("deleted", &deleted),
+        ("a transfer", &moved),
+        ("between the two", &settled),
+    ] {
+        let (to, from) = (
+            a.twin(&format!("f72-a-{paid}")),
+            b.twin(&format!("f72-b-{paid}")),
+        );
+        let sql =
+            format!("UPDATE entry_share SET settled_entry_id = '{paid}' WHERE id = '{share}'");
+        from.forge("entry_share", &share, &sql);
+        assert_eq!(try_push(&from, &to), Err(SyncError::Malformed), "{name}");
+    }
+    // One of that friend's does.
+    collect("Dani", &share);
+    assert_eq!(try_push(&b, &a).err(), None);
 }
 
 #[test]
@@ -1121,6 +1180,122 @@ fn what_was_entered_on_the_partners_private_account_is_theirs_to_correct() {
     }
 }
 
+/// Beto's private account, entered on Ana's Mac before his had joined: `is_closed` once it has.
+fn his_account(test: &str, is_closed: bool, before: impl FnOnce(&Mac, &str)) -> Mac {
+    let (a, b) = home(&format!("{test}-{is_closed}"));
+    a.exec("UPDATE device SET paired_at = NULL WHERE is_local = 0");
+    let theirs = account_of(&a, &b.me(), "De Beto", "private", json!({}));
+    before(&a, &theirs);
+    if is_closed {
+        a.exec("UPDATE device SET paired_at = '2026-11-01T00:00:00Z' WHERE is_local = 0");
+    }
+    a
+}
+
+/// DEC-759, on the way of a bank's file: a line that would confirm an expense on his account, and
+/// one on Ana's that would make it a transfer.
+#[test]
+fn a_bank_line_doesnt_change_what_is_on_the_partners_closed_account() {
+    for choice in ["merge", "convert"] {
+        for is_closed in [false, true] {
+            let (mut entry, mut batch) = (String::new(), Value::Null);
+            let a = his_account(&format!("line-{choice}"), is_closed, |a, theirs| {
+                entry = split_expense(a, theirs, "3000", &Value::Null);
+                let leg = part(a, &entry, "account");
+                let sql = format!("UPDATE posting SET status = 'pending' WHERE id = '{leg}'");
+                a.forge("posting", &leg, &sql);
+                batch = if choice == "merge" {
+                    stage(a, theirs, "05/11/2026;COMPRA;-3.000")
+                } else {
+                    let mine = a.account("Corriente", "shared_full");
+                    stage(a, &mine, "05/11/2026;ABONO;3.000")
+                };
+            });
+            let before = get(&a, &entry);
+            let patch = json!({ "choice": { "type": choice, "entryId": entry } });
+            let answer = commit(&a, &batch, patch);
+            let wanted = if is_closed {
+                "needs_review"
+            } else {
+                "committed"
+            };
+            assert_eq!(answer["type"], wanted, "{choice}");
+            assert_eq!(get(&a, &entry) == before, is_closed, "{choice}");
+        }
+    }
+}
+
+#[test]
+fn the_usual_split_of_the_partners_closed_account_is_theirs() {
+    for is_closed in [false, true] {
+        let mut batch = Value::Null;
+        let a = his_account("usual", is_closed, |a, theirs| {
+            batch = stage(a, theirs, "05/11/2026;COMPRA;-3.000");
+        });
+        let rows = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+        let answer = a.call(
+            "import_rows_share",
+            json!({ "input": { "batchId": batch["id"], "rows": rows, "split": a.halves(),
+                               "isUsual": true } }),
+        );
+        assert_eq!(code(answer), is_closed.then_some(ErrorCode::Conflict));
+        let usual = "SELECT count(*) FROM account WHERE usual_split_json IS NOT NULL";
+        assert_eq!(a.int(usual), i64::from(!is_closed));
+    }
+}
+
+#[test]
+fn an_import_on_the_partners_closed_account_is_not_undone() {
+    for is_closed in [false, true] {
+        let mut batch = Value::Null;
+        let a = his_account("undo", is_closed, |a, theirs| {
+            batch = stage(a, theirs, "05/11/2026;COMPRA;-3.000");
+            let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
+            assert_eq!(commit(a, &batch, patch)["type"], "committed");
+        });
+        let preview = a.ok("import_undo_preview", json!({ "id": batch["id"] }));
+        let blockers = preview["blockers"].as_array().unwrap().iter();
+        let reasons: Vec<&Value> = blockers.map(|b| &b["reason"]).collect();
+        let wanted = if is_closed {
+            vec!["account_hidden"]
+        } else {
+            vec![]
+        };
+        assert_eq!(reasons, wanted);
+        let undone = a.call(
+            "import_undo",
+            json!({ "input": { "batchId": batch["id"], "token": preview["token"] } }),
+        );
+        assert_eq!(code(undone), is_closed.then_some(ErrorCode::Conflict));
+        let live = "SELECT count(*) FROM journal_entry WHERE deleted = 0";
+        assert_eq!(a.int(live), i64::from(is_closed));
+    }
+}
+
+#[test]
+fn a_rule_doesnt_change_what_is_on_the_partners_closed_account() {
+    for is_closed in [false, true] {
+        let mut entry = String::new();
+        let a = his_account("rule", is_closed, |a, theirs| {
+            entry = a.spend(theirs, &food(), "3000", "FARMACIA SUR");
+        });
+        let delivery = seed_id("expense.food.delivery");
+        let rule = json!({ "name": "farmacia", "isEnabled": true, "scope": "device",
+            "conditions": [{ "type": "description", "op": "contains", "text": "farmacia" }],
+            "actions": [{ "type": "category", "categoryId": delivery }] });
+        let rule = id(&a.ok("rule_save", json!({ "input": rule }))["rule"]);
+        let preview = a.ok("rule_apply_preview", json!({ "input": { "ruleId": rule } }));
+        let listed = preview["rows"].as_array().unwrap().len();
+        assert_eq!(listed, usize::from(!is_closed));
+        // Asked for by name all the same.
+        let args = json!({ "input": { "ruleId": rule, "entryIds": [entry],
+                                      "token": preview["token"] } });
+        let answer = a.call("rule_apply", args);
+        let wanted = if is_closed { food() } else { delivery };
+        assert_eq!(get(&a, &entry)["categoryId"], json!(wanted), "{answer:?}");
+    }
+}
+
 #[test]
 fn a_personal_budget_never_comes_from_the_other_members_mac() {
     let (a, b) = home("my-budget");
@@ -1137,6 +1312,7 @@ fn a_personal_budget_never_comes_from_the_other_members_mac() {
         ),
     );
     let (none, some) = (a.twin("my-budget-none"), a.twin("my-budget-some"));
+    assert!(next(&b, &none).0.to_string().contains(line), "it is sent");
     some.budget("2026-11", &food(), "personal", "7000");
     let lines = "SELECT amount_minor FROM budget_line WHERE scope = 'personal'";
     let before = (none.lines(lines), some.lines(lines));
