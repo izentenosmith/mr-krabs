@@ -668,7 +668,8 @@ fn workbook_ac47_each_missing_heading_is_proven_apart() {
         let mut lines = vec![heading("INGRESOS"), pay()];
         match month {
             3 => lines.push(gift()),
-            4 => lines.extend([gift(), heading("AHORRO"), fund()]),
+            // Without amounts, so that only March can ask.
+            4 => lines.extend([line("Regalo inventado", &[]), heading("AHORRO"), fund()]),
             _ => lines.extend([heading("GASTOS"), light(), heading("AHORRO"), fund()]),
         }
         lines
@@ -683,4 +684,16 @@ fn workbook_ac47_each_missing_heading_is_proven_apart() {
 
 fn shop() -> Line<'static> {
     line("Farmacia", &[(5, "7")])
+}
+
+/// Months without amounts, with their headings written, don't make one missing.
+#[test]
+fn workbook_ac47_months_without_amounts_make_none_missing() {
+    let sheets = year(|month| match month {
+        1 => vec![heading("INGRESOS"), pay(), heading("GASTOS"), light()],
+        3 => vec![heading("INGRESOS"), pay(), gift()],
+        2 | 4 => vec![heading("INGRESOS"), pay()],
+        _ => vec![heading("INGRESOS"), heading("GASTOS")],
+    });
+    assert!(asking(&sheets, &[]).is_empty());
 }
