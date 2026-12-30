@@ -1,6 +1,7 @@
-//! A key store in memory that can refuse, or be slow, as the Keychain is with its dialog open.
+//! A key store in memory that can refuse, or be slow. It can also stand before a real one, and then
+//! it only writes down what goes by.
 
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use mr_krabs_core::{KeyStore, KeyStoreError, StoredKey};
@@ -10,6 +11,7 @@ use mrk_net::StaticKey;
 pub struct Keys {
     state: Mutex<State>,
     changed: Condvar,
+    real: Option<Arc<dyn KeyStore>>,
 }
 
 #[derive(Default)]
@@ -25,6 +27,13 @@ struct State {
 }
 
 impl Keys {
+    pub fn before(real: Arc<dyn KeyStore>) -> Self {
+        Self {
+            real: Some(real),
+            ..Self::default()
+        }
+    }
+    /// The last one saved and not deleted.
     pub fn entry(&self) -> Option<Vec<u8>> {
         self.state.lock().unwrap().entry.clone()
     }
@@ -87,6 +96,9 @@ impl KeyStore for Keys {
     fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
         self.state.lock().unwrap().loads += 1;
         self.answer(|state| {
+            if let Some(real) = &self.real {
+                return real.load();
+            }
             let entry = state.entry.as_deref();
             Ok(entry.and_then(StoredKey::from_bytes))
         })
@@ -96,6 +108,9 @@ impl KeyStore for Keys {
             if state.refuses_to_save {
                 return Err(KeyStoreError::Refused);
             }
+            if let Some(real) = &self.real {
+                real.save(key)?;
+            }
             state.entry = Some(key.as_bytes().to_vec());
             state.saved.push(key.as_bytes().to_vec());
             Ok(())
@@ -104,6 +119,9 @@ impl KeyStore for Keys {
     fn delete(&self) -> Result<(), KeyStoreError> {
         self.state.lock().unwrap().deletes += 1;
         self.answer(|state| {
+            if let Some(real) = &self.real {
+                real.delete()?;
+            }
             state.entry = None;
             Ok(())
         })

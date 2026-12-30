@@ -2,11 +2,13 @@
 //! stored.
 
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mr_krabs_core::{ApiError, App, ErrorCode, Machine, SyncNetwork, SyncService};
+use mr_krabs_core::{
+    ApiError, App, ChipKeyStore, ErrorCode, FakeChip, Machine, SealedFile, SyncNetwork, SyncService,
+};
 use mrk_net::{Dialer, Limits, NetError, PublicKey, Session, StaticKey, Trust};
 use mrk_store::Store;
 use serde_json::{Value, json};
@@ -17,8 +19,8 @@ use crate::keys::Keys;
 pub const PASSPHRASE: &str = "frase de prueba larga";
 
 pub struct Mac {
-    dir: PathBuf,
-    path: PathBuf,
+    pub dir: PathBuf,
+    pub path: PathBuf,
     port: u16,
     limits: Limits,
     /// Its computer's name.
@@ -26,6 +28,8 @@ pub struct Mac {
     pub app: Arc<Mutex<App>>,
     pub service: Arc<SyncService>,
     pub keys: Arc<Keys>,
+    /// Only [`Mac::with_chip`] uses it.
+    pub chip: Arc<FakeChip>,
     /// Every answer it gave.
     pub answers: Mutex<Vec<String>>,
 }
@@ -44,12 +48,39 @@ impl Mac {
     }
 
     pub fn with_limits(test: &str, name: &str, air: &Air, limits: Limits) -> Self {
-        let (whose, process) = (name.replace(' ', "-"), std::process::id());
-        let dir = std::env::temp_dir().join(format!("mrk-pairing-{test}-{whose}-{process}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        Self::keeping(
+            Keys::default(),
+            Arc::default(),
+            folder(test, name),
+            name,
+            air,
+            limits,
+        )
+    }
+
+    /// Its key is sealed by its own chip, in the file of the real app.
+    pub fn with_chip(test: &str, name: &str, air: &Air) -> Self {
+        let dir = folder(test, name);
+        let file = SealedFile::of_device_key(&dir);
+        Self::with_chip_and(file, dir, name, air)
+    }
+
+    pub fn with_chip_and(file: SealedFile, dir: PathBuf, name: &str, air: &Air) -> Self {
+        let chip = Arc::new(FakeChip::default());
+        let keys = Keys::before(Arc::new(ChipKeyStore::new(chip.clone(), file)));
+        Self::keeping(keys, chip, dir, name, air, quick())
+    }
+
+    fn keeping(
+        keys: Keys,
+        chip: Arc<FakeChip>,
+        dir: PathBuf,
+        name: &str,
+        air: &Air,
+        limits: Limits,
+    ) -> Self {
         let path = dir.join("mrkrabs.sqlite");
-        let keys = Arc::new(Keys::default());
+        let keys = Arc::new(keys);
         let (app, service) = open(&path, name, &keys, air.port, &limits);
         Self {
             dir,
@@ -60,6 +91,7 @@ impl Mac {
             app,
             service,
             keys,
+            chip,
             answers: Mutex::default(),
         }
     }
@@ -89,6 +121,11 @@ impl Mac {
 
     /// Closes the app, lets `change` touch the closed database, and opens it again.
     pub fn reopen(&mut self, change: impl FnOnce(&Store)) {
+        self.reopen_after(|path| change(&Store::open(path).unwrap()));
+    }
+
+    /// As [`Mac::reopen`], with nobody using the database's file meanwhile.
+    pub fn reopen_after(&mut self, change: impl FnOnce(&Path)) {
         self.service.close();
         let spare = Arc::new(Mutex::new(App::open_in_memory().unwrap()));
         let machine = Machine {
@@ -103,7 +140,7 @@ impl Mac {
         ));
         self.service.close();
         self.app = spare;
-        change(&self.raw());
+        change(&self.path);
         (self.app, self.service) =
             open(&self.path, &self.name, &self.keys, self.port, &self.limits);
     }
@@ -198,12 +235,17 @@ impl Mac {
         let made = self.ok("backup_create", json!({ "input": input }));
         self.dir.join(made["fileName"].as_str().unwrap())
     }
-    pub fn restore(&self, backup: &std::path::Path) {
+    pub fn restore(&self, backup: &Path) {
         let input = json!({ "path": backup, "passphrase": PASSPHRASE });
         self.ok("backup_restore", json!({ "input": input }));
     }
 
     // ---- What is stored ----
+
+    /// Where [`Mac::with_chip`] keeps its key.
+    pub fn key_file(&self) -> PathBuf {
+        key_file(&self.dir)
+    }
 
     pub fn raw(&self) -> Store {
         Store::open(&self.path).unwrap()
@@ -274,8 +316,12 @@ impl Door {
     }
 }
 
+pub fn key_file(data: &Path) -> PathBuf {
+    data.join("not-backed-up/device-key")
+}
+
 fn open(
-    path: &std::path::Path,
+    path: &Path,
     name: &str,
     keys: &Arc<Keys>,
     port: u16,
@@ -289,6 +335,15 @@ fn open(
     let network = SyncNetwork::loopback(port).with_limits(limits.clone());
     let service = SyncService::new(app.clone(), machine, network);
     (app, Arc::new(service))
+}
+
+/// A new folder for one Mac, which [`Mac`] deletes.
+pub fn folder(test: &str, name: &str) -> PathBuf {
+    let (whose, process) = (name.replace(' ', "-"), std::process::id());
+    let dir = std::env::temp_dir().join(format!("mrk-pairing-{test}-{whose}-{process}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 pub fn wrong(code: &str) -> String {

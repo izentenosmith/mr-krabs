@@ -68,7 +68,7 @@ impl Write for Sink {
 }
 
 /// All that this process logged since the first call, by whichever test.
-fn logged() -> String {
+pub fn logged() -> String {
     static SINK: LazyLock<Sink> = LazyLock::new(|| {
         let sink = Sink::default();
         let writer = sink.clone();
@@ -109,7 +109,7 @@ fn forms(bytes: &[u8]) -> Vec<String> {
 }
 
 /// Whether any eight bytes of it in a row are written in `text`.
-fn shows(text: &str, secret: &[u8]) -> bool {
+pub fn shows(text: &str, secret: &[u8]) -> bool {
     let mut parts = secret.windows(8).flat_map(forms);
     parts.any(|form| text.contains(&form))
 }

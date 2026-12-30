@@ -18,7 +18,7 @@ use super::window::{Press, Search, Step, Window};
 use super::{FALLBACK_NAME, KeyState, Shared, lock};
 use crate::ErrorCode;
 use crate::api::{CodeGoneWhy, LastTry, PairingEnd};
-use crate::key_store::StoredKey;
+use crate::key_store::{KeyStoreError, StoredKey};
 use crate::peers::Before;
 
 /// Between looks at what its person did.
@@ -143,7 +143,10 @@ impl Run<'_> {
         let kept = keys.delete().and_then(|()| keys.save(&entry));
         kept.map_err(|e| {
             tracing::warn!(reason = %e, "the new key was not kept");
-            PairingEnd::KeyRefused
+            match e {
+                KeyStoreError::NoChip => PairingEnd::NoChip,
+                KeyStoreError::Refused | KeyStoreError::Unavailable => PairingEnd::KeyRefused,
+            }
         })?;
         let card = Card {
             computer_name: self.shared.name.as_str().to_owned(),

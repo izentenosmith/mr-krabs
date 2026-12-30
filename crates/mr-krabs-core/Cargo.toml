@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# FakeChip, for the tests of whoever uses a chip. No shell turns it on.
+fake-chip = []
+
 [dependencies]
 age.workspace = true
 mrk-money.workspace = true
@@ -29,6 +33,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+mr-krabs-core = { path = ".", features = ["fake-chip"] }
 mrk-fixtures.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true

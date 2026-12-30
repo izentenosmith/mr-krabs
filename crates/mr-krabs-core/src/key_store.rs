@@ -1,11 +1,16 @@
-//! Where a shell keeps the key that proves which Mac this is (REQ-804). The core ships no place for
-//! it, so there is nothing to fall back to.
+//! Where a shell keeps the key that proves which Mac this is (REQ-804): in a file that only this
+//! Mac's chip opens. With no chip there is no other place to fall back to.
 
 use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
 
 use mrk_net::StaticKey;
 use thiserror::Error;
 use zeroize::Zeroizing;
+
+use crate::chip::{Chip, ChipError, Purpose, Secret};
+use crate::sealed_file::{FileError, SealedFile};
 
 /// The one entry of this Mac. Its calls may wait for a person, who may refuse: they are never made
 /// while holding the app.
@@ -30,6 +35,69 @@ pub enum KeyStoreError {
     Refused,
     #[error("the key store is not available")]
     Unavailable,
+    /// It will never keep one here.
+    #[error("this Mac has no chip to keep the key")]
+    NoChip,
+}
+
+/// Sealed by the chip, in a file of its own. Nobody is asked, neither the first time nor after an
+/// update.
+pub struct ChipKeyStore {
+    chip: Arc<dyn Chip>,
+    file: SealedFile,
+}
+
+impl ChipKeyStore {
+    /// For the chip to answer. Nobody is asked, so it is only for one that hangs.
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    pub fn new(chip: Arc<dyn Chip>, file: SealedFile) -> Self {
+        Self { chip, file }
+    }
+}
+
+impl KeyStore for ChipKeyStore {
+    /// It never changes the file: whatever is wrong with it, only its person decides to unpair.
+    fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
+        let Some(sealed) = self.file.read()? else {
+            return Ok(None);
+        };
+        match self.chip.open(Purpose::DeviceKey, &sealed, Self::LIMIT) {
+            Ok(secret) => Ok(StoredKey::from_bytes(secret.as_bytes())),
+            Err(e @ (ChipError::CannotOpen | ChipError::UnknownFormat)) => {
+                tracing::warn!(reason = %e, "the key's file holds no key for this app");
+                Ok(None)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn save(&self, key: &StoredKey) -> Result<(), KeyStoreError> {
+        let secret = Secret::new(key.as_bytes().to_vec());
+        let sealed = self.chip.seal(Purpose::DeviceKey, &secret, Self::LIMIT)?;
+        Ok(self.file.replace(&sealed)?)
+    }
+
+    /// It doesn't need the chip.
+    fn delete(&self) -> Result<(), KeyStoreError> {
+        Ok(self.file.delete()?)
+    }
+}
+
+impl From<ChipError> for KeyStoreError {
+    fn from(error: ChipError) -> Self {
+        match error {
+            ChipError::NoChip => Self::NoChip,
+            ChipError::NotNow | ChipError::CannotOpen | ChipError::UnknownFormat => Self::Refused,
+        }
+    }
+}
+
+impl From<FileError> for KeyStoreError {
+    fn from(error: FileError) -> Self {
+        tracing::warn!(reason = %error, "the key's file could not be used");
+        Self::Unavailable
+    }
 }
 
 /// An entry's bytes, format 1: a 1, the 32 of the private key and the 16 of the id of the device it

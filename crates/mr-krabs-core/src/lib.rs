@@ -10,8 +10,11 @@ mod backup;
 mod budgets;
 mod cards;
 mod categories;
+mod chip;
 pub mod commands;
 mod export;
+#[cfg(feature = "fake-chip")]
+mod fake_chip;
 mod fx;
 mod household;
 mod import_checks;
@@ -40,6 +43,7 @@ mod rule_name;
 mod rule_parts;
 mod rules;
 mod rules_apply;
+mod sealed_file;
 pub mod seed;
 mod settle_up;
 mod shares;
@@ -56,9 +60,13 @@ use mrk_money::{Currency, parse_es_cl};
 use mrk_store::{SeedReport, Store};
 
 pub use api::{ApiError, ErrorCode, FieldReason, HealthDto, MoneyDto, MoneyInput};
+pub use chip::{Chip, ChipError, Purpose, Sealed, Secret};
+#[cfg(feature = "fake-chip")]
+pub use fake_chip::FakeChip;
 pub use import_control::{ImportControl, ImportRun};
 pub use import_read::IMPORT_REFUSAL_KEYS;
-pub use key_store::{KeyStore, KeyStoreError, StoredKey};
+pub use key_store::{ChipKeyStore, KeyStore, KeyStoreError, StoredKey};
+pub use sealed_file::{Backups, FileError, SealedFile};
 pub use sync_service::{Machine, SyncNetwork, SyncService};
 
 /// Version of the core, reported to the UI.

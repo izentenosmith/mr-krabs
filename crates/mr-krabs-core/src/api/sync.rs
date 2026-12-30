@@ -154,6 +154,8 @@ pub enum PairingEnd {
     UpdateHere,
     UpdateThere,
     KeyRefused,
+    /// This Mac has no security chip, so it can never pair.
+    NoChip,
     /// The database can't be written, as with a full disk.
     NotSavedHere,
     NotSavedThere,

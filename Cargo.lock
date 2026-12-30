@@ -2646,6 +2646,7 @@ dependencies = [
  "age",
  "insta",
  "jiff",
+ "mr-krabs-core",
  "mrk-ai",
  "mrk-domain",
  "mrk-fixtures",
