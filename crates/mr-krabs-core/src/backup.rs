@@ -225,14 +225,10 @@ impl App {
         })
     }
 
+    /// A stored value that is no date counts as none recorded, so the reminder still comes.
     fn last_backup_day(&self) -> Result<Option<Date>, ApiError> {
-        self.store
-            .local_setting(LAST_BACKUP)?
-            .map(|day| {
-                day.parse()
-                    .map_err(|_| ApiError::internal("the last backup's day is not a date"))
-            })
-            .transpose()
+        let day = self.store.local_setting(LAST_BACKUP)?;
+        Ok(day.and_then(|day| day.parse().ok()))
     }
 
     fn first_change_day(&self) -> Result<Option<Date>, ApiError> {

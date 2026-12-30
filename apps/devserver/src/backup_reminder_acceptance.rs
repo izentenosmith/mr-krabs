@@ -420,3 +420,59 @@ async fn edge_recording_a_backup_logs_no_change() {
     assert_eq!(mac.status().await, answer("2026-10-05", false));
     assert_eq!(changes(), before);
 }
+
+/// A stored day that is no date (a damaged row) counts as none recorded: the reminder still comes.
+#[tokio::test]
+async fn edge_a_damaged_day_counts_as_none_recorded() {
+    let p = place("r1-damaged");
+    let mac = household(&p).await;
+    mac.set_day("2026-10-05");
+    mac.backup(&p.backups).await;
+    let damaged = rusqlite::Connection::open(&p.db)
+        .unwrap()
+        .execute(
+            "UPDATE local_setting SET value = 'x' WHERE key = 'backup.last_day'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(damaged, 1);
+    assert_eq!(mac.status().await, none_recorded(false));
+    mac.set_day("2026-11-01");
+    assert_eq!(mac.status().await, none_recorded(true));
+}
+
+/// Set in the child process of the test below.
+const ZONE_CHILD: &str = "MRK_R1_TIME_ZONE";
+
+/// The first change counts on its civil date here, not in UTC: 22:00 in Chile is already the next
+/// day in UTC. It reruns itself in a child process, whose time zone it can fix.
+#[tokio::test]
+async fn edge_the_first_change_counts_on_this_macs_own_date() {
+    if std::env::var_os(ZONE_CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "backup_reminder_acceptance::edge_the_first_change_counts_on_this_macs_own_date",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env(ZONE_CHILD, "1")
+            // Three hours behind UTC, written as a rule: it needs no time zone files.
+            .env("TZ", "<-03>3")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success(), "{out}");
+        assert!(out.contains("1 passed"), "the child ran no test: {out}");
+        return;
+    }
+    let p = place("r1-zone");
+    let mac = Mac::open(&p.db, "2026-10-01");
+    let ten_at_night: jiff::Timestamp = "2026-10-01T22:00:00-03:00".parse().unwrap();
+    let ms = u64::try_from(ten_at_night.as_millisecond()).unwrap();
+    mac.core.lock().unwrap().set_now_ms(Some(ms));
+    mac.create_household().await;
+    mac.set_day("2026-10-31");
+    assert_eq!(mac.status().await, none_recorded(false));
+    mac.set_day("2026-11-01");
+    assert_eq!(mac.status().await, none_recorded(true));
+}
