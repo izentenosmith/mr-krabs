@@ -422,6 +422,8 @@ fn workbook_ac23_a_row_that_leaves_or_moves_loses_what_was_chosen() {
         let page = env.ok("import_workbook_get", id);
         minor(&page["balances"][0]["openingAfter"])
     };
+    let create = json!({ "choice": { "type": "create" } });
+    env.patch(&book, &row, create);
     let before = opening(&mut env);
     let merge = json!({ "choice": { "type": "merge", "entryId": entry } });
     env.patch(&book, &row, merge);
@@ -480,7 +482,7 @@ fn workbook_ac24_a_target_archived_since_can_stay_but_not_be_picked() {
     env.update(&book, json!({ "labels": [mine] }));
     env.ok(
         "category_archive",
-        json!({ "input": { "id": id, "isArchived": true } }),
+        json!({ "input": { "id": id, "archived": true } }),
     );
     let mut same = label(MARKET, "expense", "expense", Some(id.clone()));
     same["accountId"] = json!(env.accounts["savings"]);
@@ -874,7 +876,7 @@ fn workbook_ac51_a_label_that_asks_waits_for_its_type() {
         r#""Saldo" "income" true"#,
     ];
     assert_eq!(seen, expected.map(str::to_owned).into());
-    assert_eq!(book["sumsLeftOutCount"], 11);
+    assert_eq!(book["sumsLeftOutCount"], 12);
     let last = waiting.iter().find(|l| l["part"].is_null()).unwrap();
     // It still waits after the app is closed and opened.
     let id = book["batch"]["id"].clone();
