@@ -234,6 +234,13 @@ describe("Resumen (REQ-30)", () => {
     expect(next).toHaveFocus();
   });
 
+  it("T1: the titles of Flujo de caja and Gastos are read with a separation before their period", async () => {
+    renderApp("/");
+    expect(await screen.findByRole("heading", { level: 3, name: "Flujo de caja · dic 2025 – nov 2026" })).toBeInTheDocument();
+    const spending = screen.getByRole("heading", { level: 3, name: "Gastos por grupo · noviembre 2026" });
+    expect(within(spending).getByText("·")).toHaveClass("sr-only");
+  });
+
   it("Gastos por grupo lists the top-level groups in order with bars from the share, credits without one", async () => {
     renderApp("/");
     const table = await screen.findByRole("table", { name: "Gastos por grupo, noviembre 2026" });
@@ -246,7 +253,11 @@ describe("Resumen (REQ-30)", () => {
     expect(bar.style.getPropertyValue("--share-bp")).toBe("7500");
     expect(within(rows[0]!).getByText("75,0 %")).toBeInTheDocument();
     expect(within(rows[2]!).queryByTestId("share-bar")).toBeNull(); // a credit draws no bar
-    expect(within(rows[2]!).getByText("crédito")).toBeInTheDocument();
+    // Its row's link opens the explanation, so the word takes no tab stop (DS-16).
+    expect(within(rows[2]!).getByText("crédito")).not.toHaveAttribute("tabindex");
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => within(rows[2]!).getByRole("link").focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Las devoluciones superaron los gastos");
   });
 
   it("X-907: percentages follow the active language at once, without asking Rust again", async () => {
@@ -398,6 +409,18 @@ describe("Resumen (REQ-30)", () => {
     }
     const gastosTile = screen.getAllByText("Gastos").find((el) => el.tagName === "P")!.parentElement!;
     expect(within(gastosTile).getByText("crédito")).toBeInTheDocument();
+    // DS-16: nothing in the tile takes focus, so the word itself is the tab stop of its explanation.
+    const word = within(gastosTile).getByText("crédito");
+    expect(word).toHaveAttribute("tabindex", "0");
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => word.focus());
+    expect(await screen.findByRole("tooltip", { name: "Las devoluciones superaron los gastos" })).toBeInTheDocument();
+    act(() => word.blur());
+    // The same in the table view, whose rows have no control either.
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    const table = await screen.findByRole("table", { name: /^Flujo de caja, / });
+    expect(within(table).getByText("crédito")).toHaveAttribute("tabindex", "0");
+    expect(document.querySelector("main [title]")).toBeNull();
   });
 
   it("F35: End and ⌘→ jump to the last month, ⌘← to the first", async () => {
