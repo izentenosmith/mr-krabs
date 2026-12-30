@@ -266,27 +266,9 @@ impl App {
             return Err(SyncError::Malformed);
         }
         if entry.kind == SETTLEMENT || !shares.is_empty() {
-            // The two category legs of a purchase with interest have no role of their own.
-            let paid: Vec<_> = legs
-                .iter()
-                .filter(|l| !matches!(l.posting.leg, Leg::Category(_)))
-                .chain(
-                    legs.iter()
-                        .find(|l| matches!(l.posting.leg, Leg::Category(_))),
-                )
-                .cloned()
-                .collect();
-            self.check_payer(&entry, &paid)?;
+            self.check_payer(&entry, &with_one_category(&legs))?;
         }
-        let owed: i128 = shares
-            .iter()
-            .filter(|s| s.participant_id.is_some())
-            .map(|s| i128::from(s.amount_minor))
-            .sum();
-        let expected = receivable.map_or(0, |l| i128::from(l.posting.amount.minor));
-        let is_settled_by_friend =
-            |s: &EntryShareRow| s.settled_entry_id.is_none() || s.participant_id.is_some();
-        if owed != expected || !shares.iter().all(is_settled_by_friend) {
+        if !is_owed_by_friends(&shares, receivable.as_ref()) {
             return Err(SyncError::Malformed);
         }
         let Some(first) = shares.first() else {
@@ -302,10 +284,7 @@ impl App {
             shared = shared.checked_add(part).map_err(malformed)?;
         }
         let mut spent = Money::zero(currency);
-        for l in legs
-            .iter()
-            .filter(|l| matches!(l.posting.leg, Leg::Category(_)))
-        {
+        for l in legs.iter().filter(|l| is_category(l)) {
             spent = spent.checked_add(l.posting.amount).map_err(malformed)?;
         }
         if shared == spent && spent.minor > 0 && shares.iter().all(|s| s.amount_minor >= 0) {
@@ -314,6 +293,28 @@ impl App {
             Err(SyncError::Malformed)
         }
     }
+}
+
+fn is_category(leg: &StoredLeg) -> bool {
+    matches!(leg.posting.leg, Leg::Category(_))
+}
+
+/// The legs as [`roles`] takes them: the two category legs of a purchase with interest have no role
+/// of their own.
+fn with_one_category(legs: &[StoredLeg]) -> Vec<StoredLeg> {
+    let others = legs.iter().filter(|l| !is_category(l));
+    let category = legs.iter().find(|l| is_category(l));
+    others.chain(category).cloned().collect()
+}
+
+/// The friends' shares add up to what the entry says they owe, and only theirs are settled by
+/// another entry.
+fn is_owed_by_friends(shares: &[EntryShareRow], receivable: Option<&StoredLeg>) -> bool {
+    let (friends, members): (Vec<_>, Vec<_>) =
+        shares.iter().partition(|s| s.participant_id.is_some());
+    let owed: i128 = friends.iter().map(|s| i128::from(s.amount_minor)).sum();
+    owed == receivable.map_or(0, |l| i128::from(l.posting.amount.minor))
+        && members.iter().all(|s| s.settled_entry_id.is_none())
 }
 
 fn names_devices(position: &Position) -> bool {
