@@ -162,6 +162,66 @@ describe("PlannedCell + usePlannedEdit", () => {
     expect(input()).not.toHaveAttribute("aria-invalid");
   });
 
+  it("a group's hint and its error are both the input's description, the hint first (N-1013)", async () => {
+    setup(() => Promise.resolve({ status: "invalid", message: "Monto no válido" }));
+    fireEvent.doubleClick(cellButton(/Transporte/));
+    expect(input()).toHaveAccessibleDescription("Monto propio del grupo");
+    fireEvent.change(input(), { target: { value: "abc" } });
+    await act(async () => void fireEvent.keyDown(input(), { key: "Enter" }));
+    expect(input()).toHaveAccessibleDescription("Monto propio del grupo Monto no válido");
+    // Only the error is announced: the hint was already read with the input.
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Monto no válido$/);
+  });
+
+  describe("a message cut by the grid's edge (N-1014)", () => {
+    /** The cell in a grid region that shows up to y=600, with the message's box ending at `bottom`. */
+    function inRegion(bottom: () => number) {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const isRegion = this.hasAttribute("data-treegrid-scroll");
+        const end = isRegion ? 616 : bottom();
+        const top = isRegion ? 40 : end - 40;
+        return { bottom: end, top, left: 0, right: 900, width: 900, height: end - top, x: 0, y: top } as DOMRect;
+      });
+      const answer = () => Promise.resolve<CommitResult>({ status: "invalid", message: "Monto no válido" });
+      const { container } = render(
+        <div data-treegrid-scroll>
+          <Host commit={answer} closed={() => {}} />
+        </div>,
+      );
+      const region = container.querySelector<HTMLElement>("[data-treegrid-scroll]")!;
+      // Its box ends at 616: 1px of border and a 15px scrollbar lie below what it shows, to 600.
+      Object.defineProperties(region, { clientTop: { value: 1 }, clientHeight: { value: 559 } });
+      region.scrollTop = 100;
+      region.scrollLeft = 30;
+      return region;
+    }
+    afterEach(() => vi.restoreAllMocks());
+
+    it("a group's hint scrolls the grid by just what is cut, never sideways", () => {
+      const region = inRegion(() => 627);
+      fireEvent.doubleClick(cellButton(/Transporte/));
+      expect(region.scrollTop).toBe(127);
+      expect(region.scrollLeft).toBe(30);
+    });
+
+    it("an error that arrives later does too", async () => {
+      let bottom = 590;
+      const region = inRegion(() => bottom);
+      fireEvent.doubleClick(cellButton(/Supermercado/));
+      fireEvent.change(input(), { target: { value: "abc" } });
+      expect(region.scrollTop).toBe(100);
+      bottom = 629;
+      await act(async () => void fireEvent.keyDown(input(), { key: "Enter" }));
+      expect(region.scrollTop).toBe(129);
+    });
+
+    it("a message in full view leaves the grid still", () => {
+      const region = inRegion(() => 600);
+      fireEvent.doubleClick(cellButton(/Transporte/));
+      expect(region.scrollTop).toBe(100);
+    });
+  });
+
   it("invalid after a blur commit takes focus back, without role=alert (read through the description)", async () => {
     setup(() => Promise.resolve({ status: "invalid", message: "Monto no válido" }));
     fireEvent.doubleClick(cellButton(/Supermercado/));

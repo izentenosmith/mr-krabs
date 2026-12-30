@@ -15,6 +15,7 @@ import {
 import { renderApp, withHousehold } from "@/acceptance/harness";
 import i18n from "@/i18n";
 import { setShownMonth } from "@/features/period/usePeriod";
+import { expectNoAxeViolations } from "@/test/axe";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -560,15 +561,23 @@ describe("U2 budget matrix", () => {
     const answer = deferred<number>();
     api.budget.copyMonth.mockReturnValueOnce(answer.promise);
     const copy = screen.getByRole("button", { name: "Copiar mes anterior" });
+    act(() => copy.focus());
     fireEvent.click(copy);
     expect(api.budget.copyMonth).toHaveBeenCalledWith({ from: "2026-10", to: "2026-11", overwrite: false, view: "household" });
-    expect(copy).toBeDisabled();
+    // Design/DEC-1005: locked, never native `disabled`, which drops focus.
+    expect(copy).toHaveAttribute("aria-disabled", "true");
+    expect(copy).not.toBeDisabled();
     expect(copy).toHaveAttribute("aria-busy", "true");
+    expect(copy).toHaveFocus();
+    fireEvent.click(copy);
+    expect(api.budget.copyMonth).toHaveBeenCalledTimes(1);
     const before = api.budget.matrix.mock.calls.length;
     await act(async () => answer.resolve(4));
     expect(await screen.findByText("Se copiaron 4 montos de octubre 2026")).toBeInTheDocument();
     await waitFor(() => expect(api.budget.matrix.mock.calls.length).toBeGreaterThan(before));
     expect(copy).toBeEnabled();
+    expect(copy).not.toHaveAttribute("aria-disabled");
+    expect(copy).toHaveFocus();
 
     api.budget.copyMonth.mockResolvedValueOnce(1);
     fireEvent.click(copy);
@@ -633,6 +642,18 @@ describe("U2 budget matrix", () => {
     fireEvent.change(input, { target: { value: "abcd" } });
     expect(screen.queryByText("Monto no válido")).not.toBeInTheDocument();
     expect(input).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("a group's open edit, with its hint and an error, has no axe violations", async () => {
+    await openBudget();
+    api.budget.set.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { amount: "errors.field.invalidAmount" }));
+    fireEvent.doubleClick(plannedButton("Comida"));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "abc" } });
+    await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(/^Monto propio del grupo; .+ \S+/);
+    await expectNoAxeViolations();
   });
 
   it("AC17 edge: NOT_IMPLEMENTED from an edit or a copy is the not-available toast, never an error", async () => {

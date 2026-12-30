@@ -67,6 +67,8 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
     count: virtual ? rates.length : 0,
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
+    // A row scrolled to stays clear of the sticky header.
+    scrollPaddingStart: ROW_HEIGHT,
     scrollMargin,
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
@@ -91,6 +93,9 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
     const el = menuButtons.get(pendingFocus);
     if (!el?.isConnected) return;
     setPendingFocus(null);
+    // Not left to the row's `onFocus`: an inactive window sends no focus event, and the row would
+    // unmount with the focus before the scroll renders it (X-1008).
+    focusedDate.current = pendingFocus;
     el.focus();
   }, [pendingFocus, menuButtons]); // the pinned row renders in the same pass as pendingFocus
 
@@ -106,14 +111,17 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
     return gap;
   });
   const bottom = virtual ? virtualizer.getTotalSize() - end : 0;
-  const head = "text-muted-foreground px-3 text-xs font-medium";
+  // Sticky as in Transacciones (Design/DEC-1004). Each cell carries the surface and the line, and the
+  // borders are separate: collapsed ones belong to the table and would scroll away from the header.
+  const headCell = "bg-card sticky top-0 z-10 border-b";
+  const head = `${headCell} text-muted-foreground px-3 text-xs font-medium`;
 
   return (
     <div className="bg-card rounded-lg border">
-      <table className="w-full text-[13px]" aria-busy={busy || undefined} aria-rowcount={rates.length + 1}>
+      <table className="w-full border-separate border-spacing-0 text-[13px]" aria-busy={busy || undefined} aria-rowcount={rates.length + 1}>
         <thead>
-          <tr className="h-9 border-b">
-            <th scope="col" className={`${head} text-left`}>
+          <tr className="h-9">
+            <th scope="col" className={`${head} rounded-tl-lg text-left`}>
               {t("rates.colDate")}
             </th>
             <th scope="col" className={`${head} text-right`}>
@@ -122,7 +130,9 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
             <th scope="col" className={`${head} text-left`}>
               {t("rates.colSource")}
             </th>
-            <th scope="col" className="w-12" />
+            <th scope="col" className={`${headCell} w-12 rounded-tr-lg`}>
+              <span className="sr-only">{t("recurring.rules.actions")}</span>
+            </th>
           </tr>
         </thead>
         <tbody ref={bodyRef}>
@@ -135,7 +145,7 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
                 {gap > 0 && <tr aria-hidden style={{ height: gap }} />}
                 <tr
                   aria-rowindex={index + 2}
-                  className="h-9 border-b last:border-b-0"
+                  className="h-9 *:border-b last:*:border-b-0"
                   // Pinned until another row takes focus: the open menu (a portal) and the
                   // dialogs it opens return here.
                   onFocus={() => (focusedDate.current = rate.date)}
@@ -157,7 +167,8 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
                           }}
                           variant="ghost"
                           size="icon"
-                          className="size-8"
+                          // Focus reached by keyboard or by the page stops below the sticky header, ring included.
+                          className="size-8 scroll-mt-10"
                           aria-label={t("rates.moreActions", { date: day })}
                         >
                           <MoreHorizontal aria-hidden />

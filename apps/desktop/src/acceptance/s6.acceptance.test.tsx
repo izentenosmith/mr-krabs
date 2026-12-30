@@ -1,8 +1,9 @@
 // S6 acceptance tests — one per criterion in .workflow/brief.md, through the App boundary.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 
 import {
   account,
@@ -117,6 +118,77 @@ describe("S6 onboarding", () => {
         expect.objectContaining({ baseCurrency: "USD" }),
       ),
     );
+  });
+});
+
+describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landmark", () => {
+  it("Comenzar keeps focus while it saves, ignores a second press, and still has it after a server error", async () => {
+    api.app.bootstrap.mockResolvedValue(noHousehold);
+    let refuse!: (e: unknown) => void;
+    api.household.create.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    renderApp();
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    expect(within(screen.getByRole("main")).getByRole("button", { name: "Comenzar" })).toBe(submit);
+    await expectNoAxeViolations();
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    act(() => submit.focus());
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(submit).toBeEnabled(); // native disabled would drop focus
+    expect(submit).toHaveFocus();
+    fireEvent.click(submit);
+    await act(async () => refuse(new ApiError("INTERNAL", "x")));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(submit).not.toHaveAttribute("aria-disabled");
+    expect(submit).toHaveFocus();
+    expect(api.household.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes focus itself on a mouse press, which WebKit does not give it, and a second press leaves it there", async () => {
+    api.app.bootstrap.mockResolvedValue(noHousehold);
+    api.household.create.mockReturnValueOnce(new Promise(() => {}));
+    renderApp();
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    fireEvent.click(submit, { detail: 1 });
+    expect(submit).toHaveFocus();
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    // The press lands on the locked button, which cancels its default: moving focus.
+    expect(fireEvent.mouseDown(submit)).toBe(false);
+    fireEvent.click(submit, { detail: 1 });
+    expect(submit).toHaveFocus();
+    expect(api.household.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("Enter in a field, a click without a pointer, sends once and leaves focus in the field", async () => {
+    api.app.bootstrap.mockResolvedValue(noHousehold);
+    api.household.create.mockReturnValue(new Promise(() => {}));
+    renderApp();
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    const field = screen.getByLabelText("Tu nombre");
+    act(() => field.focus());
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
+    fireEvent.click(submit, { detail: 0 });
+    expect(api.household.create).toHaveBeenCalledTimes(1);
+    expect(field).toHaveFocus();
+  });
+
+  it("once the household exists, focus goes to the page's title, never the body", async () => {
+    api.app.bootstrap.mockResolvedValueOnce(noHousehold).mockResolvedValue(withHousehold);
+    api.household.create.mockResolvedValue(household);
+    renderApp();
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    act(() => submit.focus());
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
   });
 });
 

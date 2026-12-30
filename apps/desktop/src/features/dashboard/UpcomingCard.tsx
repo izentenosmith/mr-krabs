@@ -110,7 +110,8 @@ export function UpcomingCard() {
         items.length === 0 ? (
           <p className="text-muted-foreground text-sm">{t("upcoming.empty", { n: UPCOMING_DAYS })}</p>
         ) : (
-          <ul className="flex flex-col text-[13px]">
+          // One amount column for every row, as wide as the widest amount: the name gives way.
+          <ul className="grid grid-cols-[5rem_6rem_minmax(0,1fr)_7rem_minmax(9rem,max-content)] gap-x-3 text-[13px]">
             {shown.map((item, index) => {
               const key = itemKey(item);
               const kind = kindOf(item);
@@ -132,8 +133,8 @@ export function UpcomingCard() {
                   ? ({ to: RECURRING_PATH } as const)
                   : ({ to: "/cards/$accountId", params: { accountId: item.cardId } } as const);
               return (
-                <li key={key} {...CUT_ROW} className="flex h-9 items-center gap-3">
-                  <span className="text-warning inline-flex w-20 shrink-0 items-center gap-1">
+                <li key={key} {...CUT_ROW} className={cn("col-span-full grid grid-cols-subgrid items-center", inPayment ? "min-h-13" : "h-9")}>
+                  <span className="text-warning inline-flex items-center gap-1">
                     {overdue && (
                       <>
                         <Clock aria-hidden className="size-3.5" />
@@ -141,8 +142,8 @@ export function UpcomingCard() {
                       </>
                     )}
                   </span>
-                  <span className="w-24 shrink-0 whitespace-nowrap">{dateText(item)}</span>
-                  <div className="min-w-0 flex-1">
+                  <span className="whitespace-nowrap">{dateText(item)}</span>
+                  <div className="min-w-0">
                     <Link
                       {...target}
                       data-upcoming={key}
@@ -158,15 +159,15 @@ export function UpcomingCard() {
                       </CutText>
                     )}
                   </div>
-                  <KindLabel kind={kind} label={t(`upcoming.kind.${kind}`)} className="w-28 shrink-0" />
-                  <span className={cn("w-36 shrink-0 text-right whitespace-nowrap tabular-nums", inPayment && "text-muted-foreground")}>
+                  <KindLabel kind={kind} label={t(`upcoming.kind.${kind}`)} />
+                  <span className={cn("text-right whitespace-nowrap tabular-nums", inPayment && "text-muted-foreground")}>
                     {amount}
                   </span>
                 </li>
               );
             })}
             {items.length > MAX_ROWS && (
-              <li className="text-muted-foreground pt-1 text-xs">{t("upcoming.more", { n: items.length - MAX_ROWS })}</li>
+              <li className="text-muted-foreground col-span-full pt-1 text-xs">{t("upcoming.more", { n: items.length - MAX_ROWS })}</li>
             )}
           </ul>
         )

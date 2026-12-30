@@ -9,7 +9,7 @@ import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
 import { SearchSelect } from "@/components/form/SearchSelect";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { FormDialogFooter } from "./FormDialogFooter";
@@ -58,25 +58,27 @@ export function CreateCategoryDialog({ kind, parents, parentId, name = "", kindF
         <DialogHeader>
           <DialogTitle>{t("categories.new")}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="grid gap-4">
-          <Field label={t("categories.form.name")} error={err("name")}>
-            <input className={controlClass} autoComplete="off" {...register("name")} />
-          </Field>
-          <Field label={t("categories.form.parent")} error={err("parentId")}>
-            <SearchSelect
-              value={live(watch("parentId"))}
-              onChange={(v) => setValue("parentId", v, { shouldDirty: true })}
-              options={[{ value: "", label: t("categories.form.topLevel") }, ...parents]}
-              placeholder={t("categories.form.topLevel")}
-              searchPlaceholder={t("categories.form.search")}
-              emptyText={t("categories.form.noResults")}
-            />
-          </Field>
-          {kindField ?? (
-            <p className="text-muted-foreground text-sm">
-              {t(kind === "income" ? "categories.form.typeIncome" : "categories.form.typeExpense")}
-            </p>
-          )}
+        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
+            <Field label={t("categories.form.name")} error={err("name")}>
+              <input className={controlClass} autoComplete="off" {...register("name")} />
+            </Field>
+            <Field label={t("categories.form.parent")} error={err("parentId")}>
+              <SearchSelect
+                value={live(watch("parentId"))}
+                onChange={(v) => setValue("parentId", v, { shouldDirty: true })}
+                options={[{ value: "", label: t("categories.form.topLevel") }, ...parents]}
+                placeholder={t("categories.form.topLevel")}
+                searchPlaceholder={t("categories.form.search")}
+                emptyText={t("categories.form.noResults")}
+              />
+            </Field>
+            {kindField ?? (
+              <p className="text-muted-foreground text-sm">
+                {t(kind === "income" ? "categories.form.typeIncome" : "categories.form.typeExpense")}
+              </p>
+            )}
+          </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <FormDialogFooter
             submitLabel={t("categories.form.create")}
