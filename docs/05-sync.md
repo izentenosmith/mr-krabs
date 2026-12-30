@@ -2,7 +2,7 @@
 
 Two Mr Krabs instances in the same household converge over the home LAN — no server, no cloud relay.
 
-**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; and `mrk-net`, which can find, pair and connect two Macs, but the app doesn't use it yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; discovery, pairing and transport in the app are M8.
+**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; `mrk-net`, which finds, pairs and connects two Macs; and pairing by commands ([04](04-command-boundary.md#pairing-m8)), which no screen uses yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; exchanging anything between paired Macs is M8.
 
 ## Goals & non-goals
 - ✅ Offline-first: each device is fully functional alone; sync is opportunistic.
@@ -30,13 +30,13 @@ flowchart TB
     end
     Svc[core services] --> CL --> DB[(SQLite)]
     Disc --> Tr --> Proto --> Merge --> DB
-    Pair --> KC[(Keychain:<br/>device static key,<br/>peer pubkeys in DB)]
+    Pair --> KC[("The shell's key store:<br/>device static key,<br/>peer pubkeys in DB")]
     HLC --> CL
     HLC --> Merge
 ```
 
 ## Identity & keys
-- At pairing (M8) each device generates a **static X25519 keypair** (Noise) stored in the **macOS Keychain**; the public key goes in `device.public_key`, which is empty until then ([ADR-0010](adr/0010-change-log-from-m1.md)).
+- For each pairing window the device generates a new **static X25519 keypair** (Noise) and saves it, before a code can be seen or typed, in the shell's key store (the devserver's is in memory; the app has none yet, so it can't pair); the public key goes in `device.public_key`, which is empty until then ([ADR-0010](adr/0010-change-log-from-m1.md)).
 - Device ID = UUIDv7, given at first launch; the household ID is created by the first device and adopted by the second during pairing.
 
 ## Discovery (mDNS / Bonjour)
@@ -44,7 +44,7 @@ flowchart TB
 - The announcement is anonymous (M8/DEC-811): it says only that a Mr Krabs is here, under a random name for each launch. The key check decides who the peer is. A readable name is said only with a code: it ends by itself 120 s after the code was made, the time asleep included (a clock set back may add as much as it was set back); if the code is used before, the caller ends it, and the goodbye doesn't repeat it.
 - `mrk-net` speaks the little of multicast DNS that this needs itself, on `socket2` and `if-addrs` (M8/DEC-832): `mdns-sd` can't say that nothing goes out, nor bound what strangers make it hold.
 - A Mac announces itself only while paired with the app open, or while it shows a code; one that searches asks and says nothing of itself. `mrk-net` doesn't know whether a Mac is paired: announcing one that isn't is for the caller to avoid. An announcement lasts 120 s, and a goodbye ends it.
-- Only Wi-Fi and cable with a private or link-local IPv4 address, never the default route, which with a VPN is the tunnel. The caller learns whether the network works, is blocked (macOS or a VPN) or isn't there.
+- Only Wi-Fi and cable with a private or link-local IPv4 address, never the default route, which with a VPN is the tunnel. Connections follow the same rule: one that didn't come in by the address of such an interface, or from a device of its network, is hung up on before it costs a try or takes a place. The interfaces are read at each connection. From a VPN the port can still be seen, and nobody is served there. The caller learns whether the network works, is blocked (macOS or a VPN) or isn't there.
 - What is heard is a hint: the address used is the one the packet came from, and the lists and rates are bounded. A device of the same network can forge its address: it can put any neighbour in the list, or change a listed Mac's name, code mark and port until that Mac speaks again, which a flood in its name can prevent. It gets no further than the code or the key.
 - There is no connecting by typed address (M8/DEC-812): when the Macs don't find each other, the app says what to check.
 
@@ -70,11 +70,14 @@ sequenceDiagram
     Note over A,B: Pairing done. All later sessions use Noise XX with pinned keys.
 ```
 
-- SPAKE2 prevents an active attacker on the Wi-Fi from MITM-ing the key exchange without knowing the code. A code allows 3 started attempts on the first Mac, right or wrong, and is used once; the new Mac proves it 3 times at most ([ADR-0022](adr/0022-pairing-with-a-typed-code.md)).
+- SPAKE2 prevents an active attacker on the Wi-Fi from MITM-ing the key exchange without knowing the code. A code allows 3 started attempts on the first Mac, right or wrong, and is used once; the new Mac proves it 3 times at most, in however many windows, for as long as it can be good ([ADR-0022](adr/0022-pairing-with-a-typed-code.md)).
 - The code lasts 2 minutes, the time the Mac sleeps included.
 - The card is what each Mac says about its household and its member. `mrk-net` carries it without reading it.
-- Each Mac undoes what it stored if its last call fails. If "accepted" is lost, A alone counts them as paired: B says so, and A is unpaired there.
-- `sync_unpair` sets `revoked_at`; the revoked key is rejected at handshake.
+- An entry of the key store is 49 bytes: a 1, the private key and the device id it belongs to. It exists only while the Mac is paired or a window is open: a restore deletes it too. If it can't be deleted it is tried again while the app is open. What is left when it closes, or by a crash in the middle of a window, stays until the next window, which begins by deleting it. It is read once, when a paired app opens; an app that isn't paired touches neither the key store nor the network. If it belongs to another device, or isn't the key the Mac paired with, the Mac must be paired again.
+- Each Mac undoes what it stored if its last call fails. If that fails too, it deletes its key: it lists the other Mac and can't connect to it. If "accepted" is lost, A alone counts them as paired: B says so, and A is unpaired there.
+- `sync_unpair` cuts the connection first, then sets `revoked_at` and deletes the key; the revoked key is rejected at handshake. A Mac whose saved key can't be read, as in a damaged database, stays listed with `keyMissing` and isn't trusted; unpairing it is the way out.
+- After a restore no Mac is trusted: if the backup or the replaced database had one, it is revoked before the restored one goes live, and the app says to pair again (REQ-813).
+- `device.paired_at` and `member_id` stay empty: they are set once the two Macs settle whose data stays, and until then nothing is exchanged. A session that the other Mac opens is held, and ends at its first frame.
 
 ## Transport
 - **Noise_XX_25519_ChaChaPoly_BLAKE2s** (`snow` crate) over TCP; after the handshake each side checks the peer static key against its trust store.

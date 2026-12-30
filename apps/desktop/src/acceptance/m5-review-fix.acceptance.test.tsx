@@ -278,7 +278,7 @@ describe("C28: after a correction", () => {
     await status(d, CHECK_PRICE);
     const price = d.getByLabelText("Precio al contado");
     await focused(() => price);
-    expect(price).toHaveAccessibleDescription(CHECK_PRICE);
+    expect(price).toHaveAccessibleDescription(`CLP ${CHECK_PRICE}`);
     expect(d.queryByText(AGAIN)).not.toBeInTheDocument();
   });
 
@@ -286,7 +286,7 @@ describe("C28: after a correction", () => {
     const d = await opened(unread(9, "KIOSCO"));
     corrects("r-9", { ...fixed, ...purchase, decision: "installment_purchase" }, { checkCashPrice: true, dropped: ["split"] });
     await fix(d);
-    expect(await d.findByLabelText("Precio al contado")).toHaveAccessibleDescription(CHECK_PRICE);
+    expect(await d.findByLabelText("Precio al contado")).toHaveAccessibleDescription(`CLP ${CHECK_PRICE}`);
     await focused(() => option(d, "Crear la compra en 6 cuotas"));
   });
 
@@ -300,7 +300,7 @@ describe("C28: after a correction", () => {
     await focused(() => first);
     choose(d, "Crear la compra en 6 cuotas");
     expect(d.getAllByText(CHECK_PRICE)).toHaveLength(1);
-    expect(d.getByLabelText("Precio al contado")).toHaveAccessibleDescription(CHECK_PRICE);
+    expect(d.getByLabelText("Precio al contado")).toHaveAccessibleDescription(`CLP ${CHECK_PRICE}`);
   });
 
   it("Guardar y ver la siguiente stays on it too", async () => {

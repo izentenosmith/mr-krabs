@@ -7,8 +7,8 @@
 //! any scrypt work; the decrypted database's `user_version` is authoritative.
 //!
 //! Restore is the only way the live database is replaced (X-901: M7 adds its paired-device rule
-//! here). Everything that can fail runs on a temp copy first, so a refusal leaves the live file
-//! byte-identical.
+//! here). A restored Mac trusts no other until it is paired again (REQ-813). Everything that can
+//! fail runs on a temp copy first, so a refusal leaves the live file byte-identical.
 //!
 //! Never logged or returned in an error: the passphrase, any path, any row content.
 
@@ -18,11 +18,14 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use age::secrecy::SecretString;
+use mrk_domain::backup_reminder_due;
+use mrk_domain::recurring::Date;
 use mrk_store::Store;
 use serde::{Deserialize, Serialize};
 
 use crate::FieldReason;
-use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
+use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, BackupStatusDto, RestoreDto};
+use crate::peers::end_pairing_in_copy;
 use crate::support::command;
 use crate::{ApiError, App, ErrorCode, VERSION};
 
@@ -41,6 +44,9 @@ const SCRYPT_COST: u8 = 18;
 /// DEC-964: the highest scrypt cost a restore accepts, 2^22 (4 GiB). The highest measured in what
 /// `age` picked by itself was 2^20.
 const SCRYPT_COST_MAX: u8 = 22;
+
+/// `local_setting` key of the last backup's day (`YYYY-MM-DD`), which is never synced (REQ-910).
+const LAST_BACKUP: &str = "backup.last_day";
 
 /// A backup passphrase (DEC-907). Never printable: `Debug` is redacted and there is no
 /// `Display`.
@@ -174,6 +180,7 @@ impl App {
                 .with_field("folder", FieldReason::NotFound));
         }
         let schema_version = self.store.schema_version()?;
+        let day = self.today()?;
         // The plaintext snapshot stays next to the live file (never in the user's folder).
         let scratch = self
             .data_dir()
@@ -181,6 +188,7 @@ impl App {
             .join(format!("mrkrabs.backup-{}.tmp", uuid::Uuid::now_v7()));
         let snapshot = TempFile::new(scratch);
         snapshot_into(&self.store, snapshot.path())?;
+        date_snapshot(snapshot.path(), day)?;
 
         let header = Header {
             format: FORMAT,
@@ -191,11 +199,41 @@ impl App {
             TempFile::new(folder.join(format!(".mrkrabs-{}.partial", uuid::Uuid::now_v7())));
         encrypt_into(&header, snapshot.path(), partial.path(), &passphrase)?;
         let file_name = publish_without_overwrite(partial.path(), &folder)?;
+        // The file is written and good: a day that can't be saved must not report it as failed.
+        if let Err(e) = record_backup_day(&self.store, day) {
+            tracing::warn!(code = ?e.code, "the backup's day was not saved");
+        }
         Ok(BackupDto {
             file_name,
             schema_version,
             app_version: VERSION.to_owned(),
         })
+    }
+
+    /// The last recorded backup's day, and whether a reminder is due (REQ-910). With none
+    /// recorded, the days count from this Mac's first change.
+    pub fn backup_status(&self) -> Result<BackupStatusDto, ApiError> {
+        command("backup_status", || {
+            let last = self.last_backup_day()?;
+            let since = match last {
+                Some(day) => Some(day),
+                None => self.first_change_day()?,
+            };
+            Ok(BackupStatusDto {
+                last_backup: last.map(|day| day.to_string()),
+                reminder_due: backup_reminder_due(since, self.today()?),
+            })
+        })
+    }
+
+    /// A stored value that is no date counts as none recorded, so the reminder still comes.
+    fn last_backup_day(&self) -> Result<Option<Date>, ApiError> {
+        let day = self.store.local_setting(LAST_BACKUP)?;
+        Ok(day.and_then(|day| day.parse().ok()))
+    }
+
+    fn first_change_day(&self) -> Result<Option<Date>, ApiError> {
+        self.store.first_own_change_ms()?.map(local_day).transpose()
     }
 
     /// Replaces the live database with the backup at `path` (REQ-904, REQ-905; DEC-903 Q7).
@@ -204,6 +242,7 @@ impl App {
         command("backup_restore", || {
             let started = Instant::now();
             let out = self.restore(input);
+            self.reload_peers();
             match &out {
                 Ok(dto) => tracing::info!(
                     backup_schema_version = dto.backup_schema_version,
@@ -327,6 +366,29 @@ impl App {
             }
         }
     }
+}
+
+/// The civil date, in this Mac's time zone, of a moment in milliseconds since 1970.
+fn local_day(ms: u64) -> Result<Date, ApiError> {
+    i64::try_from(ms)
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map(|at| at.to_zoned(jiff::tz::TimeZone::system()).date())
+        .and_then(|day| day.to_string().parse().ok())
+        .ok_or_else(|| ApiError::internal("the first change has no civil date"))
+}
+
+/// Writes the backup's own day into the copy it is made from, so a restore brings it back.
+fn date_snapshot(snapshot: &Path, day: Date) -> Result<(), ApiError> {
+    // SQLite's error text can name the file, so it does not leave here.
+    let failed = |_| ApiError::internal("the database copy could not be dated");
+    let copy = Store::open(snapshot).map_err(failed)?;
+    record_backup_day(&copy, day)?;
+    copy.close().map_err(failed)
+}
+
+fn record_backup_day(store: &Store, day: Date) -> Result<(), ApiError> {
+    Ok(store.write(|w| w.set_local_setting(LAST_BACKUP, &day.to_string()))?)
 }
 
 /// Encrypts `snapshot` with `passphrase` into `dest`, header first.
@@ -513,6 +575,7 @@ fn check_and_migrate(candidate: &Path, header: &Header, live: &Store) -> Result<
         .migrate()
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;
     store.stamp_after(live)?;
+    end_pairing_in_copy(&store, live)?;
     store
         .close()
         .map_err(|_| invalid("the backup database cannot be closed"))?;

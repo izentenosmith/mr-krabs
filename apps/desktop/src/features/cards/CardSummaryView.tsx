@@ -121,7 +121,8 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; n
   const { t } = useTranslation();
   const linked = summary.linked;
   if (!linked) return null;
-  const state = linked.state;
+  // Rust answers `included` or `noRate` (cards.md); the type still names a third it no longer sends.
+  const isIncluded = linked.state === "included";
   return (
     <section
       aria-label={t("cards.usdSection", { name })}
@@ -135,8 +136,8 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; n
       <p className={cn(extra, "flex items-start gap-1.5")}>
         <InfoIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          {state === "included" ? t("cards.usdIncluded") : state === "noRate" ? t("cards.usdNoRate") : t("cards.usdNotIncluded")}
-          {state === "noRate" && (
+          {t(isIncluded ? "cards.usdIncluded" : "cards.usdNoRate")}
+          {!isIncluded && (
             <>
               {" "}
               <a

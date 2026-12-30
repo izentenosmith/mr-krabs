@@ -313,6 +313,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | overdue | Atrasado | Overdue |
 | post | Registrar | Record |
 | skip | Omitir | Skip |
+| post / skip, accessible name *(approved, Design/DEC-1060)* | Registrar {nombre}, {fecha} / Omitir {nombre}, {fecha} | Record {name}, {date} / Skip {name}, {date} |
 | act on oldest first | Primero registra u omite el {fecha}. | First record or skip {date}. |
 | all clear | Todo al día: no hay movimientos recurrentes pendientes. | All caught up: no recurring transactions pending. |
 | post title | Registrar {nombre} · {fecha} | Record {name} · {date} |
@@ -368,6 +369,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | candidate gone | Ese movimiento ya no está disponible. | That transaction is no longer available. |
 | edit rule name | Editar {nombre} | Edit {name} |
 | create rule / dismiss | Crear regla / Descartar | Create rule / Dismiss |
+| create rule / dismiss, accessible name *(approved, Design/DEC-1060)* | Crear regla para {descripción} / Descartar {descripción} | Create rule for {description} / Dismiss {description} |
 | no suggestions | No encontramos patrones nuevos en los últimos 12 meses. | No new patterns in the last 12 months. |
 | banner | Tienes {n} movimientos recurrentes pendientes desde la última vez. | You have {n} recurring transactions pending since last time. |
 | banner (1) | Tienes 1 movimiento recurrente pendiente desde la última vez. | You have 1 recurring transaction pending since last time. |
@@ -445,8 +447,8 @@ became actionable is reached the same way, by position, never by jumping to it.)
 - Dialogs are bounded to the window and scroll between header and footer; at 1024×700 the editor
   scrolls with "Guardar" visible.
 - When the editor's Guardar is refused, the first field with an error scrolls into view with its
-  message (MASTER §7.1). For a Rust `VALIDATION`, focus stays on Guardar. *(X-113; approved,
-  Design/DEC-1004)*
+  message *(X-113; approved, Design/DEC-1004)* and takes focus, whether the form or Rust refused it
+  (MASTER §7.1) *(approved, M9/DEC-967)*.
 - The banner is in flow above the header row and scrolls away with the page; on grid pages it
   stays put above the header row and the grid region shrinks to fit (R1).
 

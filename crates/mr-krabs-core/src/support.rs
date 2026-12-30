@@ -2,6 +2,7 @@
 //! `DomainError` → `ApiError` mapping (design Q6), the per-command span (Q10), wire enums as
 //! their stored codes, and the conversion between stored postings and domain legs.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use mrk_domain::{DomainError, Leg, LegStatus, Posting, StoredLeg};
@@ -17,6 +18,11 @@ impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
         ApiError::internal(e)
     }
+}
+
+/// For what no panic can leave half-changed.
+pub(crate) fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Runs one command inside its `tracing` span and logs its duration and result code at

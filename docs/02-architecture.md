@@ -164,7 +164,9 @@ The UI refreshes its own queries. An event for changes it didn't ask for, `ledge
 - Tauri main thread: UI/IPC.
 - **Until M7** the core is synchronous: the shell holds one `App` (one SQLite connection, WAL) behind a `Mutex`, and every `App` method is one call and one SQL transaction. Commands that can take long, such as imports, backups and the CSV export, run off the main thread, so the window keeps responding. `import_progress` and `import_cancel` answer without waiting for that lock, and the shell emits `import:progress` meanwhile.
 - **From M7** (sync), the core moves onto a **tokio** runtime owned by the shell: one **writer** connection (serialized through an `mpsc` actor) + a small pool of **read** connections (WAL allows concurrent reads). The `App` API stays the same, so callers don't change.
-- Sync engine is a background task: mDNS browser/advertiser, TCP listener, per-peer session tasks.
+- Pairing (M8) runs beside the `App`, in `SyncService`, on ordinary threads. Each shell gives it a `KeyStore`, the computer's name and the network to use. Its commands start something or read a state, and return; the threads wait for the network, the key store and the two people. They take the `App` only for one short transaction, so `sync_status` and `sync_pairing` answer while an import holds it.
+- Locks are taken in this order: the `App`, the service's state, what is known of the paired Mac. Nobody asks for the `App` while holding the state.
+- The rest of the sync engine will be a background task too.
 - AI extraction runs as a cancellable background job emitting progress events.
 
 ## Deployment view
@@ -174,11 +176,11 @@ flowchart LR
     subgraph HomeLAN["Home Wi-Fi / LAN"]
         subgraph MacA["Mac A (you)"]
             AppA[Mr Krabs.app] --- DBA[(mrkrabs.sqlite)]
-            AppA --- KCA[Keychain: device key, DB key]
+            AppA --- KCA["The shell's key store: device key<br/>Keychain: DB key"]
         end
         subgraph MacB["Mac B (partner)"]
             AppB[Mr Krabs.app] --- DBB[(mrkrabs.sqlite)]
-            AppB --- KCB[Keychain]
+            AppB --- KCB["The same"]
         end
         AppA <-- "_mrkrabs._tcp mDNS<br/>Noise XX over TCP" --> AppB
     end
