@@ -72,7 +72,7 @@ impl App {
             Err(Stop::NeedsReview(lost))
         } else {
             self.store.write(|w| {
-                self.match_reviews(w, Some(&run))?;
+                self.match_reviews(w, Some((&run, &review.batch.id)))?;
                 self.save_review(w, &review, &shown, &run)
             })
         };

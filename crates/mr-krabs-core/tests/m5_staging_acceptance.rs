@@ -2187,6 +2187,47 @@ fn c16_a_cancel_at_the_end_of_reading_is_seen_before_anything_else() {
     assert_eq!(heard, [json!(["reading", 0]), json!(["reading", 100])]);
 }
 
+/// X-564: the page says "2 de 3 filas" of the file being read, not of every open review.
+#[test]
+fn c16_the_rows_of_another_open_review_are_not_counted() {
+    let mut env = Env::new("c16-others");
+    let many: String = (1..=9)
+        .map(|i| format!("0{i}/11/2026;KIOSCO {i};-99{i}\n"))
+        .collect();
+    let many = format!("Fecha;Detalle;Monto\n{many}");
+    let control = env.app.import_control();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    control.on_progress(move |p| {
+        if let Some(p) = p.filter(|p| json!(p.step) == "preparing") {
+            sink.lock().unwrap().push((p.done, p.total));
+        }
+    });
+    let preparing = || std::mem::take(&mut *heard.lock().unwrap());
+
+    // One open before it, and one after: the order they are matched in is their id's.
+    env.stage_csv("antes.csv", "savings", &many);
+    preparing();
+    let batch = env.stage_csv("nov.csv", "checking", SMALL);
+    let staged = preparing();
+    env.stage_csv("despues.csv", "card", &many);
+    preparing();
+    let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+    let input = json!({ "batchId": batch["id"], "rows": every,
+                        "patch": { "categoryId": food() } });
+    env.ok("import_rows_update", json!({ "input": input }));
+    env.ok("import_commit", json!({ "id": batch["id"] }));
+    let committed = preparing();
+    for steps in [staged, committed] {
+        assert_eq!(steps.first(), Some(&(0, Some(3))));
+        assert!(
+            steps
+                .iter()
+                .all(|(done, total)| *total == Some(3) && *done <= 3)
+        );
+    }
+}
+
 /// F31
 #[test]
 fn c18_a_long_category_name_or_failed_cell_is_cut_too() {

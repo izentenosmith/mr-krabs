@@ -78,7 +78,7 @@ impl App {
             }
             w.insert_import_batch(&batch)?;
             w.insert_import_rows(&rows)?;
-            self.match_reviews(w, Some(&run))?;
+            self.match_reviews(w, Some((&run, &batch.id)))?;
             // Before the commit: a cancel that was accepted leaves nothing.
             run.finish()
         })?;
@@ -208,11 +208,12 @@ impl App {
     }
 
     /// Compares every open review with the ledger, with each other and with earlier imports, and
-    /// stores what the app proposes. What the user decided stays.
+    /// stores what the app proposes. What the user decided stays. `run` is told how many rows of
+    /// its own review are done, whatever others are open.
     pub(crate) fn match_reviews(
         &self,
         w: &Write<'_>,
-        run: Option<&ImportRun>,
+        run: Option<(&ImportRun, &str)>,
     ) -> Result<(), ApiError> {
         let open = self.store.open_import_batches()?;
         if open.is_empty() {
@@ -232,14 +233,17 @@ impl App {
         for c in self.store.import_candidates(&ids)? {
             shown.entry(c.row_id.clone()).or_default().push(c);
         }
-        if let Some(run) = run {
-            run.step(ImportStep::Preparing, u32::try_from(matches.len()).ok())?;
+        if let Some((run, batch_id)) = run {
+            let own = matches.iter().filter(|m| m.batch_id == batch_id).count();
+            run.step(ImportStep::Preparing, u32::try_from(own).ok())?;
         }
+        let mut done = 0;
         let mut is_freeing = false;
         let mut paying = Vec::new();
-        for (done, m) in (0..).zip(matches) {
-            if let Some(run) = run {
+        for m in matches {
+            if let Some((run, batch_id)) = run {
                 run.advance(done)?;
+                done += u32::from(m.batch_id == batch_id);
             }
             let (row, is_archived) = before
                 .remove(&m.row_id)
