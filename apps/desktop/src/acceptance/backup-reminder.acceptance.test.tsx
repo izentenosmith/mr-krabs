@@ -69,6 +69,8 @@ beforeEach(() => {
   answers("dialog.openFolder", "/Users/persona/Respaldos");
   // Cancelled: unanswered, its own error toast would outlive the test.
   answers("dialog.openFile", null);
+  // Not a command: it returns how to stop following.
+  mock.command("import.onProgress").mockImplementation(() => () => {});
   status("2026-11-28", true);
   localStorage.clear();
 });

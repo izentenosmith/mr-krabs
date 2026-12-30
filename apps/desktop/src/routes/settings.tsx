@@ -1,11 +1,14 @@
 import { createRoute } from "@tanstack/react-router";
 
-import { SettingsPage } from "@/features/settings/SettingsPage";
+import { SettingsPage, type SettingsSection } from "@/features/settings/SettingsPage";
 import { appLayoutRoute } from "@/routes/tree";
 
 export interface SettingsSearch {
-  /** `hogar`: arrive at the Hogar card (Liquidar cuentas' empty state, settings.md Focus). */
-  section?: "hogar";
+  /**
+   * Arrive at a card (settings.md Focus): `hogar` from Liquidar cuentas' empty state, `respaldo`
+   * from the backup notice.
+   */
+  section?: SettingsSection;
 }
 
 /** `/settings`: Ajustes (settings.md), reached from the sidebar footer's button. */
@@ -13,7 +16,7 @@ export const settingsRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: "/settings",
   validateSearch: (search: Record<string, unknown>): SettingsSearch =>
-    search.section === "hogar" ? { section: "hogar" } : {},
+    search.section === "hogar" || search.section === "respaldo" ? { section: search.section } : {},
   component: SettingsRoutePage,
 });
 
