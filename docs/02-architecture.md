@@ -175,11 +175,11 @@ flowchart LR
     subgraph HomeLAN["Home Wi-Fi / LAN"]
         subgraph MacA["Mac A (you)"]
             AppA[Mr Krabs.app] --- DBA[(mrkrabs.sqlite)]
-            AppA --- KCA[Keychain: device key, DB key]
+            AppA --- KCA["The shell's key store: device key<br/>Keychain: DB key"]
         end
         subgraph MacB["Mac B (partner)"]
             AppB[Mr Krabs.app] --- DBB[(mrkrabs.sqlite)]
-            AppB --- KCB[Keychain]
+            AppB --- KCB["The same"]
         end
         AppA <-- "_mrkrabs._tcp mDNS<br/>Noise XX over TCP" --> AppB
     end

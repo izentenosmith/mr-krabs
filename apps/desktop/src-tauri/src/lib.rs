@@ -739,8 +739,7 @@ fn sync_pair_cancel(sync: State<'_, SyncService>) -> Option<PairingDto> {
     sync.pair_cancel()
 }
 
-/// No place for this Mac's key, until the macOS Keychain is here (REQ-804): a pairing ends before it
-/// begins.
+/// No place for this Mac's key yet (REQ-804): a pairing ends before it begins.
 struct NoKeyStore;
 
 impl KeyStore for NoKeyStore {

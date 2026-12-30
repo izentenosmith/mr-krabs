@@ -30,13 +30,13 @@ flowchart TB
     end
     Svc[core services] --> CL --> DB[(SQLite)]
     Disc --> Tr --> Proto --> Merge --> DB
-    Pair --> KC[(Keychain:<br/>device static key,<br/>peer pubkeys in DB)]
+    Pair --> KC[("The shell's key store:<br/>device static key,<br/>peer pubkeys in DB")]
     HLC --> CL
     HLC --> Merge
 ```
 
 ## Identity & keys
-- For each pairing window the device generates a new **static X25519 keypair** (Noise) and saves it, before a code can be seen or typed, in the shell's key store: the **macOS Keychain** in the app, which is not built yet, and the memory in the devserver; the public key goes in `device.public_key`, which is empty until then ([ADR-0010](adr/0010-change-log-from-m1.md)).
+- For each pairing window the device generates a new **static X25519 keypair** (Noise) and saves it, before a code can be seen or typed, in the shell's key store. The devserver's is in memory; the app has none yet, so it can't pair; the public key goes in `device.public_key`, which is empty until then ([ADR-0010](adr/0010-change-log-from-m1.md)).
 - Device ID = UUIDv7, given at first launch; the household ID is created by the first device and adopted by the second during pairing.
 
 ## Discovery (mDNS / Bonjour)

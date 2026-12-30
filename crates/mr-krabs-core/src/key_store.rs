@@ -1,5 +1,5 @@
-//! Where a shell keeps the key that proves which Mac this is (REQ-804): the macOS Keychain in the
-//! app, the memory in the devserver. The core ships none, so there is nothing to fall back to.
+//! Where a shell keeps the key that proves which Mac this is (REQ-804). The core ships no place for
+//! it, so there is nothing to fall back to.
 
 use std::fmt;
 
