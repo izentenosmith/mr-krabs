@@ -31,17 +31,34 @@ macro_rules! redacted {
 }
 
 pub use cells::installment;
+pub use workbook::{
+    HeadingAnswer, HeadingAnswers, MAX_NOTE, MonthSheets, ROWS_SHOWN, SheetPart, UnusedName,
+    Workbook, WorkbookCounts, WorkbookHeading, WorkbookHeadings, WorkbookLabel, WorkbookRow,
+};
 
 mod cells;
 mod csv;
+mod days;
+mod entries;
+mod formulas;
 mod grid;
+mod heading_list;
+mod headings;
+mod missing_headings;
+mod month_sheet;
+mod notes;
 mod package;
 mod pdf;
 mod quiet;
+mod row_names;
 mod rows;
+mod sections;
 mod spreadsheet;
 mod suggest;
+mod sums;
 mod titles;
+mod words;
+mod workbook;
 mod xls;
 mod xlsx;
 
@@ -62,11 +79,16 @@ pub const MAX_SHARED_TEXTS: u64 = MAX_ROWS as u64 * grid::MAX_COLUMNS as u64;
 /// Most bytes that the library may move to join the pieces of an `.xls`'s records. A whole file of
 /// full pieces takes 14 MB each time it is opened.
 pub const MAX_MOVED_BYTES: u64 = 2_000_000_000;
-/// Most bytes that may be gone through to choose a sheet, but for the last one tried. Many can be
-/// the same large part.
+/// Most bytes that may be gone through to choose a sheet, but for the last one tried, and then to
+/// read a workbook's months. Many can be the same large part.
 pub const MAX_SEARCHED_BYTES: u64 = 2 * MAX_UNPACKED_BYTES;
 /// Longest description of a transaction, in characters.
 const MAX_DESCRIPTION: usize = 500;
+/// Most bytes of the texts of a workbook's months, each time one is written. They are gone through
+/// many times to tell them apart; 1,000 rows a month with names of 160 letters fit.
+const MAX_NAME_BYTES: usize = 2_000_000;
+/// Most notes on the cells of a workbook: one for each row it may have.
+pub const MAX_NOTES: u64 = MAX_ROWS as u64;
 
 /// A file's description as a transaction keeps it: cut to what one can hold (N-533, Q-m5-reader-6).
 pub fn recorded_description(text: &str) -> &str {
@@ -130,6 +152,12 @@ pub enum Refusal {
     NoText,
     #[error("the PDF is not in a known layout")]
     UnknownLayout,
+    #[error("the workbook doesn't have a sheet for each month")]
+    SheetsMissing,
+    #[error("the workbook's days, or the name of an amount, can't be read")]
+    DaysUnreadable,
+    #[error("the workbook's headings are not the ones that were answered")]
+    HeadingsChanged,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -152,9 +180,12 @@ pub struct Spent {
     pub style_bytes: u64,
     /// Texts that an XLSX lists for its cells to share, used or not.
     pub shared_texts: u64,
+    /// Notes on the cells of a workbook's months.
+    pub notes: u64,
     /// Bytes that the library moves to join the pieces of an `.xls`'s records.
     pub moved_bytes: u64,
-    /// Bytes gone through to choose a sheet, one that is refused included.
+    /// Bytes gone through to choose a sheet, one that is refused included, and of a workbook's
+    /// months.
     pub searched_bytes: u64,
     /// Of a PDF, as the next three.
     pub pages: u64,

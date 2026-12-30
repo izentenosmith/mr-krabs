@@ -52,4 +52,4 @@
 | Learned suggestion | Sugerencia | A category proposed from the household's own categorized transactions, computed on the device; only what the user ignores is stored (DEC-503). |
 | Match score | Puntaje de coincidencia | 0 to 100: how alike a row and a recorded transaction are, by date and words (DEC-501). |
 | Reconciliation | Conciliación | Marking a statement balance as checked, which locks its transactions (FR-AC-06). Not part of the import (DEC-503). |
-| Household workbook | Planilla del hogar | The spreadsheet the household used before Mr Krabs; its history and planned budgets can be imported (FR-IM-06). |
+| Household workbook | Planilla del hogar | The spreadsheet the household used before Mr Krabs; its history can be imported, its planned budgets not (FR-IM-06). |

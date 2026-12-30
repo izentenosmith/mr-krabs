@@ -1,10 +1,10 @@
 //! The list of named files.
 
-use crate::layouts::{self, STATEMENTS, WORKBOOKS};
+use crate::layouts::{self, STATEMENTS};
 use crate::statement::Table;
 use crate::{
-    Currency, Expected, Fixture, Installment, Layout, Movement, StatementLayout, WorkbookLayout,
-    household, invented, month, spoiled,
+    Currency, Expected, Fixture, Installment, Layout, Movement, StatementLayout, household,
+    invented, month, spoiled,
 };
 
 /// Small files are built with the catalogue; the large ones only when asked for.
@@ -51,19 +51,37 @@ fn sections(seed: u64) -> Vec<Movement> {
         .collect()
 }
 
-fn workbooks(seed: u64) -> Vec<Fixture> {
-    let fixture = |(name, layout): &(&'static str, &'static WorkbookLayout)| {
-        let content = household::content(seed, layout);
-        Fixture {
-            name,
-            file_name: file_name(name),
-            purpose: layouts::purpose(name),
-            layout: Layout::Workbook(layout),
-            content: Content::Ready(household::write(layout, &content)),
-            expected: Expected::Workbook(content),
-        }
+fn workbooks(seed: u64) -> [Fixture; 3] {
+    let fixture = |name, purpose, make, rows| Fixture {
+        name,
+        file_name: file_name(name),
+        purpose,
+        layout: Layout::Workbook,
+        expected: Expected::Workbook(rows),
+        content: Content::Large { seed, make },
     };
-    WORKBOOKS.iter().map(fixture).collect()
+    [
+        fixture(
+            "household-xlsx",
+            "Household workbook: a sheet per month, eight headings, notes, names that change, \
+             a month without its row of days",
+            |seed| household::household_year(seed).bytes,
+            household::rows(seed),
+        ),
+        fixture(
+            "household-mixed-xlsx",
+            "Household workbook with income, savings and expenses, one label in two parts and one \
+             total that doesn't match",
+            |seed| household::household_mixed(seed).bytes,
+            household::mixed_rows(seed),
+        ),
+        fixture(
+            "household-template-xlsx",
+            "Household workbook not used yet, with a heading of income",
+            |seed| household::household_template(seed).bytes,
+            Vec::new(),
+        ),
+    ]
 }
 
 /// `account-bom-csv` is `account-bom.csv`.

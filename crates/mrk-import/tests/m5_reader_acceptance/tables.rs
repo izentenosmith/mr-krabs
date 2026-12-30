@@ -647,6 +647,56 @@ fn ac13_whatever_has_an_amount_below_other_titles_arrives_skipped() {
     assert_eq!(rows(&csv)[0].0, 5);
 }
 
+/// X-559: both were found by the random test below.
+#[test]
+fn ac14_two_lines_of_titles_win_a_tie_by_what_both_say() {
+    const SUMMARY: &str = "Fecha;Cuenta;Total\n31/12/2026;Cuenta Vista;6.990\n";
+    const TOTAL: &str = ";Total;12.000;\n";
+    let titles = "Fecha;Descripción;Cargo;Abono;Saldo\n\
+                  operación;del comercio;en pesos;en pesos;en pesos\n";
+    let page = |days: &[u32]| {
+        let line =
+            |day: &u32| format!("{day:02}/12/2026;Tienda Ficticia;1.000;;{}.000\n", 90 - day);
+        titles.to_owned() + &days.iter().map(line).collect::<String>()
+    };
+    let movements = page(&[2, 3]) + &page(&[4, 5]) + &page(&[6]);
+    // The summaries and their totals are as many as the movements.
+    for (above, below, own) in [
+        (
+            [SUMMARY, TOTAL, SUMMARY].concat(),
+            [SUMMARY, SUMMARY].concat(),
+            [8, 9, 12, 13, 16],
+        ),
+        (
+            [SUMMARY, TOTAL].concat(),
+            [SUMMARY, SUMMARY, TOTAL].concat(),
+            [6, 7, 10, 11, 14],
+        ),
+    ] {
+        let csv = format!("{above}{movements}{below}");
+        let suggested = draft(&csv);
+        assert_eq!(suggested.header_row, own[0] - 1, "{csv}");
+        let mapping = answered(suggested, TWO, DateFormat::DayMonthYear).unwrap();
+        let statement = read_with(&csv, &mapping);
+        let sure = statement.rows.iter();
+        let sure = sure.filter(|r| r.issues.is_empty() && !r.is_skipped);
+        assert_eq!(sure.map(|r| r.line).collect::<Vec<_>>(), own, "{csv}");
+    }
+}
+
+/// F172: a shop whose name begins like a total is no total.
+#[test]
+fn ac14_a_name_that_only_begins_like_a_total_is_a_name() {
+    let titles = "Fecha;Descripción;Categoría;Cargo\n";
+    let file =
+        |name: &str| format!("{titles}02/12/2026;Tienda;{name};1.000\n03/12/2026;Otra;Casa;5\n");
+    let categories = |name| draft(&file(name)).category;
+    assert_eq!(categories("Totalpack Ficticio"), Some(2));
+    for total in ["Total", "TOTAL: mes", "Totales del mes"] {
+        assert_eq!(categories(total), None, "{total}");
+    }
+}
+
 /// Parts of a file that aren't its movements; none of their rows is one.
 const OTHERS: [&str; 12] = [
     "Fecha;Detalle;Saldo\n14/12/2026;Saldo final;93.010\n",
@@ -669,6 +719,49 @@ const SECOND: [&str; 3] = [
     ";del comercio;en pesos;en pesos;en pesos\n",
     "operación;del comercio;en pesos;en pesos;en pesos\n",
 ];
+
+/// The lines of a statement read without a doubt, with small tables above and below its five
+/// movements, whose titles come again every two; and the lines they are in.
+fn sure_among_small_tables(titles: &str, above: &str, below: &str) -> (Vec<u32>, Vec<u32>) {
+    let mut csv = above.to_string();
+    let mut own = Vec::new();
+    for n in 0..5 {
+        if n % 2 == 0 {
+            csv += titles;
+        }
+        own.push(u32::try_from(csv.lines().count()).unwrap() + 1);
+        csv += &format!(
+            "{:02}/12/2026;Tienda Ficticia;{};;{}\n",
+            n + 2,
+            1_000 + n,
+            80_000 - n
+        );
+    }
+    csv += below;
+    let mapping = answered(draft(&csv), TWO, DateFormat::DayMonthYear).unwrap();
+    let rows = read_with(&csv, &mapping).rows.into_iter();
+    let sure = rows.filter(|r| r.issues.is_empty() && !r.is_skipped);
+    (sure.map(|r| r.line).collect(), own)
+}
+
+/// X-579, found by the random test below.
+#[test]
+fn ac14_small_tables_around_a_paged_statement_do_not_win() {
+    const BALANCE: &str = OTHERS[0];
+    const TOTAL: &str = OTHERS[9];
+    let two_lines = format!("Fecha;Descripción;Cargo;Abono;Saldo\n{}", SECOND[2]);
+    // Its titles say less than theirs.
+    let less_known = "Fecha operación;Descripción;Cargo;Abono;Saldo\n";
+    for titles in [&two_lines, less_known] {
+        // A total without a date is no movement.
+        let below = format!("{BALANCE}{TOTAL}{TOTAL}");
+        let (sure, own) = sure_among_small_tables(titles, &BALANCE.repeat(2), &below);
+        assert_eq!(sure, own, "{titles}");
+        // As many movements, but titles for each.
+        let (sure, own) = sure_among_small_tables(titles, &BALANCE.repeat(3), &BALANCE.repeat(2));
+        assert_eq!(sure, own, "{titles}");
+    }
+}
 
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2_000))]
@@ -711,6 +804,10 @@ proptest::proptest! {
         // A known limit: the date is the column with the most dates, even if it is another table's.
         let in_another_column = csv.lines().filter(|l| l.starts_with("Sueldo;")).count();
         proptest::prop_assume!(in_another_column <= own.len());
+        // Another: the titles are those with the most rows, even if they are of a summary that comes
+        // again and again. These are the ones with one row each.
+        let of_summaries = above.iter().chain(&below).filter(|i| [0, 1, 2].contains(*i)).count();
+        proptest::prop_assume!(of_summaries <= own.len() + undated.len());
 
         let mapping = answered(draft(&csv), TWO, DateFormat::DayMonthYear).unwrap();
         // A second line of titles may not say which column has the balance; the user does.
