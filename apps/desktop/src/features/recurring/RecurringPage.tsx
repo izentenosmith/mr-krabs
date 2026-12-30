@@ -14,6 +14,7 @@ import {
 } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
+import { LockedButton } from "@/components/LockedButton";
 import { NotAvailable } from "@/components/NotAvailable";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { Button } from "@/components/ui/button";
@@ -385,15 +386,15 @@ export function RecurringPage() {
           {t("recurring.title")}
         </h2>
         <div className="ml-auto flex gap-2">
-          <Button
+          <LockedButton
             ref={detectButton}
             variant="outline"
-            aria-disabled={detecting || undefined}
+            locked={detecting}
             aria-busy={detecting || undefined}
             onClick={() => void detect()}
           >
             {t("recurring.detect")}
-          </Button>
+          </LockedButton>
           <Button ref={newRule} disabled={!canCreate} onClick={(e) => openEditor({ type: "new" }, e.currentTarget)}>
             <Plus aria-hidden />
             {t("recurring.newRule")}

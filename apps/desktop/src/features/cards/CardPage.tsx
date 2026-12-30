@@ -7,10 +7,12 @@ import { api, ApiError, type CardPlanDto, type NewTxInput, type TxDetailDto } fr
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { LoadError } from "@/components/LoadError";
+import { MemberDot } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { AccountDialogContainer } from "@/features/accounts/AccountDialogContainer";
 import { accountsKey } from "@/features/accounts/queries";
+import { usePeople } from "@/features/shell/bootstrap";
 import { categoryName as nameIn } from "@/features/transactions/categoryOptions";
 import { refreshAfterTxWrite, rereadTx } from "@/features/transactions/refresh";
 import { TxDialog } from "@/features/transactions/TxDialog";
@@ -55,6 +57,9 @@ export function CardPage({ accountId }: { accountId: string }) {
   });
 
   const account = detail.data?.account;
+  // A personal card says whose it is, once there are two members (cards.md "M3").
+  const members = usePeople()?.members ?? [];
+  const owner = account?.scope === "personal" && members.length > 1 ? members.find((m) => m.id === account.ownerMemberId) : undefined;
   const isGone =
     (detail.isError && gone(detail.error)) ||
     (account !== undefined && (account.kind !== "credit_card" || account.isArchived)) ||
@@ -163,10 +168,19 @@ export function CardPage({ accountId }: { accountId: string }) {
   return (
     <section className="flex flex-col gap-6">
       <header className="flex min-h-11 flex-wrap items-center gap-3">
-        <div className="flex min-w-0 flex-col">
-          <h2 ref={title} tabIndex={-1} {...CUT_ROW} className="text-xl font-semibold focus-visible:outline-hidden">
-            <CutText className="block">{account?.name ?? t("accounts.card.section")}</CutText>
-          </h2>
+        {/* Takes the room the controls leave: a long name is cut, never the reason they wrap. */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex items-baseline gap-2">
+            <h2 ref={title} tabIndex={-1} {...CUT_ROW} className="min-w-0 text-xl font-semibold focus-visible:outline-hidden">
+              <CutText className="block">{account?.name ?? t("accounts.card.section")}</CutText>
+            </h2>
+            {owner && (
+              <span {...CUT_ROW} className="text-muted-foreground flex max-w-1/2 shrink-0 items-baseline gap-1.5 text-sm">
+                <MemberDot color={owner.color} />
+                <CutText>{owner.displayName}</CutText>
+              </span>
+            )}
+          </div>
           {account && (account.institution || account.numberMask) && (
             <p className="text-muted-foreground text-sm">
               {[account.institution, account.numberMask && `••${account.numberMask}`].filter(Boolean).join(" · ")}
