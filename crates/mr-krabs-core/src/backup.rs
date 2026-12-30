@@ -421,11 +421,16 @@ fn read_header(reader: &mut impl Read) -> Result<Header, ApiError> {
     Ok(header)
 }
 
+/// The identity that opens a backup with `passphrase`.
+fn identity_for(passphrase: &Passphrase) -> age::scrypt::Identity {
+    age::scrypt::Identity::new(passphrase.0.clone())
+}
+
 /// Decrypts the age stream into a new file at `dest`. Any failure — wrong passphrase, a
 /// truncated or tampered stream — is `BACKUP_PASSPHRASE` (DEC-903: indistinguishable).
 fn decrypt_into(reader: impl Read, dest: &Path, passphrase: &Passphrase) -> Result<(), ApiError> {
     let decryptor = age::Decryptor::new(reader).map_err(|_| passphrase_error())?;
-    let identity = age::scrypt::Identity::new(passphrase.0.clone());
+    let identity = identity_for(passphrase);
     let mut stream = decryptor
         .decrypt(std::iter::once(&identity as &dyn age::Identity))
         .map_err(|_| passphrase_error())?;
@@ -535,6 +540,66 @@ mod tests {
             "path leaked: {}",
             e.message
         );
+    }
+
+    /// An age stream of `plain`, written with scrypt cost 2^`cost`.
+    fn age_stream(plain: &[u8], passphrase: &Passphrase, cost: u8) -> Vec<u8> {
+        let mut to = age::scrypt::Recipient::new(passphrase.0.clone());
+        to.set_work_factor(cost);
+        let mut out = Vec::new();
+        let mut w = age::Encryptor::with_recipients(std::iter::once(&to as &dyn age::Recipient))
+            .unwrap()
+            .wrap_output(&mut out)
+            .unwrap();
+        w.write_all(plain).unwrap();
+        w.finish().unwrap();
+        out
+    }
+
+    fn temp_dest() -> TempFile {
+        TempFile::new(std::env::temp_dir().join(format!("mrk-x920-{}", uuid::Uuid::now_v7())))
+    }
+
+    /// DEC-964 (X-920): 2^20 is the highest cost measured in files made before the cost was
+    /// fixed. They open.
+    #[test]
+    fn x920_a_file_written_at_cost_20_opens() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let file = age_stream(b"synthetic bytes", &passphrase, 20);
+        let dest = temp_dest();
+        decrypt_into(&file[..], dest.path(), &passphrase).unwrap();
+        assert_eq!(fs::read(dest.path()).unwrap(), b"synthetic bytes");
+    }
+
+    /// DEC-964: a file asking for 2^23 is refused before any scrypt work. `age` compares the
+    /// cost with the limit first and says `ExcessiveWork`; a key it had computed and found wrong
+    /// is another error. The file is a cheap one with its cost rewritten.
+    #[test]
+    fn x920_a_file_over_the_cost_limit_is_refused_without_scrypt_work() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let mut file = age_stream(b"synthetic bytes", &passphrase, 10);
+        let at = file.windows(4).position(|w| w == b" 10\n").unwrap();
+        file[at..at + 4].copy_from_slice(b" 23\n");
+
+        // The code alone would not tell a refusal from a wrong key: read the cause.
+        let cause = age::Decryptor::new(&file[..])
+            .unwrap()
+            .decrypt(std::iter::once(
+                &identity_for(&passphrase) as &dyn age::Identity
+            ))
+            .err();
+        assert!(
+            matches!(
+                cause,
+                Some(age::DecryptError::ExcessiveWork { required: 23, .. })
+            ),
+            "{cause:?}"
+        );
+
+        let dest = temp_dest();
+        let e = decrypt_into(&file[..], dest.path(), &passphrase).unwrap_err();
+        assert_eq!(e.code, ErrorCode::BackupPassphrase);
+        assert!(!dest.path().exists());
     }
 
     #[test]
