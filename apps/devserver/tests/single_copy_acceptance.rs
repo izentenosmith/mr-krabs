@@ -4,9 +4,10 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -62,7 +63,8 @@ impl Drop for Folder {
 /// One copy of the app, whatever became of it.
 struct Instance {
     process: Child,
-    address: SocketAddr,
+    /// Once it answers.
+    address: Option<SocketAddr>,
     output: PathBuf,
 }
 
@@ -80,17 +82,16 @@ enum Outcome {
 }
 
 impl Instance {
-    fn launch(folder: &Folder, database: &str, log_level: &str) -> Self {
-        // Free a moment ago; the devserver takes it at once.
-        let free = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = free.local_addr().unwrap();
-        drop(free);
-        let output = folder.0.join(format!("output-{}.txt", address.port()));
+    fn launch(folder: &Folder, database: &str) -> Self {
+        static LAUNCHED: AtomicU32 = AtomicU32::new(0);
+        let number = LAUNCHED.fetch_add(1, Ordering::Relaxed);
+        let output = folder.0.join(format!("output-{number}.txt"));
         let out = File::create(&output).unwrap();
         let process = Command::new(env!("CARGO_BIN_EXE_mrk-devserver"))
             .env("MRK_DB_PATH", folder.data().join(database))
-            .env("MRK_BIND", address.to_string())
-            .env("RUST_LOG", log_level)
+            // The system picks a free port, and the devserver logs which.
+            .env("MRK_BIND", "127.0.0.1:0")
+            .env("RUST_LOG", "info")
             .env("NO_COLOR", "1")
             .stdout(Stdio::from(out.try_clone().unwrap()))
             .stderr(Stdio::from(out))
@@ -98,7 +99,7 @@ impl Instance {
             .unwrap();
         Self {
             process,
-            address,
+            address: None,
             output,
         }
     }
@@ -109,7 +110,8 @@ impl Instance {
             if let Some(status) = self.process.try_wait().unwrap() {
                 return Outcome::Exited(status.code());
             }
-            if TcpStream::connect(self.address).is_ok() {
+            self.address = self.logged_address();
+            if self.address.is_some() {
                 return Outcome::Answers;
             }
             assert!(start.elapsed() < LONGEST, "it neither answers nor exits");
@@ -117,13 +119,19 @@ impl Instance {
         }
     }
 
-    /// A copy that has to open.
-    fn start(folder: &Folder, database: &str) -> Self {
-        Self::start_logging(folder, database, "info")
+    /// The address in its log, which only this process can have written. It listens by then.
+    fn logged_address(&self) -> Option<SocketAddr> {
+        let printed = self.printed();
+        let ready = printed
+            .split_inclusive('\n')
+            .find(|line| line.contains("devserver ready") && line.ends_with('\n'))?;
+        let (_, address) = ready.split_once(" bind=")?;
+        Some(address.split_whitespace().next()?.parse().unwrap())
     }
 
-    fn start_logging(folder: &Folder, database: &str, log_level: &str) -> Self {
-        let mut copy = Self::launch(folder, database, log_level);
+    /// A copy that has to open.
+    fn start(folder: &Folder, database: &str) -> Self {
+        let mut copy = Self::launch(folder, database);
         if let Outcome::Exited(code) = copy.outcome() {
             panic!(
                 "the app didn't open, exit code {code:?}: {}",
@@ -159,7 +167,7 @@ impl Instance {
     }
 
     fn call(&self, command: &str, args: Value) -> (u16, Value) {
-        let mut stream = TcpStream::connect(self.address).unwrap();
+        let mut stream = TcpStream::connect(self.address.unwrap()).unwrap();
         stream.set_read_timeout(Some(LONGEST)).unwrap();
         let body = args.to_string();
         let head = format!(
@@ -228,7 +236,7 @@ impl Instance {
 /// Starts another copy on `database`: it has to end by itself with an error that says the app is
 /// already open and names no path.
 fn assert_second_copy_is_refused(folder: &Folder, database: &str) {
-    let mut second = Instance::launch(folder, database, "info");
+    let mut second = Instance::launch(folder, database);
     let Outcome::Exited(code) = second.outcome() else {
         panic!("a second copy opened the same data");
     };
@@ -353,11 +361,14 @@ fn x926_a_refused_restore_keeps_other_copies_out() {
 fn x926_without_a_usable_lock_file_the_app_opens_and_logs_one_warning() {
     let folder = Folder::new("no-lock");
     fs::create_dir(folder.data().join(LOCK)).unwrap();
-    let app = Instance::start_logging(&folder, DATABASE, "warn");
+    let app = Instance::start(&folder, DATABASE);
     app.create_household();
     app.still_works("Cuenta Inventada");
 
+    // All it printed but the ordinary lines, one of which names the database.
     let printed = app.stop();
+    let printed: Vec<&str> = printed.lines().filter(|l| !l.contains(" INFO ")).collect();
+    let printed = printed.join("\n");
     let is_about_the_lock =
         |line: &&str| line.contains("WARN") && line.to_lowercase().contains("lock");
     assert_eq!(
