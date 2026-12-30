@@ -54,7 +54,7 @@ fn renamed(mut file: Vec<u8>, name: &str) -> Vec<u8> {
     file
 }
 
-fn original_styles() -> String {
+pub fn original_styles() -> String {
     let original = fixture("account-xlsx").bytes();
     let mut archive = zip::ZipArchive::new(Cursor::new(original)).unwrap();
     let mut styles = String::new();
