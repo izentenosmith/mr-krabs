@@ -24,6 +24,7 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { MemberDot } from "@/components/MemberDot";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberOptions } from "@/components/form/MemberOptions";
 import { Button } from "@/components/ui/button";
@@ -599,6 +600,7 @@ function TxForm({
     shareable &&
     !(household?.status === "error" && mode === "create" && type === "expense" && householdSource);
 
+  const { form, refused } = useRefusedFocus();
   const validated = handleSubmit(async (v) => {
     splitField.clearRefusal();
     if (membersBlockSave) return;
@@ -608,6 +610,7 @@ function TxForm({
       // Or it left the list because it was hidden.
       if (await turnedHidden("save", v)) return;
       setError(sourceField, { type: "required", message: REQUIRED });
+      refused();
       return;
     }
     try {
@@ -642,7 +645,10 @@ function TxForm({
         // DEC-210: moving to the other member's account is refused only for a reimbursed share.
         splitField.setMessages(["tx.split.ownerChangeRefused"]);
         setFocus("accountId");
-      } else applyServerErrors(raw, setError, fieldMapFor(v.type));
+      } else {
+        applyServerErrors(raw, setError, fieldMapFor(v.type));
+        refused();
+      }
     }
   });
 
@@ -822,7 +828,7 @@ function TxForm({
   );
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+    <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
       <DialogBody className="grid">
         <fieldset
           ref={typeGroup}

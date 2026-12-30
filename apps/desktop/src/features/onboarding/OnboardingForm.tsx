@@ -8,6 +8,7 @@ import type { HouseholdInput } from "@mr-krabs/api-client";
 import { LockedButton } from "@/components/LockedButton";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { requiredText } from "@/components/form/required";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
@@ -40,6 +41,7 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
     defaultValues: { name: "", myName: "", baseCurrency: "CLP" },
   });
 
+  const { form, refused } = useRefusedFocus();
   const submit = handleSubmit(async (values) => {
     try {
       await onSubmit({
@@ -49,6 +51,7 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
       });
     } catch (err) {
       applyServerErrors(err, setError, { name: "name", myName: "myName", baseCurrency: "baseCurrency" });
+      refused();
     }
   });
 
@@ -68,7 +71,7 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
         <img src="/favicon.png" alt="" className="mb-4 size-10" />
         <h1 className="text-xl font-semibold">{t("onboarding.title")}</h1>
         <p className="text-muted-foreground mt-1 text-sm">{t("onboarding.description")}</p>
-        <form onSubmit={submit} noValidate className="mt-6 flex flex-col gap-4">
+        <form ref={form} onSubmit={submit} noValidate className="mt-6 flex flex-col gap-4">
           <Field label={t("onboarding.householdName")} error={fieldMessage(t, errors.name?.message)}>
             <input className={controlClass} autoComplete="off" {...register("name")} />
           </Field>

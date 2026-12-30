@@ -5,6 +5,7 @@ import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
 
 import { Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { SearchSelect } from "@/components/form/SearchSelect";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
@@ -32,6 +33,7 @@ export interface DeleteCategoryDialogProps {
 export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: DeleteCategoryDialogProps) {
   const { t } = useTranslation();
   const cancel = useRef<HTMLButtonElement>(null);
+  const { form, refused } = useRefusedFocus();
   const { handleSubmit, setError, clearErrors, setValue, watch, formState } = useForm<FormValues>({
     defaultValues: { mergeIntoId: "" },
   });
@@ -46,8 +48,10 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
       } else {
         applyServerErrors(raw, setError, { mergeIntoId: "mergeIntoId" });
       }
+      refused();
     }
-  });
+    // Pressed again with nothing changed: the refusal still stands, so nothing is sent.
+  }, refused);
   return (
     <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
       <DialogContent
@@ -61,7 +65,7 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
           <DialogTitle>{t("categories.deleteDialog.title", { name: node.name })}</DialogTitle>
           <DialogDescription>{t("categories.deleteDialog.body")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+        <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
           <DialogBody>
             <Field label={t("categories.deleteDialog.mergeInto")} error={fieldMessage(t, formState.errors.mergeIntoId?.message)}>
               <SearchSelect

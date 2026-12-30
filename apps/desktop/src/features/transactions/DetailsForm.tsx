@@ -7,6 +7,7 @@ import type { MemberDto, TxDetailDto, TxEditDetailsInput } from "@mr-krabs/api-c
 
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
@@ -91,16 +92,18 @@ export function DetailsForm({
   useEffect(() => setValue("categoryId", getValues("categoryId")), [options, setValue, getValues]);
   const categoryId = watch("categoryId");
 
+  const { form, refused } = useRefusedFocus();
   const submit = handleSubmit(async (v) => {
     try {
       await onSubmit({ id: detail.id, ...v });
     } catch (raw) {
       applyServerErrors(raw, setError, FIELD_MAP);
+      refused();
     }
   });
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
+    <form ref={form} onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
       <DialogBody className="grid">
         {owner && <p className="text-muted-foreground text-sm">{t(detail.isAccountHidden ? "tx.hidden.detailsOnly" : "tx.hidden.friendsPart", { name: owner })}</p>}
         <Fixed label={t("tx.form.account")}>

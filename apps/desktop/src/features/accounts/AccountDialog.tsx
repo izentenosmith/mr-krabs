@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -160,6 +161,7 @@ function AccountForm({
   const busy = isSubmitting || archiving;
   useEffect(() => onBusy(busy), [busy, onBusy]);
 
+  const { form, refused } = useRefusedFocus();
   const submit = handleSubmit(async (values) => {
     if (people === undefined || archiving) return;
     // A CONFLICT is the shared-entries refusal only when this edit moves the account (DEC-203 Q11.4).
@@ -177,6 +179,7 @@ function AccountForm({
       applyServerErrors(err, setError, FIELD_MAP);
       // CONFLICT: focus on Guardar, wherever the submit came from (Enter in a field, ledger F8).
       if (ApiError.from(err).code === "CONFLICT") save.current?.focus();
+      else refused();
     }
   });
 
@@ -209,7 +212,7 @@ function AccountForm({
   );
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+    <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
       <DialogBody>
       <Field label={t("accounts.name")} error={msg(errors.name?.message)}>
         <input className={controlClass} autoComplete="off" {...register("name")} />

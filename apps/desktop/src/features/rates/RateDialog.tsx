@@ -7,6 +7,7 @@ import type { FxRateInput } from "@mr-krabs/api-client";
 
 import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -54,6 +55,7 @@ export function RateDialog({
   const { t } = useTranslation();
   const names = usePeriodNames();
   const rateId = useId();
+  const { form, refused } = useRefusedFocus();
   const { register, handleSubmit, setError, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { date: edit?.date ?? defaultDate, rate: edit?.rate ?? "" },
@@ -65,6 +67,7 @@ export function RateDialog({
       await onSubmit({ base: currency, quote: base, date: v.date, rate: v.rate });
     } catch (raw) {
       applyServerErrors(raw, setError, edit ? EDIT_FIELD_MAP : FIELD_MAP);
+      refused();
     }
   });
   // R4: while the write is in flight the buttons keep focus (aria-disabled, never native
@@ -84,7 +87,7 @@ export function RateDialog({
               : t("rates.newTitle", { currency: currencyLabel })}
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+        <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
           <DialogBody>
             {edit ? (
               <div className="flex flex-col gap-1.5">

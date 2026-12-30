@@ -20,6 +20,7 @@ import type {
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -360,15 +361,7 @@ export function RuleEditor({
     if (currency) lastCurrency.current = currency;
   }, [currency, setValue]);
 
-  // A refused save brings its first field with an error into view, message included; focus stays on
-  // Guardar (recurring.md Scrolling, X-113). Counted, so the same refusal twice scrolls twice.
-  const fields = useRef<HTMLDivElement>(null);
-  const [refusals, setRefusals] = useState(0);
-  useEffect(() => {
-    if (refusals === 0) return;
-    const invalid = fields.current?.querySelector('[aria-invalid="true"]');
-    invalid?.closest("[data-field]")?.scrollIntoView({ block: "nearest" });
-  }, [refusals]);
+  const { form, refused } = useRefusedFocus();
 
   // M3: a Gasto rule paid from a personal account is shared by weights (pages/recurring.md).
   const members = household?.status === "ready" ? household.members : NO_MEMBERS;
@@ -397,12 +390,12 @@ export function RuleEditor({
       // A split refusal shows itself: focus on the part it names, or a form message (transactions.md).
       if (!(sharing && splitField.refused(raw, sent, payerId, { message: ruleSplitMessage }))) {
         applyServerErrors(raw, setError, FIELD_MAP);
-        setRefusals((n) => n + 1);
+        refused();
       }
     } finally {
       setSubmitting(false);
     }
-  }, () => setRefusals((n) => n + 1));
+  }, refused);
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
@@ -414,8 +407,8 @@ export function RuleEditor({
         <DialogHeader>
           <DialogTitle>{t(rule ? "recurring.editor.editTitle" : "recurring.editor.newTitle")}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
-          <DialogBody ref={fields}>
+        <form ref={form} onSubmit={(e) => (busy ? e.preventDefault() : void submit(e))} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
             <Field label={t("recurring.editor.name")} error={err("name")}>
               <input {...register("name")} className={controlClass} />
             </Field>

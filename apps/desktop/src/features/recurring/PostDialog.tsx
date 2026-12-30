@@ -4,6 +4,7 @@ import { ApiError, type MemberDto, type OccurrenceDto, type RuleSplitDto, type T
 
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
@@ -69,6 +70,7 @@ export function PostDialog({
   const [fieldErrors, setFieldErrors] = useState<{ amount?: string; date?: string }>({});
   const [message, setMessage] = useState<FormMessage>();
   const [busy, setBusy] = useState(false);
+  const { form, refused } = useRefusedFocus();
   const group = useRef<HTMLFieldSetElement>(null);
   /** The candidate the last Vincular VALIDATION answered: its message explains that candidate. */
   const answered = useRef<string | null>(null);
@@ -109,6 +111,7 @@ export function PostDialog({
       const dateKey = fields.date;
       if (error.code === "VALIDATION" && !linking && (amountKey || dateKey)) {
         setFieldErrors({ amount: amountKey, date: dateKey });
+        refused();
       } else if (error.code === "VALIDATION" && fields.entryId === "errors.field.alreadyLinked") {
         setMessage({ key: "alreadyLinked" });
       } else {
@@ -127,7 +130,7 @@ export function PostDialog({
             {t("recurring.postDialog.title", { name: occurrence.ruleName, date: names.dayShort(occurrence.date) })}
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
+        <form ref={form} onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
           <DialogBody>
             {candidates.status === "loading" ? (
               <p aria-busy className="text-muted-foreground text-sm">

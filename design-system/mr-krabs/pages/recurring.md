@@ -445,8 +445,8 @@ became actionable is reached the same way, by position, never by jumping to it.)
 - Dialogs are bounded to the window and scroll between header and footer; at 1024×700 the editor
   scrolls with "Guardar" visible.
 - When the editor's Guardar is refused, the first field with an error scrolls into view with its
-  message (MASTER §7.1). For a Rust `VALIDATION`, focus stays on Guardar. *(X-113; approved,
-  Design/DEC-1004)*
+  message *(X-113; approved, Design/DEC-1004)* and takes focus, whether the form or Rust refused it
+  (MASTER §7.1) *(approved, M9/DEC-967)*.
 - The banner is in flow above the header row and scrolls away with the page; on grid pages it
   stays put above the header row and the grid region shrinks to fit (R1).
 

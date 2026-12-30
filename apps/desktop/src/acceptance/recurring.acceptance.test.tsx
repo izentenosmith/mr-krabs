@@ -1032,7 +1032,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(within(dialog).getByLabelText("Mínimo").getAttribute("aria-describedby")).toContain(text.closest("[id]")!.id);
   });
 
-  it("X-113: a refused save scrolls the first field with an error into view, message included; focus stays on Guardar", async () => {
+  it("X-113: a refused save scrolls the first field with an error into view, message included, and focuses it (M9/DEC-967)", async () => {
     await page();
     fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
     const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
@@ -1051,7 +1051,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
         await waitFor(() => expect(shown).toHaveLength(times));
         expect(shown.at(-1)!.text).toContain(message);
         expect(shown.at(-1)!.hasInput).toBe(true);
-        expect(save).toHaveFocus();
+        expect(within(dialog).getByLabelText("Mínimo")).toHaveFocus();
       }
     } finally {
       scroll.mockRestore();
