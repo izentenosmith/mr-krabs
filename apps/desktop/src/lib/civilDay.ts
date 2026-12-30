@@ -12,25 +12,35 @@ function untilMidnight() {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
 }
 
+// One watch for everyone, so what is drawn and what is read change together.
+const listeners = new Set<() => void>();
+let day: string;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function check() {
+  clearTimeout(timer);
+  timer = setTimeout(check, Math.min(untilMidnight(), LONGEST_WAIT));
+  if (today() === day) return;
+  day = today();
+  for (const tell of [...listeners]) tell();
+}
+
 /**
  * Calls `onChange` each time the local civil date changes while the app is open (Design/DEC-1047):
  * at midnight, or, after a sleep or a clock change, once the window takes focus or shows, or
  * within a minute. Returns how to stop.
  */
 export function watchDay(onChange: () => void): () => void {
-  let day = today();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const check = () => {
-    clearTimeout(timer);
-    timer = setTimeout(check, Math.min(untilMidnight(), LONGEST_WAIT));
-    if (today() === day) return;
+  if (listeners.size === 0) {
     day = today();
-    onChange();
-  };
-  check();
-  window.addEventListener("focus", check);
-  document.addEventListener("visibilitychange", check);
+    check();
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+  }
+  listeners.add(onChange);
   return () => {
+    listeners.delete(onChange);
+    if (listeners.size > 0) return;
     clearTimeout(timer);
     window.removeEventListener("focus", check);
     document.removeEventListener("visibilitychange", check);

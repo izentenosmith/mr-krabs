@@ -37,13 +37,14 @@ describe("watchDay", () => {
   });
 
   // Santiago's clocks change at midnight itself: that day lasts 25 hours in April and 23 in September.
+  // Half a minute into it, so that the look every minute never lands on midnight by luck.
   it.each([
     ["back", "2026-04-04T00:00:00-03:00", 25],
     ["forward", "2026-09-06T01:00:00-03:00", 23],
   ])("a day whose clock goes %s is as long as it really is", (_, start, hours) => {
-    at(start);
+    vi.setSystemTime(new Date(start).getTime() + 30_000);
     const changed = watch();
-    vi.advanceTimersByTime(hours * 3_600_000 - 1);
+    vi.advanceTimersByTime(hours * 3_600_000 - 30_001);
     expect(changed).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(changed).toHaveBeenCalledTimes(1);
@@ -69,6 +70,20 @@ describe("watchDay", () => {
     at("2026-12-31T08:00:00-03:00");
     vi.advanceTimersByTime(60_000);
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("everyone hears at the same moment, whenever each began to watch", () => {
+    at("2026-12-30T22:00:00-03:00");
+    const heard: number[] = [];
+    const stops = [watchDay(() => heard.push(Date.now()))];
+    vi.advanceTimersByTime(30_000);
+    stops.push(watchDay(() => heard.push(Date.now())));
+    at("2026-12-31T08:00:00-03:00"); // slept, with the window still focused
+    vi.advanceTimersByTime(60_000);
+    stops.forEach((s) => s());
+    expect(heard).toHaveLength(2);
+    expect(heard[0]).toBe(heard[1]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("a clock moved back is a change too", () => {

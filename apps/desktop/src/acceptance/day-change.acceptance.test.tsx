@@ -167,6 +167,17 @@ describe("5 · the launch banner follows the date (pages/recurring.md)", () => {
     expect(bannerText(two)).toHaveLength(0);
   }, 30_000);
 
+  it("stays hidden once the user visited Recurrentes", async () => {
+    renderApp("/recurring");
+    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    fireEvent.click(screen.getByRole("link", { name: "Calendario" }));
+    await calendar();
+    api.recurring.sinceLastRun.mockResolvedValue(pending(2));
+    await midnight();
+    expect(marked()).toMatch(/^31/);
+    expect(bannerText(two)).toHaveLength(0);
+  });
+
   it("stays hidden once the user hid it", async () => {
     api.recurring.sinceLastRun.mockResolvedValue(pending(1));
     renderApp("/calendar");
