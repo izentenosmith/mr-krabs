@@ -145,6 +145,23 @@ describe("4 · nothing the user holds moves", () => {
   });
 });
 
+it("4 · a half-written dialog stays when the app's own first read fails at midnight", async () => {
+  renderApp("/transactions");
+  const nuevo = await screen.findByRole("button", { name: "Nuevo" });
+  await waitFor(() => expect(nuevo).toBeEnabled());
+  fireEvent.click(nuevo);
+  const text = within(await screen.findByRole("dialog")).getByLabelText("Descripción");
+  fireEvent.change(text, { target: { value: "A medio escribir" } });
+  act(() => text.focus());
+  const reads = api.app.bootstrap.mock.calls.length;
+  api.app.bootstrap.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  await midnight();
+  expect(api.app.bootstrap.mock.calls.length).toBe(reads + 1);
+  expect(text).toBeInTheDocument();
+  expect(text).toHaveValue("A medio escribir");
+  expect(text).toHaveFocus();
+});
+
 it("4 · an account being edited keeps its fields when its own re-read fails", async () => {
   api.account.get.mockResolvedValueOnce(detail(account("a1", "Corriente Prueba", "checking", "$1"), null));
   api.account.get.mockRejectedValue(new ApiError("INTERNAL", "x"));
