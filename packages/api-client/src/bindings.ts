@@ -2520,11 +2520,14 @@ export type SuggestionIgnoreInput = {
 export type SyncProblem = 
 /**  A backup was restored, or the database came from another Mac. There is no paired Mac then. */
 "pairAgain" | 
-/**  The Keychain has no key, or an entry that isn't one. */
+/**
+ *  The key store has no key, or an entry that isn't one; or the other Mac's saved key can't be
+ *  read.
+ */
 "keyMissing" | 
-/**  The Keychain didn't give the key. */
+/**  The key store didn't give the key. */
 "keyRefused" | 
-/**  The Keychain hasn't answered yet: macOS may be asking the person. */
+/**  The key store hasn't answered yet: it may be asking the person. */
 "readingKey";
 
 /**  Whether this Mac is paired, and what stops it from syncing. */
