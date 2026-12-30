@@ -88,7 +88,48 @@ fn lock_file(db_path: &Path) -> io::Result<File> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::sync::mpsc::{Sender, channel};
+
     use super::*;
+
+    /// Tells, when it is dropped, whether the lock is held and whether SQLite's log file is there.
+    struct Witness {
+        db: PathBuf,
+        tell: Sender<(bool, bool)>,
+    }
+
+    impl Drop for Witness {
+        fn drop(&mut self) {
+            let is_locked = matches!(lock_beside(&self.db), Err(TryLockError::WouldBlock));
+            let _ = self.tell.send((is_locked, wal_of(&self.db).exists()));
+        }
+    }
+
+    fn wal_of(db: &Path) -> PathBuf {
+        db.with_extension("sqlite-wal")
+    }
+
+    /// Otherwise another copy could open the database while this one is still closing it. The
+    /// witness goes with the app's imports, between its store and its lock.
+    #[test]
+    fn the_database_is_closed_before_the_lock_is_released() {
+        let folder = std::env::temp_dir().join(format!("mrk-closing-{}", std::process::id()));
+        let db = folder.join("mrkrabs.sqlite");
+        let app = App::open_alone(&db).unwrap();
+        assert!(wal_of(&db).exists());
+        let (tell, told) = channel();
+        let witness = Witness {
+            db: db.clone(),
+            tell,
+        };
+        app.imports.on_progress(move |_| {
+            let _kept = &witness;
+        });
+        drop(app);
+        assert_eq!(told.try_recv(), Ok((true, false)));
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn the_lock_lasts_as_long_as_the_app() {
