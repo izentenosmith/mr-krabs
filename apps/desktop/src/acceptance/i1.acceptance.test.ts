@@ -75,3 +75,10 @@ describe("I1 · counts and other non-money numbers follow the active language (I
     expect(ungrouped).toEqual([]);
   });
 });
+
+describe("DS-29 · a movement is a transaction in English (pages/transactions.md's copy table)", () => {
+  it("in the loading title and the not-found message", () => {
+    expect(en.settleUp.entryTitle).toBe("Transaction");
+    expect(en.settleUp.entryNotFound).toBe("Transaction not found.");
+  });
+});

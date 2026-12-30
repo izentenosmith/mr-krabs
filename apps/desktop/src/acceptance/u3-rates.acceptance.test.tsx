@@ -893,3 +893,38 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     delete (root as { scrollHeight?: number }).scrollHeight;
   });
 });
+
+describe("A1 — axe on Tasas de cambio (REQ-908)", () => {
+  it("the page, and a currency with no rates", async () => {
+    renderApp("/rates");
+    await table();
+    await expectNoAxeViolations();
+    fireEvent.click(screen.getByRole("radio", { name: "EUR" }));
+    await screen.findByText(/Aún no hay tasas de EUR/);
+    await expectNoAxeViolations();
+  });
+
+  it("a rate's menu, then the Eliminar question", async () => {
+    renderApp("/rates");
+    await table();
+    fireEvent.keyDown(await menuFor("11 nov 2026"), { key: "Enter" });
+    const menu = await screen.findByRole("menu");
+    // Alone: the open menu hides the page behind it, and its portal sits outside the landmarks.
+    await expectNoAxeViolations(menu);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Eliminar" }));
+    await screen.findByRole("dialog", { name: "¿Eliminar la tasa del 11 nov 2026?" });
+    await expectNoAxeViolations();
+  });
+
+  it("the import dialog, before and after a rejected line", async () => {
+    api.fx.importCsv.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { file: "date", line: "4" }));
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Importar CSV" }));
+    const dialog = await screen.findByRole("dialog");
+    await expectNoAxeViolations();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Elegir archivo…" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/^Línea 4:/);
+    await expectNoAxeViolations();
+  });
+});

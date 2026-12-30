@@ -20,6 +20,7 @@ import type {
 
 import App from "@/App";
 import i18n from "@/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
@@ -1156,5 +1157,60 @@ describe("Design P4 — card page", () => {
     api.card.summary.mockResolvedValue(cardSummary({ linked: { ...base.linked!, state: "noRate" } }));
     renderAt("/cards/k1");
     expect(await screen.findByRole("link", { name: "Agregar tasas" })).toHaveClass("text-primary", "underline", "focus-visible:ring-[3px]");
+  });
+});
+
+describe("A1 — axe on the card page (REQ-908)", () => {
+  it("the page with a USD section and pending plans", async () => {
+    renderAt("/cards/k1");
+    await title();
+    await screen.findByRole("button", { name: /Ver compra Refrigerador/ });
+    screen.getByRole("region", { name: /Sección en dólares/ });
+    await expectNoAxeViolations();
+  });
+
+  it("no cycle, no limit and no plans", async () => {
+    api.card.summary.mockResolvedValue(
+      cardSummary({ statementDay: null, closed: null, open: null, creditLimit: null, available: null, usedShare: null, linked: null, plans: [] }),
+    );
+    renderAt("/cards/k1");
+    await screen.findByText("No hay compras en cuotas pendientes.");
+    await expectNoAxeViolations();
+  });
+
+  it("a card that is gone", async () => {
+    api.card.summary.mockRejectedValue(new ApiError("NOT_FOUND", "x"));
+    renderAt("/cards/k9");
+    await screen.findByText("Esta tarjeta ya no está disponible.");
+    await expectNoAxeViolations();
+  });
+
+  it("the Ver compra dialog, with its schedule", async () => {
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: /Ver compra Refrigerador/ }));
+    await within(await screen.findByRole("dialog")).findByRole("table");
+    await expectNoAxeViolations();
+  });
+
+  it("the Nueva compra en cuotas dialog", async () => {
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: "Nueva compra en cuotas" }));
+    await within(await screen.findByRole("dialog", { name: "Nueva transacción" })).findByLabelText("Precio");
+    await expectNoAxeViolations();
+  });
+
+  it("the Editar tarjeta dialog, with a field error", async () => {
+    api.account.update.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { statementDay: "errors.field.invalid" }));
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(main().getByRole("button", { name: "Editar tarjeta" }));
+    const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
+    await d.findByLabelText("Cupo total");
+    await expectNoAxeViolations();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(d.getByLabelText("Día de facturación")).toHaveAttribute("aria-invalid", "true"));
+    await expectNoAxeViolations();
   });
 });

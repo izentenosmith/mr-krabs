@@ -314,7 +314,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   `title`, and opens on hover and on keyboard focus. In a row with a focusable control, that
   control's focus opens it; otherwise the text itself is a tab stop *(approved, Design/DEC-1016)*.
   On keyboard focus a row still shows one tooltip: its cut names, then its hints, one per line
-  *(approved, Design/DEC-1018)*.
+  *(approved, Design/DEC-1018)*. In the report grids (Calendario, Presupuesto) only the focused cell
+  that holds "crédito" opens its explanation, above that word *(approved, Design/DEC-1052)*.
 - **Several names in one row** *(approved, DEC-256, DEC-259)*: the pointer shows only the
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has

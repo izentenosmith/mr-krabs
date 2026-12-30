@@ -318,7 +318,17 @@ describe("U2 budget matrix", () => {
     const actual = cell("Delivery", 1);
     expect(actual).toHaveTextContent("-$12.000");
     expect(within(actual).getByText("crédito")).not.toHaveClass("sr-only");
-    expect(within(actual).getByTitle("Las devoluciones superaron los gastos")).toBeInTheDocument();
+    // Its hint is the app's tooltip, on hover and on the cell's keyboard focus; no tab stop of its own (DS-16).
+    expect(actual.querySelector("[title]")).toBeNull();
+    expect(actual.querySelector("[tabindex='0']")).toBeNull();
+    fireEvent.mouseOver(within(actual).getByText("crédito"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Las devoluciones superaron los gastos");
+    fireEvent.mouseLeave(actual.closest("tr")!);
+    await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => actual.focus());
+    expect(await screen.findAllByRole("tooltip")).toHaveLength(1);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Las devoluciones superaron los gastos");
     // Total gastos actual is negative too
     expect(within(cell("Total gastos", 1)).getByText("crédito")).toBeInTheDocument();
     // Supermercado's negative diff and Bono's negative diff never say crédito

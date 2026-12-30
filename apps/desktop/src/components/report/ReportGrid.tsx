@@ -18,7 +18,7 @@ import { ROW_RING_STYLE, rowRing } from "@/components/treegrid/rowRing";
 import { TREEGRID_ROW_HEIGHT, useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 import { useTreegridKeyboard, type TreegridFocus, type TreegridRowModel } from "@/components/treegrid/useTreegridKeyboard";
 import { cn } from "@/lib/utils";
-import { CUT_ROW, CutText } from "@/components/CutText";
+import { CUT_CELL, CUT_ROW, CutText } from "@/components/CutText";
 
 import {
   reportGridRows,
@@ -292,6 +292,7 @@ export function ReportGrid<R>({
             <td
               key={c.id}
               role="gridcell"
+              {...CUT_CELL}
               {...props}
               className={cn(
                 // Every cell paints its row's surface: sticky cells (end column, bottom rows) must
