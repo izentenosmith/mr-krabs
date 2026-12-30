@@ -10,7 +10,7 @@ import { ReimbursementDialog } from "@/features/settle-up/ReimbursementDialog";
 import { TxDialog } from "@/features/transactions/TxDialog";
 
 import { account } from "./harness";
-import { me, partner } from "./m3-fixtures";
+import { deferred, me, partner } from "./m3-fixtures";
 
 const noop = () => {};
 const REQUIRED = "Este campo es obligatorio";
@@ -141,7 +141,14 @@ describe("FB-3 · the household message shows once under Cuenta and is read once
   const MESSAGE = "Los gastos de una cuenta del hogar ya son del hogar; no se comparten.";
 
   it("as a note, then as the refusal in its place, then as a note again", async () => {
-    openTx(refuse({ split: "errors.field.householdAccount" }) as never);
+    // Answered inside act with time to spare, so the page renders last, as it can in the app: a focus
+    // moved before the message shows would have it read and announced.
+    let answer = deferred<never>();
+    openTx(vi.fn(() => (answer = deferred<never>()).promise) as never);
+    const refuseIt = () => act(async () => {
+        answer.reject(new ApiError("VALIDATION", "x", { split: "errors.field.householdAccount" }));
+        await new Promise((r) => setTimeout(r, 10));
+      });
     const cuenta = screen.getByLabelText("Cuenta");
     fireEvent.change(cuenta, { target: { value: "h1" } });
     expect(screen.getByText(MESSAGE)).toHaveClass("text-muted-foreground");
@@ -149,10 +156,19 @@ describe("FB-3 · the household message shows once under Cuenta and is read once
     fireEvent.change(screen.getByLabelText("Monto"), { target: { value: "1000" } });
     fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Pan" } });
     guardar();
-    await waitFor(() => expect(cuenta).toHaveAttribute("aria-invalid", "true"));
+    await act(async () => {});
+    await refuseIt();
+    expect(cuenta).toHaveAttribute("aria-invalid", "true");
     expect(screen.getAllByText(MESSAGE)).toHaveLength(1);
     expect(screen.getByText(MESSAGE)).toHaveClass("text-destructive");
     expect(cuenta).toHaveAccessibleDescription(MESSAGE);
+    // Focus came from Guardar and read it: it isn't announced as well.
+    expect(cuenta).toHaveFocus();
+    expect(alerts()).toEqual([]);
+    enterIn(cuenta);
+    await act(async () => {});
+    await refuseIt();
+    expect(alerts()).toEqual([MESSAGE]);
     fireEvent.change(cuenta, { target: { value: "p1" } });
     await waitFor(() => expect(screen.queryByText(MESSAGE)).not.toBeInTheDocument());
     fireEvent.change(cuenta, { target: { value: "h1" } });

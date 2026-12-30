@@ -622,7 +622,7 @@ function TxForm({
       const onReason = (reason: string) => {
         if (reason === "householdAccount") {
           setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
-          setFocus(sourceField);
+          refused();
         } else if (reason === "notAnExpense") {
           setTypeError("errors.field.notAnExpense");
           focusType();
