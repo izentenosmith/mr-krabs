@@ -145,7 +145,7 @@ sequenceDiagram
   - **Catalogue:** every household, member, category and account row with something the peer lacks, in every batch and never cut. A peer with no household yet gets every row of it that is shared.
   - **Groups:** an entry with its postings, shares and plan, a budget line, or a rate, oldest change first. The friends it names go in the catalogue with it. A group is never split. One that passes a cap by itself is `TooLarge` and named; so is the household when it is the catalogue.
 - Changes are relayed by origin, with their author's stamps, so a third Mac can get a change from either of two. Not all of it works yet: see "Only with a third Mac" below.
-- **Repeats and gaps:** a batch applied twice changes nothing. One that starts past what the receiver holds changes nothing either, and the receipt repeats the receiver's position. Nothing says that a private change was left out.
+- **Repeats and gaps:** a batch applied twice changes nothing. One that starts past what the receiver holds changes nothing either, and the receipt repeats the receiver's position. Nothing says that a private change was left out. An entry of an older batch that comes late is skipped when all of it is known, also when this Mac doesn't have it: what was deleted before it got here would come back to life.
 - **Refused whole, nothing written:** another version, another household, a stamp over 24 hours ahead, a stamp of this Mac newer than its own record (it was restored; neither stamp is looked at in what this Mac keeps private), and `Malformed`: what this Mac would not have sent, a change of something it keeps private, or a value no command writes. Every refusal leaves a line in the log, with no names or amounts.
 
 ### What is sent today
