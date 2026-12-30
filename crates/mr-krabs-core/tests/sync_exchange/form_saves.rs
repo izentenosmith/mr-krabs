@@ -666,6 +666,31 @@ fn c16_a_save_with_nothing_edited_logs_nothing_and_answers_the_item_as_stored() 
     }
 }
 
+/// The partner's account that only they may change (DEC-759): saved as it was, there is nothing to
+/// refuse.
+#[test]
+fn c16_the_partners_closed_account_saved_as_it_was_writes_nothing_and_is_not_refused() {
+    let (a, b) = home("form-closed");
+    for visibility in ["private", "shared_summary"] {
+        let opened = with(
+            &mine(&format!("De Beto {visibility}")),
+            json!({ "visibility": visibility, "ownerMemberId": b.me() }),
+        );
+        let account = open_account(&a, &opened);
+        let (stored, before) = (read(&a, "account_update", &account), a.everything());
+        // Contrast: it is closed to her, with or without what the form opened with.
+        let renamed = with(&opened, json!({ "name": "Otro nombre" }));
+        for (input, opened) in [(&opened, None), (&renamed, None), (&renamed, Some(&opened))] {
+            let e = send(&a, "account_update", &account, input, opened).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Conflict, "{visibility}");
+        }
+        let answer = send(&a, "account_update", &account, &opened, Some(&opened))
+            .unwrap_or_else(|e| panic!("{visibility}: {e}"));
+        assert_eq!(answer, stored, "{visibility}");
+        assert_eq!(a.everything(), before, "{visibility}");
+    }
+}
+
 #[test]
 fn c17_the_same_field_changed_by_both_keeps_the_save_with_no_conflict() {
     let (_a, b, forms) = five_forms("form-same-field");
@@ -883,14 +908,14 @@ fn c27_who_may_save_each_form_is_the_same_with_and_without_what_it_opened_with()
             "name"
         };
         let edited = with(opened, json!({ key: "otro texto" }));
-        for (input, opened) in [
-            (&edited, None),
-            (&edited, Some(opened)),
-            (opened, Some(opened)),
-        ] {
-            let e = send(mac, command, id, input, opened).unwrap_err();
+        for sent in [None, Some(opened)] {
+            let e = send(mac, command, id, &edited, sent).unwrap_err();
             assert_eq!(e.code, code, "{command}");
         }
+        // Nothing edited: nothing to refuse, unless the item isn't there.
+        let refused = send(mac, command, id, opened, Some(opened)).err();
+        let missing = (code == ErrorCode::NotFound).then_some(code);
+        assert_eq!(refused.map(|e| e.code), missing, "{command}");
         assert_eq!(mac.everything(), before, "{command}");
     }
 }
