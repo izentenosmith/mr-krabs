@@ -11,8 +11,10 @@ import {
   household,
   noHousehold,
   renderApp,
+  testQueryClient,
   withHousehold,
 } from "./harness";
+import { bootstrapKey } from "@/features/shell/bootstrap";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -122,6 +124,154 @@ describe("S6 onboarding", () => {
 });
 
 describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landmark", () => {
+  it("X-1024: if the first read after creating the household fails, focus goes to Reintentar, then to the page's title", async () => {
+    api.app.bootstrap.mockResolvedValueOnce(noHousehold).mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
+    api.household.create.mockResolvedValue(household);
+    renderApp();
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    submit.focus();
+    fireEvent.click(submit);
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    await waitFor(() => expect(retry).toHaveFocus());
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+  });
+
+  it("X-1024: a start that fails moves no focus until Reintentar is used; a second failure gives it back", async () => {
+    let refuse!: (e: unknown) => void;
+    api.app.bootstrap
+      .mockRejectedValueOnce(new ApiError("INTERNAL", "boom"))
+      .mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    renderApp();
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    expect(document.body).toHaveFocus();
+    retry.focus();
+    fireEvent.click(retry);
+    await screen.findByText("Cargando…");
+    await act(async () => refuse(new ApiError("INTERNAL", "boom")));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reintentar" })).toHaveFocus());
+  });
+
+  it.each([
+    ["the first screen takes it on Comenzar", async () => api.app.bootstrap.mockResolvedValueOnce(noHousehold), () => screen.getByRole("button", { name: "Comenzar" })],
+    ["a screen with no control takes it itself", async () => api.app.bootstrap.mockRejectedValueOnce(new ApiError("NOT_IMPLEMENTED", "x")), () => screen.getByRole("status").parentElement],
+  ])("X-1024: after Reintentar, %s", async (_, answer, target) => {
+    api.app.bootstrap.mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
+    await answer();
+    renderApp();
+    const retry = await screen.findByRole("button", { name: "Reintentar" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    await waitFor(() => expect(target()).toHaveFocus());
+  });
+
+  it.each(["INTERNAL", "NOT_IMPLEMENTED"] as const)("X-1031: a later re-read that fails (%s) keeps the app, its open dialog and what was typed", async (code) => {
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    const dialog = await openNewAccount();
+    fill("Nombre", "Cuenta a medio escribir");
+    api.app.bootstrap.mockRejectedValue(new ApiError(code, "boom"));
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    expect(dialog.getByLabelText("Nombre")).toHaveValue("Cuenta a medio escribir");
+    expect(screen.getByRole("region", { name: "Cuentas", hidden: true })).toBeInTheDocument();
+    expect(screen.queryByText("No pudimos iniciar la app")).not.toBeInTheDocument();
+  });
+
+  it("X-1031: on the first screen a re-read that fails keeps what was typed", async () => {
+    api.app.bootstrap.mockResolvedValueOnce(noHousehold);
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa a medio escribir");
+    api.app.bootstrap.mockRejectedValue(new ApiError("INTERNAL", "boom"));
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    expect(screen.getByLabelText("Nombre del hogar")).toHaveValue("Casa a medio escribir");
+  });
+
+  it("X-1031: Comenzar after a failed re-read waits on the form, not on the start error", async () => {
+    api.app.bootstrap.mockResolvedValueOnce(noHousehold).mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
+    api.household.create.mockResolvedValue(household);
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    const submit = await screen.findByRole("button", { name: "Comenzar" });
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    let answer!: (b: typeof withHousehold) => void;
+    api.app.bootstrap.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.app.bootstrap).toHaveBeenCalledTimes(3));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText("No pudimos iniciar la app")).not.toBeInTheDocument();
+    expect(submit).toHaveFocus();
+    await act(async () => answer(withHousehold));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+  });
+
+  it("X-1031: once Reintentar is answered, a later failure keeps the first screen again", async () => {
+    const boom = new ApiError("INTERNAL", "boom");
+    api.app.bootstrap.mockResolvedValueOnce(noHousehold).mockRejectedValueOnce(boom).mockResolvedValueOnce(noHousehold).mockRejectedValue(boom);
+    api.household.create.mockResolvedValue(household);
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    fireEvent.click(screen.getByRole("button", { name: "Comenzar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa a medio escribir");
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    expect(screen.getByLabelText("Nombre del hogar")).toHaveValue("Casa a medio escribir");
+  });
+
+  it("X-1031: a start that recovered by itself after Comenzar also keeps the app later", async () => {
+    const boom = new ApiError("INTERNAL", "boom");
+    api.app.bootstrap.mockResolvedValueOnce(noHousehold).mockRejectedValueOnce(boom).mockResolvedValueOnce(withHousehold).mockRejectedValue(boom);
+    api.household.create.mockResolvedValue(household);
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa Prueba");
+    fill("Tu nombre", "Persona Prueba");
+    fireEvent.click(screen.getByRole("button", { name: "Comenzar" }));
+    await screen.findByText("No pudimos iniciar la app");
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toBeInTheDocument();
+  });
+
+  it("X-1031: once the app shows, a re-read that fails moves no focus, even after Reintentar", async () => {
+    api.app.bootstrap.mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    const title = await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await waitFor(() => expect(title).toHaveFocus());
+    act(() => title.blur());
+    api.app.bootstrap.mockRejectedValue(new ApiError("INTERNAL", "boom"));
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("X-1024: an ordinary start moves no focus", async () => {
+    renderApp();
+    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    expect(document.body).toHaveFocus();
+  });
+
   it("Comenzar keeps focus while it saves, ignores a second press, and still has it after a server error", async () => {
     api.app.bootstrap.mockResolvedValue(noHousehold);
     let refuse!: (e: unknown) => void;

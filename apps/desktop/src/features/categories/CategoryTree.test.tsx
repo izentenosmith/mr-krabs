@@ -1,5 +1,5 @@
 // Ledger F57: the keyboard model handed to the kit keeps its identity while the rows do.
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { CategoryNodeDto } from "@mr-krabs/api-client";
 import { describe, expect, it, vi } from "vitest";
 
@@ -50,6 +50,29 @@ describe("CategoryTree", () => {
     expect(hook.mock.lastCall![0].rows).toBe(first);
     rerender(<CategoryTree {...props} rows={[...rows]} />);
     expect(hook.mock.lastCall![0].rows).not.toBe(first);
+  });
+
+  it("DEC-1048: a row's icon buttons fill with the page background on hover, and the menu's keeps it while open", () => {
+    const noop = () => {};
+    const rows = visibleRows([node("a", "Alfa")], "expense", { showArchived: false, collapsed: new Set() });
+    const { container } = render(
+      <CategoryTree rows={rows} renaming={null} focusRequest={null} onFocused={noop} onToggle={noop} onAdd={noop} onStartRename={noop} onRename={noop} onCancelRename={noop} onReorder={noop} onMove={noop} onArchive={noop} onDelete={noop} />,
+    );
+    const buttons = [...container.querySelectorAll<HTMLElement>('[role="row"] button')];
+    expect(buttons).toHaveLength(3);
+    for (const button of buttons) {
+      const fills = button.className.split(/\s+/).filter((c) => /hover:bg-/.test(c));
+      expect(fills).toEqual(["not-aria-disabled:hover:bg-background"]);
+    }
+    const more = buttons[2]!;
+    fireEvent.keyDown(more, { key: "Enter" });
+    expect(more).toHaveAttribute("data-state", "open");
+    expect(more).toHaveClass("data-[state=open]:bg-background");
+    // The row's own hover stays as it was, and lasts while its menu is open (DEC-1049).
+    const cells = container.querySelectorAll('[role="rowheader"], [role="gridcell"]');
+    expect(cells).toHaveLength(4);
+    for (const cell of cells) expect(cell).toHaveClass("group-hover/row:bg-accent", "group-has-[button[data-state=open]]/row:bg-accent");
+    expect(container.querySelector('[role="row"]')).toContainElement(container.querySelector<HTMLElement>("button[data-state=open]"));
   });
 
   it("X-1007: a refetch that removes the row being scrolled in sends focus to a row in its place, never the body", async () => {

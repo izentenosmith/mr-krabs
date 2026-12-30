@@ -2,9 +2,10 @@ import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { MemberDto } from "@mr-krabs/api-client";
 
+import { CutText } from "@/components/CutText";
 import { MemberDot } from "@/components/MemberDot";
 
-type SettleUpKey = "settleUp.owes" | "settleUp.sharedMarker" | "settleUp.settlementMarker";
+type SettleUpKey = "settleUp.group" | "settleUp.owes" | "settleUp.sharedMarker" | "settleUp.settlementMarker";
 
 /**
  * A translated sentence with nodes (member dots) and values at its placeholders, in the
@@ -27,12 +28,15 @@ export function Sentence({ k, nodes, values = {} }: { k: SettleUpKey; nodes: Rec
   );
 }
 
-/** A member's dot and name (MASTER §2: the colour is a mark next to the name, never alone). */
-export function Member({ member }: { member: MemberDto | undefined }) {
+/**
+ * A member's dot and name (MASTER §2: the colour is a mark next to the name, never alone), on the
+ * baseline of the sentence it is in. A name past `className`'s width is cut.
+ */
+export function Member({ member, className }: { member: MemberDto | undefined; className?: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex max-w-full items-baseline gap-1.5">
       <MemberDot color={member?.color ?? null} />
-      {member?.displayName}
+      <CutText className={className}>{member?.displayName}</CutText>
     </span>
   );
 }

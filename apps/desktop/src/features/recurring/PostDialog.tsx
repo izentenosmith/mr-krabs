@@ -8,7 +8,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MemberDot } from "@/components/MemberDot";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
 import { percentText } from "@/lib/percent";
@@ -127,57 +127,59 @@ export function PostDialog({
             {t("recurring.postDialog.title", { name: occurrence.ruleName, date: names.dayShort(occurrence.date) })}
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={(e) => void submit(e)} noValidate className="grid gap-4">
-          {candidates.status === "loading" ? (
-            <p aria-busy className="text-muted-foreground text-sm">
-              {t("recurring.postDialog.searching")}
-            </p>
-          ) : candidates.status === "failed" ? (
-            <p className="text-muted-foreground text-xs">{t("recurring.postDialog.candidatesFailed")}</p>
-          ) : items.length > 0 ? (
-            <fieldset ref={group} className="grid gap-1.5 text-sm">
-              <legend className="mb-1.5 font-medium">{t("recurring.postDialog.alreadyRecorded")}</legend>
-              {[{ id: NEW, label: t("recurring.postDialog.postNew") }, ...items.map((c) => ({
-                id: c.id,
-                label: t("recurring.postDialog.candidate", {
-                  date: names.dayShort(c.date),
-                  description: c.description,
-                  amount: c.amount.display,
-                }),
-              }))].map((o) => (
-                <label key={o.id || "new"} className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name={groupName}
-                    value={o.id}
-                    checked={choice === o.id}
-                    // R4: a pending write ignores a change instead of disabling the group.
-                    onChange={() => busy || setChoice(o.id)}
-                  />
-                  {o.label}
-                </label>
-              ))}
-            </fieldset>
-          ) : null}
+        <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
+            {candidates.status === "loading" ? (
+              <p aria-busy className="text-muted-foreground text-sm">
+                {t("recurring.postDialog.searching")}
+              </p>
+            ) : candidates.status === "failed" ? (
+              <p className="text-muted-foreground text-xs">{t("recurring.postDialog.candidatesFailed")}</p>
+            ) : items.length > 0 ? (
+              <fieldset ref={group} className="grid gap-1.5 text-sm">
+                <legend className="mb-1.5 font-medium">{t("recurring.postDialog.alreadyRecorded")}</legend>
+                {[{ id: NEW, label: t("recurring.postDialog.postNew") }, ...items.map((c) => ({
+                  id: c.id,
+                  label: t("recurring.postDialog.candidate", {
+                    date: names.dayShort(c.date),
+                    description: c.description,
+                    amount: c.amount.display,
+                  }),
+                }))].map((o) => (
+                  <label key={o.id || "new"} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name={groupName}
+                      value={o.id}
+                      checked={choice === o.id}
+                      // R4: a pending write ignores a change instead of disabling the group.
+                      onChange={() => busy || setChoice(o.id)}
+                    />
+                    {o.label}
+                  </label>
+                ))}
+              </fieldset>
+            ) : null}
 
-          {!linking && (
-            <>
-              <div className="grid grid-cols-2 gap-4">
-                <Field label={t("recurring.postDialog.amount")} error={fieldMessage(t, fieldErrors.amount)}>
-                  <MoneyInput currency={occurrence.currency} value={amount} onChange={(e) => setAmount(e.target.value)} />
-                </Field>
-                <Field label={t("recurring.postDialog.date")} error={fieldMessage(t, fieldErrors.date)}>
-                  <input type="date" className={controlClass} value={date} onChange={(e) => setDate(e.target.value)} />
-                </Field>
-              </div>
-              {accountsText && (
-                <p className="text-muted-foreground text-sm">
-                  {accountsText} {t("recurring.postDialog.fromRule")}
-                </p>
-              )}
-              {split && namesEveryone(split, members) && <WeightsLine split={split} members={members} />}
-            </>
-          )}
+            {!linking && (
+              <>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field label={t("recurring.postDialog.amount")} error={fieldMessage(t, fieldErrors.amount)}>
+                    <MoneyInput currency={occurrence.currency} value={amount} onChange={(e) => setAmount(e.target.value)} />
+                  </Field>
+                  <Field label={t("recurring.postDialog.date")} error={fieldMessage(t, fieldErrors.date)}>
+                    <input type="date" className={controlClass} value={date} onChange={(e) => setDate(e.target.value)} />
+                  </Field>
+                </div>
+                {accountsText && (
+                  <p className="text-muted-foreground text-sm">
+                    {accountsText} {t("recurring.postDialog.fromRule")}
+                  </p>
+                )}
+                {split && namesEveryone(split, members) && <WeightsLine split={split} members={members} />}
+              </>
+            )}
+          </DialogBody>
 
           {message &&
             ("code" in message ? (
