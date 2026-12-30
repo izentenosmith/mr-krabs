@@ -78,7 +78,7 @@ pub use discovery::{
 };
 pub use error::NetError;
 pub use host::{Confirmed, Gone, HostEvent, HostPairing, PairingHost};
-pub use joiner::{Joiner, JoinerPairing, Refuser};
+pub use joiner::{Joiner, JoinerPairing, Refuser, Tries};
 pub use key::{PublicKey, StaticKey};
 pub use limits::Limits;
 pub use listener::Listener;
