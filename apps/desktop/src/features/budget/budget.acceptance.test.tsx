@@ -532,7 +532,7 @@ describe("U2 budget matrix", () => {
     expect(input).toHaveAttribute("readonly");
     expect(input).toHaveAttribute("aria-busy", "true");
     // no other edit can start while saving
-    fireEvent.doubleClick(plannedButton("Hogar"));
+    fireEvent.click(plannedButton("Hogar"));
     expect(screen.getAllByRole("textbox")).toHaveLength(1);
 
     await act(async () => answer.resolve(null));
@@ -545,7 +545,7 @@ describe("U2 budget matrix", () => {
     await openBudget();
     const group = plannedButton("Ingresos fijos");
     expect(group).toHaveAccessibleName("$3.200.000, editar monto propio de Ingresos fijos, noviembre 2026");
-    fireEvent.doubleClick(group);
+    fireEvent.click(group);
     const input = screen.getByRole("textbox", { name: /Ingresos fijos/ });
     expect(input).toHaveValue("$200.000");
     expect(screen.getByText("Monto propio del grupo; el total suma sus subcategorías.")).toBeInTheDocument();
@@ -667,7 +667,7 @@ describe("U2 budget matrix", () => {
   it("a group's open edit, with its hint and an error, has no axe violations", async () => {
     await openBudget();
     api.budget.set.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { amount: "errors.field.invalidAmount" }));
-    fireEvent.doubleClick(plannedButton("Comida"));
+    fireEvent.click(plannedButton("Comida"));
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "abc" } });
     await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
@@ -796,7 +796,7 @@ describe("U2 remediation (ledger iteration 1)", () => {
     fireEvent.click(within(rowOf("Comida")).getByRole("rowheader")); // and open it again
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     // Another cell can start an edit: nothing is left open.
-    fireEvent.doubleClick(plannedButton("Hogar"));
+    fireEvent.click(plannedButton("Hogar"));
     expect(screen.getByRole("textbox", { name: /Hogar/ })).toBeInTheDocument();
   });
 

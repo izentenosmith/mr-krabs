@@ -33,7 +33,7 @@ const DIGIT = /^[0-9]$/;
 
 /**
  * A Planificado cell: a button showing the plan, which becomes a `MoneyInput` while
- * editing (Enter, double-click or a digit). The text goes to Rust as typed (rule 5).
+ * editing (Enter, a click, which is also VoiceOver's press, or a digit). The text goes to Rust as typed (rule 5).
  */
 export function PlannedCell({
   display,
@@ -109,7 +109,7 @@ export function PlannedCell({
         type="button"
         tabIndex={tabIndex}
         aria-label={name}
-        onDoubleClick={() => onStart()}
+        onClick={() => onStart()}
         onKeyDown={onKeyDown}
         className="hover:bg-accent focus-visible:ring-ring/50 -mx-2 block h-8 w-[calc(100%+1rem)] rounded-md px-2 text-right tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
       >
