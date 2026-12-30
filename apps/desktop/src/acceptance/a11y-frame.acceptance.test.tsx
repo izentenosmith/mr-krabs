@@ -11,7 +11,7 @@ import { launchBanner } from "@/features/recurring/bannerState";
 
 import { noHousehold, renderApp } from "./harness";
 import { api, resetApi } from "./m5-rules-fixtures";
-import { choose, dialogGone, openRules } from "./m5-rules-screen";
+import { choose, dialogGone, menuItem, openRules } from "./m5-rules-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -189,6 +189,7 @@ describe("F7, X-1034 · the launch banner", () => {
     ["behind its region's edge", 706, true],
     ["shown but for a border before it", 711, true],
     ["already behind the footer rows", 720, false],
+    ["under its header, scrolled past before it", 200, false],
     ["behind its region's footer rows", 660, true],
     ["still shown", 620, false],
   ])("in a page that scrolls in a region, brings back a focused row %s", async (_, bottom, scrolls) => {
@@ -204,11 +205,66 @@ describe("F7, X-1034 · the launch banner", () => {
     const row = within(region).getAllByRole("row").find((r) => r.tabIndex === 0)!;
     row.focus();
     const scrolled = layout(row, bottom);
+    row.scrollIntoView = vi.fn(() => void (region.scrollLeft = 0)); // it may move sideways too
     await act(async () => answer([occurrence]));
     await waitFor(() => expect(spoken()).toBeDefined());
-    if (scrolls) expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
-    else expect(scrolled).not.toHaveBeenCalled();
+    expect(scrolled).not.toHaveBeenCalled();
+    if (scrolls) expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    else expect(row.scrollIntoView).not.toHaveBeenCalled();
     expect(region.scrollLeft).toBe(40);
+  });
+
+  it("leaves a focused footer row alone: it never leaves its place", async () => {
+    let answer: (due: unknown) => void = () => {};
+    api.recurring.sinceLastRun.mockReturnValue(new Promise((r) => (answer = r)));
+    renderApp("/categories");
+    const table = await screen.findByRole("treegrid");
+    const region = table.closest<HTMLElement>("[data-treegrid-scroll]")!;
+    region.getBoundingClientRect = () => new DOMRect(0, 200, 300, 500);
+    Object.defineProperty(region, "clientHeight", { value: 500 });
+    region.style.scrollPaddingBottom = "72px";
+    // Categorías has no footer; Calendario's totals are one.
+    const cell = table.appendChild(document.createElement("tfoot")).insertRow().insertCell();
+    cell.tabIndex = -1;
+    cell.focus();
+    const scrolled = layout(cell, 664);
+    await act(async () => answer([occurrence]));
+    await waitFor(() => expect(spoken()).toBeDefined());
+    expect(scrolled).not.toHaveBeenCalled();
+    cell.closest("tfoot")!.remove();
+  });
+
+  it("brings back the button a row's menu returns focus to", async () => {
+    let answer: (due: unknown) => void = () => {};
+    api.recurring.sinceLastRun.mockReturnValue(new Promise((r) => (answer = r)));
+    await openRules();
+    await menuItem("Arriendo", "Subir");
+    const opener = document.querySelector<HTMLElement>("main [aria-expanded=true]")!;
+    const scrolled = layout(opener, 800);
+    await act(async () => answer([occurrence]));
+    await waitFor(() => expect(spoken()).toBeDefined());
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("acts on the focus a dialog returns only, never on a later press", async () => {
+    let answer: (due: unknown) => void = () => {};
+    api.recurring.sinceLastRun.mockReturnValue(new Promise((r) => (answer = r)));
+    await openRules();
+    const row = await screen.findByRole("button", { name: "Arriendo" });
+    const scrolled = layout(row, 800);
+    const opener = await screen.findByRole("button", { name: "Nueva cuenta" }); // in the sidebar
+    opener.focus();
+    fireEvent.click(opener);
+    await screen.findByRole("dialog");
+    await act(async () => answer([occurrence]));
+    await waitFor(() => expect(spoken()).toBeDefined());
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await dialogGone();
+    await waitFor(() => expect(opener).toHaveFocus());
+    row.focus();
+    expect(scrolled).not.toHaveBeenCalled();
   });
 
   it("brings back the element a dialog returns focus to, when it was pushed out meanwhile", async () => {

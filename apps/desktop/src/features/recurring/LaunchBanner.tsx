@@ -13,11 +13,14 @@ import { sinceLastRunQuery } from "./queries";
 export const RECURRING_PATH = "/recurring";
 /** The page's section gap under the banner (`gap-6`, MASTER §4). */
 const GAP = 24;
+/** What takes focus out of the page and gives it back when it closes. */
+const OVERLAY = "[role=dialog], [role=alertdialog], [role=menu]";
 /** A row next to a footer row lies up to this much under its borders, and still reads as shown. */
 const BORDERS = 2;
 
 /** Scrolls `el` back, on the block axis only, if moving it down by `pushed` is what took it out of view. */
 function bringBack(el: Element, pushed: number) {
+  if (el.closest("tfoot")) return; // a grid's footer rows never leave their place
   const { top, bottom } = el.getBoundingClientRect();
   const region = el.closest<HTMLElement>("[data-treegrid-scroll]");
   let from = pushed;
@@ -66,18 +69,23 @@ export function LaunchBanner() {
     }
   }, [shown]);
 
-  // It pushes the page down: a focused element it takes out of view comes back. Under a dialog, that is
-  // the element focus returns to when it closes.
+  // It pushes the page down: a focused element it takes out of view comes back. Under a dialog
+  // or menu, that is the element focus returns to when it closes.
   useLayoutEffect(() => {
     if (!shown || !box.current) return;
     const pushed = box.current.offsetHeight + GAP;
     const active = document.activeElement;
     if (active?.closest("main")) return bringBack(active, pushed);
-    if (!active?.closest("[role=dialog], [role=alertdialog]")) return;
-    const main = box.current.closest("main");
-    const onReturn = (e: FocusEvent) => bringBack(e.target as Element, pushed);
-    main?.addEventListener("focusin", onReturn, { once: true });
-    return () => main?.removeEventListener("focusin", onReturn);
+    if (!active?.closest(OVERLAY)) return;
+    // Only that return: on a later press, the control would move from under the pointer.
+    const onFocus = (e: FocusEvent) => {
+      const el = e.target as Element;
+      if (el.closest(OVERLAY)) return;
+      document.removeEventListener("focusin", onFocus);
+      if (el.closest("main")) bringBack(el, pushed);
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
   }, [shown]);
 
   return (
