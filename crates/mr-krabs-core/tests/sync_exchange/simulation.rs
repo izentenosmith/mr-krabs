@@ -21,6 +21,11 @@
 //! - the currency of an account: once two copies are paired nothing changes it (DEC-767), so with
 //!   two the runs ask for it and are refused, and with three they don't ask.
 //!
+//! Not compared, by the rule of docs/05 for what comes deleted (N-718), also with two copies: an
+//! entry with a hidden or a friend's part, deleted, which one of the copies never had. It is alive
+//! on none. One that every copy had is compared whole, but for its hidden parts: they say only that
+//! they are deleted, and when.
+//!
 //! It also can't produce these, so its passing says nothing about them:
 //! - with three copies, before a third Mac is allowed (DEC-730): one in the middle that keeps back
 //!   an entry it got, or passes on one that its author has hidden since;
@@ -1064,11 +1069,23 @@ pub fn run(copies: usize, cases: u32) {
                 .iter()
                 .flat_map(Mac::deleted_out_of_sight)
                 .collect();
-            // Left out of the comparison, but not alive anywhere.
-            for mac in &world.macs {
-                let mut alive = mac.lines("SELECT id FROM journal_entry WHERE deleted = 0");
-                alive.retain(|id| out.contains(id));
-                prop_assert_eq!(alive, Vec::<String>::new());
+            let hidden: BTreeSet<String> =
+                world.macs.iter().flat_map(Mac::hidden_postings).collect();
+            for id in &out {
+                let having = |which: &str| {
+                    let count =
+                        format!("SELECT count(*) FROM journal_entry WHERE id = '{id}'{which}");
+                    world.macs.iter().filter(|m| m.int(&count) == 1).count()
+                };
+                prop_assert_eq!(having(" AND deleted = 0"), 0);
+                // A copy that never had it ignores its deletion (docs/05).
+                if having("") < world.macs.len() {
+                    continue;
+                }
+                let expected = first.deleted_entry(id, &hidden);
+                for other in others {
+                    prop_assert_eq!(&other.deleted_entry(id, &hidden), &expected);
+                }
             }
             let seen = |mac: &Mac| {
                 let mut lines = mac.shared();

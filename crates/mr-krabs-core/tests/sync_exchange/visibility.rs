@@ -697,20 +697,30 @@ fn a_hidden_part_never_replaces_the_owners_account_or_status() {
         .iter_mut()
         .find(|r| r["fields"]["leg"][0] == "hidden")
         .unwrap();
-    for field in ["leg", "account_id", "status"] {
-        let value = hidden["fields"][field][0].clone();
-        hidden["fields"][field] = json!([value, later[1], later[2]]);
+    let since = |value: &Value| json!([value[0], later[1], later[2]]);
+    let well_formed = since(&hidden["fields"]["account_id"]);
+    hidden["fields"]["account_id"] = well_formed;
+    let good_shape = serde_json::to_vec(&batch).unwrap();
+    let rows = batch["groups"][0]["rows"].as_array_mut().unwrap();
+    let hidden = rows
+        .iter_mut()
+        .find(|r| r["fields"]["leg"][0] == "hidden")
+        .unwrap();
+    for field in ["leg", "status"] {
+        hidden["fields"][field] = since(&hidden["fields"][field]);
     }
-    let bytes = serde_json::to_vec(&batch).unwrap();
+    let bad_shape = serde_json::to_vec(&batch).unwrap();
     let side = format!(
         "SELECT leg, account_id, status, amount_minor FROM posting \
          WHERE entry_id = '{entry}' AND amount_minor < 0"
     );
     let before = a.lines(&side);
-    // A hidden part never says when it was hidden; what an honest Mac sends is taken.
-    let answer = a.engine.apply(&b.peer(), &bytes).map(|a| a.changed);
-    assert_eq!(answer, Err(SyncError::Malformed));
-    assert_eq!(a.lines(&side), before);
+    // Only the account may say since when. Said of the owner's own, it moves nothing.
+    for (bytes, wanted) in [(bad_shape, Err(SyncError::Malformed)), (good_shape, Ok(1))] {
+        let answer = a.engine.apply(&b.peer(), &bytes).map(|a| a.changed);
+        assert_eq!(answer, wanted);
+        assert_eq!(a.lines(&side), before);
+    }
     exchange(&a, &b);
     assert_eq!(a.lines(&side), before);
     assert_eq!(get(&a, &entry)["description"], "feria");

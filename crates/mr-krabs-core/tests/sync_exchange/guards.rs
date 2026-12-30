@@ -276,7 +276,8 @@ fn a_dead_entry_cant_rewrite_the_plan_of_another() {
         assert_eq!(groups.len(), 1, "the dead entry is in the batch");
     });
     let live = format!("SELECT count(*) FROM installment_plan WHERE id = '{plan}' AND deleted = 0");
-    assert_eq!(a.int(&live), 1, "{answer:?}");
+    assert_eq!(answer, Err(SyncError::Malformed));
+    assert_eq!(a.int(&live), 1);
 }
 
 /// DEC-767. The app refuses it on both Macs, of a personal account and of the household's. Bytes that
@@ -1813,11 +1814,13 @@ fn a_private_account_is_never_given_up_to_a_claim_by_an_unknown_device() {
         fields["scope"] = json!(["personal", claimed - 1, STRANGER]);
         fields["owner_member_id"] = json!([b.me(), claimed - 1, STRANGER]);
     });
-    assert_eq!(settings(&a, &joint)[1], json!(a.me()), "{answer:?}");
+    // It is private by then: any change of it that this Mac hasn't had is refused.
+    assert_eq!(answer, Err(SyncError::Malformed));
+    assert_eq!(settings(&a, &joint)[1], json!(a.me()));
 }
 
-/// F49 and M8's first condition: the search for a balance hears the same each time, near the limit
-/// and far from it, with a batch that would be kept and with one that never would.
+/// F49 and M8's first condition: no amount that could overflow a balance by itself gets as far as
+/// that balance. Many entries still could, over 9,000 of them (docs/05); this doesn't prove that.
 #[test]
 fn a_search_for_the_balance_of_a_private_account_hears_one_answer() {
     let (a, b) = home("r49");
@@ -1832,9 +1835,9 @@ fn a_search_for_the_balance_of_a_private_account_hears_one_answer() {
     let entry = id(&b.ok("tx_create", income(&theirs, "5")));
     let (paid, category) = (part(&b, &entry, "account"), part(&b, &entry, "category"));
     for is_kept in [true, false] {
-        let mut answers = Vec::new();
-        // The balance is 1.000: the second fits and the third doesn't.
-        for (n, amount) in [i64::MAX / 2, i64::MAX - 1000, i64::MAX - 999, i64::MAX]
+        // The balance is 1.000. The largest amount fits, and what could overflow is over the limit.
+        let largest = MAX_AMOUNT_MINOR;
+        for (n, amount) in [largest, largest + 1, i64::MAX - 1000, i64::MAX - 999]
             .into_iter()
             .enumerate()
         {
@@ -1848,9 +1851,13 @@ fn a_search_for_the_balance_of_a_private_account_hears_one_answer() {
                 let nobody = json!(["0190d000-0000-7000-8000-00000000dead", late, b.device]);
                 row(&mut batch, &entry)["fields"]["attributed_member_id"] = nobody;
             }
-            answers.push(heard(&to, &b, &batch));
+            let is_taken = is_kept && amount == largest;
+            assert_eq!(
+                heard(&to, &b, &batch).is_ok(),
+                is_taken,
+                "{is_kept} {amount}"
+            );
         }
-        assert!(answers.iter().all(|x| *x == answers[0]), "{answers:?}");
     }
 }
 
@@ -1931,7 +1938,8 @@ fn an_old_date_doesnt_change_money_on_a_private_account() {
             *amount = json!([tenfold, hidden_at - 1, STRANGER]);
         }
     });
-    assert_eq!(balance(&a, &open), "-20000", "{answer:?}");
+    assert_eq!(answer.err(), None);
+    assert_eq!(balance(&a, &open), "-20000");
     // Something new, or there would be no batch.
     b.edit(&entry, json!({ "description": "y" }));
     let deleted = craft(&b, &a, |batch, _| {
@@ -1939,7 +1947,8 @@ fn an_old_date_doesnt_change_money_on_a_private_account() {
             row(batch, id)["fields"]["deleted"] = json!([1, hidden_at - 1, STRANGER]);
         }
     });
-    assert_eq!(get(&a, &entry)["deleted"], false, "{deleted:?}");
+    assert_eq!(deleted.err(), None);
+    assert_eq!(get(&a, &entry)["deleted"], false);
 }
 
 /// F59.
@@ -1965,8 +1974,8 @@ fn a_deleted_payment_is_not_brought_back_by_the_other_mac() {
             &format!("UPDATE {table} SET deleted = 0 WHERE id = '{id}'"),
         );
     }
-    let answer = try_push(&b, &a);
-    assert_eq!(get(&a, &paid)["deleted"], true, "{answer:?}");
+    assert_eq!(try_push(&b, &a).err(), None);
+    assert_eq!(get(&a, &paid)["deleted"], true);
 }
 
 /// F62. N-723 is about the name.
@@ -1979,8 +1988,8 @@ fn the_other_mac_cant_delete_a_friend_who_owes_money_here() {
     let caro = friend_id(&b, "Caro");
     let sql = format!("UPDATE external_participant SET deleted = 1 WHERE id = '{caro}'");
     b.forge("external_participant", &caro, &sql);
-    let answer = try_push(&b, &a);
-    assert_eq!(friends(&a), ["Caro"], "{answer:?}");
+    assert_eq!(try_push(&b, &a), Err(SyncError::Malformed));
+    assert_eq!(friends(&a), ["Caro"]);
 }
 
 // ── Beside those fixes ──

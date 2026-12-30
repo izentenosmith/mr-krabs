@@ -99,8 +99,8 @@ fn assert_offer_refused(from: &Mac, to: &Mac, error: &SyncError) {
 
 #[test]
 fn an_expense_with_its_account_and_category_reaches_an_empty_mac() {
-    let a = Mac::new("tracer", 1);
-    let b = Mac::new("tracer", 2);
+    let a = Mac::new("tracer-empty", 1);
+    let b = Mac::new("tracer-empty", 2);
     a.ok(
         "household_create",
         json!({ "input": { "name": "Casa", "myName": "Ana", "baseCurrency": "CLP" } }),

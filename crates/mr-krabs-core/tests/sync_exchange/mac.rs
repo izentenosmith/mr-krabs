@@ -2,6 +2,7 @@
 //! read what is stored. Everything the app writes goes through its commands; what the network
 //! (M8) will write, the rows of `device`, goes in directly.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -377,44 +378,10 @@ impl Mac {
     pub fn shared(&self) -> Vec<String> {
         let raw = self.raw();
         raw.connection().execute_batch(HIDDEN).unwrap();
-        let mut out = Vec::new();
-        for (table, withheld, visible) in SHARED {
-            let columns: Vec<String> = lines_of(
-                &raw,
-                &format!("SELECT name FROM pragma_table_info('{table}') ORDER BY name"),
-            )
-            .into_iter()
-            .filter(|c| !withheld.contains(&c.as_str()))
-            .map(|c| {
-                if table == "posting" && NOT_TOLD.contains(&c.as_str()) {
-                    format!("iif(id IN (SELECT id FROM hidden_posting), 'hidden', {c})")
-                } else {
-                    c
-                }
-            })
+        let tables = SHARED.iter();
+        let mut out: Vec<String> = tables
+            .flat_map(|(table, _, visible)| told(&raw, table, visible))
             .collect();
-            let columns = columns.join(", ");
-            for line in lines_of(
-                &raw,
-                &format!("SELECT {columns} FROM {table} WHERE {visible}"),
-            ) {
-                out.push(format!("{table}: {line}"));
-            }
-            let withheld: Vec<String> = withheld.iter().map(|c| format!("'{c}'")).collect();
-            let withheld = withheld.join(", ");
-            for line in lines_of(
-                &raw,
-                &format!(
-                    "SELECT entity_id, field, hlc, device_id FROM field_clock \
-                     WHERE entity = '{table}' AND field NOT IN ({withheld}) \
-                       AND entity_id IN (SELECT id FROM {table} WHERE {visible}) \
-                       AND NOT (field IN ('leg', 'account_id', 'status') \
-                           AND entity_id IN (SELECT id FROM hidden_posting))"
-                ),
-            ) {
-                out.push(format!("clock of {table}: {line}"));
-            }
-        }
         out.sort();
         out
     }
@@ -433,6 +400,47 @@ impl Mac {
              UNION SELECT id FROM entry_share WHERE entry_id IN (SELECT id FROM gone) \
              UNION SELECT id FROM installment WHERE plan_id IN (SELECT plan FROM gone)",
         )
+    }
+
+    /// The postings whose account is not told, or not known, here.
+    pub fn hidden_postings(&self) -> Vec<String> {
+        let raw = self.raw();
+        raw.connection().execute_batch(HIDDEN).unwrap();
+        lines_of(&raw, "SELECT id FROM hidden_posting")
+    }
+
+    /// All of a deleted entry that every Mac which had it knows alike. A part that is `hidden` on
+    /// any of them says only that it is deleted, and when.
+    pub fn deleted_entry(&self, id: &str, hidden: &BTreeSet<String>) -> Vec<String> {
+        let raw = self.raw();
+        raw.connection().execute_batch(HIDDEN).unwrap();
+        let hidden: Vec<String> = hidden.iter().map(|id| format!("'{id}'")).collect();
+        let hidden = hidden.join(", ");
+        let plan = format!("(SELECT installment_plan_id FROM journal_entry WHERE id = '{id}')");
+        let friends = format!("(SELECT participant_id FROM entry_share WHERE entry_id = '{id}')");
+        let mut out = Vec::new();
+        for (table, which) in [
+            ("journal_entry", format!("id = '{id}'")),
+            (
+                "posting",
+                format!("entry_id = '{id}' AND id NOT IN ({hidden})"),
+            ),
+            ("entry_share", format!("entry_id = '{id}'")),
+            ("installment_plan", format!("id = {plan}")),
+            ("installment", format!("plan_id = {plan}")),
+            ("external_participant", format!("id IN {friends}")),
+        ] {
+            out.extend(told(&raw, table, &which));
+        }
+        let parts = format!(
+            "SELECT p.id, p.deleted, c.hlc, c.device_id FROM posting p LEFT JOIN field_clock c \
+             ON c.entity = 'posting' AND c.entity_id = p.id AND c.field = 'deleted' \
+             WHERE p.entry_id = '{id}' AND p.id IN ({hidden})"
+        );
+        let parts = lines_of(&raw, &parts);
+        out.extend(parts.iter().map(|line| format!("hidden part: {line}")));
+        out.sort();
+        out
     }
 
     /// Live entries whose live postings don't add up to zero in each currency, or whose shares
@@ -467,6 +475,39 @@ impl Mac {
     pub fn take(&self, from: &Mac, batch: &Batch) -> Result<Applied, SyncError> {
         self.engine.apply(&from.peer(), &batch.bytes)
     }
+}
+
+/// The rows of `table` that are `visible`, and the clock of each field, without what is never told.
+fn told(raw: &Store, table: &str, visible: &str) -> Vec<String> {
+    let (_, withheld, _) = SHARED.iter().find(|(t, _, _)| *t == table).unwrap();
+    let names = format!("SELECT name FROM pragma_table_info('{table}') ORDER BY name");
+    let columns: Vec<String> = lines_of(raw, &names)
+        .into_iter()
+        .filter(|c| !withheld.contains(&c.as_str()))
+        .map(|c| {
+            if table == "posting" && NOT_TOLD.contains(&c.as_str()) {
+                format!("iif(id IN (SELECT id FROM hidden_posting), 'hidden', {c})")
+            } else {
+                c
+            }
+        })
+        .collect();
+    let columns = columns.join(", ");
+    let rows = format!("SELECT {columns} FROM {table} WHERE {visible}");
+    let withheld: Vec<String> = withheld.iter().map(|c| format!("'{c}'")).collect();
+    let withheld = withheld.join(", ");
+    let clocks = format!(
+        "SELECT entity_id, field, hlc, device_id FROM field_clock \
+         WHERE entity = '{table}' AND field NOT IN ({withheld}) \
+           AND entity_id IN (SELECT id FROM {table} WHERE {visible}) \
+           AND NOT (field IN ('leg', 'account_id', 'status') \
+               AND entity_id IN (SELECT id FROM hidden_posting))"
+    );
+    let rows = lines_of(raw, &rows);
+    let mut out: Vec<String> = rows.iter().map(|l| format!("{table}: {l}")).collect();
+    let clocks = lines_of(raw, &clocks);
+    out.extend(clocks.iter().map(|l| format!("clock of {table}: {l}")));
+    out
 }
 
 fn lines_of(store: &Store, sql: &str) -> Vec<String> {
