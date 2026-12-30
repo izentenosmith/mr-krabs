@@ -1545,7 +1545,7 @@ mod tests {
         expected.extend(m3_calls().iter().map(|(n, _)| *n));
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
         expected.extend(M5_KEYS.iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36 + 1 + 1);
+        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 36 + 1 + 1 + 1);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1562,7 +1562,7 @@ mod tests {
             .chain(m3_calls())
             .chain(m9_calls())
         {
-            if ["app_bootstrap", "settings_get"].contains(&name)
+            if ["app_bootstrap", "settings_get", "backup_status"].contains(&name)
                 || M4_NO_ARGS.contains(&name)
                 || M3_NO_ARGS.contains(&name)
             {
