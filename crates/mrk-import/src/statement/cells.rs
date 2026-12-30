@@ -81,12 +81,24 @@ pub(super) fn amount(cell: &Cell, decimal: char, currency: Currency) -> Option<M
     Some(Money::new(minor, currency.code))
 }
 
+/// Whether an amount lost decimals that its currency doesn't have.
+pub(super) fn is_rounded(cell: &Cell, currency: Currency) -> bool {
+    let Cell::Number(digits) = cell else {
+        return false;
+    };
+    let decimals = u32::from(currency.minor_units);
+    shown(digits).is_some_and(|number| number.normalize().scale() > decimals)
+}
+
+fn shown(digits: &str) -> Option<Decimal> {
+    let half_away = RoundingStrategy::MidpointAwayFromZero;
+    let number = digits.parse::<Decimal>().ok()?;
+    number.round_sf_with_strategy(SIGNIFICANT_DIGITS, half_away)
+}
+
 fn rounded(digits: &str, currency: Currency) -> Option<i64> {
     let half_away = RoundingStrategy::MidpointAwayFromZero;
-    let shown = digits
-        .parse::<Decimal>()
-        .ok()?
-        .round_sf_with_strategy(SIGNIFICANT_DIGITS, half_away)?;
+    let shown = shown(digits)?;
     let decimals = u32::from(currency.minor_units);
     let mut rounded = shown.round_dp_with_strategy(decimals, half_away);
     rounded.rescale(decimals);

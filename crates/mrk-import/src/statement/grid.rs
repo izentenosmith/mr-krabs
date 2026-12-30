@@ -6,7 +6,7 @@ use super::{MAX_CELLS, MAX_ROWS, MAX_UNPACKED_BYTES, Refusal, Spent};
 
 /// Most columns, and most characters in a cell (N-533).
 pub(super) const MAX_COLUMNS: u32 = 256;
-const MAX_CELL_CHARS: usize = 100_000;
+pub(super) const MAX_CELL_CHARS: usize = 100_000;
 /// Lines with something in them that may come before the first movement, on top of
 /// [`MAX_ROWS`]. Where the titles are isn't known yet while the lines are read.
 const MAX_LINES_ABOVE: u32 = 1_000;
@@ -99,20 +99,23 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `line` counts from 1 and `column` from 0. An empty cell is not kept.
-    pub(super) fn add(&mut self, line: u32, column: u32, cell: Cell) -> Result<(), Refusal> {
+    /// Text that was copied to get here, kept or not.
+    pub(super) fn count_text(&mut self, text: &str) -> Result<(), Refusal> {
+        self.spent.text_bytes += text.len() as u64;
+        match self.spent.text_bytes > MAX_UNPACKED_BYTES {
+            true => Err(Refusal::TooLargeUnpacked),
+            false => Ok(()),
+        }
+    }
+
+    /// `line` counts from 1 and `column` from 0. Whether it is kept: an empty cell is not.
+    pub(super) fn add(&mut self, line: u32, column: u32, cell: Cell) -> Result<bool, Refusal> {
         if let Cell::Text(text) | Cell::Number(text) = &cell {
-            // A blank one too: it was copied to get here.
-            self.spent.text_bytes += text.len() as u64;
-            if self.spent.text_bytes > MAX_UNPACKED_BYTES {
-                return Err(Refusal::TooLargeUnpacked);
-            }
+            self.count_text(text)?;
             if text.trim().is_empty() {
-                return Ok(());
+                return Ok(false);
             }
-            if text.len() > MAX_CELL_CHARS && text.chars().count() > MAX_CELL_CHARS {
-                return Err(Refusal::NotATable);
-            }
+            check_length(text)?;
         }
         if column >= MAX_COLUMNS {
             return Err(Refusal::NotATable);
@@ -128,7 +131,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.cells.push((line, column, cell));
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn finish(self) -> Grid {
@@ -149,5 +152,43 @@ impl<'a> Builder<'a> {
             }
         }
         grid
+    }
+}
+
+/// Of a cell, or of its formula.
+pub(super) fn check_length(text: &str) -> Result<(), Refusal> {
+    match text.len() > MAX_CELL_CHARS && text.chars().count() > MAX_CELL_CHARS {
+        true => Err(Refusal::NotATable),
+        false => Ok(()),
+    }
+}
+
+/// `C3`: its line, from 1, and its column, from 0.
+pub(super) fn place(cell: &str) -> Option<(u32, u32)> {
+    let digits = cell.find(|c: char| c.is_ascii_digit())?;
+    let (letters, line) = cell.split_at(digits);
+    if !(1..=3).contains(&letters.len()) || !line.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let column = letters.bytes().try_fold(0_u32, |column, letter| {
+        let letter = letter.to_ascii_uppercase();
+        let place = letter.is_ascii_uppercase().then(|| letter - b'A')?;
+        Some(column * 26 + u32::from(place) + 1)
+    })?;
+    Some((line.parse().ok()?, column - 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_s_place() {
+        assert_eq!(place("A1"), Some((1, 0)));
+        assert_eq!(place("af12"), Some((12, 31)));
+        assert_eq!(place("XFD1048576"), Some((1_048_576, 16_383)));
+        for cell in ["", "A", "7", "ABCD1", "A1:B2", "$A$1", "ñ1", "A99999999999"] {
+            assert_eq!(place(cell), None, "{cell}");
+        }
     }
 }

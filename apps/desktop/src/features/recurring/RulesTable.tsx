@@ -76,9 +76,9 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
                 <td className="py-1.5 pr-3 whitespace-nowrap">
                   {text.frequency(rule.recurrence, rule.nextDate)}
                   {rule.windowDays > 0 && (
-                    <span title={t("recurring.freq.windowTitle", { count: rule.windowDays })}>
+                    <CutText explanation={t("recurring.freq.windowTitle", { count: rule.windowDays })}>
                       {t("recurring.freq.window", { n: rule.windowDays })}
-                    </span>
+                    </CutText>
                   )}
                 </td>
                 <td className="py-1.5 pr-3 whitespace-nowrap">{names.dayShort(rule.nextDate)}</td>
@@ -86,13 +86,13 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
                 <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
                   {rule.lastPaid ? (
                     out ? (
-                      <span className="text-warning" title={t("recurring.rules.expectedTitle", { amount: expected })}>
+                      <CutText className="text-warning block" explanation={t("recurring.rules.expectedTitle", { amount: expected })}>
                         <span className="inline-flex items-center gap-1">
                           <TriangleAlert aria-hidden className="size-3" />
                           {rule.lastPaid.amount.display}
                         </span>
                         <span className="block text-xs">{t("recurring.rules.outOfRange")}</span>
-                      </span>
+                      </CutText>
                     ) : (
                       rule.lastPaid.amount.display
                     )

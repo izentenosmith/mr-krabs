@@ -9,6 +9,7 @@ import { LaunchBanner } from "@/features/recurring/LaunchBanner";
 import { LensSwitcher } from "@/features/lens/LensSwitcher";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
 import { useNewTxKey } from "@/features/shell/newTx";
+import { useNewDayRefetch } from "@/lib/civilDay";
 import { useUndoKey } from "@/lib/undoToast";
 import { cn } from "@/lib/utils";
 import { useIsGridPage } from "@/routes/grid-page";
@@ -19,6 +20,7 @@ export function AppLayout() {
   const { t } = useTranslation();
   useUndoKey();
   useNewTxKey();
+  useNewDayRefetch();
   // A grid page is bounded to the window: its grid region scrolls inside itself, the window
   // doesn't (MASTER §5, DEC-48). Other pages keep window scroll.
   const gridPage = useIsGridPage();
@@ -117,7 +119,7 @@ export function AppLayout() {
         ref={main}
         data-layout={gridPage ? "grid-page" : "page"}
         // `overflow-auto`, not hidden: in a window smaller than the page needs (Tauri allows
-        // 900×600) the content scrolls here instead of being clipped. The window never scrolls.
+        // 1024×700) the content scrolls here instead of being clipped. The window never scrolls.
         className={cn("flex min-w-0 flex-1 flex-col gap-6 p-8", gridPage && "min-h-0 overflow-auto")}
       >
         {/* Above every page's header row; Recurrentes hides it (pages/recurring.md). */}

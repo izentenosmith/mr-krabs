@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
-import { StateBlock } from "@/features/transactions/StateBlock";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
 import { ApplyRuleDialog } from "./ApplyRuleDialog";
@@ -70,9 +69,9 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
 
   const newButton = useRef<HTMLButtonElement>(null);
   const ids = useMemo(() => rules.data?.map((r) => r.id) ?? [], [rules.data]);
-  const { lists, focusRow } = useRowFocus();
-  const focusAfter = useFocusAfterRefetch(ids, rules.dataUpdatedAt, focusRow);
   const focusNew = () => (newButton.current && !newButton.current.disabled ? newButton.current.focus() : focusPageTitle());
+  const { lists, focusRow } = useRowFocus(focusNew);
+  const focusAfter = useFocusAfterRefetch(ids, rules.dataUpdatedAt, focusRow);
   const refresh = () => qc.invalidateQueries({ queryKey: rulesQuery.queryKey });
 
   const openDialog = (next: DialogToOpen, opener: HTMLElement) => {
@@ -265,7 +264,10 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
         <SectionCard queries={[rules, ...data.queries]}>
           {() =>
             !rules.data?.length ? (
-              <StateBlock icon={Inbox} title={t("rules.empty")} />
+              <div className="text-muted-foreground flex flex-col items-center gap-2 p-8 text-center">
+                <Inbox aria-hidden className="size-6" />
+                <p className="text-base font-semibold">{t("rules.empty")}</p>
+              </div>
             ) : (
               <>
                 <p className="text-muted-foreground p-2 text-xs">{t("rules.orderHint")}</p>

@@ -3,6 +3,7 @@ import type { RecurringSuggestionDto } from "@mr-krabs/api-client";
 
 import { Button } from "@/components/ui/button";
 import { CUT_ROW, CutText } from "@/components/CutText";
+import { LockedButton } from "@/components/LockedButton";
 
 import { useRecurringText } from "./text";
 
@@ -39,9 +40,9 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }
             <div className="text-[13px] whitespace-nowrap">
               {freq}
               {s.windowDays > 0 && (
-                <span title={t("recurring.freq.windowTitle", { count: s.windowDays })}>
+                <CutText explanation={t("recurring.freq.windowTitle", { count: s.windowDays })}>
                   {t("recurring.freq.window", { n: s.windowDays })}
-                </span>
+                </CutText>
               )}
             </div>
             <div className="text-[13px] whitespace-nowrap tabular-nums">{text.amount(s.amount)}</div>
@@ -52,15 +53,15 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }
               <Button data-create size="sm" variant="outline" onClick={(e) => onCreate(s, e.currentTarget)}>
                 {t("recurring.suggestions.create")}
               </Button>
-              <Button
+              <LockedButton
                 size="sm"
                 variant="ghost"
+                locked={dismissing === s.key}
                 aria-busy={dismissing === s.key || undefined}
-                aria-disabled={dismissing === s.key || undefined}
                 onClick={(e) => onDismiss(s, e.currentTarget)}
               >
                 {t("recurring.suggestions.dismiss")}
-              </Button>
+              </LockedButton>
             </div>
           </li>
         );

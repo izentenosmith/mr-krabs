@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { CircleAlert, InboxIcon, InfoIcon, TriangleAlert } from "lucide-react";
 import type { CardCycleDto, CardLimitState, CardPlanDto, CardSummaryDto } from "@mr-krabs/api-client";
 
+import { CUT_ROW, CutText } from "@/components/CutText";
 import { StatTile, heroFigure } from "@/components/report/StatTile";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
@@ -127,7 +128,7 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; n
       aria-busy={busy || undefined}
       className="bg-card flex flex-col gap-2 rounded-lg border p-4"
     >
-      <h3 className="text-sm font-medium">{t("cards.usdSection", { name })}</h3>
+      <h3 className="text-base font-semibold">{t("cards.usdSection", { name })}</h3>
       <p className="text-sm tabular-nums">
         {t("cards.usdBilledLine", { billed: billed(linked.closed), open: billed(linked.open) })}
       </p>
@@ -138,7 +139,10 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; n
           {state === "noRate" && (
             <>
               {" "}
-              <a href="#/rates" className="text-foreground underline">
+              <a
+                href="#/rates"
+                className="text-primary focus-visible:ring-ring/50 rounded-sm underline outline-none focus-visible:ring-[3px]"
+              >
                 {t("cards.addRates")}
               </a>
             </>
@@ -178,7 +182,7 @@ export function PlansCard({
   useImperativeHandle(reveal, () => rows.scrollToIndex, [rows.scrollToIndex]);
   return (
     <div ref={planRef} className="bg-card flex flex-col gap-3 rounded-lg border p-4" aria-busy={busy || undefined}>
-      <h3 id={titleId} className="text-sm font-medium">
+      <h3 id={titleId} className="text-base font-semibold">
         {t("cards.installments")}
       </h3>
       {plans.length === 0 ? (
@@ -187,14 +191,15 @@ export function PlansCard({
           {t("cards.noInstallments")}
         </p>
       ) : (
-        <table aria-labelledby={titleId} aria-rowcount={plans.length + 1} className="w-full text-[13px]">
+        // Compra and Categoría share the width the other columns leave, and cut (rows stay 36px).
+        <table aria-labelledby={titleId} aria-rowcount={plans.length + 1} className="w-full text-[13px] whitespace-nowrap">
           <thead className="text-muted-foreground text-xs">
             <tr aria-rowindex={1} className="h-9 border-b text-left">
-              <th className="px-2 font-normal">{t("cards.colPurchase")}</th>
-              <th className="px-2 font-normal">{t("cards.colCategory")}</th>
-              <th className="px-2 font-normal">{t("cards.colInstallment")}</th>
-              <th className="px-2 text-right font-normal">{t("cards.colAmount")}</th>
-              <th className="px-2 text-right font-normal">{t("cards.colRemaining")}</th>
+              <th className="w-3/5 px-2 font-medium">{t("cards.colPurchase")}</th>
+              <th className="w-2/5 px-2 font-medium">{t("cards.colCategory")}</th>
+              <th className="px-2 font-medium">{t("cards.colInstallment")}</th>
+              <th className="px-2 text-right font-medium">{t("cards.colAmount")}</th>
+              <th className="px-2 text-right font-medium">{t("cards.colRemaining")}</th>
             </tr>
           </thead>
           <tbody ref={rows.ref}>
@@ -204,21 +209,27 @@ export function PlansCard({
               return (
                 <Fragment key={plan.entryId}>
                   {padBefore > 0 && <tr aria-hidden style={{ height: padBefore }} />}
-                  <tr data-window-index={i} aria-rowindex={i + 2} className="h-9 border-b last:border-b-0">
-                    <td className="px-2">
+                  <tr data-window-index={i} aria-rowindex={i + 2} {...CUT_ROW} className="h-9 border-b last:border-b-0">
+                    <td className="max-w-0 px-2">
                       <button
                         type="button"
                         data-plan-id={plan.entryId}
                         aria-haspopup="dialog"
                         aria-label={t("cards.seePurchase", { description: plan.description, date })}
                         onClick={() => onView(plan)}
-                        className="focus-visible:ring-ring/50 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
+                        className="focus-visible:ring-ring/50 flex max-w-full items-baseline gap-1 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
                       >
-                        {plan.description}{" "}
+                        <CutText label={t("cards.colPurchase")}>{plan.description}</CutText>{" "}
                         <span className="text-muted-foreground text-xs">{names.dayOfMonth(plan.purchaseDate)}</span>
                       </button>
                     </td>
-                    <td className="px-2">{plan.categoryId && categoryName(plan.categoryId)}</td>
+                    <td className="max-w-0 px-2">
+                      {plan.categoryId && (
+                        <CutText className="block" label={t("cards.colCategory")}>
+                          {categoryName(plan.categoryId)}
+                        </CutText>
+                      )}
+                    </td>
                     <td className="px-2">
                       <span>{t("cards.kOfN", { k: plan.nextNumber, n: plan.installments })}</span>{" "}
                       <span className="text-muted-foreground text-xs">{names.shortWithYear(plan.nextDueMonth)}</span>
