@@ -111,7 +111,7 @@ export function PlannedCell({
         aria-label={name}
         onDoubleClick={() => onStart()}
         onKeyDown={onKeyDown}
-        className="hover:bg-accent focus-visible:ring-ring/50 -mx-2 block h-8 w-[calc(100%+1rem)] rounded-md px-2 text-right tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
+        className="hover:bg-accent focus-visible:ring-focus-ring -mx-2 block h-8 w-[calc(100%+1rem)] rounded-md px-2 text-right tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
       >
         {display}
       </button>

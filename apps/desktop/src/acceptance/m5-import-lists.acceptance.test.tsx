@@ -26,7 +26,7 @@ afterEach(async () => {
   toast.dismiss();
   await i18n.changeLanguage("es-CL");
 });
-const heading = (name: string) => screen.queryByRole("heading", { level: 3, name });
+const heading = (name: string) => screen.queryByRole("heading", { level: 2, name });
 const inDialog = async (name: string) => within(await screen.findByRole("dialog", { name }));
 
 describe("C13: Sin terminar", () => {
@@ -54,7 +54,7 @@ describe("C13: Sin terminar", () => {
     expect(await rowOf("enero.csv")).toHaveTextContent("28 dic 2026 – 27 ene 2027");
     expect(heading("Importaciones")).not.toBeInTheDocument();
     await press("Continuar con cartola-dic.csv");
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Revisar importación" }));
     expect(at()).toBe("/import/b-1");
   });
 

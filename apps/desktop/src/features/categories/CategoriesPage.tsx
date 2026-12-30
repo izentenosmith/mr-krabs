@@ -66,7 +66,8 @@ export function CategoriesPage() {
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [renaming, setRenaming] = useState<Renaming | null>(null);
   const [focusRequest, setFocusRequest] = useState<TreegridFocus | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+  /** The last reorder, read out in the language shown. */
+  const [moved, setMoved] = useState<{ name: string; n: number; m: number } | null>(null);
   // "Nueva categoría" takes focus once the tree has re-rendered without the removed rows, so
   // nothing unmounting with them (a row's menu restoring focus to its trigger) takes it back.
   const [focusNew, setFocusNew] = useState(false);
@@ -267,11 +268,11 @@ export function CategoriesPage() {
     const target = moveTarget(nodes, kind, node.id, direction, showArchived);
     if (!target) return;
     movePending.current = true;
-    setAnnouncement("");
+    setMoved(null);
     try {
       await api.category.move({ id: node.id, parentId: target.parentId, index: target.index });
       movedAt.current = queryClient.getQueryState(categoryTreeKey)?.dataUpdateCount ?? 0;
-      setAnnouncement(t("categories.position", { name: node.name, n: target.position, m: target.of }));
+      setMoved({ name: node.name, n: target.position, m: target.of });
       // A failed refetch blocks the next move until one succeeds, so it is said (DEC-57).
       await refresh({ throwOnError: true });
     } catch (raw) {
@@ -410,14 +411,13 @@ export function CategoriesPage() {
           variant="ghost"
           size="sm"
           className="self-end"
-          aria-pressed={showArchived}
           onClick={() => setShowArchived((s) => !s)}
         >
           {t(showArchived ? "categories.hideArchived" : "categories.showArchived")}
         </Button>
       </div>
       <div aria-live="polite" className="sr-only">
-        {announcement}
+        {moved && t("categories.position", moved)}
       </div>
       {dialog?.type === "create" && (
         <CreateCategoryDialog

@@ -502,6 +502,6 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     const cell = within(screen.getByRole("row", { name: /^Supermercado/ })).getAllByRole("gridcell")[6]!;
     act(() => cell.focus());
     fireEvent.keyDown(cell, { key: "1", metaKey: true });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Calendario" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Calendario" })).toHaveFocus());
   });
 });

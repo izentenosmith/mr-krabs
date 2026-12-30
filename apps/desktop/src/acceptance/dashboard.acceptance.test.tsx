@@ -12,10 +12,12 @@ import {
   type ReportCategoryDto,
 } from "@mr-krabs/api-client";
 
+import i18n from "@/i18n";
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
 import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
+import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
@@ -199,7 +201,11 @@ describe("Resumen (REQ-30)", () => {
     expect(within(screen.getByRole("tooltip")).getByText("Noviembre 2026")).toBeInTheDocument();
     fireEvent.keyDown(group, { key: "ArrowLeft" });
     expect(within(screen.getByRole("tooltip")).getByText("Octubre 2026")).toBeInTheDocument();
-    expect(screen.getByText(/^octubre 2026: ingresos/)).toHaveAttribute("aria-live", "polite");
+    const heard = screen.getByText(/^octubre 2026: ingresos/);
+    expect(heard).toHaveAttribute("aria-live", "polite");
+    await act(() => i18n.changeLanguage("en")); // F8: it follows the language
+    expect(heard).toHaveTextContent(/^October 2026: income/);
+    await act(() => i18n.changeLanguage("es-CL"));
     fireEvent.keyDown(group, { key: "Home" });
     expect(within(screen.getByRole("tooltip")).getByText("Diciembre 2025")).toBeInTheDocument();
     fireEvent.keyDown(group, { key: "Escape" });
@@ -229,9 +235,16 @@ describe("Resumen (REQ-30)", () => {
     await waitFor(() =>
       expect(api.report.cashFlow).toHaveBeenLastCalledWith({ from: "2025-11", to: "2026-10", view: "combined" }),
     );
-    expect(screen.getByRole("button", { name: /^Ir al período actual/ })).toHaveTextContent("Octubre 2026");
+    expect(screen.getByRole("button", { name: /^Octubre 2026, ir al período actual/ })).toHaveTextContent("Octubre 2026");
     const next = await screen.findByRole("group", { name: /^Flujo de caja de noviembre 2025 a octubre 2026/ });
     expect(next).toHaveFocus();
+  });
+
+  it("T1: the titles of Flujo de caja and Gastos are read with a separation before their period", async () => {
+    renderApp("/");
+    expect(await screen.findByRole("heading", { level: 2, name: "Flujo de caja · dic 2025 – nov 2026" })).toBeInTheDocument();
+    const spending = screen.getByRole("heading", { level: 2, name: "Gastos por grupo · noviembre 2026" });
+    expect(within(spending).getByText("·")).toHaveClass("sr-only");
   });
 
   it("Gastos por grupo lists the top-level groups in order with bars from the share, credits without one", async () => {
@@ -246,7 +259,11 @@ describe("Resumen (REQ-30)", () => {
     expect(bar.style.getPropertyValue("--share-bp")).toBe("7500");
     expect(within(rows[0]!).getByText("75,0 %")).toBeInTheDocument();
     expect(within(rows[2]!).queryByTestId("share-bar")).toBeNull(); // a credit draws no bar
-    expect(within(rows[2]!).getByText("crédito")).toBeInTheDocument();
+    // Its row's link opens the explanation, so the word takes no tab stop (DS-16).
+    expect(within(rows[2]!).getByText("crédito")).not.toHaveAttribute("tabindex");
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => within(rows[2]!).getByRole("link").focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Las devoluciones superaron los gastos");
   });
 
   it("X-907: percentages follow the active language at once, without asking Rust again", async () => {
@@ -362,7 +379,7 @@ describe("Resumen (REQ-30)", () => {
     fireEvent.keyDown(group, { key: "ArrowLeft" });
     fireEvent.keyDown(group, { key: "Enter" });
     expect(await screen.findByText("No hay montos en este período.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Ir al período actual/ })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: /período actual/ })).toHaveFocus());
   });
 
   it("F4: a failed background refetch keeps the chart and tiles on screen", async () => {
@@ -398,6 +415,18 @@ describe("Resumen (REQ-30)", () => {
     }
     const gastosTile = screen.getAllByText("Gastos").find((el) => el.tagName === "P")!.parentElement!;
     expect(within(gastosTile).getByText("crédito")).toBeInTheDocument();
+    // DS-16: nothing in the tile takes focus, so the word itself is the tab stop of its explanation.
+    const word = within(gastosTile).getByText("crédito");
+    expect(word).toHaveAttribute("tabindex", "0");
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => word.focus());
+    expect(await screen.findByRole("tooltip", { name: "Las devoluciones superaron los gastos" })).toBeInTheDocument();
+    act(() => word.blur());
+    // The same in the table view, whose rows have no control either.
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    const table = await screen.findByRole("table", { name: /^Flujo de caja, / });
+    expect(within(table).getByText("crédito")).toHaveAttribute("tabindex", "0");
+    expect(document.querySelector("main [title]")).toBeNull();
   });
 
   it("F35: End and ⌘→ jump to the last month, ⌘← to the first", async () => {
@@ -510,7 +539,7 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     const group = await plot();
     act(() => group.focus());
     fireEvent.keyDown(group, { key: "1", metaKey: true });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus());
   });
 });
 
@@ -546,5 +575,33 @@ describe("X-214: a cut group name in Gastos por grupo shows a tooltip (DEC-247, 
     fireEvent.mouseOver(link);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+describe("A1 — axe on Resumen (REQ-908)", () => {
+  it("the chart with a month's tooltip open", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "ArrowLeft" });
+    screen.getByRole("tooltip");
+    await expectNoAxeViolations();
+  });
+
+  it("the table view", async () => {
+    renderApp("/");
+    await plot();
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    await screen.findByRole("table", { name: /^Flujo de caja/ });
+    await expectNoAxeViolations();
+  });
+
+  it("the cash flow error, with spending not available", async () => {
+    api.report.cashFlow.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.report.spending.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"));
+    renderApp("/");
+    await screen.findByRole("button", { name: "Reintentar" });
+    await screen.findByText("Aún no disponible");
+    await expectNoAxeViolations();
   });
 });

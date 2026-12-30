@@ -28,7 +28,7 @@ Categorías                    [Gastos | Ingresos]   [Reglas]   [+ Nueva categor
   its last row does, a long one is bounded by the window and scrolls inside the card's grid
   region, and "Mostrar archivadas" sits right under the card. Other grid pages keep §5.
 - Under the card, right-aligned: the ghost small toggle "Mostrar archivadas" / "Ocultar
-  archivadas" with `aria-pressed`, as MASTER §5.1.
+  archivadas", as MASTER §5.1.
 
 ## The tree
 

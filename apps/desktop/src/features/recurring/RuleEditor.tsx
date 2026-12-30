@@ -47,6 +47,8 @@ const INVALID = "errors.field.invalid";
 const present = (s: string) => s.trim() !== "";
 /** A whole number typed as text (shape only; the range is Rust's check). */
 const wholeNumber = (s: string) => /^\d+$/.test(s.trim());
+/** What a typed number counts as in a text: 0, so the plural, while it is not a whole number. */
+const countOf = (s: string) => (wholeNumber(s) ? Number(s) : 0);
 
 const schema = z
   .object({
@@ -318,6 +320,7 @@ export function RuleEditor({
   const kind = watch("kind");
   const freq = watch("freq");
   const mode = watch("mode");
+  const interval = watch("interval");
   const windowDays = watch("windowDays");
   const transfer = kind === "transfer";
   const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency;
@@ -497,7 +500,7 @@ export function RuleEditor({
                 </select>
               </Field>
               <Field label={t("recurring.editor.every")} error={err("interval")}>
-                <UnitInput {...register("interval")} unit={t(`recurring.editor.unit.${freq}`)} />
+                <UnitInput {...register("interval")} unit={t(`recurring.editor.unit.${freq}`, { count: countOf(interval) })} />
               </Field>
               {freq !== "weekly" && (
                 <Field label={t("recurring.editor.day")} error={err("monthDay")}>
@@ -520,10 +523,10 @@ export function RuleEditor({
             </Field>
             <Field
               label={t("recurring.editor.window")}
-              hint={t("recurring.editor.windowHint", { count: wholeNumber(windowDays) ? Number(windowDays) : 0 })}
+              hint={t("recurring.editor.windowHint", { count: countOf(windowDays) })}
               error={err("windowDays")}
             >
-              <UnitInput {...register("windowDays")} unit={t("recurring.editor.days")} />
+              <UnitInput {...register("windowDays")} unit={t("recurring.editor.days", { count: countOf(windowDays) })} />
             </Field>
             <fieldset className="grid gap-3">
               <legend className="mb-1.5 text-sm font-medium">{t("recurring.editor.amount")}</legend>

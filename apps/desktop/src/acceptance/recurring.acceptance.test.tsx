@@ -16,6 +16,7 @@ import {
 import { launchBanner } from "@/features/recurring/bannerState";
 import i18n from "@/i18n";
 import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
+import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
@@ -220,7 +221,7 @@ afterEach(() => vi.clearAllMocks());
 
 const page = async () => {
   renderApp("/recurring");
-  return screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+  return screen.findByRole("heading", { level: 1, name: "Recurrentes" });
 };
 /** The pointer over `el` shows `hint` in the app's tooltip, never the system's. */
 async function explains(el: HTMLElement, hint: string) {
@@ -545,10 +546,10 @@ describe("launch banner (AC9)", () => {
       expect(screen.getAllByRole("status").some((s) => s.textContent === "Tienes 2 movimientos recurrentes pendientes desde la última vez.")).toBe(true),
     );
     fireEvent.click(screen.getByRole("link", { name: "Revisar" }));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Recurrentes" })).toHaveFocus());
     expect(screen.queryByText(/pendientes desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     expect(screen.queryByText(/pendientes desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
   });
 
@@ -558,13 +559,13 @@ describe("launch banner (AC9)", () => {
     await screen.findByText("Tienes 1 movimiento recurrente pendiente desde la última vez.", { selector: "p" });
     fireEvent.click(screen.getByRole("button", { name: "Ocultar aviso" }));
     expect(screen.queryByText(/pendiente desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus();
   });
 
   it("never shows for NOT_IMPLEMENTED or an error", async () => {
     api.recurring.sinceLastRun.mockRejectedValue(NA());
     renderApp("/");
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     await act(async () => {});
     expect(screen.queryByRole("link", { name: "Revisar" })).not.toBeInTheDocument();
   });
@@ -661,7 +662,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     renderApp("/");
     const card = await screen.findByRole("region", { name: "Próximos" });
     fireEvent.click(await within(card).findByRole("link", { name }));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Visa Banco" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Visa Banco" })).toHaveFocus());
   });
 
   it("an installment inside a listed card payment says so under its name, its amount muted", async () => {
@@ -943,7 +944,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     const qc = testQueryClient();
     api.recurring.candidates.mockResolvedValueOnce([candidate]).mockResolvedValue([]);
     renderApp("/recurring", qc);
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     const dialog = await openPost(1);
     const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200");
     fireEvent.click(pick);
@@ -957,7 +958,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     api.recurring.candidates.mockResolvedValue([candidate]);
     api.recurring.post.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
     renderApp("/recurring", qc);
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     const dialog = await openPost(1);
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
     expect(
@@ -975,7 +976,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     api.recurring.candidates.mockResolvedValue([candidate, other]);
     api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
     renderApp("/recurring", qc);
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     const dialog = await openPost(1);
     fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
@@ -1062,7 +1063,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     try {
       api.recurring.detect.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { from: "errors.field.invalidRange" }));
       renderApp("/recurring");
-      await screen.findByRole("heading", { level: 2, name: "Recurring" });
+      await screen.findByRole("heading", { level: 1, name: "Recurring" });
       fireEvent.click(screen.getByRole("button", { name: "Find patterns" }));
       await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith("The start date is after the end date; choose another"));
       const since = screen.getByRole("region", { name: "Since last time" });
@@ -1106,11 +1107,11 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     await page();
     fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
     fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     await act(async () => fail(new ApiError("INTERNAL", "x")));
     expect(toastSpy.error).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("link", { name: "Recurrentes" }));
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     await act(async () => {});
     expect(screen.queryByRole("region", { name: "Sugerencias" })).not.toBeInTheDocument();
   });
@@ -1129,7 +1130,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
   it("AC9: no pending occurrences, no banner", async () => {
     pending = [];
     renderApp("/");
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     await waitFor(() => expect(api.recurring.sinceLastRun).toHaveBeenCalled());
     await act(async () => {});
     expect(screen.queryByRole("link", { name: "Revisar" })).not.toBeInTheDocument();
@@ -1290,7 +1291,7 @@ describe("Iteration 2 minors", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await act(() => new Promise((r) => setTimeout(r, 20)));
-    expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Recurrentes" })).toHaveFocus();
   });
 
   it("F12: a refetch that fails for both cards after an action says so once", async () => {
@@ -1326,9 +1327,9 @@ describe("Iteration 2 minors", () => {
     const nav = screen.getByRole("link", { name: "Recurrentes" });
     nav.focus();
     fireEvent.click(nav);
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     await act(async () => {});
-    expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).not.toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Recurrentes" })).not.toHaveFocus();
   });
 
   it("F15: an editor opened before accounts and categories load shows the rule's once they arrive", async () => {
@@ -1593,7 +1594,7 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
     await waitFor(() => expect(skip).toHaveFocus());
   });
 
-  const title = () => screen.getByRole("heading", { level: 2, name: "Recurrentes" });
+  const title = () => screen.getByRole("heading", { level: 1, name: "Recurrentes" });
 
   it("D2: focus is on the opener in the same commit that removes the dialog, before any timer runs", async () => {
     await page();
@@ -1977,7 +1978,7 @@ describe("Design P4 — Recurrentes", () => {
     await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
     fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
     const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
-    for (const [label, unit] of [["Cada", "meses"], ["Ventana", "días"]] as const) {
+    for (const [label, unit] of [["Cada", "mes"], ["Ventana", "días"]] as const) {
       const input = d.getByLabelText(label);
       expect(input).toHaveClass("w-16");
       expect(input).not.toHaveClass("w-full");
@@ -1985,9 +1986,29 @@ describe("Design P4 — Recurrentes", () => {
       expect(input).toHaveAttribute("aria-description", unit);
     }
     fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: "yearly" } });
-    expect(d.getByLabelText("Cada").nextElementSibling).toHaveTextContent("años");
+    expect(d.getByLabelText("Cada").nextElementSibling?.textContent).toBe("año");
     const described = document.getElementById(d.getByLabelText("Ventana").getAttribute("aria-describedby")!);
     expect(described).toHaveTextContent(/^Puede llegar hasta/);
+  });
+
+  it("DS-30: the unit is singular beside 1 and plural beside anything else, on screen and for a screen reader", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
+    const says = (label: string, value: string, unit: string) => {
+      const input = d.getByLabelText(label);
+      fireEvent.change(input, { target: { value } });
+      expect(input.nextElementSibling?.textContent).toBe(unit);
+      expect(input).toHaveAttribute("aria-description", unit);
+    };
+    for (const [freq, one, other] of [["weekly", "semana", "semanas"], ["monthly", "mes", "meses"], ["yearly", "año", "años"]] as const) {
+      fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: freq } });
+      says("Cada", "1", one);
+      for (const v of ["2", "0", "", "1,5", "x", "1000000"]) says("Cada", v, other);
+    }
+    says("Ventana", "1", "día");
+    for (const v of ["0", "5", "", "-1"]) says("Ventana", v, "días");
   });
 
   it("DS-13: in both dialogs only the fields scroll, and a refused save's message stays by the buttons", async () => {
@@ -2028,5 +2049,64 @@ describe("Design P4 — Recurrentes", () => {
     expect(dismiss).toHaveFocus();
     expect(dismiss).toHaveAttribute("aria-disabled", "true");
     expect(dismiss).not.toBeDisabled();
+  });
+});
+
+describe("A1 — axe on Recurrentes, the launch banner and Próximos (REQ-908)", () => {
+  const loaded = async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    await within(sinceCard()).findByText("Arriendo · Gasto fijo");
+  };
+
+  it("the page with rules, pending occurrences and suggestions", async () => {
+    api.recurring.detect.mockResolvedValue([suggestion("s-1", "SPOTIFY")]);
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    await screen.findByRole("region", { name: "Sugerencias" });
+    await expectNoAxeViolations();
+  });
+
+  it("the page with no rules and nothing pending", async () => {
+    rules = [];
+    pending = [];
+    await page();
+    await within(rulesCard()).findByText(/Aún no hay reglas/);
+    await within(sinceCard()).findByText(/Todo al día/);
+    await expectNoAxeViolations();
+  });
+
+  it("the Registrar dialog, with a movement to link", async () => {
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    await loaded();
+    fireEvent.click(within(sinceCard()).getAllByRole("button", { name: "Registrar" })[1]!);
+    await within(await screen.findByRole("dialog")).findByLabelText(/ENEL PAGO EN LINEA/);
+    await expectNoAxeViolations();
+  });
+
+  it("the Omitir question", async () => {
+    await loaded();
+    fireEvent.click(within(sinceCard()).getAllByRole("button", { name: "Omitir" })[0]!);
+    await screen.findByRole("dialog", { name: "¿Omitir Arriendo del 5 nov?" });
+    await expectNoAxeViolations();
+  });
+
+  it("a rule's menu, then the Eliminar question", async () => {
+    await loaded();
+    fireEvent.keyDown(within(rulesCard()).getByRole("button", { name: "Más acciones para Arriendo" }), { key: "ArrowDown" });
+    const remove = await screen.findByRole("menuitem", { name: "Eliminar…" });
+    // Alone: the open menu hides the page behind it, and its portal sits outside the landmarks.
+    await expectNoAxeViolations(screen.getByRole("menu"));
+    fireEvent.click(remove);
+    await screen.findByRole("dialog", { name: "Eliminar «Arriendo»" });
+    await expectNoAxeViolations();
+  });
+
+  it("Resumen with the launch banner and Próximos", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule(), light, salary));
+    renderApp("/");
+    await screen.findByText(/pendientes desde la última vez/, { selector: "p" });
+    await within(await screen.findByRole("region", { name: "Próximos" })).findByText("Luz");
+    await expectNoAxeViolations();
   });
 });
