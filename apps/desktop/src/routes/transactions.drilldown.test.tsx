@@ -75,11 +75,15 @@ function treesAnswer(answers: Partial<Record<"expense" | "income", () => Promise
 const fail = (code: "INTERNAL" | "NOT_IMPLEMENTED") => () => Promise.reject(new ApiError(code, "x"));
 const expenseCalls = () => api.category.tree.mock.calls.filter(([a]) => a.kind === "expense").length;
 
+/** The filter line's own "Quitar filtro": an empty filtered list offers one too (DEC-1011). */
+const lineClear = async () =>
+  within((await screen.findByText(/^Filtrado por/)).parentElement!).getByRole("button", { name: "Quitar filtro" });
+
 describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
   it("names the category and the month", async () => {
     renderAt("/transactions?categoryId=g1&month=2026-11");
     expect(await screen.findByText("Filtrado por Comida · noviembre 2026")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Quitar filtro" })).toBeInTheDocument();
+    expect(await lineClear()).toBeInTheDocument();
   });
 
   it.each([
@@ -105,7 +109,8 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
   it("Quitar filtro drops the category and the period, keeps the account, and focuses the title", async () => {
     const history = renderAt("/transactions?accountId=a1&categoryId=g1&month=2026-11");
     await screen.findByText("Filtrado por Comida · noviembre 2026");
-    act(() => fireEvent.click(screen.getByRole("button", { name: "Quitar filtro" })));
+    const clear = await lineClear();
+    act(() => fireEvent.click(clear));
     await waitFor(() => expect(screen.queryByText(/^Filtrado por/)).toBeNull());
     expect(history.location.search).toContain("accountId=a1");
     expect(history.location.search).not.toContain("categoryId");
@@ -117,7 +122,8 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
   it("DEC-65: Quitar filtro replaces the history entry, so Back goes to the page the user came from", async () => {
     const history = renderAt("/transactions?categoryId=g1&month=2026-11", "/calendar");
     await screen.findByText("Filtrado por Comida · noviembre 2026");
-    act(() => fireEvent.click(screen.getByRole("button", { name: "Quitar filtro" })));
+    const clear = await lineClear();
+    act(() => fireEvent.click(clear));
     await waitFor(() => expect(screen.queryByText(/^Filtrado por/)).toBeNull());
     expect(history.location.search).toBe("");
     act(() => history.back());
@@ -131,7 +137,8 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
     await within(accounts).findByRole("option", { name: "Corriente Prueba" });
     fireEvent.change(accounts, { target: { value: "a1" } });
     await waitFor(() => expect(history.location.search).toContain("accountId=a1"));
-    act(() => fireEvent.click(screen.getByRole("button", { name: "Quitar filtro" })));
+    const clear = await lineClear();
+    act(() => fireEvent.click(clear));
     await waitFor(() => expect(history.location.search).toBe("?accountId=a1"));
     act(() => history.back());
     await waitFor(() => expect(history.location.search).toBe("?categoryId=g1&month=2026-11"));
@@ -178,7 +185,7 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
     treesAnswer(answers);
     renderAt(`/transactions?categoryId=${id}&month=2026-11`);
     expect(await screen.findByText("Filtrado por una categoría · noviembre 2026")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Quitar filtro" })).toBeInTheDocument();
+    expect(await lineClear()).toBeInTheDocument();
     expect(screen.queryByText(/ya no existe/)).toBeNull();
   });
 
@@ -192,7 +199,7 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
     let answer!: (v: unknown) => void;
     treesAnswer({ ...others, [slow]: () => new Promise((r) => (answer = r)) });
     renderAt(`/transactions?categoryId=${id}&month=2026-11`);
-    await screen.findByText("Aún no hay transacciones");
+    await screen.findByText("No hay movimientos con este filtro.");
     expect(screen.queryByText(/^Filtrado por/)).toBeNull();
     act(() => answer(trees[slow]));
     expect(await screen.findByText(settled)).toBeInTheDocument();
@@ -225,7 +232,7 @@ describe("Transacciones drill-down filter line (X-22, DEC-61)", () => {
 
   it.each(["day=2026-11-12", "year=2026"])("F6: Quitar filtro drops a %s period too", async (period) => {
     const history = renderAt(`/transactions?accountId=a1&${period}`);
-    const clear = await screen.findByRole("button", { name: "Quitar filtro" });
+    const clear = await lineClear();
     act(() => fireEvent.click(clear));
     await waitFor(() => expect(screen.queryByText(/^Filtrado por/)).toBeNull());
     expect(history.location.search).toBe("?accountId=a1");

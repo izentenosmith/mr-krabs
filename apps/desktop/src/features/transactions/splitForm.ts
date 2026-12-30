@@ -187,12 +187,15 @@ export const alertMessage = (key: string) => {
 export const splitText = (t: TFunction, key: string) =>
   key.startsWith("errors.field.") ? fieldMessage(t, key) : t(key as "tx.split.nobody");
 
+/** The one form-level message that points at the total line, so it goes when that line does. */
+export const TOTAL_LINE_MESSAGE = "tx.split.fixedMismatch";
+
 /** The form-level message for a whole-split refusal (`split: errors.field.<reason>`, K1). */
 export function wholeSplitMessage(reason: string) {
   switch (reason) {
     case "missing":
     case "over":
-      return "tx.split.fixedMismatch";
+      return TOTAL_LINE_MESSAGE;
     case "noSecondPerson":
     case "empty":
     case "noMember":

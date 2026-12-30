@@ -15,6 +15,18 @@ if (typeof document !== "undefined") {
   document.addEventListener("keydown", () => (pointerLast = false), true);
 }
 
+/** The row's cut names, in order, then its explanations, each said once (Design/DEC-1018), for the first name in it alone. */
+function cutList(row: HTMLElement, el: HTMLElement): Item[] | null {
+  const names = [...row.querySelectorAll<HTMLElement>("[data-cut-text]")];
+  const cuts = names.filter(isCut);
+  const explained = names.filter((n) => n.dataset.cutExplanation);
+  if ((cuts[0] ?? explained[0]) !== el) return null;
+  return [
+    ...cuts.map((c) => ({ label: c.dataset.cutLabel ?? null, text: c.textContent ?? "" })),
+    ...[...new Set(explained.map((n) => n.dataset.cutExplanation ?? ""))].map((text) => ({ label: null, text })),
+  ];
+}
+
 type Item = { label: string | null; text: string };
 /** `list`: on keyboard focus, the row's cut names, held by the first of them alone (DEC-259). */
 type Hint = { hover: boolean; focus: boolean; cut: boolean; list: Item[] | null };
@@ -65,18 +77,6 @@ export function CutText({
     const row = el?.closest<HTMLElement>("[data-cut-row]");
     if (!el || !row) return;
     const cut = () => isCut(el);
-    // The row's cut names, in order, then its explanations (Design/DEC-1018); only the first
-    // name in it holds the list.
-    const cutList = () => {
-      const names = [...row.querySelectorAll<HTMLElement>("[data-cut-text]")];
-      const cuts = names.filter(isCut);
-      const explained = names.filter((n) => n.dataset.cutExplanation);
-      if ((cuts[0] ?? explained[0]) !== el) return null;
-      return [
-        ...cuts.map((c) => ({ label: c.dataset.cutLabel ?? null, text: c.textContent ?? "" })),
-        ...explained.map((n) => ({ label: null, text: n.dataset.cutExplanation ?? "" })),
-      ];
-    };
     const alone = () => row.querySelectorAll("[data-cut-text]").length === 1;
     const over = (e: Event) =>
       setHint((h) => ({ ...h, hover: alone() || el.contains(e.target as Node), cut: cut() }));
@@ -91,7 +91,7 @@ export function CutText({
       // reached by keyboard or by a click (DEC-275).
       if ((e.target as Element).matches("input, select, textarea"))
         setHint((h) => ({ ...h, focus: false, list: null }));
-      else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList() }));
+      else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList(row, el) }));
     };
     const focusOut = (e: FocusEvent) => {
       if (!row.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false, list: null }));
@@ -114,6 +114,26 @@ export function CutText({
       document.removeEventListener("keydown", key);
     };
   }, []);
+
+  // A row's button takes its width once the row holds focus or the pointer, and may cut a name only
+  // then (X-1016), and a refetch may rename one: while either lasts, the names are read again whenever
+  // their width or their text changes.
+  const isActive = hint.focus || hint.hover;
+  useEffect(() => {
+    const el = ref.current;
+    const row = el?.closest<HTMLElement>("[data-cut-row]");
+    if (!isActive || !el || !row) return;
+    const read = () =>
+      setHint((h) => (h.focus || h.hover ? { ...h, cut: isCut(el), list: h.focus ? cutList(row, el) : null } : h));
+    const widths = new ResizeObserver(read);
+    for (const name of row.querySelectorAll("[data-cut-text]")) widths.observe(name);
+    const texts = new MutationObserver(read);
+    texts.observe(row, { subtree: true, childList: true, characterData: true });
+    return () => {
+      widths.disconnect();
+      texts.disconnect();
+    };
+  }, [isActive]);
 
   // While the row holds keyboard focus only its list shows; otherwise the hovered cut name.
   const open = hint.focus ? (hint.list?.length ?? 0) > 0 : hint.hover && (hint.cut || !!explanation);
