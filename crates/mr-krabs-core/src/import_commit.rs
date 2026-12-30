@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use mrk_money::format_plain_es_cl;
 use mrk_store::{
-    ImportBatchRow, ImportCandidateRow, ImportChangeRow, ImportOutcome, ImportRowRow,
+    AccountRow, ImportBatchRow, ImportCandidateRow, ImportChangeRow, ImportOutcome, ImportRowRow,
     ImportRowShareRow, PostingRow, StoreError, Visibility, Write,
 };
 
@@ -52,6 +52,24 @@ struct Written {
     accounts: Vec<String>,
     /// What it changed in rows that were there before.
     changes: Vec<Change>,
+}
+
+/// What all the rows of an import did.
+struct Recorded {
+    accounts: HashSet<String>,
+    vis: Visibility,
+    changes: Vec<ImportChangeRow>,
+}
+
+impl Recorded {
+    fn add(&mut self, account: &AccountRow, written: Written) {
+        self.accounts.insert(account.id.clone());
+        self.accounts.extend(written.accounts);
+        if written.vis == Visibility::Private {
+            self.vis = Visibility::Private;
+        }
+        units(&mut self.changes, written.changes);
+    }
 }
 
 struct Change {
@@ -158,7 +176,7 @@ impl App {
         }
         let rows = show_all(&review.rows, &review.context)?;
         let now = self.candidates_of(&review.rows)?;
-        let mut back = changed_since(&before.rows, &rows, shown, &now);
+        let back = changed_since(&before.rows, &rows, shown, &now);
         if !back.is_empty() {
             return Err(Stop::NeedsReview(back));
         }
@@ -169,65 +187,16 @@ impl App {
             false => Vec::new(),
         };
         run.step(ImportStep::Saving, u32::try_from(rows.len()).ok())?;
-        let mut order: Vec<&Shown<'_>> = rows.iter().collect();
-        // By day, so that those of one day stay in the file's order.
-        order.sort_by_key(|s| (&s.row.txn_date, s.row.row_no));
         let mut batch = ImportBatchRow {
             status: wire(ImportStatus::Committed),
             committed_at: Some(format!("{:.6}", jiff::Timestamp::now())),
             ..review.batch.clone()
         };
-        let mut accounts = HashSet::from([review.default_account.id.clone()]);
-        let mut vis = Visibility::Household;
-        let mut changes = Vec::new();
-        // The rows of a workbook that are the other side of a transfer of its own, once that one is
-        // recorded, with its transaction.
-        let mut sides: HashMap<String, String> = HashMap::new();
-        for (done, row) in (1..).zip(order) {
-            let side = sides.get(&row.row.id);
-            let written = match side {
-                // The transaction is this import's own, so its undo has nothing to put back.
-                Some(entry_id) => self.join(w, &review, row, entry_id).map(|written| {
-                    Some(Written {
-                        changes: Vec::new(),
-                        ..written
-                    })
-                }),
-                None => self.write_row(w, &review, row, &now),
-            };
-            let written = match written {
-                Ok(written) => written,
-                Err(e) if e.code == ErrorCode::Internal => return Err(e.into()),
-                // What it uses isn't what it was. The others are tried, to name them all.
-                Err(e) => {
-                    tracing::debug!(row = %row.row.id, code = ?e.code, "a row goes back");
-                    back.push(row.row.id.clone());
-                    continue;
-                }
-            };
-            let count = match (side, row.is_new(), row.is_written()) {
-                (None, true, _) => &mut batch.created_count,
-                (Some(_), ..) | (None, false, true) => &mut batch.merged_count,
-                (None, false, false) => &mut batch.skipped_count,
-            };
-            *count += 1;
-            self.keep_row(w, &review, row, side.is_some(), written.as_ref())?;
-            if let Some(written) = written {
-                if let Some(other) = &row.row.outcome.paired_row_id {
-                    sides.insert(other.clone(), written.entry_id.clone());
-                }
-                accounts.insert(review.account_of(row.row)?.id.clone());
-                if written.vis == Visibility::Private {
-                    vis = Visibility::Private;
-                }
-                accounts.extend(written.accounts);
-                units(&mut changes, written.changes);
-            }
-            run.advance(done)?;
-        }
-        if !back.is_empty() {
-            return Err(Stop::NeedsReview(back));
-        }
+        let Recorded {
+            accounts,
+            mut vis,
+            mut changes,
+        } = self.write_rows(w, &review, &rows, &now, run, &mut batch)?;
         for opening in &openings {
             self.set_opening(w, &opening.account_id, Some(opening.after))?;
             let change = Change {
@@ -253,6 +222,80 @@ impl App {
         w.clear_import_review(&batch.id)?;
         w.commit_import_batch(&batch, vis)?;
         Ok(())
+    }
+
+    /// Writes every row, by day, and counts them in `batch`; or says which ones go back.
+    fn write_rows(
+        &self,
+        w: &Write<'_>,
+        review: &OpenReview,
+        rows: &[Shown<'_>],
+        candidates: &Candidates,
+        run: &ImportRun,
+        batch: &mut ImportBatchRow,
+    ) -> Result<Recorded, Stop> {
+        let mut order: Vec<&Shown<'_>> = rows.iter().collect();
+        // By day, so that those of one day stay in the file's order.
+        order.sort_by_key(|s| (&s.row.txn_date, s.row.row_no));
+        let mut recorded = Recorded {
+            accounts: HashSet::from([review.default_account.id.clone()]),
+            vis: Visibility::Household,
+            changes: Vec::new(),
+        };
+        let mut back = Vec::new();
+        // The rows of a workbook that are the other side of a transfer of its own, once that one is
+        // recorded, with its transaction.
+        let mut sides: HashMap<String, String> = HashMap::new();
+        for (done, row) in (1..).zip(order) {
+            let side = sides.get(&row.row.id);
+            let written = match side {
+                Some(entry_id) => self.join_own(w, review, row, entry_id).map(Some),
+                None => self.write_row(w, review, row, candidates),
+            };
+            let written = match written {
+                Ok(written) => written,
+                Err(e) if e.code == ErrorCode::Internal => return Err(e.into()),
+                // What it uses isn't what it was. The others are tried, to name them all.
+                Err(e) => {
+                    tracing::debug!(row = %row.row.id, code = ?e.code, "a row goes back");
+                    back.push(row.row.id.clone());
+                    continue;
+                }
+            };
+            let count = match (side, row.is_new(), row.is_written()) {
+                (None, true, _) => &mut batch.created_count,
+                (Some(_), ..) | (None, false, true) => &mut batch.merged_count,
+                (None, false, false) => &mut batch.skipped_count,
+            };
+            *count += 1;
+            self.keep_row(w, review, row, side.is_some(), written.as_ref())?;
+            if let Some(written) = written {
+                if let Some(other) = &row.row.outcome.paired_row_id {
+                    sides.insert(other.clone(), written.entry_id.clone());
+                }
+                recorded.add(review.account_of(row.row)?, written);
+            }
+            run.advance(done)?;
+        }
+        match back.is_empty() {
+            true => Ok(recorded),
+            false => Err(Stop::NeedsReview(back)),
+        }
+    }
+
+    /// Joins the transfer that another row of this same import recorded. Undoing the import deletes
+    /// it, so there is nothing to put back.
+    fn join_own(
+        &self,
+        w: &Write<'_>,
+        review: &OpenReview,
+        shown: &Shown<'_>,
+        entry_id: &str,
+    ) -> Result<Written, ApiError> {
+        Ok(Written {
+            changes: Vec::new(),
+            ..self.join(w, review, shown, entry_id)?
+        })
     }
 
     /// Deletes the rows of a workbook's months and labels that don't come in.
