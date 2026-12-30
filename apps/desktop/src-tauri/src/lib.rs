@@ -1,8 +1,9 @@
 //! Tauri shell: windowing, OS paths and command wiring only (ADR-0002).
 //! Every command deserializes its input, delegates to `mr_krabs_core`, and returns.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use mr_krabs_core::api::{AccountChangeDto, JoinCodeInput, PairingDto, SyncStatusDto};
 use mr_krabs_core::api::{
     AccountDetailDto, AccountDto, AccountInput, AccountListQuery, AccountSummaryDto, BootstrapDto,
     BreakdownDto, BudgetCellDto, BudgetCopyInput, BudgetMatrixDto, BudgetMatrixQuery,
@@ -37,10 +38,13 @@ use mr_krabs_core::api::{
     ReimbursementInput, SettleUpDto, SettlementInput, SplitPreviewDto, SplitPreviewInput,
 };
 use mr_krabs_core::api::{TxEditDetailsInput, TxExportCsvDto, TxExportCsvInput};
-use mr_krabs_core::{ApiError, App, HealthDto, ImportControl, MoneyDto, MoneyInput};
-use tauri::{Emitter, Manager, State};
+use mr_krabs_core::{
+    ApiError, App, HealthDto, ImportControl, KeyStore, KeyStoreError, Machine, MoneyDto,
+    MoneyInput, StoredKey, SyncNetwork, SyncService,
+};
+use tauri::{Emitter, Manager, RunEvent, State};
 
-type Core = Mutex<App>;
+type Core = Arc<Mutex<App>>;
 
 fn with_core<T>(
     core: &State<'_, Core>,
@@ -692,6 +696,72 @@ fn import_cancel(imports: State<'_, ImportControl>) -> bool {
     imports.cancel()
 }
 
+#[tauri::command(async)]
+fn sync_pair_changes(core: State<'_, Core>) -> Result<Vec<AccountChangeDto>, ApiError> {
+    with_core(&core, App::sync_pair_changes)
+}
+
+#[tauri::command(async)]
+fn sync_pair_start(sync: State<'_, SyncService>) -> Result<PairingDto, ApiError> {
+    sync.pair_start()
+}
+
+#[tauri::command(async)]
+fn sync_join_start(sync: State<'_, SyncService>) -> Result<PairingDto, ApiError> {
+    sync.join_start()
+}
+
+#[tauri::command(async)]
+fn sync_unpair(sync: State<'_, SyncService>) -> Result<SyncStatusDto, ApiError> {
+    sync.unpair()
+}
+
+// The rest of pairing never waits for the app, the network or the key store.
+
+#[tauri::command]
+fn sync_status(sync: State<'_, SyncService>) -> SyncStatusDto {
+    sync.status()
+}
+
+#[tauri::command]
+fn sync_join_code(
+    sync: State<'_, SyncService>,
+    input: JoinCodeInput,
+) -> Result<PairingDto, ApiError> {
+    sync.join_code(input)
+}
+
+#[tauri::command]
+fn sync_join_confirm(sync: State<'_, SyncService>) -> Result<PairingDto, ApiError> {
+    sync.join_confirm()
+}
+
+#[tauri::command]
+fn sync_pairing(sync: State<'_, SyncService>) -> Option<PairingDto> {
+    sync.pairing()
+}
+
+#[tauri::command]
+fn sync_pair_cancel(sync: State<'_, SyncService>) -> Option<PairingDto> {
+    sync.pair_cancel()
+}
+
+/// No place for this Mac's key yet (REQ-804): a pairing ends before it begins.
+struct NoKeyStore;
+
+impl KeyStore for NoKeyStore {
+    fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
+        Err(KeyStoreError::Unavailable)
+    }
+    fn save(&self, _: &StoredKey) -> Result<(), KeyStoreError> {
+        Err(KeyStoreError::Unavailable)
+    }
+    /// It never has one.
+    fn delete(&self) -> Result<(), KeyStoreError> {
+        Ok(())
+    }
+}
+
 /// Daily-rotated local log file; no remote sink (docs/02-architecture.md). `RUST_LOG`
 /// overrides the default level. Never log amounts or descriptions at `info`.
 /// A logging failure must not stop the app from opening, so it is reported and skipped.
@@ -738,7 +808,13 @@ pub fn run() {
                 let _ = handle.emit("import:progress", progress);
             });
             app.manage(imports);
-            app.manage(Mutex::new(core));
+            let core: Core = Arc::new(Mutex::new(core));
+            let machine = Machine {
+                keys: Arc::new(NoKeyStore),
+                computer_name: String::new(),
+            };
+            app.manage(SyncService::new(core.clone(), machine, SyncNetwork::home()));
+            app.manage(core);
             Ok(())
         })
         // Keep in step with mr_krabs_core::commands::COMMANDS.
@@ -840,7 +916,24 @@ pub fn run() {
             suggestion_restore,
             import_progress,
             import_cancel,
+            sync_status,
+            sync_pair_changes,
+            sync_pair_start,
+            sync_join_start,
+            sync_join_code,
+            sync_join_confirm,
+            sync_pairing,
+            sync_pair_cancel,
+            sync_unpair,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Mr Krabs");
+        .build(tauri::generate_context!())
+        .expect("error while running Mr Krabs")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                // The other Mac hears that this one goes. There is none if the app couldn't start.
+                if let Some(sync) = app.try_state::<SyncService>() {
+                    sync.close();
+                }
+            }
+        });
 }

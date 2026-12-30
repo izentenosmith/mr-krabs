@@ -54,7 +54,7 @@ flowchart TB
 
 ## Repository layout
 
-Target layout. Not there yet: `src-tauri/src/commands/` and `adapters/` (the shell is still one `lib.rs`), the AI providers (M6), and the sync protocol and transport (M7, M8).
+Target layout. Not there yet: `src-tauri/src/commands/` and `adapters/` (the shell is still one `lib.rs`), and the AI providers (M6). The two sync crates are there, but nothing syncs yet (M7, M8).
 
 ```text
 mr-krabs/
@@ -66,7 +66,8 @@ mr-krabs/
 │   ├── mrk-store/                # rusqlite repositories, import staging, change log, migrations (*.sql, no triggers)
 │   ├── mrk-import/               # File readers: CSV, XLSX, XLS, PDF and the rate CSV
 │   ├── mrk-ai/                   # Optional LLM extraction: today only the provider type; behind a cargo feature from M6
-│   ├── mrk-sync/                 # HLC, protocol, mDNS, Noise transport, pairing (the change log is written by mrk-store)
+│   ├── mrk-sync/                 # HLC, exchange contract, merge rules, positions, batch format; no network, no storage (mrk-store writes the change log, mr-krabs-core implements the exchange)
+│   ├── mrk-net/                  # Finds the other Mac (its own mDNS), pairs by typed code, encrypted sessions (Noise); depends on no other mrk crate
 │   └── mr-krabs-core/            # Facade: application services + DTOs + command catalogue
 ├── apps/
 │   ├── devserver/                # Dev-only HTTP shell over the core (docker compose `back`, ADR-0007)
@@ -106,13 +107,14 @@ flowchart LR
     import[mrk-import]
     ai["mrk-ai<br/>(types only until M6)"]
     sync[mrk-sync]
+    net[mrk-net]
     core[mr-krabs-core]
     tauri[src-tauri]
 
     domain --> money
-    store -- "HLC" --> sync
+    store --> sync
     import --> domain & money
-    core --> store & import & ai & sync & domain & money
+    core --> store & import & ai & sync & net & domain & money
     tauri --> core
     devserver["devserver<br/>(dev only)"] --> core
 ```
@@ -163,7 +165,9 @@ The UI refreshes its own queries. An event for changes it didn't ask for, `ledge
 - Tauri main thread: UI/IPC.
 - **Until M7** the core is synchronous: the shell holds one `App` (one SQLite connection, WAL) behind a `Mutex`, and every `App` method is one call and one SQL transaction. Commands that can take long, such as imports, backups and the CSV export, run off the main thread, so the window keeps responding. `import_progress` and `import_cancel` answer without waiting for that lock, and the shell emits `import:progress` meanwhile.
 - **From M7** (sync), the core moves onto a **tokio** runtime owned by the shell: one **writer** connection (serialized through an `mpsc` actor) + a small pool of **read** connections (WAL allows concurrent reads). The `App` API stays the same, so callers don't change.
-- Sync engine is a background task: mDNS browser/advertiser, TCP listener, per-peer session tasks.
+- Pairing (M8) runs beside the `App`, in `SyncService`, on ordinary threads. Each shell gives it a `KeyStore`, the computer's name and the network to use. Its commands start something or read a state, and return; the threads wait for the network, the key store and the two people. They take the `App` only for one short transaction, so `sync_status` and `sync_pairing` answer while an import holds it.
+- Locks are taken in this order: the `App`, the service's state, what is known of the paired Mac. Nobody asks for the `App` while holding the state.
+- The rest of the sync engine will be a background task too.
 - AI extraction runs as a cancellable background job emitting progress events.
 
 ## Deployment view
@@ -173,11 +177,11 @@ flowchart LR
     subgraph HomeLAN["Home Wi-Fi / LAN"]
         subgraph MacA["Mac A (you)"]
             AppA[Mr Krabs.app] --- DBA[(mrkrabs.sqlite)]
-            AppA --- KCA[Keychain: device key, DB key]
+            AppA --- KCA["The shell's key store: device key<br/>Keychain: DB key"]
         end
         subgraph MacB["Mac B (partner)"]
             AppB[Mr Krabs.app] --- DBB[(mrkrabs.sqlite)]
-            AppB --- KCB[Keychain]
+            AppB --- KCB["The same"]
         end
         AppA <-- "_mrkrabs._tcp mDNS<br/>Noise XX over TCP" --> AppB
     end

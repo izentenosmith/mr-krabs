@@ -331,6 +331,67 @@ fn a_joiner_proves_a_code_to_three_macs_and_no_more() {
     guessing.join().unwrap();
 }
 
+/// What a person is told after a wrong code, whichever Mac it was proved to.
+#[test]
+fn a_joiner_tells_how_often_a_code_can_still_be_proved() {
+    let (one, other) = (host(Limits::default()), host(Limits::default()));
+    let is_free = |code: &&str| [&one, &other].iter().all(|h| h.code().digits() != *code);
+    let mut free = ["111111", "222222", "333333", "444444"]
+        .iter()
+        .copied()
+        .filter(is_free);
+    let (typed, untyped) = (free.next().unwrap(), free.next().unwrap());
+    let (typed, untyped) = (Code::parse(typed).unwrap(), Code::parse(untyped).unwrap());
+    let mut joiner = Joiner::new(&mac(2), Limits::default()).unwrap();
+    assert_eq!(joiner.tries_left(&typed), 3);
+
+    // Nobody there: nothing was proved.
+    let nobody = std::net::TcpListener::bind(local())
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    joiner.next(nobody, &typed).unwrap_err();
+    assert_eq!(joiner.tries_left(&typed), 3);
+
+    for (host, left) in [(&one, 2), (&other, 1), (&one, 0)] {
+        let told = joiner.next(host.local_address(), &typed).err();
+        assert_eq!(told, Some(PairingError::WrongCode));
+        assert_eq!(joiner.tries_left(&typed), left);
+    }
+    assert_eq!(joiner.tries_left(&untyped), 3);
+}
+
+/// A person who closes the window and types the same code again gives a false Mac no more guesses,
+/// for as long as the code can be good (T1).
+#[test]
+fn the_tries_of_a_code_outlast_the_joiner_until_the_code_has_ended() {
+    let host = host(Limits::default());
+    let (typed, tries) = (wrong(&host), Tries::default());
+    let limits = Limits {
+        code_life: ms(3_000),
+        ..Limits::default()
+    };
+    let joiner = || Joiner::counting_in(&tries, &mac(2), limits.clone()).unwrap();
+    let start = Instant::now();
+    for left in [2, 1, 0] {
+        let mut joiner = joiner();
+        let told = joiner.next(host.local_address(), &typed).err();
+        assert_eq!(told, Some(PairingError::WrongCode));
+        assert_eq!(joiner.tries_left(&typed), left);
+    }
+    let other = crate::pairing::macs::host(Limits::default());
+    let mut last = joiner();
+    let told = last.next(other.local_address(), &typed).err();
+    assert_eq!(told, Some(PairingError::CodeGone));
+    assert_eq!(other.tries_left(), 3, "it was dialled");
+    assert!(start.elapsed() < ms(3_000), "too slow to tell");
+
+    // The code was made before it was first typed, so by now it is dead.
+    std::thread::sleep(ms(3_100).saturating_sub(start.elapsed()) + ms(500));
+    assert_eq!(last.tries_left(&typed), 3);
+    assert!(join(other.local_address(), other.code(), Limits::default()).is_ok());
+}
+
 /// Whoever speaks now and then can't make it longer either.
 #[test]
 fn an_attempt_has_one_limit_for_all_of_it_on_each_side() {

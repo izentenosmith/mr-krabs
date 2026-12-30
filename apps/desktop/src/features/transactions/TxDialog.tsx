@@ -622,7 +622,7 @@ function TxForm({
       const onReason = (reason: string) => {
         if (reason === "householdAccount") {
           setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
-          setFocus(sourceField);
+          refused();
         } else if (reason === "notAnExpense") {
           setTypeError("errors.field.notAnExpense");
           focusType();
@@ -693,7 +693,10 @@ function TxForm({
       </select>
     </Field>
   );
-  const householdNoteShown = partsShown && householdSource;
+  // Refused with the same words, the field's error says it in the note's place (once).
+  const householdRefused =
+    formState.errors[type === "installment_purchase" ? "cardId" : "accountId"]?.message === "errors.field.householdAccount";
+  const householdNoteShown = partsShown && householdSource && !householdRefused;
   const accountField = (label: string) => (
     <Field key="account" label={label} describedBy={householdNoteShown ? "tx-household-note" : undefined} error={err("accountId")}>
       <select {...register("accountId", { onChange: () => setShareKept(split.on || (refund && shareKept)) })} className={controlClass}>

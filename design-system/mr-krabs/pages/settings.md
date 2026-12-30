@@ -313,7 +313,7 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
    - "Se reemplazarán todos los datos actuales por los del respaldo {archivo}. Se guardará una copia de los datos actuales en la carpeta de la aplicación.";
    - **Contraseña** (`autocomplete="current-password"`);
    - the same can't-be-recovered note, in `text-xs text-muted-foreground`;
-   - footer: "Cancelar" (`outline`, with initial focus, per the destructive-dialog rule) and "Restaurar" (`destructive`).
+   - footer: "Cancelar" (`outline`, with initial focus, as in the dialogs that confirm a deletion) and "Restaurar" (`destructive`).
 3. While submitting: "Restaurando…". The field and buttons are `aria-disabled` and ignore input, and the form has `aria-busy`. They are never native `disabled` (MASTER §7.3 R4). Esc and an overlay click do not close the dialog.
 4. On success the dialog closes and every query is reset and refetched, so the whole app shows the restored data at once. A plain toast (MASTER §7.2) says "Datos restaurados desde el respaldo." and focus goes to "Restaurar…".
 5. Errors stay in the dialog as an `ErrorAlert`, and the data on screen does not change:

@@ -249,7 +249,8 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 - Each suggestion (a list, rows 56px): the normalized description (`text-sm font-medium`),
   "{cuenta} · {categoría}" (`text-xs text-muted-foreground`), the suggested frequency text (as
   Reglas, day "−1" = "último día"), the amount text (exact or range), "{n} movimientos"; then
-  outline small "Crear regla" and ghost small "Descartar".
+  outline small "Crear regla" and ghost small "Descartar". The description keeps MASTER §5.1's 9rem: the
+  frequency gives way, on two lines, then cut with its tooltip.
 - **Crear regla** opens the editor in create mode prefilled from the suggestion (name =
   description, kind Gasto fijo for an expense category or Ingreso for income, account, category,
   frequency, day, window, amount mode and amounts, Próxima fecha = Rust's next expected date).
@@ -326,7 +327,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | skip title | ¿Omitir {nombre} del {fecha}? | Skip {name} on {date}? |
 | skip body | No se registrará nada para esta fecha; la regla sigue con la próxima. | Nothing will be recorded for this date; the rule continues with the next one. |
 | rules | Reglas | Rules |
-| col name / kind / freq / next / expected / account / last | Nombre / Tipo / Frecuencia / Próxima / Monto esperado / Cuenta · Categoría / Último | Name / Type / Frequency / Next / Expected amount / Account · Category / Last |
+| col name / freq / next / expected / last | Nombre / Frecuencia / Próxima / Monto esperado / Último | Name / Frequency / Next / Expected amount / Last |
 | kind bill / subscription / income / transfer | Gasto fijo / Suscripción / Ingreso / Transferencia | Bill / Subscription / Income / Transfer |
 | transfer accounts | {desde} → {hacia} | {from} → {to} |
 | transfer fields | Desde / Hacia | From / To |
