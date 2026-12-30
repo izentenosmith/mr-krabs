@@ -28,6 +28,9 @@
 //!   by itself or with its entry, after a batch had it, which a copy that never had it doesn't
 //!   pass on; and the type of an account changed on the second or the third, which are
 //!   one person's and don't know it, so each would keep its own. Two copies do both;
+//! - with three copies, by the owner's ruling and only until then (DEC-778): the deletion of an
+//!   expense that has or had a friend's part, once a batch had the expense and while a copy lacks
+//!   it. That copy ignores the deletion, and its next batch claims it. Two copies do it;
 //! - with three copies, changes of money made in turn by two that reach the third from the last
 //!   one (6);
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
@@ -775,7 +778,7 @@ impl World {
             }
             Edit::Delete(at) => {
                 let mut ids = self.expenses(on, true);
-                ids.retain(|id| self.may_lose_its_friend(id));
+                ids.retain(|id| self.may_lose_its_friend(id) && self.may_be_deleted(on, id));
                 if let Some(id) = pick(ids, at) {
                     mac.delete(&id);
                 }
@@ -867,15 +870,31 @@ impl World {
             "SELECT id FROM entry_share WHERE entry_id = '{id}' AND deleted = 0 \
              AND participant_id IS NOT NULL"
         );
-        let was_sent = |share: &String| {
-            let mut batches = self.made.iter().flatten();
-            batches.any(|b| b.bytes.windows(share.len()).any(|w| w == share.as_bytes()))
-        };
         self.macs.len() == 2
             || !self
                 .macs
                 .iter()
-                .any(|m| m.lines(&friends).iter().any(was_sent))
+                .any(|m| m.lines(&friends).iter().any(|share| self.was_sent(share)))
+    }
+
+    /// With three copies, not an expense with a friend's part, now or before, that a batch had and
+    /// a copy lacks (DEC-778).
+    fn may_be_deleted(&self, on: usize, id: &str) -> bool {
+        let friends = format!(
+            "SELECT count(*) FROM posting p JOIN account a ON a.id = p.account_id \
+             WHERE p.entry_id = '{id}' AND a.system_role = 'receivable'"
+        );
+        let has_it = format!("SELECT count(*) FROM journal_entry WHERE id = '{id}'");
+        self.macs.len() == 2
+            || self.macs[on].int(&friends) == 0
+            || !self.was_sent(id)
+            || self.macs.iter().all(|m| m.int(&has_it) == 1)
+    }
+
+    /// Whether any batch made so far names this row.
+    fn was_sent(&self, id: &str) -> bool {
+        let mut batches = self.made.iter().flatten();
+        batches.any(|b| b.bytes.windows(id.len()).any(|w| w == id.as_bytes()))
     }
 
     /// Live expenses this copy holds, and of a private account only the shared ones; `own`: only

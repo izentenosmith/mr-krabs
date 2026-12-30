@@ -1224,6 +1224,10 @@ impl Write<'_> {
                 tracing::warn!(line = %rows[0].id, "only its member's own Mac changes a budget");
                 continue;
             }
+            if opens_hidden_account(conn, rows, viewer)? {
+                tracing::warn!(entry = %rows[0].id, "an opening balance of an account not shared");
+                continue;
+            }
             if is_lost_here(conn, rows, member)? {
                 // Slice 11 decides what the person sees of it.
                 tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
@@ -1437,6 +1441,12 @@ fn check_shape(conn: &Connection, payload: &Payload) -> SyncResult<()> {
         Some((first, rest)) => place(first) == Some(Place::Alone) && rest.is_empty(),
         None => false,
     };
+    // Each purchase has its own plan: `names_anothers_plan` asks it of those already here.
+    let mut plans = HashSet::new();
+    let mut named = payload.groups.iter().filter_map(|g| g.rows.first());
+    if !named.all(|r| text(r, "installment_plan_id").is_none_or(|plan| plans.insert(plan))) {
+        return Err(SyncError::Malformed);
+    }
     let is_catalogue = |r: &Row| place(r) == Some(Place::Catalogue);
     if payload.catalogue.iter().all(is_catalogue) && payload.groups.iter().all(is_group) {
         Ok(())
@@ -1553,6 +1563,23 @@ fn is_my_budget(row: &Row, member: Viewer<'_>, sender: Viewer<'_>) -> bool {
         && member != sender
         && text(row, "scope") == Some("personal")
         && text(row, "member_id") == member
+}
+
+/// A new opening balance for an account here that `sender` may not see. It is always left out:
+/// an answer that depended on whether there is one already would tell (DEC-772), and an honest Mac
+/// sends one when it hasn't heard yet that the account was hidden.
+fn opens_hidden_account(conn: &Connection, rows: &[Row], sender: Viewer<'_>) -> Result<bool> {
+    if text(&rows[0], "kind") != Some("opening_balance")
+        || exists(conn, "journal_entry", &rows[0].id)?
+    {
+        return Ok(false);
+    }
+    for id in rows.iter().filter_map(|r| text(r, "account_id")) {
+        if account(conn, id)?.is_some_and(|a| !a.is_whole_for(sender)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// This Mac's row as it is compared with `theirs`. What the other Mac isn't told never loses to it,

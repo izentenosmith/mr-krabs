@@ -205,6 +205,9 @@ Each stops that direction until the data changes, and both copies stay as they w
 ### Not refused, and not handled either
 - A category deleted on one Mac while an entry of the other uses it, or while the other undoes an import that converted that entry (slice 8: rule 10). The same happens to what this Mac never sends, such as private entries, personal budgets, recurring items and rules, when the other Mac merges the category they use.
 - A budget changed on one Mac while the other merges its category into another one and adds the two budgets up: one of the changes is lost (slice 8).
+- An opening balance the partner gives an account that its owner has just made private (slice 5). The owner's Mac always leaves it out, whether or not the account has one, and the rest of what the partner sends still arrives. The partner's Mac keeps showing the account with that balance until part 2 removes its copy. If the owner shares the account again first, the partner's Mac still shows it and the owner's doesn't, until the partner changes or removes it. If the account has an opening balance of its own, the partner's Mac then has two and refuses what the owner's sends. **The way out:** the partner removes theirs.
+- An expense under an income category, by crafted bytes only: it is shown there until somebody changes its category (slice 8).
+- When money moved between two accounts while both were private, if the first is opened later: the bytes say when, not where to, and no screen shows it (slice 5).
 - Categories nested without limit, by crafted bytes only: the category screen could close the app (slice 8).
 - An account's scope, owner or kind changed although entries that were never sent forbid it on the other Mac (slice 5).
 - An entry that pays a recurring item here and is turned into something else on the other Mac: it still counts as the payment (slice 5).
@@ -223,11 +226,13 @@ Each stops that direction until the data changes, and both copies stay as they w
 - What the owner changed after the backup in an account's visibility or type comes back through the partner's Mac. The restored Mac has a new device id, so it would take that for the partner's own change and keep the backup's old value (slice 11).
 - A clock that was once years ahead: a restore keeps its last stamp, so the other Mac refuses every change made after it (slice 11).
 - A backup restored on a new Mac: it never had the last stamps the old one gave, and may give them again (slice 11).
+- A backup restored with a new device id, when the partner's Mac ignored the deletion of an expense it never had: the restored Mac keeps the expense, and isn't told (part 2 of slice 5, before slice 11; DEC-778).
 
 **Only with a third Mac:**
 - What the Mac in the middle keeps to itself never reaches the third one from its author either, because the batch claims it (before a third Mac is allowed, DEC-730).
 - A Mac passes on what its author has made private since (before a third Mac is allowed, DEC-730).
 - A deleted `hidden` part is ignored by a Mac that never had it, so that Mac doesn't pass the deletion on: the third one keeps the part, and refuses the entry until it hears from its author (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
+- An expense that has or had a friend's part comes deleted to a Mac that never had it. That Mac ignores it, and its next batch claims the deletion all the same, so the third one keeps the expense alive (part 2 of slice 5 of M7, before a third Mac is allowed or a Mac is replaced; the three-copy simulation leaves it out, DEC-778).
 - Two Macs of one person don't know they are one person's: when the type of one of that person's accounts changes on one of them, each keeps its own value and the exchange never ends (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
 - Two changes made in turn can look like changes made at once (slice 6).
 - A database put back is not noticed when a change relayed by another Mac hides the gap (slice 11).

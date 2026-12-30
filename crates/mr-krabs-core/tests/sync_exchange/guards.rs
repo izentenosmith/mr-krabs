@@ -165,7 +165,7 @@ fn the_partner_cant_make_the_owners_account_a_por_cobrar() {
     exchange(&a, &b);
     let sql = format!("UPDATE account SET system_role = 'receivable' WHERE id = '{open}'");
     b.forge("account", &open, &sql);
-    let _ = try_push(&b, &a);
+    assert_eq!(try_push(&b, &a).err(), None);
     let role = format!("SELECT ifnull(system_role, 'none') FROM account WHERE id = '{open}'");
     assert_eq!(a.text(&role), "none");
 }
@@ -194,7 +194,7 @@ fn the_partner_cant_move_a_hidden_posting_to_their_account() {
             b.me()
         ),
     );
-    let _ = try_push(&b, &a);
+    assert_eq!(try_push(&b, &a).err(), None);
     assert_eq!(balance(&a, &secret), "-20000");
 }
 
@@ -216,7 +216,7 @@ fn the_partner_cant_change_the_amount_behind_a_hidden_part() {
             );
         }
     }
-    let _ = try_push(&b, &a);
+    assert_eq!(try_push(&b, &a).err(), None);
     assert_eq!(balance(&a, &secret), "-20000");
 }
 
@@ -424,7 +424,7 @@ fn a_friends_share_of_nothing_doesnt_break_settle_up() {
     let open = b.account("De Beto", "shared_full");
     let entry = split_expense(&b, &open, "1000", &b.halves());
     share_of_friend(&b, &entry, 0);
-    let _ = try_push(&b, &a);
+    assert_eq!(try_push(&b, &a), Err(SyncError::Malformed));
     assert_eq!(
         a.call("settle_up_summary", json!({}))
             .err()
@@ -510,6 +510,64 @@ fn only_a_live_payment_of_that_friend_closes_their_share() {
     assert_eq!(try_push(&b, &a).err(), None);
 }
 
+/// F75. The same bytes to a hidden account without an opening balance and to one with it. The
+/// partner's app sends them when it hasn't heard yet that the account was hidden.
+#[test]
+fn an_opening_balance_for_a_hidden_account_gets_one_answer() {
+    let (a, mut b) = home("f75");
+    let open = a.account("Corriente", "shared_full");
+    exchange(&a, &b);
+    change(&a, &open, json!({ "visibility": "private" })).unwrap();
+    let opening =
+        |amount| json!({ "openingBalance": { "date": "2026-11-01", "amount": clp(amount) } });
+    let (none, some) = (a.twin("f75-none"), a.twin("f75-some"));
+    change(&some, &open, opening("5000")).unwrap();
+    b.tick();
+    change(&b, &open, opening("700")).unwrap();
+    let (batch, _) = next(&b, &none);
+    assert!(batch.to_string().contains("opening_balance"), "it is sent");
+    let answer = heard(&none, &b, &batch);
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(answer, heard(&some, &b, &batch));
+    // What comes later still arrives, and the partner's copy keeps what they typed.
+    let later = b.category("Mascotas");
+    for (mac, kept) in [(&none, "0"), (&some, "5000")] {
+        assert_eq!(try_push(&b, mac).err(), None);
+        let arrived = format!("SELECT count(*) FROM category WHERE id = '{later}'");
+        assert_eq!(mac.int(&arrived), 1);
+        assert_eq!(balance(mac, &open), kept);
+    }
+    assert_eq!(balance(&b, &open), "700");
+}
+
+/// Then the owner shares the account again: with an opening balance of its own, the partner's Mac
+/// has two, and what it hears stops until they remove theirs (docs/05).
+#[test]
+fn an_opening_balance_left_out_meets_the_owners_once_the_account_is_shared_again() {
+    let (mut a, mut b) = home("f75-again");
+    let open = a.account("Corriente", "shared_full");
+    exchange(&a, &b);
+    let opening =
+        |amount| json!({ "openingBalance": { "date": "2026-11-01", "amount": clp(amount) } });
+    let mut hidden = opening("5000");
+    hidden["visibility"] = json!("private");
+    change(&a, &open, hidden).unwrap();
+    b.tick();
+    change(&b, &open, opening("700")).unwrap();
+    assert_eq!(try_push(&b, &a).err(), None);
+    a.tick();
+    let mut shared = opening("5000");
+    shared["visibility"] = json!("shared_full");
+    change(&a, &open, shared).unwrap();
+    assert_eq!(try_push(&a, &b), Err(SyncError::Storage));
+    b.tick();
+    change(&b, &open, json!({ "openingBalance": null })).unwrap();
+    exchange(&a, &b);
+    for mac in [&a, &b] {
+        assert_eq!(balance(mac, &open), "5000");
+    }
+}
+
 #[test]
 fn a_usual_split_of_megabytes_is_refused() {
     let (a, b) = home("f24");
@@ -536,7 +594,7 @@ fn a_stamp_far_ahead_is_refused_on_a_row_left_out() {
         row(batch, &entry)["fields"]["deleted"] = json!([1, far, b.device]);
         batch["to"][&b.device] = json!(far);
     });
-    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(answer, Err(SyncError::ClockAhead));
 }
 
 #[test]
@@ -587,8 +645,8 @@ fn a_deleted_entry_that_never_added_up_isnt_restored() {
         &share,
         &format!("UPDATE entry_share SET amount_minor = 900 WHERE id = '{share}'"),
     );
-    let refused = try_push(&b, &a).is_err();
-    assert!(refused || a.call("tx_restore", json!({ "id": entry })).is_err());
+    assert_eq!(try_push(&b, &a).err(), None);
+    assert!(a.call("tx_restore", json!({ "id": entry })).is_err());
 }
 
 #[test]
@@ -845,6 +903,31 @@ fn a_purchase_whose_installments_dont_fit_its_plan_is_refused() {
             get(&a, bought)["installment"]
         );
     }
+}
+
+/// F81.
+#[test]
+fn two_new_purchases_with_one_plan_are_refused() {
+    let (a, b) = home("one-plan");
+    let more = json!({ "kind": "credit_card", "statementDay": 20, "dueDay": 5 });
+    let card = account_of(&a, &a.me(), "Tarjeta", "shared_full", more);
+    let (first, second) = (cuotas(&a, &card), cuotas(&a, &card));
+    let plan = a.text(&format!(
+        "SELECT installment_plan_id FROM journal_entry WHERE id = '{first}'"
+    ));
+    let answer = craft(&a, &b.twin("one-plan-crafted"), |batch, _| {
+        row(batch, &second)["fields"]["installment_plan_id"][0] = json!(plan);
+        let mut groups = batch["groups"].as_array_mut().unwrap().iter_mut();
+        let group = groups.find(|g| g["rows"][0]["id"] == second).unwrap();
+        let rows = group["rows"].as_array_mut().unwrap();
+        rows.retain(|r| {
+            !["installment_plan", "installment"]
+                .map(Value::from)
+                .contains(&r["table"])
+        });
+    });
+    assert_eq!(answer, Err(SyncError::Malformed));
+    assert_eq!(try_push(&a, &b).err(), None);
 }
 
 #[test]
@@ -1126,11 +1209,12 @@ fn a_claim_dated_before_the_last_change_that_came_is_not_the_first() {
         &joint,
         &format!("UPDATE account SET sort_order = 7 WHERE id = '{joint}'"),
     );
-    let _ = craft(&b, &a, |batch, _| {
+    let answer = craft(&b, &a, |batch, _| {
         let fields = &mut row(batch, &joint)["fields"];
         fields["owner_member_id"] = json!([b.me(), claimed - 1, b.device]);
         fields["scope"] = json!(["personal", claimed - 1, b.device]);
     });
+    assert_eq!(answer.err(), None);
     assert_eq!(settings(&a, &joint)[1], json!(a.me()));
 }
 
@@ -1989,7 +2073,7 @@ fn a_type_changed_after_an_amount_that_was_not_taken_is_left_out() {
     let salary = seed_id("income.salary");
     let sql = format!("UPDATE posting SET category_id = '{salary}' WHERE id = '{leg}'");
     b.forge("posting", &leg, &sql);
-    let _ = try_push(&b, &a);
+    assert_eq!(try_push(&b, &a).err(), None);
     assert_eq!(get(&a, &entry)["categoryId"], json!(food()));
     assert_eq!(balance(&a, &open), "-20000");
 }
@@ -2232,4 +2316,132 @@ fn a_row_dated_by_this_mac_after_what_it_sent_hears_one_answer() {
     });
     assert_eq!(answer, Ok(1), "the note");
     assert_eq!(get(&a, &entry)["description"], "pan");
+}
+
+/// F41. Deep categories are the app's own. An expense on a deleted one comes when the other Mac
+/// deleted it meanwhile (docs/05): the lists and reports still open, the same on both.
+#[test]
+fn a_deep_category_and_an_expense_on_a_deleted_one_can_be_shown() {
+    let (a, b) = home("f41");
+    let open = b.account("De Beto", "shared_full");
+    let under = |parent: &str, name: &str| {
+        let input = json!({ "kind": "expense", "name": name, "parentId": parent });
+        id(&b.ok("category_create", json!({ "input": input })))
+    };
+    let top = b.category("Hogar");
+    let deep = under(&under(&under(&top, "Cocina"), "Horno"), "Repuestos");
+    let gone = under(&top, "Jardín");
+    b.budget("2026-11", &deep, "household", "5000");
+    let kept = b.spend(&open, &deep, "1000", "perilla");
+    let left = b.spend(&open, &gone, "2000", "manguera");
+    let sql = format!("UPDATE category SET deleted = 1 WHERE id = '{gone}'");
+    b.forge("category", &gone, &sql);
+    exchange(&a, &b);
+    let months = json!({ "from": "2026-11", "to": "2026-12", "view": "household" });
+    for (command, args) in [
+        ("category_tree", json!({ "query": { "kind": "expense" } })),
+        ("report_spending", json!({ "query": months })),
+        (
+            "budget_matrix",
+            json!({ "query": { "year": 2026, "view": "household" } }),
+        ),
+        ("tx_get", json!({ "id": kept })),
+        ("tx_get", json!({ "id": left })),
+    ] {
+        assert_eq!(
+            a.ok(command, args.clone()),
+            b.ok(command, args),
+            "{command}"
+        );
+    }
+    assert_eq!(balance(&a, &open), "-3000");
+}
+
+/// F76. Nobody is told of the partner's "Por cobrar", so each Mac makes him one. He is owed both
+/// debts, also with one of the two archived, and collects each on its own.
+#[test]
+fn a_second_por_cobrar_loses_no_debt() {
+    let (a, b) = home("f76");
+    let theirs = b.account("De Beto", "shared_full");
+    let mut entries = vec![split_expense(
+        &b,
+        &theirs,
+        "9000",
+        &with_everyone(&b, "Caro"),
+    )];
+    exchange(&a, &b);
+    let caro = friend_id(&a, "Caro");
+    let mut split = a.halves();
+    let parts = split["parts"].as_array_mut().unwrap();
+    parts.push(json!({ "participantId": caro }));
+    entries.push(split_expense(&a, &theirs, "6000", &split));
+    exchange(&a, &b);
+    let made = b.lines("SELECT id FROM account WHERE system_role = 'receivable' ORDER BY id");
+    assert_eq!(made.len(), 2);
+    let owed = |mac: &Mac| {
+        let all = mac.ok("settle_up_summary", json!({}))["receivables"].clone();
+        let all = all.as_array().unwrap().iter();
+        all.map(|r| r["amount"]["minor"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (owed(&a), owed(&b)),
+        (vec![json!("5000")], vec![json!("5000")])
+    );
+    b.ok("account_archive", json!({ "id": made[0] }));
+    exchange(&a, &b);
+    assert_eq!(
+        (owed(&a), owed(&b)),
+        (vec![json!("5000")], vec![json!("5000")])
+    );
+    for entry in entries {
+        let share = b.text(&format!(
+            "SELECT id FROM entry_share WHERE entry_id = '{entry}' AND participant_id IS NOT NULL"
+        ));
+        b.ok(
+            "reimbursement_create",
+            json!({ "input": { "participantId": caro, "shareIds": [share],
+                "toAccountId": theirs, "date": "2026-11-25" } }),
+        );
+    }
+    exchange(&a, &b);
+    assert_eq!((owed(&a), owed(&b)), (vec![], vec![]));
+    assert_eq!(b.broken(), Vec::<String>::new());
+}
+
+/// F82. A change of status that the other Mac wasn't told of is no conflict once the account opens.
+#[test]
+fn a_status_confirmed_while_hidden_doesnt_stop_the_other_side() {
+    let (mut a, mut b) = home("f82");
+    let theirs = b.account("De Beto", "shared_full");
+    exchange(&a, &b);
+    let secret = a.account("SECRETA", "private");
+    let paid = pay(&a, &secret, &theirs, "4000");
+    let leg = |account: &str| {
+        a.text(&format!(
+            "SELECT id FROM posting WHERE entry_id = '{paid}' AND account_id = '{account}'"
+        ))
+    };
+    let (from, to) = (leg(&secret), leg(&theirs));
+    let set = |mac: &Mac, leg: &str, status: &str| {
+        let sql = format!("UPDATE posting SET status = '{status}' WHERE id = '{leg}'");
+        mac.forge("posting", leg, &sql);
+    };
+    set(&a, &from, "pending");
+    set(&a, &to, "pending");
+    exchange(&a, &b);
+    a.tick();
+    set(&a, &from, "cleared");
+    exchange(&a, &b);
+    a.tick();
+    change(&a, &secret, json!({ "visibility": "shared_full" })).unwrap();
+    b.tick();
+    set(&b, &to, "cleared");
+    assert_eq!(try_push(&a, &b).err(), None);
+    assert_eq!(try_push(&b, &a).err(), None);
+    exchange(&a, &b);
+    let statuses = format!("SELECT status FROM posting WHERE entry_id = '{paid}' AND deleted = 0");
+    for mac in [&a, &b] {
+        assert_eq!(mac.lines(&statuses), ["cleared", "cleared"]);
+    }
 }

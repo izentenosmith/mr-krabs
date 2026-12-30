@@ -707,8 +707,9 @@ fn a_hidden_part_never_replaces_the_owners_account_or_status() {
          WHERE entry_id = '{entry}' AND amount_minor < 0"
     );
     let before = a.lines(&side);
-    // Taken or refused, the account stays; what an honest Mac sends is taken.
-    let _ = a.engine.apply(&b.peer(), &bytes);
+    // A hidden part never says when it was hidden; what an honest Mac sends is taken.
+    let answer = a.engine.apply(&b.peer(), &bytes).map(|a| a.changed);
+    assert_eq!(answer, Err(SyncError::Malformed));
     assert_eq!(a.lines(&side), before);
     exchange(&a, &b);
     assert_eq!(a.lines(&side), before);

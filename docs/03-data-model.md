@@ -245,11 +245,11 @@ Migrations:
 - `0006_entry_recurring_date`: `journal_entry.recurring_date`, the recurring date an entry paid.
 - `0007_import_review`: rebuilds `import_row` and `import_row_candidate`, and adds `import_name`.
 - `0008_usual_split`: `account.usual_split_json`, and the one a review arrived with.
-- `0012_account_creator` (M7, DEC-766): `account.created_by_member_id`, the member who created the
-  account, written once.
 - `0009_import_checks`: a PDF's own sums (`checks_json`).
 - `0010_import_row_item`: what a row took from the recurring item it pays (`item_json`).
 - `0011_hidden_leg`: a posting on an account this Mac doesn't have, and a purchase in *cuotas* with no card here (M7, REQ-704).
+- `0012_account_creator` (M7, DEC-766): `account.created_by_member_id`, the member who created the
+  account, written once.
 
 "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504). What is deleted is overwritten with zeros in the database file (`secure_delete`), and the write-ahead log is emptied after a review is discarded, so its texts don't stay behind; copies made before, such as backups, keep them (DEC-549).
 
