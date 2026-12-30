@@ -217,7 +217,7 @@ function Row({
           <RenameInput
             node={node}
             renaming={renaming}
-            onCommit={(value, via) => (value === name ? onCancelRename(via === "enter") : onRename(node, value, via))}
+            onCommit={(value, via) => onRename(node, value, via)}
             onCancel={onCancelRename}
           />
         ) : (
@@ -320,7 +320,9 @@ function RenameInput({
   onCancel: (refocus: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const [value, setValue] = useState(node.name);
+  // Left as it opened, nothing is sent, also when the name changed meanwhile (DEC-760).
+  const [opened] = useState(node.name);
+  const [value, setValue] = useState(opened);
   const [edited, setEdited] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   const errorId = useId();
@@ -330,6 +332,7 @@ function RenameInput({
   const committed = useRef<string | null>(null);
   const failed = useRef<string | null>(null);
   const commit = (via: "enter" | "blur") => {
+    if (value === opened) return onCancel(via === "enter");
     committed.current = value;
     onCommit(value, via);
   };
