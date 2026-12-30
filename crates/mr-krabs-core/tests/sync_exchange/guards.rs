@@ -2469,6 +2469,36 @@ fn what_is_not_merged_yet_a_side_confirmed_before_hearing_that_the_other_account
 
 // ── The last review ──
 
+/// F85. An opening balance both see, moved to a private account with one of its own and to one
+/// without.
+#[test]
+fn an_opening_balance_moved_to_a_hidden_account_gets_one_answer() {
+    let (a, mut b) = home("f85");
+    let (open, joint) = (a.account("Corriente", "shared_full"), household(&b, "Casa"));
+    let opening =
+        |amount| json!({ "openingBalance": { "date": "2026-11-01", "amount": clp(amount) } });
+    change(&b, &joint, opening("700")).unwrap();
+    exchange(&a, &b);
+    change(&a, &open, json!({ "visibility": "private" })).unwrap();
+    let (none, some) = (a.twin("f85-none"), a.twin("f85-some"));
+    change(&some, &open, opening("5000")).unwrap();
+    let entry = b.text("SELECT id FROM journal_entry WHERE kind = 'opening_balance'");
+    let leg = part(&b, &entry, "account");
+    b.tick();
+    let sql = format!("UPDATE posting SET account_id = '{open}' WHERE id = '{leg}'");
+    b.forge("posting", &leg, &sql);
+    let (batch, _) = next(&b, &none);
+    let answer = heard(&none, &b, &batch);
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(answer, heard(&some, &b, &batch));
+    for (mac, kept) in [(&none, "0"), (&some, "5000")] {
+        assert_eq!(
+            (balance(mac, &open), balance(mac, &joint)),
+            (json!(kept), json!("700"))
+        );
+    }
+}
+
 /// Room for an expense with the reimbursement that closed it, and little more.
 const FEW_ROWS: usize = 12;
 
@@ -2704,4 +2734,73 @@ fn whoever_made_the_partners_account_doesnt_open_it_later_nor_collect_on_it() {
     assert_eq!(a.everything(), before);
     exchange(&a, &b);
     assert_eq!(get(&b, &entry)["split"], get(&a, &entry)["split"]);
+}
+
+/// The other Mac may send an opening balance only with an account this one doesn't have. For one it
+/// made and that is hidden since, it is left out as for any other.
+#[test]
+fn an_opening_balance_for_an_account_here_is_left_out_from_who_made_it_too() {
+    let (mut a, mut b) = home("joined");
+    let theirs = account_of(&a, &b.me(), "De Beto", "shared_full", json!({}));
+    exchange(&a, &b);
+    b.tick();
+    change(&b, &theirs, json!({ "visibility": "private" })).unwrap();
+    let (none, some) = (b.twin("joined-none"), b.twin("joined-some"));
+    change(&some, &theirs, with_opening("5000")).unwrap();
+    a.tick();
+    change(&a, &theirs, with_opening("700")).unwrap();
+    let (batch, _) = next(&a, &none);
+    let answer = heard(&none, &a, &batch);
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(answer, heard(&some, &a, &batch));
+    for (mac, kept) in [(&none, "0"), (&some, "5000")] {
+        assert_eq!(balance(mac, &theirs), kept);
+    }
+}
+
+/// F90. The partner made the account for its owner, who hid it: an edit of theirs is refused, as on
+/// any other, so it isn't lost once the account is shared again.
+#[test]
+fn an_edit_by_whoever_made_the_account_waits_until_it_is_shared_again() {
+    let (mut a, mut b) = home("f90");
+    let theirs = account_of(&a, &b.me(), "De Beto", "shared_full", json!({}));
+    exchange(&a, &b);
+    b.tick();
+    change(&b, &theirs, json!({ "visibility": "private" })).unwrap();
+    a.tick();
+    change(&a, &theirs, json!({ "name": "Sueldo" })).unwrap();
+    assert_eq!(try_push(&a, &b), Err(SyncError::Malformed));
+    b.tick();
+    change(&b, &theirs, json!({ "visibility": "shared_full" })).unwrap();
+    exchange(&a, &b);
+    for mac in [&a, &b] {
+        let name = mac.ok("account_get", json!({ "id": theirs }))["account"]["name"].clone();
+        assert_eq!(name, "Sueldo");
+    }
+}
+
+/// F94. A card of the household that stops being one, with a link in the bytes: the same with a
+/// hidden link here and with none.
+#[test]
+fn a_link_in_the_bytes_doesnt_tell_whether_a_card_has_a_hidden_one() {
+    let (a, b) = home("f94");
+    let secret = account_of(
+        &a,
+        &a.me(),
+        "SECRETA",
+        "private",
+        json!({ "kind": "credit_card", "currency": "USD" }),
+    );
+    for (n, link) in [Value::Null, json!(secret)].into_iter().enumerate() {
+        let card = json!({ "kind": "credit_card", "scope": "household", "ownerMemberId": null,
+            "linkedAccountId": link });
+        let card = account_of(&a, &a.me(), &format!("Tarjeta {n}"), "shared_full", card);
+        exchange(&a, &b);
+        change(&b, &card, json!({ "kind": "savings" })).unwrap();
+        let answer = craft(&b, &a.twin(&format!("f94-{n}")), |batch, _| {
+            row(batch, &card)["fields"]["linked_account_id"] = json!([card]);
+        });
+        assert_eq!(answer, Err(SyncError::Malformed), "{n}");
+        exchange(&a, &b);
+    }
 }

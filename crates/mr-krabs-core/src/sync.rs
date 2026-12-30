@@ -380,6 +380,18 @@ fn is_valid(row: &Row) -> bool {
         Some(Value::Int(i)) => sort_order(*i).is_ok(),
         _ => false,
     };
+    // An honest Mac sends no other: its own schema says so. Here it would say no only when the card
+    // has a link that its sender isn't told of (DEC-742).
+    let is_card_or_plain = || {
+        let of_cards = [
+            "credit_limit_minor",
+            "statement_day",
+            "due_day",
+            "linked_account_id",
+        ];
+        let is_empty = |name: &&str| value(name) == Some(&Value::Null);
+        text("kind") == "credit_card" || of_cards.iter().all(is_empty)
+    };
     let is_short = |name: &str, most: usize| text(name).chars().count() <= most;
     let is_name = |name: &str, most: usize| !text(name).trim().is_empty() && is_short(name, most);
     // Nobody logged the default rows (ADR-0008). Any other row was made by someone.
@@ -402,6 +414,7 @@ fn is_valid(row: &Row) -> bool {
                     && is_short("number_mask", NUMBER_MASK_MAX)
                     && !is_full_number(text("number_mask"))
                     && is_short("usual_split_json", USUAL_SPLIT_MAX)
+                    && is_card_or_plain()
             }
             "category" => {
                 is_placed()

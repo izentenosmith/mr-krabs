@@ -1279,6 +1279,7 @@ impl Write<'_> {
         (me, member): (&str, Viewer<'_>),
     ) -> SyncResult<Vec<&'p [Row]>> {
         let conn: &Connection = self.tx();
+        let held = self.store().held()?;
         let hidden = hidden_roots(conn, payload, viewer)?;
         let catalogue = payload.catalogue.iter().map(std::slice::from_ref);
         let groups = payload.groups.iter().map(|g| g.rows.as_slice());
@@ -1303,7 +1304,7 @@ impl Write<'_> {
                 tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
             } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
                 open.push(rows);
-            } else if takes_over(conn, &rows[0], peer, member, viewer)? {
+            } else if takes_over(conn, &rows[0], (peer, &held), (member, viewer))? {
                 tracing::warn!(account = %rows[0].id, "only its owner changes who sees an account");
             } else if !self.is_old_news(rows, me)? {
                 return Err(SyncError::Malformed);
@@ -1635,13 +1636,12 @@ fn is_my_budget(row: &Row, member: Viewer<'_>, sender: Viewer<'_>) -> bool {
         && text(row, "member_id") == member
 }
 
-/// A new opening balance for an account here that `sender` may not see. It is always left out:
-/// an answer that depended on whether there is one already would tell (DEC-772), and an honest Mac
-/// sends one when it hasn't heard yet that the account was hidden.
+/// An opening balance for an account here that its sender may not see, new or moved there. It is
+/// always left out: an answer that depended on whether there is one already would tell (DEC-772),
+/// and an honest Mac sends one when it hasn't heard yet that the account was hidden. That of an
+/// account this Mac doesn't have comes with it, and is taken: see [`Store::next_batch`].
 fn opens_hidden_account(conn: &Connection, rows: &[Row], sender: Viewer<'_>) -> Result<bool> {
-    if text(&rows[0], "kind") != Some("opening_balance")
-        || exists(conn, "journal_entry", &rows[0].id)?
-    {
+    if text(&rows[0], "kind") != Some("opening_balance") {
         return Ok(false);
     }
     for id in rows.iter().filter_map(|r| text(r, "account_id")) {
@@ -1843,12 +1843,12 @@ fn names_anothers_plan(conn: &Connection, root: &Row) -> Result<bool> {
 
 /// The other member's Mac says it changed who sees this one's private account, or whose it is. Told
 /// from what came alone: an answer that depended on the values or stamps here would give them away.
+/// A stamp this Mac has had says nothing new: who made the account for its owner has some for good.
 fn takes_over(
     conn: &Connection,
     theirs: &Row,
-    peer: &str,
-    member: Viewer<'_>,
-    sender: Viewer<'_>,
+    (peer, held): (&str, &Position),
+    (member, sender): (Viewer<'_>, Viewer<'_>),
 ) -> Result<bool> {
     let Some(table) = Table::named(&theirs.table) else {
         return Ok(false);
@@ -1856,7 +1856,7 @@ fn takes_over(
     let is_mine = read(conn, table, &theirs.id)?.is_some_and(|m| is_of(&m, member, sender));
     let is_theirs = |f: &&str| {
         let stamp = theirs.fields.get(*f).and_then(|f| f.stamp.as_ref());
-        stamp.is_some_and(|s| s.device == peer)
+        stamp.is_some_and(|s| s.device == peer && !held.holds(s))
     };
     Ok(is_mine && OWNERS.iter().any(is_theirs))
 }
