@@ -209,3 +209,20 @@ it("the notice goes away while another app is in front: focus that was inside go
   await waitFor(() => expect(link).not.toBeInTheDocument());
   await waitFor(() => expect(document.querySelector("main h2")).toHaveFocus());
 });
+
+it.each([
+  ["Respaldo", "/", "Ver en Ajustes"],
+  ["Hogar", "/settle-up", "Ir a Ajustes"],
+])("arriving at %s, nothing scrolls the page back to the top", async (name, from, link) => {
+  const scrolls: string[] = [];
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    scrolls.push(this.querySelector("h3")?.textContent ?? this.tagName);
+  });
+  vi.spyOn(window, "scrollTo").mockImplementation(() => void scrolls.push("top"));
+  status("2026-11-28", true);
+  renderApp(from);
+  fireEvent.click(await screen.findByRole("link", { name: link }));
+  await waitFor(() => expect(scrolls).toContain(name));
+  await settled();
+  expect(scrolls.at(-1)).toBe(name);
+});

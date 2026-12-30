@@ -26,8 +26,9 @@ function SettingsRoutePage() {
   return (
     <SettingsPage
       section={section}
-      // Removed once used, replacing history (R12): Back never scrolls there again.
-      onSectionShown={() => void navigate({ search: {}, replace: true })}
+      // Removed once used, replacing history (R12): Back never scrolls there again. A navigation
+      // scrolls the window to the top unless told not to.
+      onSectionShown={() => void navigate({ search: {}, replace: true, resetScroll: false })}
     />
   );
 }
