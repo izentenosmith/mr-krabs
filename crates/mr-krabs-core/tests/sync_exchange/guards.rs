@@ -2831,3 +2831,25 @@ fn a_budget_or_a_card_limit_over_the_limit_is_malformed() {
         }
     }
 }
+
+/// F92. An expense moved while its account was private, which is shared again after an exchange.
+#[test]
+fn an_account_shared_again_has_the_same_balance_on_both_macs() {
+    let (mut a, b) = home("f92");
+    let open = a.account("Corriente", "shared_full");
+    let secret = a.account("SECRETA", "private");
+    let entry = split_expense(&a, &open, "20000", &a.halves());
+    exchange(&a, &b);
+    a.tick();
+    change(&a, &open, json!({ "visibility": "private" })).unwrap();
+    a.tick();
+    a.edit(&entry, json!({ "accountId": secret }));
+    a.tick();
+    a.edit(&entry, json!({ "description": "feria" }));
+    exchange(&a, &b);
+    a.tick();
+    change(&a, &open, json!({ "visibility": "shared_full" })).unwrap();
+    exchange(&a, &b);
+    assert_eq!(balance(&a, &open), "0");
+    assert_eq!(balance(&b, &open), "0");
+}
