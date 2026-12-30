@@ -24,6 +24,6 @@
 | [0020](0020-por-cobrar-system-account.md) | What friends owe sits in a system account, "Por cobrar" | Accepted (M3/DEC-201, DEC-210, DEC-211; Design/DEC-1014, DEC-1022) |
 | [0021](0021-what-the-exchange-sends.md) | The exchange sends current values with their stamps; a Mac that joins seeds nothing (amends 0008) | Accepted (M7/DEC-703, DEC-718, DEC-724, DEC-725) |
 | [0022](0022-pairing-with-a-typed-code.md) | Two Macs are paired by a typed 6-digit code, through SPAKE2 and Noise XXpsk0 (amends 0004) | Accepted (M8/DEC-806, DEC-829) |
-| [0024](0024-the-money-of-an-entry-is-one-value.md) | The money of an entry is one value, and the version that lost is kept in a conflict (amends 0005) | Accepted (M7/DEC-704, DEC-706, DEC-714, DEC-745, DEC-755, DEC-756) |
+| [0024](0024-the-money-of-an-entry-is-one-value.md) | The money of an entry is one value, and the version that lost is kept in a conflict (amends 0005) | Accepted (M7/DEC-704, DEC-706, DEC-714, DEC-745, DEC-755, DEC-756, DEC-775) |
 
 Template: Context → Decision → Consequences.
