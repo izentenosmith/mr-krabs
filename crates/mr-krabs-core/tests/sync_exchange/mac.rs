@@ -409,8 +409,7 @@ impl Mac {
         lines_of(&raw, "SELECT id FROM hidden_posting")
     }
 
-    /// All of a deleted entry that every Mac which had it knows alike. A part that is `hidden` on
-    /// any of them says only that it is deleted, and when.
+    /// All of a deleted entry but its `hidden` parts: see [`Mac::hidden_part`].
     pub fn deleted_entry(&self, id: &str, hidden: &BTreeSet<String>) -> Vec<String> {
         let raw = self.raw();
         raw.connection().execute_batch(HIDDEN).unwrap();
@@ -432,15 +431,19 @@ impl Mac {
         ] {
             out.extend(told(&raw, table, &which));
         }
-        let parts = format!(
-            "SELECT p.id, p.deleted, c.hlc, c.device_id FROM posting p LEFT JOIN field_clock c \
-             ON c.entity = 'posting' AND c.entity_id = p.id AND c.field = 'deleted' \
-             WHERE p.entry_id = '{id}' AND p.id IN ({hidden})"
-        );
-        let parts = lines_of(&raw, &parts);
-        out.extend(parts.iter().map(|line| format!("hidden part: {line}")));
         out.sort();
         out
+    }
+
+    /// What a part of a deleted entry that is `hidden` on some Mac says to each: whether it is
+    /// deleted, and since when. `None` on one that never had it.
+    pub fn hidden_part(&self, id: &str) -> Option<String> {
+        let sql = format!(
+            "SELECT p.deleted, c.hlc, c.device_id FROM posting p LEFT JOIN field_clock c \
+             ON c.entity = 'posting' AND c.entity_id = p.id AND c.field = 'deleted' \
+             WHERE p.id = '{id}'"
+        );
+        self.lines(&sql).pop()
     }
 
     /// Live entries whose live postings don't add up to zero in each currency, or whose shares

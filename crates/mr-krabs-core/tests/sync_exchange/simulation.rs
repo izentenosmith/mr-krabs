@@ -24,7 +24,7 @@
 //! Not compared, by the rule of docs/05 for what comes deleted (N-718), also with two copies: an
 //! entry with a hidden or a friend's part, deleted, which one of the copies never had. It is alive
 //! on none. One that every copy had is compared whole, but for its hidden parts: they say only that
-//! they are deleted, and when.
+//! they are deleted, and when, and a copy that never had one ignores it too.
 //!
 //! It also can't produce these, so its passing says nothing about them:
 //! - with three copies, before a third Mac is allowed (DEC-730): one in the middle that keeps back
@@ -1086,6 +1086,15 @@ pub fn run(copies: usize, cases: u32) {
                 for other in others {
                     prop_assert_eq!(&other.deleted_entry(id, &hidden), &expected);
                 }
+            }
+            // The same rule for a part: who never had it ignores its deletion.
+            for id in hidden.intersection(&out) {
+                let told: BTreeSet<String> = world
+                    .macs
+                    .iter()
+                    .filter_map(|m| m.hidden_part(id))
+                    .collect();
+                prop_assert_eq!(told.len(), 1, "{}: {:?}", id, told);
             }
             let seen = |mac: &Mac| {
                 let mut lines = mac.shared();
