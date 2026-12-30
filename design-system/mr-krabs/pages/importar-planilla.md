@@ -235,6 +235,7 @@ before Commit (DEC-503).
 | headings none | Sin encabezado | No heading |
 | headings last line | Sin montos en el año: {nombres} · Es un encabezado | No amounts this year: {names} · It's a heading |
 | headings changed | La planilla cambió. Confirma los encabezados de nuevo. | The workbook changed. Confirm the headings again. |
+| headings missing (waiting for the owner) | Falta decir qué hay bajo algún encabezado. | Say what is under each heading. |
 | headings buttons | Volver / Confirmar | Back / Confirm |
 | change headings | Cambiar encabezados… | Change headings… |
 | year missing | Escribe un año. | Enter a year. |
@@ -290,6 +291,8 @@ before Commit (DEC-503).
 | commit transactions only | Importar {n} movimiento | Import {n} transaction |
 | sums left out | Se dejó fuera {n} fila que solo suma otras. | {n} row that only adds others up was left out. |
 | undo balances | A {n} saldo inicial se le devuelve lo que movió esta importación. | {n} opening balance gets back what this import moved. |
+
+**Year empty:** the screen shows the text above, with the year. `errors.import.yearEmpty` says "ese año" / "that year" because an error carries no year; it is only the general message.
 
 ## Keyboard
 
