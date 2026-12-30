@@ -173,6 +173,9 @@ again (DEC-109: there is no update path for these kinds in M4).
 
 ## List rows
 
+- **For a screen reader** *(approved, M9/DEC-967)*: the table is named "Transacciones", and says no
+  total while there are rows left to load. A row is named by its own cells, in this order: date,
+  description with its marks, category, account, amount; the status is read in its cell.
 - **Installment purchase:** as an expense row (MASTER §2) on the card, category = the purchase
   category, amount = the card leg's `display` (what the card owes for it: price + interest; a
   drill-down row shows the matched leg instead, budget.md Drill-down); after the description a
@@ -213,6 +216,7 @@ again (DEC-109: there is no update path for these kinds in M4).
 | preview n/a | Vista previa aún no disponible. | Preview not available yet. |
 | preview error | No se pudo calcular el calendario. | The schedule could not be calculated. |
 | preview total | Total {total} · Intereses {interés} | Total {total} · Interest {interest} |
+| preview columns, heard only *(approved, Design/DEC-1060)* | Cuota / Mes / Monto | Installment / Month / Amount |
 | from | Desde | From |
 | out amount | Monto que sale | Amount out |
 | to | Hacia | To |
@@ -247,8 +251,8 @@ again (DEC-109: there is no update path for these kinds in M4).
   field, the user's value stays (R9).
 - A preview answer never moves focus and never announces (it is read when the user reaches it).
 - Guardar with a required field empty: the first such field takes focus (the form's shape
-  check, as M1). Rust's `VALIDATION`: the fields it names show their errors (MASTER §7.1) and
-  focus stays on Guardar, as M1.
+  check, as M1). Rust's `VALIDATION`: the fields it names show their errors and the first of them
+  takes focus (MASTER §7.1) *(approved, M9/DEC-967)*.
 - Read-only summary: focus starts on "Cerrar"; after Eliminar the dialog closes and, once the
   refetch shows the row gone (R6, DEC-112), focus goes to the next row of the list it was opened
   from, else the previous, else that page's primary
@@ -546,6 +550,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 |---|---|---|
 | share switch | Compartir | Share |
 | parts group | Partes | Shares |
+| mode group (accessible name) *(approved, Design/DEC-1060)* | Forma de dividir | How to split |
 | mode equal | Partes iguales | Equal parts |
 | mode percent | Porcentaje | Percentage |
 | mode fixed | Montos fijos | Fixed amounts |

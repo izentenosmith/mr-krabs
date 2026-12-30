@@ -37,6 +37,7 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, re
       {rows.indices.map((index) => {
         const o = occurrences[index]!;
         const sub = accountsText(o.ruleId);
+        const about = { name: o.ruleName, date: names.dayShort(o.date) };
         return (
           <li
             key={occurrenceId(o)}
@@ -69,10 +70,10 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, re
             <div className="flex w-44 shrink-0 justify-end gap-1">
               {o.actionable ? (
                 <>
-                  <Button data-post size="sm" variant="outline" onClick={(e) => onPost(o, e.currentTarget)}>
+                  <Button data-post size="sm" variant="outline" aria-label={t("recurring.postName", about)} onClick={(e) => onPost(o, e.currentTarget)}>
                     {t("recurring.post")}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={(e) => onSkip(o, e.currentTarget)}>
+                  <Button size="sm" variant="ghost" aria-label={t("recurring.skipName", about)} onClick={(e) => onSkip(o, e.currentTarget)}>
                     {t("recurring.skip")}
                   </Button>
                 </>

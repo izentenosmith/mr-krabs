@@ -16,13 +16,23 @@ const cellOf = (el: Element) => el.closest("[data-cut-cell]");
 // Whether the last input was a pointer press: focus that follows one (a click, a dialog closed by
 // a click handing focus back to its row) is not keyboard focus, so it opens no tooltips (DEC-256).
 let pointerLast = false;
-// The rows whose keyboard focus shows a list, for a name that a refetch mounts in one of them later.
-const focusedRows = new WeakSet<Element>();
+// The row whose keyboard focus shows a list, for a name that mounts in it later (a refetch, the end of a
+// rename). Read from the document: a row with no name mounted has nothing listening in it.
+let focusedRow: Element | null = null;
 const FIELD = "input, select, textarea";
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", () => (pointerLast = true), true);
   document.addEventListener("mousedown", () => (pointerLast = true), true);
   document.addEventListener("keydown", () => (pointerLast = false), true);
+  document.addEventListener("focusin", (e) => {
+    const target = e.target as Element;
+    const row = target.closest("[data-cut-row]");
+    if (row !== focusedRow || target.matches(FIELD)) focusedRow = null;
+    if (!pointerLast && !target.matches(FIELD)) focusedRow = row;
+  }, true);
+  document.addEventListener("focusout", (e) => {
+    if (!focusedRow?.contains(e.relatedTarget as Node | null)) focusedRow = null;
+  }, true);
 }
 
 /**
@@ -120,11 +130,10 @@ export function CutText({
       setHint((h) => ({ ...h, hover: false, list: h.focus ? cutList(row, el, null) : null }));
     };
     const blurred = () => {
-      focusedRows.delete(row);
+      if (focusedRow === row) focusedRow = null;
       setHint((h) => ({ ...h, focus: false, list: null }));
     };
     const focused = () => {
-      focusedRows.add(row);
       setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList(row, el, pointed.current) }));
     };
     const focusIn = (e: FocusEvent) => {
@@ -143,10 +152,7 @@ export function CutText({
       blurred();
       setHint((h) => ({ ...h, hover: false }));
     };
-    // Focus may have left while the row had no name to hear it (a rename took its place).
-    const active = document.activeElement;
-    if (!row.contains(active) || active?.matches(FIELD)) focusedRows.delete(row);
-    if (focusedRows.has(row)) focused();
+    if (focusedRow === row && row.contains(document.activeElement)) focused();
     row.addEventListener("mouseover", over);
     row.addEventListener("mouseenter", enter);
     row.addEventListener("mouseleave", leave);
@@ -172,7 +178,12 @@ export function CutText({
     const row = el?.closest<HTMLElement>("[data-cut-row]");
     if (!isActive || !el || !row) return;
     const read = () =>
-      setHint((h) => (h.focus || h.hover ? { ...h, cut: isCut(el), list: h.focus ? cutList(row, el, pointed.current) : null } : h));
+      setHint((h) => {
+        if (!h.focus && !h.hover) return h;
+        // A focused control that is removed may send no focusout (WebKit).
+        const focus = h.focus && row.contains(document.activeElement);
+        return { ...h, focus, cut: isCut(el), list: focus ? cutList(row, el, pointed.current) : null };
+      });
     const widths = new ResizeObserver(read);
     for (const name of row.querySelectorAll("[data-cut-text]")) widths.observe(name);
     const texts = new MutationObserver(read);

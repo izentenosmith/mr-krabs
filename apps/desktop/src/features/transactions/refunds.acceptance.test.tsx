@@ -506,7 +506,7 @@ describe("M5 F1 refunds — the dialog", () => {
     );
     save(d);
     await waitFor(() => expect(control(d, "Categoría")).toHaveAccessibleDescription("Elige una categoría de gasto."));
-    expect(control(d, "Monto")).toHaveAccessibleDescription("Monto no válido");
+    expect(control(d, "Monto")).toHaveAccessibleDescription("CLP Monto no válido");
     expect(control(d, "Monto")).toHaveValue("12.000");
     expect(refundSwitch(d)).toBeChecked();
   });
