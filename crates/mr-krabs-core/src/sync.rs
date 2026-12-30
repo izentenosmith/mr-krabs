@@ -467,6 +467,8 @@ mod tests {
 
     /// DEC-772, N-728: every answer waits for the disk. The app's own commands commit as they always
     /// did, however the call ended.
+    /// Only the settings: that they make a commit wait was read in the source of SQLite 3.50.2, and
+    /// has to be read again when it is updated.
     #[test]
     fn a_sync_call_waits_for_the_disk_and_nothing_after_it_does() {
         let dir = std::env::temp_dir().join(format!("mrk-to-disk-{}", std::process::id()));
