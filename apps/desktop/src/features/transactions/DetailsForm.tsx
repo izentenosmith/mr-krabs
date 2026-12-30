@@ -7,8 +7,8 @@ import type { MemberDto, TxDetailDto, TxEditDetailsInput } from "@mr-krabs/api-c
 
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
-import { Button } from "@/components/ui/button";
-import { DialogFooter } from "@/components/ui/dialog";
+import { DialogBody, DialogFooter } from "@/components/ui/dialog";
+import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { CategoryOptionList } from "./CategoryOptionList";
@@ -101,7 +101,7 @@ export function DetailsForm({
 
   return (
     <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
-      <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1 pb-1">
+      <DialogBody className="grid">
         {owner && <p className="text-muted-foreground text-sm">{t(detail.isAccountHidden ? "tx.hidden.detailsOnly" : "tx.hidden.friendsPart", { name: owner })}</p>}
         <Fixed label={t("tx.form.account")}>
           {detail.isAccountHidden ? <HiddenAccount name={owner} isTabStop /> : (accountName ?? "—")}
@@ -142,20 +142,19 @@ export function DetailsForm({
         <Field label={t("tx.form.memo")} error={err("memo")}>
           <input {...register("memo")} className={controlClass} />
         </Field>
-      </div>
+      </DialogBody>
       {notice}
       <FormError
         code={formState.errors.root?.server?.type as string | undefined}
         messageKey={formState.errors.root?.server?.message}
       />
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
+        <LockedButton type="button" variant="outline" locked={saving} onClick={onCancel}>
           {t("tx.form.cancel")}
-        </Button>
-        {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
-        <Button type="submit" aria-disabled={saving || undefined} aria-busy={saving || undefined} onClick={(e) => saving && e.preventDefault()}>
+        </LockedButton>
+        <LockedButton type="submit" locked={saving} aria-busy={saving || undefined}>
           {t("tx.form.save")}
-        </Button>
+        </LockedButton>
       </DialogFooter>
     </form>
   );
