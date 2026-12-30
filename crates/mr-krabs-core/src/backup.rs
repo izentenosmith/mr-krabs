@@ -35,6 +35,12 @@ const PRE_RESTORE_PREFIX: &str = "mrkrabs.pre-restore-";
 const PRE_RESTORE_KEEP: usize = 3;
 /// DEC-907: at least 8 Unicode scalar values, no other rule.
 const PASSPHRASE_MIN: usize = 8;
+/// DEC-964: a new backup's scrypt cost, 2^18. Fixed, because `age` would otherwise pick it from
+/// one timing of about 1 ms, which a busy Mac gets wrong (X-920).
+const SCRYPT_COST: u8 = 18;
+/// DEC-964: the highest scrypt cost a restore accepts, 2^22 (4 GiB). The highest measured in what
+/// `age` picked by itself was 2^20.
+const SCRYPT_COST_MAX: u8 = 22;
 
 /// A backup passphrase (DEC-907). Never printable: `Debug` is redacted and there is no
 /// `Display`.
@@ -339,7 +345,11 @@ fn encrypt_into(
     out.write_all(MAGIC).map_err(io_internal)?;
     serde_json::to_writer(&mut out, header).map_err(ApiError::internal)?;
     out.write_all(b"\n").map_err(io_internal)?;
-    let encryptor = age::Encryptor::with_user_passphrase(passphrase.0.clone());
+    let mut recipient = age::scrypt::Recipient::new(passphrase.0.clone());
+    recipient.set_work_factor(SCRYPT_COST);
+    let encryptor =
+        age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+            .map_err(|_| ApiError::internal("the backup could not be encrypted"))?;
     let mut writer = encryptor.wrap_output(out).map_err(io_internal)?;
     io::copy(&mut File::open(snapshot).map_err(io_internal)?, &mut writer).map_err(io_internal)?;
     let out = writer.finish().map_err(io_internal)?;
@@ -421,9 +431,11 @@ fn read_header(reader: &mut impl Read) -> Result<Header, ApiError> {
     Ok(header)
 }
 
-/// The identity that opens a backup with `passphrase`.
+/// The identity that opens a backup with `passphrase`, up to [`SCRYPT_COST_MAX`].
 fn identity_for(passphrase: &Passphrase) -> age::scrypt::Identity {
-    age::scrypt::Identity::new(passphrase.0.clone())
+    let mut identity = age::scrypt::Identity::new(passphrase.0.clone());
+    identity.set_max_work_factor(SCRYPT_COST_MAX);
+    identity
 }
 
 /// Decrypts the age stream into a new file at `dest`. Any failure — wrong passphrase, a
