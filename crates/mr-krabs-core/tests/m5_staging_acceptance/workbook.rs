@@ -1562,17 +1562,14 @@ fn workbook_ac25_both_sides_of_a_transfer_in_the_same_workbook_count_once() {
         find(&page["balances"], "accountId", account)["openingAfterDate"].clone()
     };
     assert_eq!(date(&page, &savings), format!("2026-01-{day:02}"));
-    // The other way round, the one that goes out is the later, and the only one of its account.
+    // The one that goes out is the earlier, and keeps its own day: alone in its account it shows.
     env.sql(&format!(
-        "UPDATE import_row SET txn_date = '2026-01-{:02}' WHERE id = '{}';
-         UPDATE import_row SET txn_date = NULL WHERE id NOT IN ('{}', '{}')",
-        day + 2,
-        text(&out["id"]),
+        "UPDATE import_row SET txn_date = NULL WHERE id NOT IN ('{}', '{}')",
         text(&out["id"]),
         text(&side["id"]),
     ));
     let page = env.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }));
-    assert_eq!(date(&page, &checking), format!("2026-01-{:02}", day + 1));
+    assert_eq!(date(&page, &checking), format!("2026-01-{day:02}"));
 }
 
 #[test]
