@@ -556,6 +556,8 @@ fn closed() -> ApiError {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use mrk_net::OtherMac;
     use pretty_assertions::assert_eq;
 
@@ -563,51 +565,131 @@ mod tests {
     use crate::KeyStoreError;
     use crate::api::PairingEnd;
 
-    struct NoStore;
+    /// Has a key from before, and refuses for as long as it is told to.
+    #[derive(Default)]
+    struct Stubborn {
+        has_key: AtomicBool,
+        refuses: AtomicBool,
+    }
 
-    impl KeyStore for NoStore {
+    impl Stubborn {
+        fn answer(&self, has_key: bool) -> Result<(), KeyStoreError> {
+            if self.refuses.load(Ordering::SeqCst) {
+                return Err(KeyStoreError::Refused);
+            }
+            self.has_key.store(has_key, Ordering::SeqCst);
+            Ok(())
+        }
+        fn has_key(&self) -> bool {
+            self.has_key.load(Ordering::SeqCst)
+        }
+    }
+
+    impl KeyStore for Stubborn {
         fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
             Ok(None)
         }
         fn save(&self, _: &StoredKey) -> Result<(), KeyStoreError> {
-            Ok(())
+            self.answer(true)
         }
         fn delete(&self) -> Result<(), KeyStoreError> {
-            Ok(())
+            self.answer(false)
         }
     }
 
-    /// The window before saved its Mac, couldn't take it back, and left it listed with no key.
-    #[test]
-    fn a_window_that_waited_does_not_hide_the_mac_that_the_one_before_left() {
+    fn soon(what: &str, mut is_so: impl FnMut() -> bool) {
+        let since = Instant::now();
+        while !is_so() {
+            assert!(since.elapsed() < Duration::from_secs(5), "never: {what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A service whose store has a key left by a window that couldn't delete it.
+    fn with_a_key_left(port: u16) -> (Arc<Mutex<App>>, Arc<Stubborn>, SyncService) {
         let app = Arc::new(Mutex::new(App::open_in_memory().unwrap()));
+        let keys = Arc::new(Stubborn::default());
+        keys.has_key.store(true, Ordering::SeqCst);
         let machine = Machine {
-            keys: Arc::new(NoStore),
+            keys: keys.clone(),
             computer_name: "Mac de prueba".into(),
         };
-        let sync = SyncService::new(app.clone(), machine, SyncNetwork::loopback(8_237));
+        let sync = SyncService::new(app.clone(), machine, SyncNetwork::loopback(port));
+        lock(&sync.0.state).key = KeyState::Missing;
+        (app, keys, sync)
+    }
+
+    fn save_a_mac(app: &Mutex<App>) {
         let other = OtherMac {
             key: StaticKey::from_bytes([2; 32]).unwrap().public(),
             device_id: [2; 16],
             card: Vec::new(),
         };
         let mine = StaticKey::from_bytes([1; 32]).unwrap().public();
-        let me = lock(&app).peers().known().device;
-        lock(&app).save_peer(&me, &mine, &other, "Uno").unwrap();
-        let mut state = lock(&sync.0.state);
-        state.key = KeyState::Missing;
-        state.window = Some(Window::new(7));
-        drop(state);
+        let me = lock(app).peers().known().device;
+        lock(app).save_peer(&me, &mine, &other, "Uno").unwrap();
+    }
 
-        let shared = sync.0.clone();
-        let run = thread::spawn(move || {
-            let (shared, ticket) = (&shared, 7);
-            Run { shared, ticket }.pair(Role::ShowsCode);
+    /// Runs a window whose turn has come after the one before.
+    fn run_window(sync: &SyncService, is_cancelled: bool) {
+        let mut state = lock(&sync.0.state);
+        state.window = Some(Window {
+            is_cancelled,
+            ..Window::new(7)
         });
-        let since = Instant::now();
-        while !run.is_finished() && since.elapsed() < Duration::from_secs(3) {
-            thread::sleep(Duration::from_millis(10));
+        let run = |shared: &Arc<Shared>| Run { shared, ticket: 7 }.pair(Role::ShowsCode);
+        sync.0.start_job(&mut state, run).unwrap();
+    }
+
+    /// The window before stops trying when another waits, so that one must take it over: the Mac
+    /// that was refused would be trusted when the app opens again.
+    #[test]
+    fn a_window_that_ends_before_it_begins_deletes_the_key_that_was_left() {
+        for (why, is_cancelled, is_listed) in [
+            (PairingEnd::Cancelled, true, false),
+            (PairingEnd::Failed, false, true),
+            (PairingEnd::KeyRefused, false, false),
+        ] {
+            let (app, keys, sync) = with_a_key_left(8_237);
+            keys.refuses.store(true, Ordering::SeqCst);
+            if is_listed {
+                save_a_mac(&app);
+            }
+            run_window(&sync, is_cancelled);
+            let end = Some(PairingDto::Ended { why });
+            soon("its end", || sync.pairing() == end);
+            assert!(keys.has_key(), "{why:?}: it was not refused");
+            keys.refuses.store(false, Ordering::SeqCst);
+            soon(&format!("{why:?}: the key's end"), || !keys.has_key());
         }
+    }
+
+    /// The one before may have paired just before it was cancelled.
+    #[test]
+    fn a_window_that_ends_before_it_begins_leaves_the_key_in_use() {
+        for is_cancelled in [true, false] {
+            let (app, keys, sync) = with_a_key_left(8_237);
+            save_a_mac(&app);
+            let mine = StaticKey::from_bytes([1; 32]).unwrap();
+            lock(&sync.0.state).key = KeyState::Held(mine);
+            run_window(&sync, is_cancelled);
+            soon("its end", || {
+                let state = lock(&sync.0.state);
+                state.last_job.as_ref().is_some_and(JoinHandle::is_finished)
+            });
+            assert!(keys.has_key(), "{is_cancelled}");
+        }
+    }
+
+    /// The window before saved its Mac, couldn't take it back, and left it listed with no key.
+    #[test]
+    fn a_window_that_waited_does_not_hide_the_mac_that_the_one_before_left() {
+        let (app, _keys, sync) = with_a_key_left(8_237);
+        save_a_mac(&app);
+        lock(&sync.0.state).key = KeyState::Missing;
+        run_window(&sync, false);
+        let has_ended = || matches!(sync.pairing(), Some(PairingDto::Ended { .. }));
+        soon("its end", has_ended);
         let why = PairingEnd::Failed;
         assert!(
             sync.pairing() == Some(PairingDto::Ended { why }),

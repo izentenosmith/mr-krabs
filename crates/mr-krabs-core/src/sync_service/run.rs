@@ -50,18 +50,17 @@ pub(super) struct Run<'a> {
 impl Run<'_> {
     pub fn pair(&self, role: Role) {
         if self.is_cancelled() {
-            self.step(Step::Ended(PairingEnd::Cancelled));
-            return;
+            return self.end_before_it_begins(PairingEnd::Cancelled);
         }
         // The window before may have left one that it couldn't take back.
         if self.shared.peers.known().peer.is_some() {
-            return self.end(PairingEnd::Failed);
+            return self.end_before_it_begins(PairingEnd::Failed);
         }
         tracing::info!(?role, "pairing begun");
         lock(&self.shared.state).key = KeyState::None;
         let this = match self.new_identity() {
             Ok(this) => this,
-            Err(why) => return self.end(why),
+            Err(why) => return self.end_before_it_begins(why),
         };
         let paired = self.discovery().and_then(|discovery| match role {
             Role::ShowsCode => self.show_code(discovery, &this),
@@ -82,6 +81,16 @@ impl Run<'_> {
                 self.end(why);
                 self.shared.delete_key();
             }
+        }
+    }
+
+    /// The window before may have left a key that it couldn't delete, and stopped trying because
+    /// this one was waiting. If it paired, the key is in use.
+    fn end_before_it_begins(&self, why: PairingEnd) {
+        self.end(why);
+        let is_in_use = matches!(lock(&self.shared.state).key, KeyState::Held(_));
+        if !is_in_use {
+            self.shared.delete_key();
         }
     }
 

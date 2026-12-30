@@ -110,12 +110,21 @@ fn is_each(headers: &HeaderMap, name: HeaderName, is_fine: fn(&str) -> bool) -> 
     all.all(|value| value.to_str().is_ok_and(is_fine))
 }
 
+/// Not `back`: only Vite calls it that, in Host, and it leaves the page's Origin as it is.
 fn is_local_page(origin: &str) -> bool {
-    origin.strip_prefix("http://").is_some_and(is_local_host)
+    let host = origin.strip_prefix("http://");
+    host.is_some_and(|host| is_named(host, &THIS_MACHINE))
 }
 
-/// `name` or `name:port`, the name one of this machine's or `back`, any case.
+/// One of this machine's names or `back`.
 fn is_local_host(host: &str) -> bool {
+    is_named(host, &THIS_MACHINE) || is_named(host, &["back"])
+}
+
+const THIS_MACHINE: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+
+/// `name` or `name:port`, with one of these names, in any case.
+fn is_named(host: &str, names: &[&str]) -> bool {
     let (name, rest) = match host.find(']') {
         Some(end) if host.starts_with('[') => host.split_at(end + 1),
         _ => host.split_at(host.find(':').unwrap_or(host.len())),
@@ -124,10 +133,7 @@ fn is_local_host(host: &str) -> bool {
         || rest
             .strip_prefix(':')
             .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    port_ok
-        && ["localhost", "127.0.0.1", "[::1]", "back"]
-            .iter()
-            .any(|n| name.eq_ignore_ascii_case(n))
+    port_ok && names.iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
 async fn health(State(shell): State<Shell>) -> Response {
@@ -517,6 +523,9 @@ mod tests {
             "https://evil.example",
             "http://evil.example:7878",
             "http://localhost.evil.example",
+            // Compose's name, which is somebody else's in another network.
+            "http://back",
+            "http://back:7878",
             "null",
             "",
             "file://",
