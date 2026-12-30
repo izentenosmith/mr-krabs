@@ -75,7 +75,7 @@ sequenceDiagram
 - The card is what each Mac says about its household and its member. `mrk-net` carries it without reading it.
 - An entry of the key store is 49 bytes: a 1, the private key and the device id it belongs to. It exists only while the Mac is paired or a window is open. It is read once, when a paired app opens; an app that isn't paired touches neither the key store nor the network. If it belongs to another device, or isn't the key the Mac paired with, the Mac must be paired again.
 - Each Mac undoes what it stored if its last call fails. If that fails too, it deletes its key: it lists the other Mac and can't connect to it. If "accepted" is lost, A alone counts them as paired: B says so, and A is unpaired there.
-- `sync_unpair` cuts the connection first, then sets `revoked_at` and deletes the key; the revoked key is rejected at handshake.
+- `sync_unpair` cuts the connection first, then sets `revoked_at` and deletes the key; the revoked key is rejected at handshake. A Mac whose saved key can't be read, as in a damaged database, stays listed with `keyMissing` and isn't trusted; unpairing it is the way out.
 - After a restore no Mac is trusted: if the backup or the replaced database had one, it is revoked before the restored one goes live, and the app says to pair again (REQ-813).
 - `device.paired_at` and `member_id` stay empty: they are set once the two Macs settle whose data stays, and until then nothing is exchanged. A session that the other Mac opens is held, and ends at its first frame.
 

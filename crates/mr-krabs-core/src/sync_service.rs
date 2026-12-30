@@ -299,10 +299,13 @@ impl Shared {
         match known.peer {
             None => alone(None),
             Some(peer) => SyncStatusDto {
+                problem: match peer.key {
+                    Some(_) => problem,
+                    None => Some(SyncProblem::KeyMissing),
+                },
                 paired_mac: Some(PairedMacDto {
                     computer_name: peer.name,
                 }),
-                problem,
             },
         }
     }
@@ -425,7 +428,7 @@ impl Shared {
     fn settle(self: &Arc<Self>) {
         let mut state = lock(&self.state);
         let known = self.peers.known();
-        let peer = known.peer.map(|peer| peer.key);
+        let peer = known.peer.and_then(|peer| peer.key);
         let wanted = match (&state.key, peer) {
             (KeyState::Held(key), Some(peer))
                 if !state.is_closed && !state.is_cut && known.key == Some(key.public()) =>

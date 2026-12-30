@@ -2,6 +2,7 @@
 
 use std::thread;
 
+use mr_krabs_core::ErrorCode;
 use mrk_net::CANCELLED;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -61,6 +62,42 @@ fn ac10_without_its_key_a_paired_mac_says_why_and_the_ledger_works() {
     first.keys.be_slow(false);
     first.has_status(listed(&new));
     drop(first.door(&air).knock(&new.keys.key()).unwrap());
+}
+
+/// The other Mac's row is damaged: whoever has that key can't be told from a stranger.
+#[test]
+fn ac27_a_mac_whose_key_cannot_be_read_is_listed_and_trusted_by_nobody_until_it_is_unpaired() {
+    let air = Air::new();
+    for damaged in ["NULL", "x'00'", "zeroblob(32)"] {
+        let (mut first, new) = two("ac27", &air);
+        pair(&first, &new);
+        new.service.close();
+        thread::sleep(ms(300));
+        let door = first.door(&air);
+        first.reopen(|store| {
+            let sql = format!("UPDATE device SET public_key = {damaged} WHERE is_local = 0");
+            store.connection().execute(&sql, []).unwrap();
+        });
+        let mut status = listed(&new);
+        status["problem"] = json!("keyMissing");
+        first.has_status(status.clone());
+        works(&first);
+        assert!(
+            door.knock(&new.keys.key()).is_err(),
+            "it let the other Mac in"
+        );
+        thread::sleep(ms(500));
+        assert_eq!(air.said_in(ms(800)), Vec::<Vec<u8>>::new());
+        first.has_status(status);
+        for window in ["sync_pair_start", "sync_join_start"] {
+            assert_eq!(first.refused(window, json!({})), ErrorCode::Conflict);
+        }
+
+        assert_eq!(first.ok("sync_unpair", json!({})), alone());
+        soon("the key's end", || first.keys.entry().is_none());
+        let third = Mac::new("ac27", "Mac Tercero", &air);
+        pair(&first, &third);
+    }
 }
 
 #[test]

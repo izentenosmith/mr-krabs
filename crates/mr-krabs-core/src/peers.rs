@@ -28,7 +28,8 @@ pub(crate) struct Known {
 #[derive(Clone)]
 pub(crate) struct Peer {
     pub name: String,
-    pub key: PublicKey,
+    /// `None` when it can't be read, as in a damaged database: then nobody is trusted.
+    pub key: Option<PublicKey>,
 }
 
 /// The app's copy of [`Known`], which changes with the database.
@@ -47,7 +48,10 @@ impl Peers {
 
     pub fn trusts(&self, key: &PublicKey) -> bool {
         let known = lock(&self.known);
-        known.peer.as_ref().is_some_and(|peer| peer.key == *key)
+        known
+            .peer
+            .as_ref()
+            .is_some_and(|peer| peer.key == Some(*key))
     }
 
     /// Calls `f` after each change, on the thread that holds the app: it must not ask for it.
@@ -231,9 +235,9 @@ fn read_known(store: &Store) -> Result<Known, ApiError> {
     let me = local(store)?;
     let mut others = store.other_devices()?.into_iter();
     let key = |bytes: Option<Vec<u8>>| bytes.and_then(|b| PublicKey::try_from(&b[..]).ok());
-    let peer = others.find(|d| d.revoked_at.is_none()).and_then(|d| {
-        let key = key(d.public_key)?;
-        Some(Peer { name: d.name, key })
+    let peer = others.find(|d| d.revoked_at.is_none()).map(|d| Peer {
+        name: d.name,
+        key: key(d.public_key),
     });
     Ok(Known {
         device: me.id,
