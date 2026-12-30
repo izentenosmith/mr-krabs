@@ -88,20 +88,9 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
             </select>
           </Field>
           <FormError code={errors.root?.server?.type?.toString()} />
-          {/* The locked button takes no pointer events, so a second press lands here: it must not
-              take focus away (R4). */}
-          <div onMouseDown={(e) => isSubmitting && e.preventDefault()}>
-            <LockedButton
-              type="submit"
-              className="w-full"
-              locked={isSubmitting}
-              aria-busy={isSubmitting || undefined}
-              // WebKit gives a pressed button no focus. `detail` is 0 for Enter in a field, which keeps it.
-              onClick={(e) => e.detail > 0 && e.currentTarget.focus()}
-            >
-              {t("onboarding.submit")}
-            </LockedButton>
-          </div>
+          <LockedButton type="submit" className="w-full" locked={isSubmitting} aria-busy={isSubmitting || undefined}>
+            {t("onboarding.submit")}
+          </LockedButton>
         </form>
       </div>
     </main>

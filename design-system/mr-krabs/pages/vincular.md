@@ -1,6 +1,6 @@
 # Page: Vincular (pairing two Macs and joining a household)
 
-> **Status:** approved, M8/DEC-822 (the plan, M8/DEC-819 to DEC-821), M8/DEC-824 and DEC-825; not built. What to do when the pairing key can't be saved or read is still open. What pairing does was ruled before:
+> **Status:** approved, M8/DEC-822 (the plan, M8/DEC-819 to DEC-821), M8/DEC-824, DEC-825, DEC-833, DEC-834, DEC-836, DEC-841 to DEC-843; not built. What pairing does was ruled before:
 > ADR-0015, M8/DEC-805 to DEC-813, M8/DEC-823, M7/DEC-706 Q9, M7/DEC-708 Q12.
 > Builder: U1 `feat/ui-sync`; its data comes from N2, C1, N4 and C2 ("What the build has to provide", at the end).
 
@@ -194,13 +194,22 @@ An earlier copy can also hold whole accounts of the partner's: then the texts an
 **Refused**, on both Macs, as a form-level message with only "Cerrar". Nothing is paired and the code is spent:
 
 - The versions differ: which of the two to update. Each Mac says it from its side.
-- One of the Macs couldn't save its pairing key: each says which one. The remedy is open, as in MASTER §5.6's last problem.
+- One of the Macs couldn't save the pairing: each says which one *(M8/DEC-842)*.
+- Both have the same device id, because the data of one was copied to the other, or restored there by a version that didn't give a new id yet *(M8/DEC-842)*: the same text on both. Its way out is a restore, which gives that Mac a new id (M7/N-700), so the text is only true once that is built. It is not a person who typed their own Mac's code: a Mac never lists itself.
+- The other Mac refuses for a reason this version doesn't know, so it is a newer one *(M8/DEC-842)*: this Mac says so, and the other one its reason.
 - This same household, this Mac's data isn't {nombre}'s, so it would keep it, and the two Macs together would have more than two members (M8/DEC-825, DEC-836). It happens when a backup from before the partner was added is restored and the partner is added
   again, on either Mac. Pairing would leave the partner twice, so it is refused, with the same text on both Macs: the app can't tell which one was restored. A copy that only lacks the partner is fine: that is c. When this Mac's data is
   {nombre}'s, it is b and the members aren't compared: what is replaced takes the partner added twice with it.
+- This same household, and b would apply, but {yo} has the same name as {nombre}, whose data this Mac has (M8/DEC-841). Both names are the ones on the first Mac's own list, so one edit there settles it while that Mac shows the code (if the other one shows it next, its own list needs the edit too); capitals and spaces at the ends don't matter. Someone added that person a second time to a restored copy, and their real Mac would be replaced by it.
+  It has its own text, on both Macs *(M8/DEC-842)*: the one above would send two members who really share a first name to restore a backup, which never helps them. They change one of the names. The check misses "Ana" and "Anita".
 
 **Other endings of this step,** back on "Buscar y escribir el código" with a form-level message: cancelled on the first Mac, or the connection was lost (both need another code). If it is lost just as this Mac confirms, it can't know whether the first one heard: the
 message says to unpair there if it shows as paired.
+
+**Before the code or the search, on either Mac** *(M8/DEC-842)*: the pairing key is saved first. Meanwhile the dialog has a title, "Preparando la conexión…" in `text-muted-foreground` and "Cancelar"; the line is drawn only after a second. On the first Mac the title is "Vincular otro Mac", also when the key can't be saved, because there is no code to write yet; on the new Mac, its usual one. If the key can't be saved, a form-level message with only "Cerrar":
+there is no code yet, and the other Mac isn't told.
+
+**Anything unexpected, at any step, on either Mac** *(M8/DEC-842)*: a form-level message with only "Cerrar". It says to open Mr Krabs again on both, and to unpair on the other Mac if it shows as paired.
 
 ### 5. Primera sincronización
 
@@ -218,7 +227,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 
 - **The number** is in `text-sm tabular-nums`. It is the lowest seen so far: it can stand still, never go up (X-804). Before the first number: "Conectando…". At 0 and not finished: "Terminando…". There is no bar and no estimate of time.
 - **Connection lost:** `Unplug` in `muted-foreground` and "Se cortó la conexión con el Mac de {nombre}. La copia sigue sola cuando los dos estén abiertos en la misma red." The number stays. Ten seconds later, the network part of the help above.
-- **A problem that needs a person,** in the same place: updating, the clocks or a problem on the other Mac have MASTER §5.6's texts, and this Mac's data its own, because there is no "Sincronizar ahora" here. Any other one can't be solved here, because this Mac has no Ajustes yet: "La copia no puede seguir…", which says to cancel.
+- **A problem that needs a person,** in the same place: updating, the clocks or a problem on the other Mac have MASTER §5.6's texts, and this Mac's data its own, because there is no "Sincronizar ahora" here. If macOS doesn't give the key *(M8/DEC-843)*, §5.6's text without its last sentence ("first sync, key not given"), because opening the app again goes on with the copy and there is nothing to unpair from here; while macOS asks, §5.6's sentence for it. Any other one, a key that is gone too, can't be solved here, because this Mac has no Ajustes yet: "La copia no puede seguir…", which says to cancel.
 - **The app is closed and opened again:** it comes back to this screen and goes on.
 - **"Cancelar"** asks first: "¿Cancelar la copia?", with "Seguir esperando" (`outline`, initial focus) and "Cancelar la copia" (`destructive`). This Mac is then as it was before: first run, or its former household and data. The other Mac stops
   listing it, when they are connected; if they aren't, the question says that it has to be unpaired there first.
@@ -307,8 +316,15 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | same action | Vincular | Pair |
 | pairing, update here | Este Mac tiene una versión anterior de Mr Krabs. Actualízalo aquí y vincula de nuevo. | This Mac has an earlier version of Mr Krabs. Update it here and pair again. |
 | pairing, update there | El otro Mac tiene una versión anterior de Mr Krabs. Actualízalo allá y vincula de nuevo. | The other Mac has an earlier version of Mr Krabs. Update it there and pair again. |
-| key not saved, this Mac *(M8/DEC-824)* | Este Mac no pudo guardar la clave para conectarse con el otro, y no se vinculó nada. **What to do: open** | This Mac couldn't save the key to connect with the other one, and nothing was paired. **What to do: open** |
-| key not saved, the other Mac *(M8/DEC-824)* | El otro Mac no pudo guardar su clave, y no se vinculó nada. | The other Mac couldn't save its key, and nothing was paired. |
+| preparing title, first Mac *(M8/DEC-842)* | Vincular otro Mac | Pair another Mac |
+| preparing *(M8/DEC-843)* | Preparando la conexión… Si macOS pide la contraseña de este Mac, es para guardar la clave con la que se conecta al otro: escríbela. | Getting the connection ready… If macOS asks for this Mac's password, it is to save the key it connects to the other one with: type it. |
+| key not saved, this Mac *(M8/DEC-842)* | Este Mac no pudo guardar la clave para conectarse con el otro, y no se vinculó nada. Inténtalo de nuevo; si macOS pide la contraseña de este Mac, escríbela. | This Mac couldn't save the key to connect with the other one, and nothing was paired. Try again; if macOS asks for this Mac's password, type it. |
+| pairing not saved, this Mac *(M8/DEC-842)* | Este Mac no pudo guardar la vinculación, y no se vinculó nada. Revisa que quede espacio en el disco e inténtalo con otro código. | This Mac couldn't save the pairing, and nothing was paired. Check that there is space on the disk and try with another code. |
+| pairing not saved, the other Mac *(M8/DEC-842)* | El otro Mac no pudo guardar la vinculación, y no se vinculó nada. Allá dice qué hacer. | The other Mac couldn't save the pairing, and nothing was paired. It says there what to do. |
+| same data *(M8/DEC-842)* | Uno de estos Mac tiene una copia de los datos del otro, y Mr Krabs los toma por el mismo Mac. No se vinculó nada. En uno de los dos, crea un respaldo en Ajustes → Respaldo y restáuralo ahí mismo; después, crea otro código. | One of these Macs has a copy of the other's data, and Mr Krabs takes them for the same Mac. Nothing was paired. On one of them, create a backup in Settings → Backup and restore it right there; then create another code. |
+| unknown refusal *(M8/DEC-842)* | El otro Mac no aceptó por un motivo que esta versión de Mr Krabs no conoce, y no se vinculó nada. Mira allá qué dice. Después, actualiza Mr Krabs en este Mac y vincula de nuevo. | The other Mac refused for a reason this version of Mr Krabs doesn't know, and nothing was paired. See what it says there. Then update Mr Krabs on this Mac and pair again. |
+| unexpected *(M8/DEC-842)* | Algo falló y este Mac no quedó vinculado. Cierra y abre Mr Krabs en los dos Mac e inténtalo con otro código. Si el otro Mac dice que están vinculados, desvincúlalo allá primero. | Something went wrong and this Mac wasn't paired. Close and open Mr Krabs on both Macs and try with another code. If the other Mac says they are paired, unpair it there first. |
+| same name *(M8/DEC-843)* | En «{hogar}» hay dos personas que se llaman {nombre}, así que no se vinculó nada. Si son la misma, en el Mac donde restauraste un respaldo restaura uno de antes de agregarla por segunda vez; luego, sin agregar a nadie en ese Mac, escribe ahí un código del otro. Si son dos personas, cambia uno de los nombres en Ajustes → Hogar, en el Mac que mostró el código, y crea otro. | In “{household}” there are two people called {name}, so nothing was paired. If they are the same person, on the Mac where you restored a backup, restore one from before they were added a second time; then, without adding anyone on that Mac, type a code from the other one there. If they are two people, change one of the names in Settings → Household, on the Mac that showed the code, and create another. |
 | other members *(M8/DEC-834)* | Los dos Mac tienen «{hogar}», pero con miembros distintos, así que no se vinculó nada. En el que restauraste un respaldo, restaura uno de antes de agregar por segunda vez a la misma persona. Luego, sin agregar a nadie, escribe en ese Mac un código del otro. | Both Macs have “{household}”, but with different members, so nothing was paired. On the one where you restored a backup, restore one from before the same person was added a second time. Then, without adding anyone, type a code from the other one on that Mac. |
 | first sync title | Copiando «{hogar}» a este Mac | Copying “{household}” to this Mac |
 | first sync left one / other | Queda {n} dato / Quedan {n} datos | {n} item left / {n} items left |
@@ -316,6 +332,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 | first sync body | Deja Mr Krabs abierto en los dos Mac. Cuando termine, se abre solo. | Keep Mr Krabs open on both Macs. It opens by itself when it's done. |
 | first sync lost | Se cortó la conexión con el Mac de {nombre}. La copia sigue sola cuando los dos estén abiertos en la misma red. | The connection with {name}'s Mac was lost. The copy goes on by itself when both are open on the same network. |
 | first sync back (hidden) | Volvió la conexión. | The connection is back. |
+| first sync, key not given *(M8/DEC-843)* | Este Mac no pudo leer la clave con la que se conecta al Mac de {nombre}, y la sincronización está detenida. Cierra y abre Mr Krabs; cuando macOS pida la contraseña de este Mac, escríbela y elige Permitir siempre. | This Mac couldn't read the key it uses to connect to {name}'s Mac, and syncing is stopped. Close and open Mr Krabs; when macOS asks for this Mac's password, type it and choose Always Allow. |
 | first sync stopped *(M8/DEC-824)* | La copia no puede seguir. Cancela y vincula los dos Mac de nuevo con otro código. | The copy can't go on. Cancel and pair both Macs again with another code. |
 | first sync, this Mac's data *(M8/DEC-824)* | No se pudieron guardar los datos en este Mac. Revisa que quede espacio en el disco; después cierra y abre Mr Krabs, y la copia sigue. | The data couldn't be saved on this Mac. Check that there is space on the disk; then close and open Mr Krabs, and the copy goes on. |
 | first sync done (hidden) | Listo: la copia terminó. | Done: the copy has finished. |
@@ -356,7 +373,7 @@ For a and b, the full window becomes §5.2's card (background, brand mark, langu
 
 ## Accessibility (axe)
 
-- A polite live region says: the first Mac found; a new code; tries that failed; 30 seconds left, once; no network or a blocked one, once each time it appears; expired; code right; connection lost and back; the end of the first sync. The countdown and the number of items left are never announced as they change.
+- A polite live region says: the first Mac found; a new code; tries that failed; 30 seconds left, once; no network or a blocked one, once each time it appears; that the connection is being prepared, if it shows; expired; code right; connection lost and back; the end of the first sync. The countdown and the number of items left are never announced as they change.
 - U1's Vitest tests include an axe check (M9/DEC-903 Q8) of each step on each Mac, with none found, with a wrong code, with the replacement open and with the first sync interrupted.
 
 ## What the build has to provide
@@ -375,5 +392,7 @@ Not for the reader of the screens: what each slice has to make true for the text
 | M7, C2 | **the first Mac removes nothing until the new Mac's first sync has finished and it can no longer cancel** (X-807, M7/N-710), even for an account already confirmed. Then C2 calls M7's function for that peer; it is safe to call twice |
 | C2, N4 | the new Mac first saves for good that it stays, and only then sends "first sync finished"; it repeats it at every connection until the first Mac confirms it. A Mac that keeps its data (4c) sends it too, once it has what it lacked |
 | C2, N4 | **in 4c the new Mac may remove too** (an earlier copy with the partner's accounts whole), so the first Mac sends it the same signal once it has received what it lacked. Without it nothing is ever removed there |
-| C2 | for this same household, first whose data the new Mac has: the first Mac's person's is b, with no comparison of members (DEC-836). Otherwise the members of both Macs are compared by id before c is offered: more than two in all is refused, and nothing changes |
+| C2 | for this same household, first whose data the new Mac has: the first Mac's person's is b, with no comparison of members (DEC-836), but refused if the member it would join as has that person's name on the first Mac's list (DEC-841). Otherwise the members of both Macs are compared by id before c is offered: more than two in all is refused, and nothing changes |
+| C2 | a Mac that never joined doesn't count as paired (M8/N-805): with no pairing in progress, a row without `paired_at` isn't listed or trusted, and the next pairing replaces it. C2 sets `paired_at` on both Macs when joining really starts, not when the code is accepted (M8/X-823). So a pairing that couldn't be undone, or that a crash cut short, needs no text of its own: it ends with its original reason |
+| M7 | a restored backup gets a new device id (M7/N-700), before U1 lets anyone pair: "same data" sends people to a restore |
 | N4 | how much is left on the receiving Mac |

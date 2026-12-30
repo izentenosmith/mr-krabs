@@ -156,8 +156,11 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     fireEvent.click(submit, { detail: 1 });
     expect(submit).toHaveFocus();
     await waitFor(() => expect(submit).toHaveAttribute("aria-busy", "true"));
-    // The locked button takes no pointer events: the press lands on what is behind it.
-    expect(fireEvent.mouseDown(submit.parentElement!)).toBe(false);
+    // The press lands on the locked button, which cancels its default: moving focus.
+    expect(fireEvent.mouseDown(submit)).toBe(false);
+    fireEvent.click(submit, { detail: 1 });
+    expect(submit).toHaveFocus();
+    expect(api.household.create).toHaveBeenCalledTimes(1);
   });
 
   it("Enter in a field, a click without a pointer, sends once and leaves focus in the field", async () => {
