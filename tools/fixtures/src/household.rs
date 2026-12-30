@@ -85,6 +85,18 @@ const MIXED: [Heading; 3] = [
     },
     expenses("COMIDA", &["Feria inventada", OTHERS]),
 ];
+/// The same heading twice in a month: nobody can say its part but the user.
+const LOOSE: [Heading; 3] = [
+    Heading {
+        name: "INGRESOS",
+        part: Part::Income,
+        labels: &["Sueldo ficticio"],
+    },
+    expenses("VARIOS", &["Feria inventada"]),
+    expenses("VARIOS", &["Cosas inventadas"]),
+];
+/// The month of the loose year without an amount.
+const EMPTY: i8 = 3;
 /// The month of the mixed year where the first row with amounts says a total of one peso more.
 const WRONG_TOTAL: i8 = 5;
 
@@ -156,6 +168,18 @@ pub fn household_mixed(seed: u64) -> HouseholdYear {
     HouseholdYear {
         year: YEAR,
         bytes: write(&MIXED.each_ref(), &rows, Some(WRONG_TOTAL)),
+        rows,
+    }
+}
+
+/// A year with a heading that is twice in each month, and no amounts in March.
+pub fn household_loose(seed: u64) -> HouseholdYear {
+    let headings = LOOSE.each_ref();
+    let mut rows = rows_of(seed, &headings);
+    rows.retain(|r| r.month != EMPTY);
+    HouseholdYear {
+        year: YEAR,
+        bytes: write(&headings, &rows, None),
         rows,
     }
 }

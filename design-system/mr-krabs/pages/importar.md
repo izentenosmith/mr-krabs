@@ -672,10 +672,8 @@ category, the source line reads "Elegida por ti" and "Crear regla…" is the way
   category or account archived, a cuota or recurring item already paid): nothing was written. The table comes
   back on "Por resolver" with a form-level alert: "Tus datos cambiaron mientras revisabas. {n} filas necesitan
   que elijas de nuevo; no se importó nada."
-- **What changed was a budget** (workbook): the alert reads "Cambiaron presupuestos mientras revisabas; no se importó nada." with
-  "Ver planilla", and no row count when no row went back; a workbook label whose category or savings account was archived counts as
-  this, and the workbook page shows which one; the filter stays as it was. When rows went back too, both texts show, the
-  rows' first.
+- **A workbook's label lost its category or its account**, archived since: the review closes and the workbook's page shows which
+  one (importar-planilla.md).
 - **What changed was only the account, archived:** the alert reads "No se importó nada.", the archived-account notice shows with it
   and no row count, and the filter stays as it was.
 - Commit writes the review as last saved, whichever window saved it; every window shows that state after its next read.
@@ -996,7 +994,6 @@ Strings already given in both languages above are not repeated.
 | payer by row | Según la cuenta de cada fila | By each row's account |
 | shared all | Compartidos {n}. | {n} shared. |
 | shared none | No se compartió ninguna: solo se comparten gastos nuevos de una cuenta personal. | None was shared: only new expenses from a personal account can be. |
-| budgets changed | Cambiaron presupuestos mientras revisabas; no se importó nada. | Budgets changed while you were reviewing; nothing was imported. |
 | undo recurring | {n} recurrentes vuelven a quedar pendientes: {nombres}. | {n} recurring items go back to unpaid: {names}. |
 | undo other import | {n} movimientos también están unidos a otra importación ({archivo}); se eliminan igual. | {n} transactions are also merged into another import ({file}); they are deleted anyway. |
 | change account title | Cambiar cuenta | Change account |

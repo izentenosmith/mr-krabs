@@ -120,6 +120,8 @@ import type {
   ImportUndoInput,
   ImportUndoPreviewDto,
   ImportWorkbookDto,
+  ImportWorkbookHeadingsDto,
+  ImportWorkbookHeadingsInput,
   ImportWorkbookStageInput,
   ImportWorkbookUpdateInput,
   RuleApplyDto,
@@ -329,6 +331,9 @@ export function createApi(
       delete: (id: string) => invoke<null>("import_profile_delete", { id }),
     },
     importWorkbook: {
+      /** What is under each heading; it keeps nothing. */
+      headings: (input: ImportWorkbookHeadingsInput) =>
+        invoke<ImportWorkbookHeadingsDto>("import_workbook_headings", { input }),
       stage: (input: ImportWorkbookStageInput) => invoke<ImportWorkbookDto>("import_workbook_stage", { input }),
       get: (id: string) => invoke<ImportWorkbookDto>("import_workbook_get", { id }),
       update: (input: ImportWorkbookUpdateInput) => invoke<ImportWorkbookDto>("import_workbook_update", { input }),

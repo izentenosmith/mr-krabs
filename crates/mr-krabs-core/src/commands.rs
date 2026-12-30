@@ -23,9 +23,9 @@ use crate::api::{
 use crate::api::{
     ImportAccountSetInput, ImportCategoryResolveInput, ImportDetectInput, ImportMappingUpdateInput,
     ImportPreviewInput, ImportProfileSaveInput, ImportRowsQuery, ImportRowsShareInput,
-    ImportRowsUpdateInput, ImportStageInput, ImportUndoInput, ImportWorkbookStageInput,
-    ImportWorkbookUpdateInput, RuleApplyInput, RuleApplyPreviewInput, RuleInput, RuleMoveInput,
-    RuleProposeInput, SuggestionIgnoreInput,
+    ImportRowsUpdateInput, ImportStageInput, ImportUndoInput, ImportWorkbookHeadingsInput,
+    ImportWorkbookStageInput, ImportWorkbookUpdateInput, RuleApplyInput, RuleApplyPreviewInput,
+    RuleInput, RuleMoveInput, RuleProposeInput, SuggestionIgnoreInput,
 };
 use crate::{ApiError, App, ErrorCode, ImportControl};
 
@@ -102,6 +102,7 @@ pub const COMMANDS: &[&str] = &[
     "import_profile_save",
     "import_profile_delete",
     "import_stage",
+    "import_workbook_headings",
     "import_workbook_stage",
     "import_list",
     "import_get",
@@ -398,6 +399,10 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "import_stage" => {
             let a: Input<ImportStageInput> = from_args(args)?;
             to_value(app.import_stage(a.input)?)
+        }
+        "import_workbook_headings" => {
+            let a: Input<ImportWorkbookHeadingsInput> = from_args(args)?;
+            to_value(app.import_workbook_headings(a.input)?)
         }
         "import_workbook_stage" => {
             let a: Input<ImportWorkbookStageInput> = from_args(args)?;
@@ -825,13 +830,14 @@ mod tests {
 
     /// The M5 commands and the key of their argument, `""` for none. Their documented arguments
     /// are in `tests/m5_contract_acceptance.rs`.
-    const M5_KEYS: [(&str, &str); 36] = [
+    const M5_KEYS: [(&str, &str); 37] = [
         ("import_detect", "input"),
         ("import_preview", "input"),
         ("import_profile_list", ""),
         ("import_profile_save", "input"),
         ("import_profile_delete", "id"),
         ("import_stage", "input"),
+        ("import_workbook_headings", "input"),
         ("import_workbook_stage", "input"),
         ("import_list", ""),
         ("import_get", "id"),
@@ -1969,6 +1975,8 @@ mod tests {
             .register::<ImportUndoInput>()
             .register::<ImportUndoPreviewDto>()
             .register::<ImportWorkbookDto>()
+            .register::<ImportWorkbookHeadingsDto>()
+            .register::<ImportWorkbookHeadingsInput>()
             .register::<ImportWorkbookStageInput>()
             .register::<ImportWorkbookUpdateInput>()
             .register::<RuleApplyDto>()

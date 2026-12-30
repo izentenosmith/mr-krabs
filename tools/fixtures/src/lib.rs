@@ -33,7 +33,8 @@ pub use jiff::civil::Date;
 pub use mrk_money::Currency;
 
 pub use household::{
-    HouseholdRow, HouseholdYear, Part, household_mixed, household_template, household_year,
+    HouseholdRow, HouseholdYear, Part, household_loose, household_mixed, household_template,
+    household_year,
 };
 pub use layout::*;
 pub use month::*;

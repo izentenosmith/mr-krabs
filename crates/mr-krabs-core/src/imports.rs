@@ -243,6 +243,25 @@ impl App {
     ) -> Result<ImportDetectDto, ApiError> {
         let file = open_import_file(&input.path, input.password.as_ref())?;
         run.advance(0)?;
+        let open_batch_id = self.store.open_import_of(file.sha256())?;
+        if let Some(months) = file.month_sheets()? {
+            return Ok(ImportDetectDto {
+                file_name: file.file_name().to_owned(),
+                kind: ImportKind::Workbook,
+                format: file.format(),
+                sheets: file.sheets().to_vec(),
+                mapping: None,
+                preview: ImportPreviewDto {
+                    columns: Vec::new(),
+                    lines: Vec::new(),
+                    rows: Vec::new(),
+                    checks: Some(Vec::new()),
+                },
+                profiles: Vec::new(),
+                year: months.year.and_then(|y| u16::try_from(y).ok()),
+                open_batch_id,
+            });
+        }
         let (mapping, preview) = if file.layout().is_some() {
             let statement = file.read_pdf(&mut |rows| run.advance(rows))?;
             (None, pdf_preview_dto(statement)?)
@@ -254,7 +273,6 @@ impl App {
             (Some(draft_dto(file.format(), mapping)), preview_dto(head)?)
         };
         let profiles = self.formats_that_fit(&file, run)?;
-        let open_batch_id = self.store.open_import_of(file.sha256())?;
         Ok(ImportDetectDto {
             file_name: file.file_name().to_owned(),
             kind: ImportKind::Statement,
@@ -466,7 +484,13 @@ impl App {
 
     /// Writes a review's rows, all or none.
     pub fn import_commit(&mut self, id: String) -> Result<ImportCommitDto, ApiError> {
-        command("import_commit", || self.commit_review(&id))
+        command("import_commit", || {
+            // Its opening balances are not written yet (REQ-514).
+            if self.open_review(&id)?.workbook_year.is_some() {
+                return Err(ApiError::not_implemented("import_commit of a workbook"));
+            }
+            self.commit_review(&id)
+        })
     }
 
     /// What undoing an import would do.

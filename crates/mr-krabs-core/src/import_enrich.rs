@@ -107,6 +107,10 @@ impl App {
 }
 
 impl ImportEnricher {
+    pub(crate) fn is_income(&self, category_id: &str) -> bool {
+        self.categories.is_income(category_id) == Some(true)
+    }
+
     /// In memory: it reads and writes nothing.
     pub fn enrich(&self, line: &EnrichLine<'_>) -> Enriched {
         let decision = self.rules.decide(&Movement {

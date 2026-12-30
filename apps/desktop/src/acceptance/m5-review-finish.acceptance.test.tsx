@@ -76,7 +76,7 @@ describe("C23: while it is saved, and how it ends", () => {
     await openTable();
     api.import.commit.mockImplementationOnce(() => {
       change("r-10", { decision: "pending", pendingReason: "choose_match" });
-      return Promise.resolve({ type: "needs_review", rowIds: ["r-10"], budgetsChanged: false });
+      return Promise.resolve({ type: "needs_review", rowIds: ["r-10"] });
     });
     await press("Importar 2 en Visa Hogar");
     await alerted("Tus datos cambiaron mientras revisabas. 1 fila necesita que elijas de nuevo; no se importó nada.");
@@ -91,7 +91,7 @@ describe("C23: while it is saved, and how it ends", () => {
     await openTable();
     api.import.commit.mockImplementationOnce(() => {
       load(review.rows, { accountId: "a-old", warnings: [warning("account_archived", { accountIds: ["a-old"] })] });
-      return Promise.resolve({ type: "needs_review", rowIds: [], budgetsChanged: false });
+      return Promise.resolve({ type: "needs_review", rowIds: [] });
     });
     await press("Importar 2 en Visa Hogar");
     await alerted("No se importó nada.");
@@ -125,7 +125,7 @@ describe("C23: while it is saved, and how it ends", () => {
     const { late, at } = await saving();
     go("Categorías");
     await title("Categorías");
-    await act(async () => late.resolve({ type: "needs_review", rowIds: ["r-10"], budgetsChanged: false }));
+    await act(async () => late.resolve({ type: "needs_review", rowIds: ["r-10"] }));
     expect(await alone("Tus datos cambiaron mientras revisabas. 1 fila necesita que elijas de nuevo; no se importó nada.")).toBeInTheDocument();
     expect(at()).toBe("/categories");
   });

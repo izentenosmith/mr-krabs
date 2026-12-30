@@ -6,7 +6,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 
-use super::{BudgetScope, CategoryKind, LegStatus, Locale, MoneyDto, MoneyInput, SplitInput};
+use super::{CategoryKind, LegStatus, Locale, MoneyDto, MoneyInput, SplitInput};
 
 /// `Debug` that shows only the type's name.
 macro_rules! redacted {
@@ -28,6 +28,8 @@ redacted!(
     ImportProfileSaveInput,
     ImportProfileChoice,
     ImportStageInput,
+    ImportWorkbookHeadingsInput,
+    ImportHeadingAnswerInput,
     ImportWorkbookStageInput,
     ImportRowPatch,
     ImportRowsUpdateInput,
@@ -53,9 +55,9 @@ redacted!(
     LaterMergeDto,
     UndoBlockerDto,
     ImportLabelDto,
-    ImportBudgetSumDto,
-    ImportBudgetConflictDto,
-    ImportPlannedSavingsDto,
+    ImportWorkbookHeadingsDto,
+    ImportHeadingDto,
+    ImportUnusedNameDto,
     RuleConditionDto,
     RuleActionDto,
     RuleDto,
@@ -68,7 +70,6 @@ redacted!(
     ImportMonthDto,
     ImportBalanceDto,
     UnpaidRecurringDto,
-    ImportLabelRefDto,
 );
 
 /// A field that may be left out but not sent as `null`.
@@ -467,7 +468,10 @@ pub struct ImportWorkbookStageInput {
     pub path: String,
     pub year: u16,
     pub account_id: String,
-    pub budget_scope: BudgetScope,
+    /// One for each heading that `import_workbook_headings` lists.
+    pub answers: Vec<ImportHeadingAnswerInput>,
+    /// Of the list that was answered.
+    pub fingerprint: String,
     #[specta(optional)]
     pub replaces_batch_id: Option<String>,
 }
@@ -537,7 +541,7 @@ pub struct ImportBatchDto {
     pub can_commit: bool,
     /// Transactions Commit creates or changes, merges and conversions included.
     pub transaction_count: u32,
-    pub budget_count: u32,
+    /// A workbook's; 0 in `import_list`.
     pub opening_balance_count: u32,
     /// What a committed import did.
     pub created_count: u32,
@@ -1060,7 +1064,6 @@ pub enum ImportCommitDto {
     NeedsReview {
         /// Rows that went back to unresolved; may be empty.
         row_ids: Vec<String>,
-        budgets_changed: bool,
     },
 }
 
@@ -1114,7 +1117,6 @@ pub struct ImportUndoPreviewDto {
     /// Transactions that stay and go back to how they were.
     pub restored_count: u32,
     pub opening_balance_count: u32,
-    pub budget_count: u32,
     pub unpaid_recurring: UnpaidRecurringDto,
     pub later_merges: Vec<LaterMergeDto>,
     /// A later settlement counted these transactions: who owes whom changes.
@@ -1147,25 +1149,89 @@ pub enum ImportUndoDto {
 
 // ───────────────────────────── the workbook ─────────────────────────────
 
+/// `import_workbook_headings`: what is under each heading of the year, to be confirmed before anything
+/// is prepared (DEC-576).
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportWorkbookHeadingsInput {
+    pub path: String,
+    pub year: u16,
+    /// Those given so far: they change what is under the others.
+    pub answers: Vec<ImportHeadingAnswerInput>,
+}
+
+/// What the user says is under a heading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportHeadingAnswer {
+    Income,
+    Expense,
+    Savings,
+    NotHeading,
+    /// Each label under it is asked about.
+    DependsOnRow,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportHeadingAnswerInput {
+    /// The heading's, or the one of a name without amounts.
+    pub key: String,
+    /// `null`: it is a heading, and nobody has said of what yet.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub answer: Option<ImportHeadingAnswer>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportWorkbookHeadingsDto {
+    /// Opaque: which file this list is of; `import_workbook_stage` takes it back.
+    pub fingerprint: String,
+    /// In the file's order.
+    pub headings: Vec<ImportHeadingDto>,
+    /// Names without amounts all year, that the user can say are headings.
+    pub unused: Vec<ImportUnusedNameDto>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportHeadingDto {
+    pub key: String,
+    /// `null` for the rows without a heading.
+    pub name: Option<String>,
+    /// The first names under it.
+    pub rows: Vec<String>,
+    pub more_row_count: u32,
+    pub amount_count: u32,
+    pub month_count: u32,
+    /// As its cells say, since its direction is what is being asked; `null` when it is too large.
+    pub total: Option<MoneyDto>,
+    /// `null` when the user must choose.
+    pub proposed: Option<ImportHeadingAnswer>,
+    /// `depends_on_row` is offered.
+    pub may_depend: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportUnusedNameDto {
+    pub key: String,
+    pub name: String,
+}
+
 /// Everything the workbook's page shows (`pages/importar-planilla.md`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportWorkbookDto {
     pub batch: ImportBatchDto,
-    pub budget_scope: BudgetScope,
-    /// Labels that still need a target; the review waits for them.
+    /// Labels that still need a type or a category; the review waits for them.
     pub missing_count: u32,
-    /// Unmatched ones first, then the file's order.
+    /// Rows that only add others up, which were left out (DEC-571).
+    pub sums_left_out_count: u32,
+    /// Those that are missing first, then the file's order.
     pub labels: Vec<ImportLabelDto>,
     pub months: Vec<ImportMonthDto>,
     pub balances: Vec<ImportBalanceDto>,
-    /// Planned amounts that fill empty months.
-    pub budget_fill_count: u32,
-    /// Categories that several labels go to: their planned amounts are added up, month by month.
-    pub budget_sums: Vec<ImportBudgetSumDto>,
-    pub budget_conflicts: Vec<ImportBudgetConflictDto>,
-    /// Planned savings, listed and never imported.
-    pub savings: Vec<ImportPlannedSavingsDto>,
 }
 
 /// The part of the workbook's sheet a label is in. With its name, it tells labels apart
@@ -1178,21 +1244,12 @@ pub enum ImportSheetPart {
     Savings,
 }
 
-/// Names a label of the workbook.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportLabelRefDto {
-    pub name: String,
-    pub part: ImportSheetPart,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportLabelKind {
     Expense,
     Income,
-    Savings,
-    /// Not imported, planned amounts included.
+    /// Not imported.
     Skip,
 }
 
@@ -1200,18 +1257,17 @@ pub enum ImportLabelKind {
 #[serde(rename_all = "camelCase")]
 pub struct ImportLabelDto {
     pub name: String,
-    pub part: ImportSheetPart,
-    pub kind: ImportLabelKind,
+    /// `null` when it depends on the row (DEC-581).
+    pub part: Option<ImportSheetPart>,
+    /// `null` until the user says it, when the sheet doesn't (DEC-577).
+    pub kind: Option<ImportLabelKind>,
     pub category_id: Option<String>,
-    pub savings_account_id: Option<String>,
     /// `null` = the default account.
     pub account_id: Option<String>,
     pub row_count: u32,
-    /// Its planned amounts.
-    pub budget_count: u32,
-    /// It still needs a target: the review waits for it.
+    /// It still needs a type or a target, and has rows in a ticked month: the review waits for it.
     pub is_missing: bool,
-    /// Its target is remembered with the format, not only for this import.
+    /// What it means is remembered with the format, not only for this import.
     pub is_remembered: bool,
 }
 
@@ -1222,14 +1278,15 @@ pub struct ImportMonthDto {
     pub is_included: bool,
     /// 0 = the file has no movements in it.
     pub row_count: u32,
-    /// Transactions already recorded in it.
+    /// Transactions already recorded in it, in any account.
     pub existing_count: u32,
     pub rows_total: MoneyDto,
-    /// The total the sheet states; `null` when it has none.
+    /// The total the sheet states; `null` when it has none to compare.
     pub sheet_total: Option<MoneyDto>,
     pub agrees: bool,
 }
 
+/// What the import does to an account that receives rows.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportBalanceDto {
@@ -1243,40 +1300,7 @@ pub struct ImportBalanceDto {
     pub today: MoneyDto,
 }
 
-/// Planned amounts of several labels that go to one category.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportBudgetSumDto {
-    pub category_id: String,
-    pub labels: Vec<ImportLabelRefDto>,
-    pub month_count: u32,
-    pub total: MoneyDto,
-}
-
-/// A month and category with one budget in the app and another in the file.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportBudgetConflictDto {
-    /// Stands for every row added up in `file`.
-    pub row_id: String,
-    pub period: String,
-    pub category_id: String,
-    pub app: MoneyDto,
-    /// The sum of the labels that go to this category.
-    pub file: MoneyDto,
-    pub use_file: bool,
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportPlannedSavingsDto {
-    pub name: String,
-    pub part: ImportSheetPart,
-    pub month_count: u32,
-    pub total: MoneyDto,
-}
-
-/// Omitted fields, labels, months and budgets are left as they are.
+/// Omitted fields, labels and months are left as they are.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportWorkbookUpdateInput {
@@ -1284,9 +1308,6 @@ pub struct ImportWorkbookUpdateInput {
     #[serde(default, deserialize_with = "present")]
     #[specta(optional, type = String)]
     pub account_id: Option<String>,
-    #[serde(default, deserialize_with = "present")]
-    #[specta(optional, type = BudgetScope)]
-    pub budget_scope: Option<BudgetScope>,
     /// `true` once the user goes on to the review.
     #[serde(default, deserialize_with = "present")]
     #[specta(optional, type = bool)]
@@ -1297,9 +1318,6 @@ pub struct ImportWorkbookUpdateInput {
     #[serde(default, deserialize_with = "present")]
     #[specta(optional, type = Vec<ImportMonthInput>)]
     pub months: Option<Vec<ImportMonthInput>>,
-    #[serde(default, deserialize_with = "present")]
-    #[specta(optional, type = Vec<ImportBudgetInput>)]
-    pub budgets: Option<Vec<ImportBudgetInput>>,
 }
 
 /// One label as the page now shows it: a target left out is one not chosen yet.
@@ -1307,12 +1325,14 @@ pub struct ImportWorkbookUpdateInput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportLabelInput {
     pub name: String,
-    pub part: ImportSheetPart,
-    pub kind: ImportLabelKind,
+    /// With its name, which label it is: `null` for one without a part.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub part: Option<ImportSheetPart>,
+    /// `null` while nobody has said it.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub kind: Option<ImportLabelKind>,
     #[specta(optional)]
     pub category_id: Option<String>,
-    #[specta(optional)]
-    pub savings_account_id: Option<String>,
     #[specta(optional)]
     pub account_id: Option<String>,
 }
@@ -1322,13 +1342,6 @@ pub struct ImportLabelInput {
 pub struct ImportMonthInput {
     pub period: String,
     pub is_included: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ImportBudgetInput {
-    pub row_id: String,
-    pub use_file: bool,
 }
 
 // ───────────────────────────── rules ─────────────────────────────
@@ -1672,6 +1685,7 @@ mod tests {
         let rows = json!({ "type": "ids", "ids": ["r"] });
         let patch = json!({ "description": s, "memo": s, "amount": s, "installment": s });
         let label = json!({ "name": s, "part": "expense", "kind": "skip" });
+        let answer = json!({ "key": s, "answer": "expense" });
         let split = json!({ "mode": "equal", "parts": [{ "newParticipantName": s }] });
         let condition = json!({ "type": "description", "op": "is", "text": s });
         let action = json!({ "type": "memo", "text": s });
@@ -1683,9 +1697,12 @@ mod tests {
             debug::<ImportProfileSaveInput>(json!({ "name": s, "scope": "device" })),
             debug::<ImportProfileChoice>(new.clone()),
             debug::<ImportStageInput>(json!({ "path": s, "accountId": "a", "profile": new })),
-            debug::<ImportWorkbookStageInput>(
-                json!({ "path": s, "year": 2026, "accountId": "a", "budgetScope": "household" }),
+            debug::<ImportHeadingAnswerInput>(answer.clone()),
+            debug::<ImportWorkbookHeadingsInput>(
+                json!({ "path": s, "year": 2026, "answers": [answer] }),
             ),
+            debug::<ImportWorkbookStageInput>(json!({ "path": s, "year": 2026, "accountId": "a",
+                "answers": [answer], "fingerprint": s })),
             debug::<ImportRowPatch>(patch.clone()),
             debug::<ImportRowsUpdateInput>(json!({ "batchId": "b", "rows": rows, "patch": patch })),
             debug::<ImportRowsShareInput>(json!({ "batchId": "b", "rows": rows, "split": split })),

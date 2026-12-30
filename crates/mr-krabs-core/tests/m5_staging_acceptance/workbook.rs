@@ -1,0 +1,747 @@
+//! Preparing the household's yearly workbook (REQ-514): `acNN` is the criterion of the workbook's
+//! brief. How the file is read is proved in `mrk-import`.
+
+use std::collections::BTreeSet;
+
+use mrk_fixtures::{
+    HouseholdYear, household_loose, household_mixed, household_template, household_year,
+};
+use pretty_assertions::{assert_eq, assert_ne};
+
+use super::*;
+
+const SALARY: &str = "Sueldo ficticio";
+const MARKET: &str = "Feria inventada";
+const OTHERS: &str = "Otros inventados";
+const FUND: &str = "Fondo ficticio";
+const FILE: &str = "planilla.xlsx";
+
+fn salary() -> String {
+    seed_id("income.salary")
+}
+
+fn heading_input(path: &str, answers: &Value) -> Value {
+    json!({ "input": { "path": path, "year": 2026, "answers": answers } })
+}
+
+fn label(name: &str, part: &str, kind: &str, category: Option<String>) -> Value {
+    let mut label = json!({ "name": name, "part": part, "kind": kind });
+    if let Some(id) = category {
+        label["categoryId"] = json!(id);
+    }
+    label
+}
+
+/// Every label of the mixed year with its target.
+fn all_labels() -> Value {
+    json!([
+        label(SALARY, "income", "income", Some(salary())),
+        label(OTHERS, "income", "income", Some(salary())),
+        label(MARKET, "expense", "expense", Some(food())),
+        label(OTHERS, "expense", "expense", Some(food())),
+    ])
+}
+
+fn find<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
+    let found = list.as_array().unwrap().iter().find(|v| v[key] == value);
+    found.unwrap_or_else(|| panic!("no {value}"))
+}
+
+fn label_of<'a>(book: &'a Value, name: &str, part: &str) -> &'a Value {
+    let labels = book["labels"].as_array().unwrap();
+    let found = labels
+        .iter()
+        .find(|l| l["name"] == name && l["part"] == part);
+    found.unwrap_or_else(|| panic!("no label {name}"))
+}
+
+fn minor(money: &Value) -> i64 {
+    text(&money["minor"]).parse().unwrap()
+}
+
+/// What the file adds to an account, savings left out.
+fn net(year: &HouseholdYear, is_wanted: impl Fn(&mrk_fixtures::HouseholdRow) -> bool) -> i64 {
+    let rows = year.rows.iter().filter(|r| is_wanted(r));
+    rows.map(|r| match r.part {
+        mrk_fixtures::Part::Income => r.amount_minor,
+        mrk_fixtures::Part::Expense => -r.amount_minor,
+        mrk_fixtures::Part::Savings => 0,
+    })
+    .sum()
+}
+
+impl Env {
+    /// What `import_workbook_stage` takes, each heading answered as the file means it.
+    fn workbook_input(&mut self, year: &HouseholdYear) -> Value {
+        let path = self.write(FILE, &year.bytes);
+        let list = self.ok("import_workbook_headings", heading_input(&path, &json!([])));
+        let answers = array(&list["headings"]).into_iter().map(|h| {
+            let part = year.rows.iter().find(|r| h["name"] == r.heading);
+            let part = part.map(|r| format!("{:?}", r.part).to_lowercase());
+            json!({ "key": h["key"], "answer": part })
+        });
+        json!({ "path": path, "year": 2026, "accountId": self.accounts["checking"],
+            "answers": answers.collect::<Vec<_>>(), "fingerprint": list["fingerprint"] })
+    }
+    fn stage_workbook(&mut self, year: &HouseholdYear) -> Value {
+        let input = self.workbook_input(year);
+        self.ok("import_workbook_stage", json!({ "input": input }))
+    }
+    fn update(&mut self, book: &Value, mut changes: Value) -> Value {
+        changes["batchId"] = book["batch"]["id"].clone();
+        self.ok("import_workbook_update", json!({ "input": changes }))
+    }
+    fn update_refused(&mut self, book: &Value, mut changes: Value) -> ApiError {
+        changes["batchId"] = book["batch"]["id"].clone();
+        self.refused("import_workbook_update", json!({ "input": changes }))
+    }
+    /// The mixed year with every label placed and its review opened.
+    fn opened(&mut self, year: &HouseholdYear) -> Value {
+        let book = self.stage_workbook(year);
+        self.update(&book, json!({ "labels": all_labels(), "isPrepared": true }))
+    }
+    fn patch(&mut self, book: &Value, row: &Value, patch: Value) -> Value {
+        let input = json!({ "batchId": book["batch"]["id"], "patch": patch,
+            "rows": { "type": "ids", "ids": [row["id"]] } });
+        self.ok("import_rows_update", json!({ "input": input }))
+    }
+    /// One number of the database.
+    fn count(&self, sql: &str) -> usize {
+        self.lines(&format!("SELECT CAST(({sql}) AS TEXT)"))[0]
+            .parse()
+            .unwrap()
+    }
+    fn has_text(&self, wanted: &str) -> bool {
+        let files = ["mrkrabs.sqlite", "mrkrabs.sqlite-wal"].map(|f| self.dir.join(f));
+        let mut contents = files.iter().filter_map(|f| std::fs::read(f).ok());
+        contents.any(|bytes| {
+            bytes
+                .windows(wanted.len())
+                .any(|part| part == wanted.as_bytes())
+        })
+    }
+}
+
+#[test]
+fn workbook_ac19_detecting_a_workbook_says_its_year_and_its_open_review() {
+    let mut env = Env::new("wb-19");
+    let year = household_mixed(3);
+    let path = env.write(FILE, &year.bytes);
+    let detect = json!({ "input": { "path": path } });
+    let seen = env.ok("import_detect", detect.clone());
+    assert_eq!(
+        json!([
+            seen["kind"],
+            seen["year"],
+            seen["mapping"],
+            seen["profiles"],
+            seen["openBatchId"],
+            seen["preview"]["rows"]
+        ]),
+        json!(["workbook", 2026, null, [], null, []])
+    );
+    let book = env.stage_workbook(&year);
+    let seen = env.ok("import_detect", detect);
+    assert_eq!(seen["openBatchId"], book["batch"]["id"]);
+}
+
+#[test]
+fn workbook_ac20_a_review_keeps_every_row_label_and_month_and_records_nothing() {
+    let mut env = Env::new("wb-20");
+    let year = household_mixed(3);
+    let (ledger, logged) = (env.ledger(), env.logged(0).len());
+    let book = env.stage_workbook(&year);
+    assert_eq!((env.ledger(), env.logged(0).len()), (ledger, logged));
+    let batch = &book["batch"];
+    assert_eq!(
+        json!([
+            batch["kind"],
+            batch["status"],
+            batch["year"],
+            batch["isPrepared"]
+        ]),
+        json!(["workbook", "staged", 2026, false])
+    );
+    assert_eq!(array(&book["labels"]).len(), 5);
+    assert_eq!(array(&book["months"]).len(), 12);
+    let kept = env.lines(
+        "SELECT txn_date || '|' || description || '|' || source_category || '|' || sheet_part || '|'
+             || amount_minor || '|' || ifnull(json_extract(raw_json, '$.note'), '-')
+         FROM import_row ORDER BY row_no",
+    );
+    let expected = year.rows.iter().map(|r| {
+        let part = format!("{:?}", r.part).to_lowercase();
+        let amount = match r.part {
+            mrk_fixtures::Part::Income => r.amount_minor,
+            _ => -r.amount_minor,
+        };
+        let note = r.note.as_deref().unwrap_or("-");
+        let (name, month, day) = (r.label, r.month, r.day);
+        format!("2026-{month:02}-{day:02}|{name}|{name}|{part}|{amount}|{note}")
+    });
+    assert_eq!(kept, expected.collect::<Vec<_>>());
+    // May's total says one peso more than its rows.
+    let months = array(&book["months"]);
+    let disagree = months.iter().filter(|m| m["agrees"] == false);
+    let disagree: Vec<&Value> = disagree.map(|m| &m["period"]).collect();
+    assert_eq!(disagree, [&json!("2026-05")]);
+
+    let opened = env.update(&book, json!({ "labels": all_labels(), "isPrepared": true }));
+    let rows = env.rows(&opened["batch"]);
+    let noted = year
+        .rows
+        .iter()
+        .find(|r| r.note.is_some() && r.part != mrk_fixtures::Part::Savings);
+    let noted = noted.unwrap();
+    let date = format!("2026-{:02}-{:02}", noted.month, noted.day);
+    let row = rows
+        .iter()
+        .find(|r| r["date"] == date && r["memo"] == json!(noted.note));
+    let row = row.expect("the row with its note");
+    assert_eq!(row["description"], noted.label);
+    assert_eq!(row["accountId"], env.accounts["checking"]);
+}
+
+#[test]
+fn workbook_ac21_a_month_with_something_recorded_starts_unticked() {
+    let mut env = Env::new("wb-21");
+    env.spend("savings", "2026-03-31", "Algo", 1_000);
+    env.spend("checking", "2026-03-01", "Otra cosa", 2_000);
+    env.spend("checking", "2025-04-01", "De otro año", 2_000);
+    let book = env.stage_workbook(&household_mixed(3));
+    for month in array(&book["months"]) {
+        let is_march = month["period"] == "2026-03";
+        assert_eq!(month["isIncluded"], !is_march, "{month}");
+        assert_eq!(month["existingCount"], if is_march { 2 } else { 0 });
+    }
+    let ticked = json!({ "months": [{ "period": "2026-03", "isIncluded": true }] });
+    let book = env.update(&book, ticked.clone());
+    assert_eq!(
+        find(&book["months"], "period", "2026-03")["isIncluded"],
+        true
+    );
+
+    // A month without amounts can't be ticked.
+    env.ok("import_discard", json!({ "id": book["batch"]["id"] }));
+    let book = env.stage_workbook(&household_loose(3));
+    let march = find(&book["months"], "period", "2026-03");
+    assert_eq!(
+        json!([march["isIncluded"], march["rowCount"]]),
+        json!([false, 0])
+    );
+    let error = env.update_refused(&book, ticked);
+    assert_eq!(field_of(&error), ["months.0.isIncluded"]);
+}
+
+#[test]
+fn workbook_ac22_a_label_takes_what_is_remembered_or_a_category_of_its_name() {
+    let mut env = Env::new("wb-22");
+    let year = household_mixed(3);
+    let named = env.ok(
+        "category_create",
+        json!({ "input": { "name": "feria  INVENTADA", "kind": "expense" } }),
+    );
+    env.sql(&format!(
+        "INSERT INTO import_profile (id,name,format,parser_kind,mapping_json,scope,hlc,hlc_device)
+             VALUES ('w','Planilla del hogar','xlsx','workbook','{{}}','household',1,'a');
+         INSERT INTO import_category_mapping
+             (id,profile_id,source_name_key,source_name,sheet_part,category_id,hlc,hlc_device)
+             VALUES ('m1','w','otros inventados','{OTHERS}','income','{}',1,'a');",
+        salary()
+    ));
+    let book = env.stage_workbook(&year);
+    let state = |name: &str, part: &str| {
+        let l = label_of(&book, name, part);
+        json!([l["kind"], l["categoryId"], l["isMissing"]])
+    };
+    assert_eq!(
+        state(MARKET, "expense"),
+        json!(["expense", named["id"], false])
+    );
+    assert_eq!(state(OTHERS, "income"), json!(["income", salary(), false]));
+    // The same name in another part is another label (DEC-511).
+    assert_eq!(state(OTHERS, "expense"), json!(["expense", null, true]));
+    assert_eq!(state(SALARY, "income"), json!(["income", null, true]));
+    assert_eq!(state(FUND, "savings"), json!(["skip", null, false]));
+    assert_eq!(book["missingCount"], 2);
+    assert_eq!(book["labels"][0]["isMissing"], true);
+    assert_eq!(book["labels"][1]["isMissing"], true);
+
+    // Without a ticked month no label is needed.
+    let months = array(&book["months"]);
+    let months = months
+        .iter()
+        .map(|m| json!({ "period": m["period"], "isIncluded": false }));
+    let book = env.update(&book, json!({ "months": months.collect::<Vec<_>>() }));
+    assert_eq!(book["missingCount"], 0);
+}
+
+#[test]
+fn workbook_ac23_changes_prepare_again_only_the_rows_they_touch() {
+    let mut env = Env::new("wb-23");
+    let year = household_mixed(3);
+    let book = env.opened(&year);
+    assert_eq!(book["batch"]["isPrepared"], true);
+    let rows = env.rows(&book["batch"]);
+    let of = |name: &str| {
+        let found = rows.iter().filter(|r| r["fileDescription"] == name);
+        found.cloned().collect::<Vec<_>>()
+    };
+    let (market, pay) = (of(MARKET), of(SALARY));
+    // The user's own category and an omitted row.
+    env.patch(&book, &market[0], json!({ "categoryId": pharmacy() }));
+    env.patch(&book, &pay[0], json!({ "choice": { "type": "skip" } }));
+
+    // Another category keeps the one that the user chose.
+    let other = seed_id("expense.transport");
+    let to_other = json!([label(MARKET, "expense", "expense", Some(other.clone()))]);
+    let book = env.update(&book, json!({ "labels": to_other }));
+    let now = |env: &mut Env, row: &Value| {
+        let rows = env.rows(&book["batch"]);
+        at(&rows, u32::try_from(row["line"].as_u64().unwrap()).unwrap()).clone()
+    };
+    assert_eq!(now(&mut env, &market[0])["categoryId"], pharmacy());
+    assert_eq!(now(&mut env, &market[1])["categoryId"], other);
+    assert_eq!(now(&mut env, &pay[0])["decision"], "skip");
+
+    // Another account: its rows start again, the rest stay.
+    let mut moved = label(MARKET, "expense", "expense", Some(other.clone()));
+    moved["accountId"] = json!(env.accounts["savings"]);
+    env.update(&book, json!({ "labels": [moved] }));
+    let again = now(&mut env, &market[0]);
+    assert_eq!(
+        json!([again["categoryId"], again["accountId"]]),
+        json!([other, env.accounts["savings"]])
+    );
+    assert_eq!(now(&mut env, &pay[0])["decision"], "skip");
+
+    // Another type turns the amount.
+    let turned = label(OTHERS, "expense", "income", Some(salary()));
+    let before = of(OTHERS);
+    let before = before.iter().find(|r| minor(&r["amount"]) < 0).unwrap();
+    env.update(&book, json!({ "labels": [turned] }));
+    assert_eq!(
+        minor(&now(&mut env, before)["amount"]),
+        -minor(&before["amount"])
+    );
+
+    // The default account: every row that follows it starts again.
+    let account = env.account("other", json!({ "kind": "checking" }));
+    env.update(&book, json!({ "accountId": account }));
+    let again = now(&mut env, &pay[0]);
+    assert_eq!(
+        json!([again["accountId"], again["decision"]]),
+        json!([account, "create"])
+    );
+}
+
+#[test]
+fn workbook_ac23_a_row_can_go_to_its_own_account() {
+    let mut env = Env::new("wb-23b");
+    let book = env.opened(&household_mixed(3));
+    let rows = env.rows(&book["batch"]);
+    let savings = env.accounts["savings"].clone();
+    env.patch(&book, &rows[0], json!({ "accountId": savings }));
+    let after = env.rows(&book["batch"]);
+    assert_eq!(after[0]["accountId"], savings);
+    assert_eq!(after[1]["accountId"], env.accounts["checking"]);
+    // A transfer to the account it is in is refused, and to the one it left isn't.
+    let patch = |row: &Value, account: &str| {
+        json!({ "input": { "batchId": book["batch"]["id"],
+            "rows": { "type": "ids", "ids": [row["id"]] },
+            "patch": { "choice": { "type": "transfer", "accountId": account } } } })
+    };
+    let error = env.refused("import_rows_update", patch(&rows[0], &savings));
+    assert_eq!(field_of(&error), ["choice.accountId"]);
+    let checking = env.accounts["checking"].clone();
+    env.ok("import_rows_update", patch(&rows[0], &checking));
+}
+
+#[test]
+fn workbook_ac24_the_review_has_only_what_is_imported_once_opened() {
+    let mut env = Env::new("wb-24");
+    let year = household_mixed(3);
+    let first = year.rows.iter().find(|r| r.label == MARKET && r.month == 1);
+    let first = first.unwrap();
+    let book = env.stage_workbook(&year);
+    assert_eq!(env.rows(&book["batch"]).len(), 0);
+    let error = env.update_refused(&book, json!({ "isPrepared": true }));
+    assert_eq!(field_of(&error), ["isPrepared"]);
+
+    // Recorded in January, which stays ticked: matched only when it shows.
+    let day = format!("2026-01-{:02}", first.day);
+    env.spend("checking", &day, MARKET, first.amount_minor);
+    let book = env.update(
+        &book,
+        json!({ "labels": all_labels(), "isPrepared": true,
+            "months": [{ "period": "2026-02", "isIncluded": false }] }),
+    );
+    let rows = env.rows(&book["batch"]);
+    let expected = year.rows.iter().filter(|r| r.label != FUND && r.month != 2);
+    assert_eq!(rows.len(), expected.count());
+    let found = rows
+        .iter()
+        .find(|r| r["date"] == day && r["fileDescription"] == MARKET)
+        .unwrap();
+    assert!(!array(&found["candidates"]).is_empty(), "{found}");
+
+    // A label without a target closes it, and so does archiving the target.
+    let open = json!([label(MARKET, "expense", "expense", None)]);
+    let book = env.update(&book, json!({ "labels": open }));
+    assert_eq!(
+        json!([book["batch"]["isPrepared"], book["missingCount"]]),
+        json!([false, 1])
+    );
+    assert_eq!(env.rows(&book["batch"]).len(), 0);
+    let mut aside = label(MARKET, "expense", "expense", Some(food()));
+    aside["accountId"] = json!(env.account("aside", json!({ "kind": "checking" })));
+    let book = env.update(&book, json!({ "labels": [aside], "isPrepared": true }));
+    assert_eq!(book["batch"]["isPrepared"], true);
+    env.ok(
+        "account_archive",
+        json!({ "id": env.accounts["aside"].clone() }),
+    );
+    let book = env.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }));
+    assert_eq!(
+        json!([book["batch"]["isPrepared"], book["missingCount"]]),
+        json!([false, 1])
+    );
+}
+
+#[test]
+fn workbook_ac25_the_balances_follow_every_change_and_today_stays() {
+    let mut env = Env::new("wb-25");
+    let year = household_mixed(3);
+    let wallet = env.account(
+        "wallet",
+        json!({ "kind": "checking",
+            "openingBalance": { "amount": "500.000", "date": "2026-06-15" } }),
+    );
+    let book = env.stage_workbook(&year);
+    let book = env.update(&book, json!({ "labels": all_labels() }));
+    let checking = env.accounts["checking"].clone();
+    let first = |is_wanted: &dyn Fn(&mrk_fixtures::HouseholdRow) -> bool| {
+        let days = year.rows.iter().filter(|r| is_wanted(r));
+        let (month, day) = days.map(|r| (r.month, r.day)).min().unwrap();
+        format!("2026-{month:02}-{day:02}")
+    };
+    let all = net(&year, |_| true);
+    let only = &book["balances"][0];
+    assert_eq!(array(&book["balances"]).len(), 1);
+    assert_eq!(
+        json!([
+            only["accountId"],
+            only["openingBefore"],
+            only["openingBeforeDate"],
+            minor(&only["openingAfter"]),
+            only["openingAfterDate"],
+            minor(&only["today"])
+        ]),
+        json!([checking, null, null, -all, first(&|r| r.label != FUND), 0])
+    );
+
+    // A label of its own account, and a month less.
+    let mut market = label(MARKET, "expense", "expense", Some(food()));
+    market["accountId"] = json!(wallet);
+    let book = env.update(
+        &book,
+        json!({ "labels": [market],
+            "months": [{ "period": "2026-01", "isIncluded": false }] }),
+    );
+    let of_market = |r: &mrk_fixtures::HouseholdRow| r.label == MARKET && r.month != 1;
+    let of_wallet = find(&book["balances"], "accountId", &wallet);
+    assert_eq!(
+        json!([
+            minor(&of_wallet["openingBefore"]),
+            of_wallet["openingBeforeDate"],
+            minor(&of_wallet["openingAfter"]),
+            of_wallet["openingAfterDate"],
+            minor(&of_wallet["today"])
+        ]),
+        json!([
+            500_000,
+            "2026-06-15",
+            500_000 - net(&year, of_market),
+            first(&of_market),
+            500_000
+        ])
+    );
+    let rest = net(&year, |r| r.label != MARKET && r.month != 1);
+    let of_checking = find(&book["balances"], "accountId", &checking);
+    assert_eq!(minor(&of_checking["openingAfter"]), -rest);
+
+    // An omitted row doesn't count.
+    let book = env.update(&book, json!({ "isPrepared": true }));
+    let rows = env.rows(&book["batch"]);
+    let row = rows.iter().find(|r| r["accountId"] == checking).unwrap();
+    env.patch(&book, row, json!({ "choice": { "type": "skip" } }));
+    let book = env.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }));
+    let of_checking = find(&book["balances"], "accountId", &checking);
+    assert_eq!(
+        minor(&of_checking["openingAfter"]),
+        -(rest - minor(&row["amount"]))
+    );
+}
+
+#[test]
+fn workbook_ac27_what_a_workbook_can_not_take_is_refused() {
+    let mut env = Env::new("wb-27");
+    let year = household_mixed(3);
+    let input = env.workbook_input(&year);
+    let old = env.account("old", json!({ "kind": "checking" }));
+    env.ok("account_archive", json!({ "id": old }));
+    let input_usd = json!({ "name": "dollars", "kind": "checking", "currency": "USD" });
+    let dollars = text(&env.ok("account_create", json!({ "input": input_usd }))["id"]);
+    let split = json!({ "type": "expense", "accountId": env.accounts["checking"],
+        "categoryId": food(), "amount": clp(1_000), "date": "2025-01-01", "description": "x",
+        "split": { "mode": "equal", "parts": [{ "newParticipantName": "Ana" }] } });
+    env.ok("tx_create", json!({ "input": split }));
+    let owed = env.lines("SELECT id FROM account WHERE system_role = 'receivable'");
+    assert_eq!(owed.len(), 1);
+
+    let with = |changes: Value| {
+        let mut input = input.clone();
+        for (key, value) in changes.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        json!({ "input": input })
+    };
+    for id in [&old, &dollars].into_iter().chain(&owed) {
+        let error = env.refused("import_workbook_stage", with(json!({ "accountId": id })));
+        assert_eq!(field_of(&error), ["accountId"]);
+    }
+    let error = env.refused("import_workbook_stage", with(json!({ "year": 1800 })));
+    assert_eq!(field_of(&error), ["year"]);
+    let statement = env.stage_csv(
+        "a.csv",
+        "checking",
+        "Fecha;Detalle;Monto\n01/02/2026;a;-1\n",
+    );
+    let replaces = with(json!({ "replacesBatchId": statement["id"] }));
+    let error = env.refused("import_workbook_stage", replaces);
+    assert_eq!(field_of(&error), ["replacesBatchId"]);
+    let path = env.write("template.xlsx", &household_template(3).bytes);
+    let error = env.refused("import_workbook_headings", heading_input(&path, &json!([])));
+    assert_eq!(field_of(&error), ["year"]);
+
+    let book = env.ok("import_workbook_stage", with(json!({})));
+    let wrong = |category: String| json!({ "labels": [label(MARKET, "expense", "expense", Some(category))] });
+    let goes_to = |id: &str| {
+        let mut to = label(MARKET, "expense", "expense", Some(food()));
+        to["accountId"] = json!(id);
+        json!({ "labels": [to] })
+    };
+    let unknown = label("Nada", "expense", "expense", None);
+    let part = label(MARKET, "income", "income", None);
+    let month = json!({ "months": [{ "period": "2025-01", "isIncluded": false }] });
+    for (changes, field) in [
+        (wrong(salary()), "labels.0.categoryId"),
+        (wrong(NOBODY.into()), "labels.0.categoryId"),
+        (goes_to(&old), "labels.0.accountId"),
+        (goes_to(&dollars), "labels.0.accountId"),
+        (json!({ "labels": [unknown] }), "labels.0.name"),
+        (json!({ "labels": [part] }), "labels.0.name"),
+        (json!({ "accountId": old }), "accountId"),
+        (json!({ "accountId": dollars }), "accountId"),
+        (month, "months.0.period"),
+    ] {
+        let error = env.update_refused(&book, changes);
+        assert_eq!(field_of(&error), [field]);
+    }
+    for id in &owed {
+        let error = env.update_refused(&book, goes_to(id));
+        assert_eq!(field_of(&error), ["labels.0.accountId"]);
+    }
+    let set = json!({ "input": { "batchId": book["batch"]["id"],
+        "accountId": env.accounts["savings"] } });
+    env.refused("import_account_set", set);
+
+    // The accounts it uses can't become something else.
+    let mut market = label(MARKET, "expense", "expense", Some(food()));
+    market["accountId"] = json!(env.accounts["savings"]);
+    env.update(&book, json!({ "labels": [market] }));
+    for name in ["checking", "savings"] {
+        for (kind, currency) in [("cash", "CLP"), (name, "USD")] {
+            let input = json!({ "name": name, "kind": kind, "currency": currency });
+            let args = json!({ "id": env.accounts[name], "input": input });
+            env.refused("account_update", args);
+        }
+    }
+}
+
+#[test]
+fn workbook_ac28_a_review_that_goes_leaves_no_text() {
+    let mut env = Env::new("wb-28");
+    let year = household_mixed(3);
+    let book = env.stage_workbook(&year);
+    assert!(env.has_text(MARKET) && env.has_text("Compra ficticia"));
+    // Replaced by the same file: one review, with nothing of the old one.
+    let mut input = env.workbook_input(&year);
+    input["replacesBatchId"] = book["batch"]["id"].clone();
+    let again = env.ok("import_workbook_stage", json!({ "input": input }));
+    assert_ne!(again["batch"]["id"], book["batch"]["id"]);
+    assert_eq!(env.list().len(), 1);
+    assert_eq!(
+        env.count("SELECT count(*) FROM import_row"),
+        year.rows.len()
+    );
+    env.ok("import_discard", json!({ "id": again["batch"]["id"] }));
+    for gone in [MARKET, FUND, "Compra ficticia"] {
+        assert!(!env.has_text(gone), "{gone}");
+    }
+    for table in ["import_row", "import_label", "import_month"] {
+        assert_eq!(env.count(&format!("SELECT count(*) FROM {table}")), 0);
+    }
+}
+
+#[test]
+fn workbook_ac29_commit_waits_for_its_own_slice() {
+    let mut env = Env::new("wb-29");
+    let book = env.opened(&household_mixed(3));
+    let id = json!({ "id": book["batch"]["id"] });
+    let error = env.refused("import_commit", id);
+    assert_eq!(error.code, ErrorCode::NotImplemented);
+}
+
+#[test]
+fn workbook_ac49_the_headings_are_listed_and_nothing_is_kept() {
+    let mut env = Env::new("wb-49");
+    let year = household_year(3);
+    let path = env.write(FILE, &year.bytes);
+    let before = env.contents();
+    let list = env.ok("import_workbook_headings", heading_input(&path, &json!([])));
+    let names: Vec<String> = array(&list["headings"])
+        .iter()
+        .map(|h| text(&h["name"]))
+        .collect();
+    let mut expected: Vec<&str> = Vec::new();
+    for row in &year.rows {
+        if !expected.contains(&row.heading) {
+            expected.push(row.heading);
+        }
+    }
+    assert_eq!(names, expected);
+    for h in array(&list["headings"]) {
+        let rows = year.rows.iter().filter(|r| h["name"] == r.heading);
+        assert_eq!(h["amountCount"], rows.clone().count(), "{h}");
+        let total: i64 = rows.map(|r| r.amount_minor).sum();
+        assert_eq!(minor(&h["total"]), total, "{h}");
+    }
+    let fixed = find(&list["headings"], "name", "GASTOS FIJOS");
+    assert_eq!(fixed["proposed"], "expense");
+    // Its savings have no amounts this year.
+    let unused = find(&list["unused"], "name", "AHORRO E INVERSIONES");
+
+    // An answer makes one of the others a heading.
+    let answers = json!([{ "key": unused["key"], "answer": "savings" }]);
+    let more = env.ok("import_workbook_headings", heading_input(&path, &answers));
+    assert_eq!(more["fingerprint"], list["fingerprint"]);
+    let listed = array(&more["headings"]);
+    assert!(listed.iter().any(|h| h["key"] == unused["key"]), "{more}");
+
+    // Refusals say nothing of the file, and nothing is ever kept.
+    let twice = json!([{ "key": "SECRETO", "answer": null }, { "key": "SECRETO", "answer": null }]);
+    let error = env.refused("import_workbook_headings", heading_input(&path, &twice));
+    assert!(!format!("{error:?}").contains("SECRETO"));
+    let csv = env.write("a.csv", b"Fecha;Detalle;Monto\n01/02/2026;SECRETO;-1\n");
+    let error = env.refused("import_workbook_headings", heading_input(&csv, &json!([])));
+    assert_eq!(field_of(&error), ["file"]);
+    assert!(!format!("{error:?}").contains("SECRETO"));
+    assert_eq!(env.contents(), before);
+}
+
+#[test]
+fn workbook_ac50_preparing_needs_an_answer_for_each_heading_of_this_file() {
+    let mut env = Env::new("wb-50");
+    let year = household_mixed(3);
+    let book = env.stage_workbook(&year);
+    let mut input = env.workbook_input(&year);
+    input["replacesBatchId"] = book["batch"]["id"].clone();
+    let mut missing = input.clone();
+    missing["answers"].as_array_mut().unwrap().pop();
+    let mut empty = input.clone();
+    empty["answers"][0]["answer"] = Value::Null;
+    let mut extra = input.clone();
+    let more = json!({ "key": "NO ESTÁ", "answer": "expense" });
+    extra["answers"].as_array_mut().unwrap().push(more);
+    let mut other = input.clone();
+    other["fingerprint"] = json!("00");
+    for (input, field, reason) in [
+        (missing, "headings", "errors.import.headingsMissing"),
+        (empty, "headings", "errors.import.headingsMissing"),
+        (extra, "file", "errors.import.headingsChanged"),
+        (other, "file", "errors.import.headingsChanged"),
+    ] {
+        let error = env.refused("import_workbook_stage", json!({ "input": input }));
+        assert_eq!(error.fields.unwrap()[field], reason);
+    }
+    env.ok("import_workbook_stage", json!({ "input": input }));
+}
+
+#[test]
+fn workbook_ac51_a_label_that_asks_waits_for_its_type() {
+    let mut env = Env::new("wb-51");
+    let mut input = env.workbook_input(&household_loose(3));
+    for answer in input["answers"].as_array_mut().unwrap() {
+        if answer["answer"] == "expense" {
+            answer["answer"] = json!("depends_on_row");
+        }
+    }
+    let book = env.ok("import_workbook_stage", json!({ "input": input }));
+    let asks = |book: &Value| {
+        let labels = array(&book["labels"]).into_iter();
+        let labels = labels.filter(|l| l["kind"].is_null());
+        labels.collect::<Vec<_>>()
+    };
+    let waiting = asks(&book);
+    assert!(!waiting.is_empty());
+    for l in &waiting {
+        assert_eq!(json!([l["part"], l["isMissing"]]), json!([null, true]));
+    }
+    // It still waits after the app is closed and opened.
+    let id = book["batch"]["id"].clone();
+    env.app = App::open(&env.dir.join("mrkrabs.sqlite")).unwrap();
+    let book = env.ok("import_workbook_get", json!({ "id": id }));
+    assert_eq!(asks(&book), waiting);
+    let missing = |book: &Value| {
+        let labels = array(&book["labels"]).into_iter();
+        labels
+            .filter(|l| l["isMissing"] == true)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(book["missingCount"], missing(&book).len());
+
+    // Everything but one of them: it is still closed.
+    let place = |l: &Value| {
+        let is_income = l["part"] == "income";
+        let (kind, id) = match is_income {
+            true => ("income", salary()),
+            false => ("expense", food()),
+        };
+        json!({ "name": l["name"], "part": l["part"], "kind": kind, "categoryId": id })
+    };
+    let labels: Vec<Value> = missing(&book)
+        .iter()
+        .filter(|l| l["name"] != waiting[0]["name"])
+        .map(place)
+        .collect();
+    let book = env.update(&book, json!({ "labels": labels }));
+    assert_eq!(
+        json!([book["missingCount"], book["batch"]["canCommit"]]),
+        json!([1, false])
+    );
+    env.update_refused(&book, json!({ "isPrepared": true }));
+    let last = place(&waiting[0]);
+    let book = env.update(&book, json!({ "labels": [last], "isPrepared": true }));
+    assert_eq!(
+        json!([book["missingCount"], book["batch"]["isPrepared"]]),
+        json!([0, true])
+    );
+    let names: BTreeSet<String> = env
+        .rows(&book["batch"])
+        .iter()
+        .filter(|r| minor(&r["amount"]) < 0)
+        .map(|r| text(&r["fileDescription"]))
+        .collect();
+    assert!(names.contains(&text(&waiting[0]["name"])));
+}

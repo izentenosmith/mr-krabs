@@ -71,7 +71,7 @@ describe("C23, C24: the user left and came back before the answer", () => {
     await leaveAndComeBack(app);
     await screen.findByRole("progressbar", { name: "Guardando…" });
     change("r-10", { decision: "pending", pendingReason: "choose_match" });
-    await act(async () => late.resolve({ type: "needs_review", rowIds: ["r-10"], budgetsChanged: false }));
+    await act(async () => late.resolve({ type: "needs_review", rowIds: ["r-10"] }));
     expect(await screen.findByText(/^Tus datos cambiaron mientras revisabas\. 1 fila/)).toBeInTheDocument();
     await waitFor(async () => expect(await filter("Por resolver")).toBeChecked());
     await rowOf("FERIA");
@@ -178,7 +178,7 @@ describe("Focus: a user who moved on isn't pulled back", () => {
     const { late: commit } = await saving();
     const el = await moveOn();
     change("r-9", { decision: "pending", pendingReason: "category_missing", categoryId: null });
-    await act(async () => commit.resolve({ type: "needs_review", rowIds: ["r-9"], budgetsChanged: false }));
+    await act(async () => commit.resolve({ type: "needs_review", rowIds: ["r-9"] }));
     await act(async () => report(null));
     await rowOf("CINE");
     await settle();

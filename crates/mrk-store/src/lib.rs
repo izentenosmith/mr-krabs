@@ -23,6 +23,7 @@ mod import_match;
 mod import_profiles;
 mod import_review;
 mod import_undo;
+mod import_workbook;
 mod installments;
 mod recurring;
 mod reports;
@@ -43,6 +44,7 @@ pub use import_review::{
     ImportRowShareRow,
 };
 pub use import_undo::{EntryStampRow, ImportPayment, LaterJoinRow};
+pub use import_workbook::{ImportLabelRow, ImportMonthRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
@@ -98,6 +100,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0011_hidden_leg",
         include_str!("../migrations/0011_hidden_leg.sql"),
+    ),
+    (
+        "0012_import_label_asks",
+        include_str!("../migrations/0012_import_label_asks.sql"),
     ),
 ];
 

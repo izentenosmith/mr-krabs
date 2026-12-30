@@ -10,8 +10,8 @@ use mrk_domain::import_match::may_be_card_payment;
 use mrk_import::statement::PdfLayout;
 use mrk_money::Money;
 use mrk_store::{
-    EntryRow, ImportBatchRow, ImportCandidateRow, ImportRowRow, InstallmentPlanRow, InstallmentRow,
-    PostingRow,
+    AccountRow, EntryRow, ImportBatchRow, ImportCandidateRow, ImportRowRow, InstallmentPlanRow,
+    InstallmentRow, PostingRow,
 };
 
 use crate::FieldReason;
@@ -24,6 +24,8 @@ use crate::api::{
 };
 use crate::import_checks::stored_checks;
 use crate::import_edit::OpenReview;
+use crate::import_opening::OpeningChange;
+use crate::import_places::Places;
 use crate::import_read::stored_layout;
 use crate::import_row::{RowPurchase, has_interest, is_unread, is_zero, options, row_issues};
 use crate::import_split::{is_card, stored_split};
@@ -66,11 +68,10 @@ type Items = HashMap<String, ItemFacts>;
 pub(crate) struct Context {
     /// What each row took from the item it pays.
     items: HashMap<String, ItemTaken>,
-    pub is_card: bool,
-    /// The first month of a purchase can be worked out from the card's days.
-    pub has_card_days: bool,
-    /// The account's expenses can be shared: somebody owns it.
-    pub has_payer: bool,
+    pub places: Places,
+    /// The accounts of its rows, and its own.
+    sides: HashMap<String, Side>,
+    nowhere: Side,
     /// The splits the user set, by row.
     pub splits: HashMap<String, SplitInput>,
     /// The one its purchases arrived with.
@@ -79,6 +80,37 @@ pub(crate) struct Context {
     has_usual_split: bool,
     /// Of an open review, where what a row lacks is worked out. What was committed stays.
     pub categories: Option<Categories>,
+}
+
+/// The account of a row, as far as the row depends on it.
+#[derive(Default)]
+pub(crate) struct Side {
+    pub is_card: bool,
+    /// The first month of a purchase can be worked out from the card's days.
+    pub has_card_days: bool,
+    /// The account's expenses can be shared: somebody owns it.
+    pub has_payer: bool,
+}
+
+impl Context {
+    pub(crate) fn side(&self, row: &ImportRowRow) -> &Side {
+        self.side_of(self.places.account_of(row))
+    }
+
+    /// The review's own account.
+    pub(crate) fn default_side(&self) -> &Side {
+        self.side_of(self.places.default_account())
+    }
+
+    /// Knows one more account, that a row is about to go to.
+    pub(crate) fn add_side(&mut self, account_id: String, side: Side) {
+        self.sides.insert(account_id, side);
+    }
+
+    fn side_of(&self, account_id: Option<&str>) -> &Side {
+        let side = account_id.and_then(|id| self.sides.get(id));
+        side.unwrap_or(&self.nowhere)
+    }
 }
 
 /// What each row took from the item it pays, while the item is there. One that hasn't been matched
@@ -111,6 +143,7 @@ fn taken_items(rows: &[ImportRowRow], items: Items) -> HashMap<String, ItemTaken
 
 fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, ApiError> {
     use ImportDecision as D;
+    let side = context.side(row);
     let source: Option<CategorySource> =
         row.category_source.as_deref().map(from_wire).transpose()?;
     let paid = row.outcome.recurring_rule_id.as_ref();
@@ -132,11 +165,11 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
     let stored = from_wire(&row.outcome.decision)?;
     let mut issues = row_issues(row)?;
     let is_unread = is_unread(row, &issues);
-    let purchase = RowPurchase::of(row, context.is_card)?;
+    let purchase = RowPurchase::of(row, side.is_card)?;
     let is_purchase = matches!(stored, D::InstallmentPurchase | D::InstallmentRest);
     let is_new = is_purchase || stored == D::Create;
-    let needs_first_due_month = open.is_some() && purchase.is_some() && !context.has_card_days;
-    let is_worked_out = open.is_some() && context.has_card_days;
+    let needs_first_due_month = open.is_some() && purchase.is_some() && !side.has_card_days;
+    let is_worked_out = open.is_some() && side.has_card_days;
     let first_due_month = row.first_due_month.as_deref();
     let first_due_month = first_due_month.filter(|_| !is_worked_out);
     let has_interest = has_interest(row, purchase);
@@ -162,7 +195,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
         }
     }
     let is_expense = row.amount_minor.is_some_and(|minor| minor < 0);
-    let can_share = context.has_payer && is_new && is_expense && !is_unread;
+    let can_share = side.has_payer && is_new && is_expense && !is_unread;
     // What the user did wins, a split removed included (N-516).
     let split = match row.is_share_edited {
         true => context.splits.get(&row.id),
@@ -171,7 +204,7 @@ fn show<'a>(row: &'a ImportRowRow, context: &'a Context) -> Result<Shown<'a>, Ap
             arrived.filter(|_| row.share_mode.is_some())
         }),
     };
-    let has_lost_split = split.is_some() && is_new && !context.has_payer;
+    let has_lost_split = split.is_some() && is_new && !side.has_payer;
     // Kept aside while the row can't use it.
     let split = split.filter(|_| can_share || open.is_none());
     Ok(Shown {
@@ -222,9 +255,14 @@ impl App {
             dto.checks = self.checks(&batch)?;
             dto.totals_exclude_payments =
                 self.totals_exclude_payments(&batch, &context, dto.checks.as_deref())?;
-            dto.warnings = self.warnings(&batch, &shown)?;
+            dto.warnings = self.warnings(&batch, &context, &shown)?;
             let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
             dto.can_commit &= !dto.warnings.iter().any(is_archived);
+            let changes =
+                |w: &&ImportWarningDto| w.code == ImportWarningCode::OpeningBalanceChanges;
+            let changed = dto.warnings.iter().find(changes);
+            let changed = changed.map_or(0, |w| w.account_ids.len());
+            dto.opening_balance_count = u32::try_from(changed).map_err(ApiError::internal)?;
         }
         Ok(dto)
     }
@@ -236,8 +274,8 @@ impl App {
             let (rows, context) = self.rows_in_context(batch)?;
             let shown = show_all(&rows, &context)?;
             let mut dto = batch_dto(batch, &context, &shown)?;
-            if let Some(account_id) = batch.account_id.as_ref().filter(|_| dto.can_commit) {
-                dto.can_commit = self.archived_accounts(account_id, &shown)?.is_empty();
+            if dto.can_commit {
+                dto.can_commit = self.archived_accounts(&context, &shown)?.is_empty();
             }
             Ok(dto)
         });
@@ -281,7 +319,7 @@ impl App {
         }
         let is_cards = match checks {
             Some(checks) => checks.iter().any(|c| c.kind == ImportCheckKind::Billed),
-            None => context.is_card,
+            None => context.default_side().is_card,
         };
         if is_cards {
             return Ok(true);
@@ -340,14 +378,35 @@ impl App {
     fn warnings(
         &self,
         batch: &ImportBatchRow,
+        context: &Context,
         rows: &[Shown<'_>],
     ) -> Result<Vec<ImportWarningDto>, ApiError> {
-        let mut warnings: Vec<_> = self.workbook_months(rows)?.into_iter().collect();
-        if let Some(account_id) = &batch.account_id {
-            warnings.extend(self.before_opening_balance(account_id, rows)?);
-            warnings.extend(self.archived_accounts(account_id, rows)?);
+        let mut warnings = Vec::new();
+        if batch.workbook_year.is_some() {
+            warnings.extend(self.opening_balance_changes(context, rows)?);
+        } else {
+            warnings.extend(self.workbook_months(rows)?);
+            if let Some(account_id) = &batch.account_id {
+                warnings.extend(self.before_opening_balance(account_id, rows)?);
+            }
         }
+        warnings.extend(self.archived_accounts(context, rows)?);
         Ok(warnings)
+    }
+
+    /// The accounts whose opening balance a workbook changes.
+    fn opening_balance_changes(
+        &self,
+        context: &Context,
+        rows: &[Shown<'_>],
+    ) -> Result<Option<ImportWarningDto>, ApiError> {
+        let changes = self.opening_changes(context, rows)?;
+        let changed = changes.into_iter().filter(OpeningChange::is_one);
+        let account_ids: Vec<String> = changed.map(|c| c.account_id).collect();
+        Ok((!account_ids.is_empty()).then(|| ImportWarningDto {
+            account_ids,
+            ..warning(ImportWarningCode::OpeningBalanceChanges)
+        }))
     }
 
     /// Months of the file that a workbook already brought.
@@ -393,15 +452,24 @@ impl App {
         }))
     }
 
-    /// The review's account and those of its transfers, when archived: one for each, with the rows
-    /// that go there (DEC-571).
+    /// The review's account, those of a workbook's rows and those of its transfers, when archived:
+    /// one for each, with the rows that go there (DEC-571).
     fn archived_accounts(
         &self,
-        account_id: &str,
+        context: &Context,
         rows: &[Shown<'_>],
     ) -> Result<Vec<ImportWarningDto>, ApiError> {
-        let mut going: HashMap<&str, Vec<String>> = HashMap::from([(account_id, Vec::new())]);
+        let own = context.places.default_account();
+        let mut going: HashMap<&str, Vec<String>> =
+            own.map(|id| (id, Vec::new())).into_iter().collect();
         for s in rows.iter().filter(|s| s.is_written()) {
+            let account = context
+                .places
+                .account_of(s.row)
+                .filter(|id| Some(*id) != own);
+            if let Some(id) = account {
+                going.entry(id).or_default().push(s.row.id.clone());
+            }
             if let Some(id) = s.row.outcome.transfer_account_id.as_deref() {
                 going.entry(id).or_default().push(s.row.id.clone());
             }
@@ -420,37 +488,80 @@ impl App {
         Ok(warnings)
     }
 
-    /// Every row of a review, with what it takes to show them.
+    /// Every row of a review, with what it takes to show them. A workbook has none until it is
+    /// opened.
     pub(crate) fn rows_in_context(
         &self,
         batch: &ImportBatchRow,
     ) -> Result<(Vec<ImportRowRow>, Context), ApiError> {
-        let rows = self.store.import_rows(&batch.id)?;
-        let context = self.context(batch, &rows)?;
+        let is_closed = batch.workbook_year.is_some()
+            && batch.status == wire(ImportStatus::Staged)
+            && !batch.is_prepared;
+        if is_closed {
+            let context = self.context(batch, self.places(batch)?, &[])?;
+            return Ok((Vec::new(), context));
+        }
+        self.imported_rows(batch)
+    }
+
+    /// The same, whether a workbook is opened or not.
+    pub(crate) fn imported_rows(
+        &self,
+        batch: &ImportBatchRow,
+    ) -> Result<(Vec<ImportRowRow>, Context), ApiError> {
+        let places = self.places(batch)?;
+        let mut rows = Vec::new();
+        for row in self.store.import_rows(&batch.id)? {
+            if places.has(&row)? {
+                rows.push(row);
+            }
+        }
+        let context = self.context(batch, places, &rows)?;
         Ok((rows, context))
     }
 
-    fn context(&self, batch: &ImportBatchRow, rows: &[ImportRowRow]) -> Result<Context, ApiError> {
+    fn context(
+        &self,
+        batch: &ImportBatchRow,
+        places: Places,
+        rows: &[ImportRowRow],
+    ) -> Result<Context, ApiError> {
         let ids = rows
             .iter()
             .filter_map(|r| r.outcome.recurring_rule_id.as_deref());
         let account = batch.account_id.as_deref();
         let account = account.map(|id| self.store.account(id)).transpose()?;
         let account = account.flatten();
-        let days = account.as_ref().map(|a| self.card_days(a)).transpose()?;
-        let payer = account.as_ref().map(|a| self.payer_of_account(&a.id));
+        let accounts = rows.iter().filter_map(|r| places.account_of(r));
+        let accounts: BTreeSet<&str> = accounts.chain(places.default_account()).collect();
+        let mut sides = HashMap::new();
+        for id in accounts {
+            if let Some(account) = self.store.account(id)? {
+                sides.insert(id.to_owned(), self.side_of(&account)?);
+            }
+        }
         Ok(Context {
-            is_card: account.as_ref().is_some_and(is_card),
-            has_usual_split: account.is_some_and(|a| a.usual_split_json.is_some()),
+            sides,
+            nowhere: Side::default(),
+            places,
+            // A workbook's rows don't arrive shared: they can be of several accounts.
+            has_usual_split: batch.workbook_year.is_none()
+                && account.is_some_and(|a| a.usual_split_json.is_some()),
             arrived: stored_split(batch.arrived_split_json.as_deref())?,
-            has_payer: payer.transpose()?.flatten().is_some(),
             splits: self.row_splits(&batch.id, rows)?,
             items: taken_items(rows, self.item_facts(&ids.collect())?),
-            has_card_days: days.flatten().is_some(),
             categories: match batch.status == wire(ImportStatus::Staged) {
                 true => Some(self.categories()?),
                 false => None,
             },
+        })
+    }
+
+    pub(crate) fn side_of(&self, account: &AccountRow) -> Result<Side, ApiError> {
+        Ok(Side {
+            is_card: is_card(account),
+            has_card_days: self.card_days(account)?.is_some(),
+            has_payer: self.payer_of_account(&account.id)?.is_some(),
         })
     }
 
@@ -512,7 +623,7 @@ impl App {
         let next_cursor = (page.len() > limit).then(|| page[limit - 1].row.row_no.to_string());
         page.truncate(limit);
         Ok(Page {
-            items: self.row_dtos(&batch, context.is_card, &page)?,
+            items: self.row_dtos(&batch, &context, &page)?,
             next_cursor,
         })
     }
@@ -520,13 +631,16 @@ impl App {
     fn row_dtos(
         &self,
         batch: &ImportBatchRow,
-        is_card: bool,
+        context: &Context,
         rows: &[Shown<'_>],
     ) -> Result<Vec<ImportRowDto>, ApiError> {
         let ids: Vec<String> = rows.iter().map(|s| s.row.id.clone()).collect();
-        let facts = self.candidate_facts(batch, self.store.import_candidates(&ids)?)?;
+        let accounts = rows.iter().filter_map(|s| context.places.account_of(s.row));
+        let accounts: BTreeSet<String> = accounts.map(str::to_owned).collect();
+        let accounts: Vec<String> = accounts.into_iter().collect();
+        let facts = self.candidate_facts(&accounts, self.store.import_candidates(&ids)?)?;
         rows.iter()
-            .map(|s| row_dto(s, batch, is_card, &facts))
+            .map(|s| row_dto(s, batch, context, &facts))
             .collect()
     }
 
@@ -551,13 +665,13 @@ impl App {
             let message = "a row is not in this review";
             return Err(ApiError::new(ErrorCode::NotFound, message));
         }
-        self.row_dtos(&review.batch, review.context.is_card, &rows)
+        self.row_dtos(&review.batch, &review.context, &rows)
     }
 
     /// The candidates of some rows of a review, with what each one is.
     fn candidate_facts(
         &self,
-        batch: &ImportBatchRow,
+        accounts: &[String],
         candidates: Vec<ImportCandidateRow>,
     ) -> Result<CandidateFacts, ApiError> {
         let links = |link: fn(&ImportCandidateRow) -> Option<&String>| -> Vec<String> {
@@ -568,7 +682,7 @@ impl App {
         let installments: BTreeSet<String> =
             links(|c| c.installment_id.as_ref()).into_iter().collect();
         if !installments.is_empty() {
-            plans = self.store.plans_on(batch.account_id.as_slice())?;
+            plans = self.store.plans_on(accounts)?;
             let ids: Vec<String> = plans.iter().map(|(p, _)| p.id.clone()).collect();
             for i in self.store.installments_of(&ids)? {
                 if installments.contains(&i.id) {
@@ -592,7 +706,11 @@ impl App {
         let reimbursements = settled.into_iter().filter_map(|s| s.settled_entry_id);
         let reimbursements = reimbursements.collect();
         let rows = self.store.import_rows_of(&row_ids)?;
-        let batches = self.store.open_import_batches()?;
+        let mut batches = HashMap::new();
+        for batch in self.store.open_import_batches()? {
+            let places = self.places(&batch)?;
+            batches.insert(batch.id.clone(), (batch, places));
+        }
         let mut by_row: HashMap<String, Vec<ImportCandidateRow>> = HashMap::new();
         for c in candidates {
             by_row.entry(c.row_id.clone()).or_default().push(c);
@@ -606,7 +724,7 @@ impl App {
                 .collect(),
             legs,
             rows: rows.into_iter().map(|r| (r.id.clone(), r)).collect(),
-            batches: batches.into_iter().map(|b| (b.id.clone(), b)).collect(),
+            batches,
             plans: plans
                 .into_iter()
                 .map(|(p, entry)| (p.id.clone(), (p, entry)))
@@ -624,7 +742,7 @@ struct CandidateFacts {
     entries: HashMap<String, EntryRow>,
     legs: HashMap<String, Vec<PostingRow>>,
     rows: HashMap<String, ImportRowRow>,
-    batches: HashMap<String, ImportBatchRow>,
+    batches: HashMap<String, (ImportBatchRow, Places)>,
     /// With its purchase's entry.
     plans: HashMap<String, (InstallmentPlanRow, String)>,
     cuotas: HashMap<String, InstallmentRow>,
@@ -654,6 +772,7 @@ impl CandidateFacts {
         &self,
         c: &ImportCandidateRow,
         batch: &ImportBatchRow,
+        account_id: Option<&str>,
     ) -> Result<Option<ImportCandidateDto>, ApiError> {
         let mut dto = ImportCandidateDto {
             kind: from_wire(&c.kind)?,
@@ -686,11 +805,11 @@ impl CandidateFacts {
             }
         }
         let is_live = if let Some(id) = &c.entry_id {
-            self.describe_entry(&mut dto, id, batch)?
+            self.describe_entry(&mut dto, id, account_id)?
         } else if let Some(id) = &c.staged_row_id {
             self.describe_row(&mut dto, id, batch)?
         } else if let Some(id) = &c.installment_id {
-            self.describe_installment(&mut dto, id, batch)?
+            self.describe_installment(&mut dto, id, account_id)?
         } else if let Some(id) = &c.recurring_rule_id {
             self.describe_item(&mut dto, id, c.occurrence_date.as_deref())
         } else {
@@ -699,12 +818,12 @@ impl CandidateFacts {
         Ok(is_live.then_some(dto))
     }
 
-    /// Seen from the review's account when it is there, else from the other one.
+    /// Seen from the row's account when it is there, else from the other one.
     fn describe_entry(
         &self,
         dto: &mut ImportCandidateDto,
         id: &str,
-        batch: &ImportBatchRow,
+        account_id: Option<&str>,
     ) -> Result<bool, ApiError> {
         let Some(entry) = self.entries.get(id) else {
             return Ok(false);
@@ -713,7 +832,7 @@ impl CandidateFacts {
         dto.description = entry.description.clone();
         let legs = self.legs.get(id).map(Vec::as_slice).unwrap_or_default();
         let on_accounts = || legs.iter().filter(|l| l.account_id.is_some());
-        let own = on_accounts().find(|l| l.account_id == batch.account_id);
+        let own = on_accounts().find(|l| l.account_id.as_deref() == account_id);
         if let Some(leg) = own.or_else(|| on_accounts().next()) {
             dto.account_id = leg.account_id.clone();
             dto.amount = Some(if self.transfer(id).is_some() {
@@ -740,12 +859,12 @@ impl CandidateFacts {
         let Some(row) = self.rows.get(id) else {
             return Ok(false);
         };
-        let Some(other) = self.batches.get(&row.batch_id) else {
+        let Some((other, places)) = self.batches.get(&row.batch_id) else {
             return Ok(false);
         };
         dto.date = row.txn_date.clone().unwrap_or_default();
         dto.description = row.description.clone();
-        dto.account_id = other.account_id.clone();
+        dto.account_id = places.account_of(row).map(str::to_owned);
         dto.category_id = row.category_id.clone();
         dto.amount = row_amount(row)?;
         dto.file_name = (other.id != batch.id).then(|| other.file_name.clone());
@@ -756,7 +875,7 @@ impl CandidateFacts {
         &self,
         dto: &mut ImportCandidateDto,
         id: &str,
-        batch: &ImportBatchRow,
+        account_id: Option<&str>,
     ) -> Result<bool, ApiError> {
         let Some(cuota) = self.cuotas.get(id) else {
             return Ok(false);
@@ -764,7 +883,7 @@ impl CandidateFacts {
         let Some((plan, entry)) = self.plans.get(&cuota.plan_id) else {
             return Ok(false);
         };
-        let is_live = self.describe_entry(dto, entry, batch)?;
+        let is_live = self.describe_entry(dto, entry, account_id)?;
         dto.amount = Some(signed(-cuota.amount_minor, &plan.currency_code)?);
         dto.installment = Some(installment_ref(cuota.number, plan.installments)?);
         Ok(is_live)
@@ -898,9 +1017,10 @@ fn batch_dto(
         has_usual_split: context.has_usual_split,
         counts,
         suggested_count,
-        can_commit: status == ImportStatus::Staged && counts.unresolved == 0,
+        can_commit: status == ImportStatus::Staged
+            && counts.unresolved == 0
+            && (batch.workbook_year.is_none() || batch.is_prepared),
         transaction_count,
-        budget_count: count(batch.budget_count)?,
         opening_balance_count: 0,
         created_count: count(batch.created_count)?,
         merged_count: count(batch.merged_count)?,
@@ -915,16 +1035,17 @@ fn batch_dto(
 fn row_dto(
     shown: &Shown<'_>,
     batch: &ImportBatchRow,
-    is_card: bool,
+    context: &Context,
     facts: &CandidateFacts,
 ) -> Result<ImportRowDto, ApiError> {
     let row = shown.row;
+    let account_id = context.places.account_of(row);
     let installment = match (row.installment_no, row.installment_total) {
         (Some(number), Some(total)) => Some(installment_ref(number, total)?),
         _ => None,
     };
     let candidates = facts.by_row.get(&row.id).into_iter().flatten();
-    let candidates = candidates.filter_map(|c| facts.dto(c, batch).transpose());
+    let candidates = candidates.filter_map(|c| facts.dto(c, batch, account_id).transpose());
     let candidates = candidates.collect::<Result<Vec<_>, _>>()?;
     let total = shown.purchase.map(|p| p.total_minor);
     let cash_price =
@@ -950,7 +1071,7 @@ fn row_dto(
             .unwrap_or_else(|| row.description.clone()),
         amount: shown_amount(row, transfer)?,
         transfer,
-        account_id: batch.account_id.clone(),
+        account_id: account_id.map(str::to_owned),
         category_id: shown.category_id.map(str::to_owned),
         category_source: shown.category_source,
         rule_id: row
@@ -975,7 +1096,7 @@ fn row_dto(
             shown.purchase,
             &candidates,
         ),
-        may_be_payment: may_be_payment(row, is_card)?,
+        may_be_payment: may_be_payment(row, context.side(row).is_card)?,
         can_restore: is_omitted && !is_zero(row) && batch.status == wire(ImportStatus::Staged),
         is_not_movement: is_omitted && (row.is_set_aside || is_zero(row)),
         rest_count: later.map(|p| p.cuotas),

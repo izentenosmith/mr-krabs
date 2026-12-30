@@ -212,12 +212,11 @@ fn c28_the_preview_says_what_undo_then_does() {
     assert_eq!(
         json!([
             preview["openingBalanceCount"],
-            preview["budgetCount"],
             preview["laterMerges"],
             preview["changesSettlement"],
             preview["blockers"]
         ]),
-        json!([0, 0, [], false, []])
+        json!([0, [], false, []])
     );
     assert_eq!((of_import(&env, 0), of_import(&env, 1)), (0, live));
     assert_eq!(env.entries(), entries - live);

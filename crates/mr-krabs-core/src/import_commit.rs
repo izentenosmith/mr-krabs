@@ -83,10 +83,7 @@ impl App {
                 // A cancel that was accepted leaves the review alone too.
                 run.finish()?;
                 self.send_back(&review, &row_ids)?;
-                return Ok(ImportCommitDto::NeedsReview {
-                    row_ids,
-                    budgets_changed: false,
-                });
+                return Ok(ImportCommitDto::NeedsReview { row_ids });
             }
         }
         self.rematch_reviews();

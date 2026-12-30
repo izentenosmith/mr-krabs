@@ -99,7 +99,11 @@ const WHILE_RUNNING: [&str; 2] = ["import_progress", "import_cancel"];
 
 /// The commands whose slice has landed: `m5_reader_acceptance.rs`, `m5_staging_acceptance.rs` and
 /// `rules_commands.rs` prove what they do.
-const BUILT: [&str; 31] = [
+const BUILT: [&str; 35] = [
+    "import_workbook_headings",
+    "import_workbook_stage",
+    "import_workbook_get",
+    "import_workbook_update",
     "import_detect",
     "import_preview",
     "import_profile_list",
@@ -184,9 +188,14 @@ fn m5_calls() -> Vec<(&'static str, Value)> {
                                "profile": { "type": "new", "name": "Banco X", "scope": "device", "mapping": mapping } } }),
         ),
         (
+            "import_workbook_headings",
+            json!({ "input": { "path": "/nonexistent/casa.xlsx", "year": 2026,
+                               "answers": [{ "key": "COMIDA", "answer": null }] } }),
+        ),
+        (
             "import_workbook_stage",
-            json!({ "input": { "path": "/nonexistent/casa.xlsx", "year": 2026, "accountId": "a", "budgetScope": "household",
-                               "replacesBatchId": "b" } }),
+            json!({ "input": { "path": "/nonexistent/casa.xlsx", "year": 2026, "accountId": "a", "fingerprint": "00",
+                               "answers": [{ "key": "COMIDA", "answer": "expense" }], "replacesBatchId": "b" } }),
         ),
         ("import_list", json!({})),
         ("import_get", json!({ "id": "b" })),
@@ -226,10 +235,9 @@ fn m5_calls() -> Vec<(&'static str, Value)> {
         ("import_workbook_get", json!({ "id": "b" })),
         (
             "import_workbook_update",
-            json!({ "input": { "batchId": "b", "budgetScope": "household",
-                               "labels": [{ "name": "Fondo", "part": "savings", "kind": "savings", "savingsAccountId": "s", "accountId": "a" }],
-                               "months": [{ "period": "2026-11", "isIncluded": true }],
-                               "budgets": [{ "rowId": "g", "useFile": true }] } }),
+            json!({ "input": { "batchId": "b",
+                               "labels": [{ "name": "Fondo", "part": "savings", "kind": "expense", "categoryId": "c", "accountId": "a" }],
+                               "months": [{ "period": "2026-11", "isIncluded": true }] } }),
         ),
         ("rule_list", json!({})),
         ("rule_save", json!({ "input": rule })),
@@ -274,9 +282,9 @@ fn import_list_is_catalogued_and_empty_at_first() {
 }
 
 #[test]
-fn the_catalogue_gains_the_36_m5_commands_and_each_dispatches() {
+fn the_catalogue_gains_the_37_m5_commands_and_each_dispatches() {
     let calls = m5_calls();
-    assert_eq!(calls.len() + WHILE_RUNNING.len(), 36);
+    assert_eq!(calls.len() + WHILE_RUNNING.len(), 37);
     let mut app = App::open_in_memory().unwrap();
     for name in calls.iter().map(|(n, _)| *n).chain(WHILE_RUNNING) {
         let listed = COMMANDS.iter().filter(|c| **c == name).count();
@@ -444,13 +452,14 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
         ("import_category_resolve", "/input/target"),
         ("import_workbook_update", "/input/labels/0"),
         ("import_workbook_update", "/input/months/0"),
-        ("import_workbook_update", "/input/budgets/0"),
+        ("import_workbook_headings", "/input/answers/0"),
+        ("import_workbook_stage", "/input/answers/0"),
         ("import_mapping_update", "/input/target"),
     ] {
         refused(name, nested(name, pointer));
     }
-    // A label is its name and its part of the sheet (DEC-511).
-    for part in [None, Some(Value::Null), Some(json!("other"))] {
+    // A label is its name and its part of the sheet (DEC-511), `null` when it depends on the row.
+    for part in [None, Some(json!("other"))] {
         let (_, mut args) = m5_calls()
             .into_iter()
             .find(|(n, _)| *n == "import_workbook_update")
@@ -466,11 +475,9 @@ fn malformed_arguments_and_unknown_keys_are_validation_errors() {
     for (name, pointer, key) in [
         ("import_profile_save", "/input", "mapping"),
         ("import_workbook_update", "/input", "accountId"),
-        ("import_workbook_update", "/input", "budgetScope"),
         ("import_workbook_update", "/input", "isPrepared"),
         ("import_workbook_update", "/input", "labels"),
         ("import_workbook_update", "/input", "months"),
-        ("import_workbook_update", "/input", "budgets"),
     ] {
         let (_, mut args) = m5_calls().into_iter().find(|(n, _)| *n == name).unwrap();
         args.pointer_mut(pointer).unwrap()[key] = Value::Null;
@@ -791,6 +798,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
         "ImportUndoPreviewDto",
         "ImportUndoDto",
         "ImportWorkbookDto",
+        "ImportWorkbookHeadingsDto",
         "RuleDto",
         "RuleSaveDto",
         "RuleApplyPreviewDto",
@@ -856,12 +864,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
         ),
         (
             "ImportCommitDto",
-            vec![
-                "\"committed\"",
-                "\"needs_review\"",
-                "rowIds: string[]",
-                "budgetsChanged: boolean",
-            ],
+            vec!["\"committed\"", "\"needs_review\"", "rowIds: string[]"],
         ),
         ("RuleApplyPreviewDto", vec!["token: string"]),
         (
@@ -878,8 +881,8 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
         (
             "ImportLabelDto",
             vec![
-                "part: ImportSheetPart,",
-                "budgetCount: number",
+                "part: ImportSheetPart | null",
+                "kind: ImportLabelKind | null",
                 "isMissing: boolean",
                 "isRemembered: boolean",
             ],
@@ -903,7 +906,6 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "canCommit: boolean",
                 "warnings: ImportWarningDto[]",
                 "transactionCount: number",
-                "budgetCount: number",
                 "openingBalanceCount: number",
             ],
         ),
@@ -949,7 +951,7 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
             "ImportMappingDto",
             vec!["appliesTo: ", "part: ImportSheetPart | null"],
         ),
-        ("ImportLabelInput", vec!["part: ImportSheetPart,"]),
+        ("ImportLabelInput", vec!["part: ImportSheetPart | null"]),
         (
             "ImportAskedAgainDto",
             vec![
@@ -970,7 +972,6 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "\"first_due_month\"",
             ],
         ),
-        ("ImportPlannedSavingsDto", vec!["part: ImportSheetPart,"]),
         (
             "ImportLabelRefDto",
             vec!["name: string", "part: ImportSheetPart,"],
@@ -991,7 +992,6 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
                 "laterMerges: LaterMergeDto[]",
                 "token: string",
                 "openingBalanceCount: number",
-                "budgetCount: number",
             ],
         ),
         (

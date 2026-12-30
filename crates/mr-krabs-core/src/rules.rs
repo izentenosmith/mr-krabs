@@ -518,7 +518,7 @@ impl Review {
     fn account_of<'a>(&'a self, row: &'a ReviewRow) -> Option<&'a str> {
         let label = || {
             let name = normalize_name(row.source_category.as_deref()?);
-            let part = row.sheet_part.as_deref()?;
+            let part = row.sheet_part.as_deref().unwrap_or_default();
             self.labels
                 .iter()
                 .find(|l| l.name_key == name && l.sheet_part == part)
