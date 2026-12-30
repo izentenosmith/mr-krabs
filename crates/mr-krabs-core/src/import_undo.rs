@@ -304,7 +304,10 @@ impl App {
             if tx.legs.iter().any(|l| l.status == reconciled) {
                 blockers.push(block(UndoBlockReason::Reconciled, None));
             }
-            if tx.legs.iter().any(|l| l.leg == "hidden") {
+            // Also one that only its owner corrects now (DEC-759).
+            let accounts = tx.legs.iter().filter_map(|l| l.account_id.as_deref());
+            let is_open = self.ensure_open_to_me(accounts).is_ok();
+            if !is_open || tx.legs.iter().any(|l| l.leg == "hidden") {
                 blockers.push(block(UndoBlockReason::AccountHidden, None));
             }
             for friend in friends.get(tx.id()).into_iter().flatten() {

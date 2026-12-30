@@ -154,18 +154,24 @@ sequenceDiagram
 | `household`, `member`, `category`, `fx_rate` | always |
 | `account` | the other member may see it whole ([ADR-0023](adr/0023-what-each-member-may-see.md)): the household's, their own, or one that is `shared_full`; never the "Por cobrar" of the other. Its link to a card's section goes only when they may see both |
 | `journal_entry` with its `posting`, `entry_share` and, in *cuotas*, `installment_plan` and `installment` | they may see one of its accounts whole, or it has shares, is a payment between members or a friend's reimbursement; and nothing is reconciled |
-| `external_participant` | an entry or a usual split that is sent names that friend |
+| `external_participant` | an entry or a usual split that is sent names that friend. A new name is taken from either Mac that has them (N-723) |
 | `budget_line` | `scope = household`, or it is that member's own |
 
 "The other member" is the one the paired device belongs to in this Mac's own list. One that belongs to nobody yet gets only what both may see. The other tables, and references to them, wait for the next parts of slice 5.
 
-**An account they may not see goes as a `hidden` part:** the posting's id, amount and currency. Its account and status go empty and without a stamp, so they never replace the real ones, and a change of nothing else is not mentioned. A `hidden` part that has a stamp there is `Malformed`. What the Mac without the account changes goes back like any other change.
+**An account they may not see goes as a `hidden` part:** the posting's id, amount and currency. Its account and status go empty and without a stamp, so they never replace the real ones, and a change of nothing else is not mentioned. **When the money left an account or a category that the other member sees**, the account goes empty with the stamp of that change, and the other Mac takes the money off that account (DEC-758). A later move between two hidden accounts says nothing. A `hidden` part with any other stamp there is `Malformed`. One that would take money off an account of this Mac's own member is left out, with the rest of that entry's money; `tx_update` answers `CONFLICT` to such a move, so an honest Mac never sends one (DEC-764). The Mac without the account may change the date, description, note and category, confirm its own side, and delete a payment between the two; those go back like any other change. **The amount, the account, the split and any other deletion belong to the Mac that has the account** (DEC-706). If they arrive anyway they are left out, with a line in the log and the same answer, so that nothing about the hidden account can be told from it. What was changed before the account was hidden counts (DEC-749). One made later stays on the Mac that made it until conflicts exist (slice 6).
 
 **A deleted `hidden` part** goes as its id, its entry and its deletion, without the amount: the other Mac may never have had it. A Mac that has it deletes it, and one that hasn't ignores it. An entry it never had that comes deleted with one is ignored whole. What is restored arrives whole again.
 
 **A friend's share that is reimbursed** goes as still open while its reimbursement is not on the other Mac nor in the same batch, and the next batch closes it.
 
-**Only the owner changes** who sees a personal account, whose it is, its currency and its type, once their Mac has joined (DEC-739, DEC-747). `account_update` answers `CONFLICT`. A change that arrives anyway is not taken: the owner's Mac stamps its own values again.
+**Only the owner changes** who sees a personal account, whose it is, its currency and its type, once their Mac has joined (DEC-739, DEC-747). `account_update` answers `CONFLICT`. A change that arrives anyway is not taken: the owner's Mac stamps its own values again. When that is the currency, the credit limit and the entries of that account that came with it stay as they were too. An account never becomes a "Por cobrar"; a new one for this Mac's member is taken (N-721).
+
+**Two claims on an account of the household:** when both members make it theirs while apart, the earlier change keeps it, and the other Mac gives it up with a change of its own (DEC-757). A clock a few minutes off can decide it. A claim dated before the last change that came from that Mac is not taken for the first. A Mac hears of a claim only while the account is one both see: "Completa". Otherwise each keeps its own until part 2.
+
+**The partner's private account, or one of which this member sees only the balance:** once their Mac has joined, what is on it is theirs to correct. Deleting or restoring an entry there, changing its money, and changing or archiving the account answer `CONFLICT` (DEC-759); so does changing its words when this member no longer sees the entry. One they still see, because it is shared or touches an account they see whole, keeps its date, description, note and category open to them (DEC-706, N-725). New entries still go in and arrive (DEC-749).
+
+**A personal budget of this Mac's own member** that comes from the other member's Mac is left out, with a line in the log (DEC-762).
 
 **`mark_join_final`** records that the other Mac can no longer cancel its first sync. It is this Mac's own note and is never sent.
 
@@ -193,9 +199,13 @@ Each stops that direction until the data changes, and both copies stay as they w
 - Categories nested without limit, by crafted bytes only: the category screen could close the app (slice 8).
 - An account's scope, owner or kind changed although entries that were never sent forbid it on the other Mac (slice 5).
 - An entry that pays a recurring item here and is turned into something else on the other Mac: it still counts as the payment (slice 5).
+- A split undone on a private account: the other Mac keeps the expense and the debt until part 2 (slice 5, DEC-763).
+- A shared expense deleted, or a friend taken out of a split, before the other Mac had it: its words, amounts and friends still go, marked as deleted, until part 2 (slice 5, DEC-763).
+- What was held back while the other Mac's member wasn't known, and a card's link whose section is opened later: neither is sent until part 2 (slice 5, DEC-763).
+- A modified partner that opens an account already private keeps its forged copy until part 2 removes it. The owner's Mac keeps the right values (slice 5, DEC-761).
 - An entry deleted after it moved to an account that isn't shared: the other Mac keeps the copy it had (slice 5). It also keeps it, on the old account, when the entry only moved; and if that account is then handed over, the copy says that somebody paid who no longer owns it.
 - An account changed on one Mac while the other has an import for it under review (slice 5).
-- A modified partner that guesses the exact instant of a change can have it confirmed by this Mac, private or not (slice 5).
+- A modified partner that guesses the exact instant of a change can have it confirmed by this Mac, private or not (slice 5). It can't search for it: what is hidden gets one answer, whatever it is compared with.
 - The same payment between the two people recorded on both Macs (slice 10).
 - Undoing an import says nothing about lines of the other Mac's imports that were joined to it, and its preview can miss an edit made with a slower clock (slice 10).
 - A backup from before a Mac was revoked brings that Mac back (slice 11).

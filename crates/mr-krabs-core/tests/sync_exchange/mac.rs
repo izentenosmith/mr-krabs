@@ -410,6 +410,22 @@ impl Mac {
         out
     }
 
+    /// The deleted entries that [`HIDDEN`] leaves out here, with their parts and plans. Another Mac
+    /// may still have one on the account it was on: a deleted part doesn't say that it moved.
+    pub fn deleted_out_of_sight(&self) -> Vec<String> {
+        let raw = self.raw();
+        raw.connection().execute_batch(HIDDEN).unwrap();
+        lines_of(
+            &raw,
+            "WITH gone AS (SELECT id, installment_plan_id AS plan FROM journal_entry \
+                 WHERE deleted = 1 AND id IN (SELECT id FROM hidden_entry)) \
+             SELECT id FROM gone UNION SELECT plan FROM gone WHERE plan IS NOT NULL \
+             UNION SELECT id FROM posting WHERE entry_id IN (SELECT id FROM gone) \
+             UNION SELECT id FROM entry_share WHERE entry_id IN (SELECT id FROM gone) \
+             UNION SELECT id FROM installment WHERE plan_id IN (SELECT plan FROM gone)",
+        )
+    }
+
     /// Live entries whose live postings don't add up to zero in each currency, or whose shares
     /// between members don't add up to what was spent, and foreign keys that point nowhere.
     pub fn broken(&self) -> Vec<String> {

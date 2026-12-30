@@ -11,7 +11,7 @@ use super::mac::{Mac, couple, food, pair};
 use super::{assert_refused, delivery, seed_id};
 
 /// Two Macs in sync, each knowing whose the other is, as pairing leaves them.
-fn home(test: &str) -> (Mac, Mac) {
+pub fn home(test: &str) -> (Mac, Mac) {
     let (a, b) = couple(test);
     for (mac, other) in [(&a, &b), (&b, &a)] {
         let member = other.me();
@@ -23,7 +23,7 @@ fn home(test: &str) -> (Mac, Mac) {
 }
 
 /// Both directions until both are done. An answer may need one more turn than a plain exchange.
-fn exchange(a: &Mac, b: &Mac) {
+pub fn exchange(a: &Mac, b: &Mac) {
     for _ in 0..4 {
         if super::push(a, b) + super::push(b, a) == 0 {
             return;
@@ -38,15 +38,15 @@ fn first_bytes(from: &Mac, to: &Mac) -> String {
     batch.map_or_else(String::new, |b| String::from_utf8(b.bytes).unwrap())
 }
 
-fn id(made: &Value) -> String {
+pub fn id(made: &Value) -> String {
     made["id"].as_str().unwrap().to_owned()
 }
-fn clp(amount: &str) -> Value {
+pub fn clp(amount: &str) -> Value {
     json!({ "amount": amount, "currency": "CLP" })
 }
 
 /// A personal account of `owner`'s, made on `mac`.
-fn account_of(mac: &Mac, owner: &str, name: &str, visibility: &str, more: Value) -> String {
+pub fn account_of(mac: &Mac, owner: &str, name: &str, visibility: &str, more: Value) -> String {
     let mut input = json!({ "name": name, "kind": "checking", "currency": "CLP",
         "scope": "personal", "ownerMemberId": owner, "visibility": visibility });
     for (key, value) in more.as_object().unwrap() {
@@ -56,7 +56,7 @@ fn account_of(mac: &Mac, owner: &str, name: &str, visibility: &str, more: Value)
 }
 
 /// Saves an account with these fields changed, as the dialog does.
-fn change(mac: &Mac, account: &str, changes: Value) -> Result<Value, ApiError> {
+pub fn change(mac: &Mac, account: &str, changes: Value) -> Result<Value, ApiError> {
     let now = mac.ok("account_get", json!({ "id": account }))["account"].clone();
     let mut input = json!({});
     for key in [
@@ -74,21 +74,21 @@ fn change(mac: &Mac, account: &str, changes: Value) -> Result<Value, ApiError> {
     }
     mac.call("account_update", json!({ "id": account, "input": input }))
 }
-fn settings(mac: &Mac, account: &str) -> Vec<Value> {
+pub fn settings(mac: &Mac, account: &str) -> Vec<Value> {
     let now = mac.ok("account_get", json!({ "id": account }))["account"].clone();
     ["visibility", "ownerMemberId", "currency", "kind"]
         .map(|key| now[key].clone())
         .to_vec()
 }
-fn balance(mac: &Mac, account: &str) -> Value {
+pub fn balance(mac: &Mac, account: &str) -> Value {
     mac.ok("account_get", json!({ "id": account }))["balance"]["minor"].clone()
 }
 
-fn get(mac: &Mac, entry: &str) -> Value {
+pub fn get(mac: &Mac, entry: &str) -> Value {
     mac.ok("tx_get", json!({ "id": entry }))
 }
 /// An expense on `account`, split as given.
-fn split_expense(mac: &Mac, account: &str, amount: &str, split: &Value) -> String {
+pub fn split_expense(mac: &Mac, account: &str, amount: &str, split: &Value) -> String {
     id(&mac.ok(
         "tx_create",
         json!({ "input": { "type": "expense", "accountId": account, "categoryId": food(),
@@ -96,20 +96,20 @@ fn split_expense(mac: &Mac, account: &str, amount: &str, split: &Value) -> Strin
             "split": split } }),
     ))
 }
-fn with_everyone(mac: &Mac, friend: &str) -> Value {
+pub fn with_everyone(mac: &Mac, friend: &str) -> Value {
     let mut split = mac.halves();
     let parts = split["parts"].as_array_mut().unwrap();
     parts.push(json!({ "newParticipantName": friend }));
     split
 }
-fn pay(mac: &Mac, from: &str, to: &str, amount: &str) -> String {
+pub fn pay(mac: &Mac, from: &str, to: &str, amount: &str) -> String {
     id(&mac.ok(
         "settlement_create",
         json!({ "input": { "fromAccountId": from, "toAccountId": to, "amount": clp(amount),
                            "date": "2026-11-20" } }),
     ))
 }
-fn details(mac: &Mac, entry: &str, changes: Value) -> Value {
+pub fn details(mac: &Mac, entry: &str, changes: Value) -> Value {
     let now = get(mac, entry);
     let mut input = json!({ "id": entry, "date": now["date"], "description": now["description"],
                             "memo": now["memo"], "categoryId": now["categoryId"] });
@@ -118,7 +118,7 @@ fn details(mac: &Mac, entry: &str, changes: Value) -> Value {
     }
     json!({ "input": input })
 }
-fn balances_between(mac: &Mac) -> Value {
+pub fn balances_between(mac: &Mac) -> Value {
     mac.ok("settle_up_summary", json!({}))["balances"].clone()
 }
 /// What the household spent and budgeted: the same for both people.
@@ -132,13 +132,13 @@ fn household_reports(mac: &Mac) -> [Value; 2] {
         ),
     ]
 }
-fn friends(mac: &Mac) -> Vec<String> {
+pub fn friends(mac: &Mac) -> Vec<String> {
     let all = mac.ok("participant_list", json!({}));
     let all = all.as_array().unwrap().iter();
     all.map(|p| p["name"].as_str().unwrap().to_owned())
         .collect()
 }
-fn code(answer: Result<Value, ApiError>) -> Option<ErrorCode> {
+pub fn code(answer: Result<Value, ApiError>) -> Option<ErrorCode> {
     answer.err().map(|e| e.code)
 }
 
@@ -544,7 +544,8 @@ fn a_personal_budget_reaches_its_own_members_mac_only() {
     assert!(!first_bytes(&a, &b).contains("7654321"));
     exchange(&a, &b);
     let lines = "SELECT scope || ' ' || amount_minor FROM budget_line WHERE deleted = 0 ORDER BY 1";
-    assert_eq!(b.lines(lines), ["household 50000", "personal 30000"]);
+    // Sent, and not taken: nobody writes another person's budget (DEC-762).
+    assert_eq!(b.lines(lines), ["household 50000"]);
 }
 
 #[test]
@@ -634,10 +635,10 @@ fn the_category_of_an_entry_with_a_hidden_part_keeps_to_its_recurring_item() {
 
 // ── Edges ──
 
-/// F53: the partner can't know when the hidden part died.
+/// F53: the owner's last change is one the partner is never told of, and later than its deletion.
 #[test]
 fn an_entry_deleted_by_a_mac_with_a_slow_clock_is_deleted_on_the_other() {
-    let (mut a, mut b) = home("slow-clock");
+    let (mut a, b) = home("slow-clock");
     let account = a.account("Corriente", "shared_full");
     let entry = split_expense(&a, &account, "30000", &with_everyone(&a, "Amiga Prueba"));
     exchange(&a, &b);
@@ -645,8 +646,16 @@ fn an_entry_deleted_by_a_mac_with_a_slow_clock_is_deleted_on_the_other() {
     a.tick();
     a.edit(&entry, json!({ "split": a.halves() }));
     exchange(&a, &b);
-    b.set_now(b.now() - 60_000);
+    a.set_now(a.now() + 60_000);
+    a.forge(
+        "journal_entry",
+        &entry,
+        &format!("UPDATE journal_entry SET fingerprint = 'x' WHERE id = '{entry}'"),
+    );
+    assert_eq!(super::push(&a, &b), 0, "the partner isn't told");
     b.delete(&entry);
+    let last = |mac: &Mac| mac.int("SELECT max(hlc) FROM change_log");
+    assert!(last(&b) < last(&a), "the clock that is behind");
     exchange(&a, &b);
     assert_eq!(get(&a, &entry)["deleted"], true);
     assert_eq!(balance(&a, &account), "0");
@@ -767,6 +776,9 @@ fn texts_the_app_never_writes_and_new_rows_nobody_stamped_are_malformed() {
     let account = b.account("Corriente", "shared_full");
     let category = b.category("Mascotas");
     let entry = b.spend(&account, &category, "1000", "uno");
+    let leg = b.text(&format!(
+        "SELECT min(id) FROM posting WHERE entry_id = '{entry}'"
+    ));
     let member = b.me();
     b.rate("2026-11-05", "950,12");
     exchange(&a, &b);
@@ -779,6 +791,9 @@ fn texts_the_app_never_writes_and_new_rows_nobody_stamped_are_malformed() {
         ("account", &account, "institution", 100),
         ("account", &account, "number_mask", 20),
         ("member", &member, "display_name", 100),
+        ("account", &account, "usual_split_json", 10_000),
+        ("category", &category, "icon", 64),
+        ("posting", &leg, "memo", 2_000),
     ];
     for (n, (table, row, column, most)) in edges.into_iter().enumerate() {
         for (length, is_taken) in [(most, true), (most + 1, false)] {

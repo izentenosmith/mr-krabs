@@ -15,6 +15,8 @@ use pretty_assertions::assert_eq;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+#[path = "sync_exchange/guards.rs"]
+mod guards;
 #[path = "sync_exchange/mac.rs"]
 mod mac;
 #[path = "sync_exchange/measure.rs"]
@@ -1718,7 +1720,7 @@ fn what_settling_up_cannot_read_is_malformed() {
 }
 
 #[test]
-fn a_hidden_part_that_arrives_is_malformed() {
+fn a_hidden_part_that_says_only_part_of_when_it_was_hidden_is_malformed() {
     let (a, b) = couple("hidden-arrives");
     let (theirs, mine) = (
         a.account("De Ana", "shared_full"),
@@ -1726,10 +1728,11 @@ fn a_hidden_part_that_arrives_is_malformed() {
     );
     let known = a.spend(&theirs, &food(), "1000", "pan");
     sync(&a, &b);
+    // It says since when it is hidden, and not since when it has no account.
     let hide = |row: &mut Value| {
         row["fields"]["leg"][0] = json!("hidden");
-        row["fields"]["account_id"][0] = Value::Null;
-        row["fields"]["status"][0] = Value::Null;
+        row["fields"]["account_id"] = json!([null]);
+        row["fields"]["status"] = json!([null]);
     };
     for what in ["expense", "shared", "paid", "received", "known", "dead"] {
         let from = b.twin(&format!("hidden-{what}"));
@@ -2041,35 +2044,38 @@ fn a_card_with_a_section_that_the_other_mac_makes_another_account_stays_a_card()
     assert_eq!(a.shared(), b.shared());
 }
 
-/// "Por cobrar" is the app's own and never fully shared: one that comes from the other Mac would
-/// take this Mac's friends' debts with it.
+/// Only the app makes a "Por cobrar", for whoever owns the account that paid (ADR-0020, N-721). One
+/// for this Mac's member is taken; the sender keeps its own to itself.
 #[test]
-fn an_account_only_the_app_makes_is_refused() {
+fn a_new_por_cobrar_is_taken_only_for_this_macs_member() {
     let (a, b) = couple("planted");
-    a.account("Corriente", "shared_full");
-    sync(&a, &b);
     let planted = "0190d000-0000-7000-8000-0000000000aa";
-    b.forge(
-        "account",
-        planted,
-        &format!(
-            "INSERT INTO account (id, name, kind, currency_code, scope, owner_member_id, \
-             visibility, sort_order, hlc, hlc_device) VALUES ('{planted}', \
-             'Por cobrar', 'other_asset', 'CLP', 'personal', '{}', 'shared_full', -1, 0, '')",
-            b.me()
-        ),
-    );
-    // An honest Mac never sends one, so the bytes say what the account is.
-    let good = b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes;
-    let mut batch: Value = serde_json::from_slice(&good).unwrap();
-    let mut rows = batch["catalogue"].as_array_mut().unwrap().iter_mut();
-    let row = rows.find(|r| r["id"] == planted).unwrap();
-    row["fields"]["system_role"][0] = json!("receivable");
-    let bytes = serde_json::to_vec(&batch).unwrap();
-    let twin = a.twin("planted");
-    assert!(twin.engine.apply(&b.peer(), &good).unwrap().changed > 0);
-    let answer = a.engine.apply(&b.peer(), &bytes).map(|x| x.changed);
-    assert_eq!(answer, Err(SyncError::Malformed));
+    for (owner, taken) in [(b.me(), false), (a.me(), true)] {
+        let from = b.twin(&format!("planted-by-{taken}"));
+        let to = a.twin(&format!("planted-{taken}"));
+        from.forge(
+            "account",
+            planted,
+            &format!(
+                "INSERT INTO account (id, name, kind, currency_code, scope, owner_member_id, \
+                 visibility, sort_order, hlc, hlc_device) VALUES ('{planted}', \
+                 'Por cobrar', 'other_asset', 'CLP', 'personal', '{owner}', 'shared_full', -1, 0, '')"
+            ),
+        );
+        let good = from.batch_for(&to, &to.hello_for(&from)).unwrap().bytes;
+        let mut batch: Value = serde_json::from_slice(&good).unwrap();
+        let mut rows = batch["catalogue"].as_array_mut().unwrap().iter_mut();
+        let row = rows.find(|r| r["id"] == planted).unwrap();
+        row["fields"]["system_role"][0] = json!("receivable");
+        let bytes = serde_json::to_vec(&batch).unwrap();
+        let answer = to.engine.apply(&from.peer(), &bytes).map(|x| x.changed);
+        let expected = if taken {
+            Ok(1)
+        } else {
+            Err(SyncError::Malformed)
+        };
+        assert_eq!(answer, expected, "{owner}");
+    }
 }
 
 #[test]
@@ -2293,6 +2299,8 @@ fn info_log(thread: &str, f: impl FnOnce() + Send) -> String {
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::INFO)
             .with_ansi(false)
+            // Its digits may be those of an amount.
+            .without_time()
             .with_thread_names(true)
             .with_writer(move || writer.clone())
             .finish();

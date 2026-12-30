@@ -4,6 +4,12 @@ use crate::hlc::MAX_DRIFT_MS;
 use crate::wire::Row;
 use crate::{Position, Stamp, SyncError};
 
+/// One of these stamps is further ahead of this Mac's clock than two clocks may be.
+pub fn is_clock_ahead<'a>(stamps: impl IntoIterator<Item = &'a Stamp>, now_ms: u64) -> bool {
+    let most = now_ms.saturating_add(MAX_DRIFT_MS);
+    stamps.into_iter().any(|s| s.hlc.millis() > most)
+}
+
 /// The fields of `theirs` that replace this Mac's: those with the later stamp, or all of them when
 /// this Mac lacks the row. `me` is this Mac's device and `now_ms` its clock.
 pub fn winners<'a>(
@@ -18,7 +24,7 @@ pub fn winners<'a>(
         // No stamp is before every stamp.
         let is_later = my.is_none_or(|my| their.stamp > my.stamp);
         if let Some(stamp) = &their.stamp {
-            if stamp.hlc.millis() > now_ms.saturating_add(MAX_DRIFT_MS) {
+            if is_clock_ahead([stamp], now_ms) {
                 return Err(SyncError::ClockAhead);
             }
             if is_later && stamp.device == me {

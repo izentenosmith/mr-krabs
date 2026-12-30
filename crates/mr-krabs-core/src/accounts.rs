@@ -102,6 +102,7 @@ impl App {
                     "a receivable account is kept by the app",
                 ));
             }
+            self.ensure_open_to_me([id.as_str()])?;
             let (mut row, opening) = account_from_input(Some(&existing), &input, &me)?;
             self.ensure_mine_to_change(&existing, &row, &me)?;
             // Who paid a shared expense or a settlement is its account's owner
@@ -207,6 +208,34 @@ impl App {
         }
     }
 
+    /// The other member's private account, or one of which this member sees only the balance, once
+    /// their Mac has joined: what is there is theirs to correct (DEC-759). New entries still go in.
+    pub(crate) fn is_closed_to_me(&self, account: &AccountRow) -> Result<bool, ApiError> {
+        let Some(owner) = &account.owner_member_id else {
+            return Ok(false);
+        };
+        Ok(account.scope == "personal"
+            && account.visibility != "shared_full"
+            && self.store.local_member_id()?.is_some_and(|me| me != *owner)
+            && self.store.has_joined(owner)?)
+    }
+
+    /// Every command that changes an account, or the money or existence of an entry already on it,
+    /// asks this first. The words of an entry this member still sees stay open (N-725).
+    pub(crate) fn ensure_open_to_me<'a>(
+        &self,
+        accounts: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), ApiError> {
+        for id in accounts {
+            if let Some(account) = self.store.account(id)?
+                && self.is_closed_to_me(&account)?
+            {
+                return Err(closed_to_me());
+            }
+        }
+        Ok(())
+    }
+
     pub fn account_archive(&mut self, id: String) -> Result<AccountDto, ApiError> {
         command("account_archive", || self.set_archived(&id, true))
     }
@@ -225,6 +254,7 @@ impl App {
     fn set_archived(&mut self, id: &str, archived: bool) -> Result<AccountDto, ApiError> {
         let mut row = self.live_account(id)?;
         if row.is_archived != archived {
+            self.ensure_open_to_me([id])?;
             row.is_archived = archived;
             self.store.write(|w| w.update_account(&row))?;
         }
@@ -529,6 +559,14 @@ fn account_from_input(
         opening_tx(&row, o).expand().map_err(opening_error)?;
     }
     Ok((row, opening))
+}
+
+/// The one refusal of DEC-759.
+pub(crate) fn closed_to_me() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "only its owner changes what is on this account",
+    )
 }
 
 /// It has more digits, of any script, than a mask may show.

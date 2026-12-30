@@ -20,7 +20,7 @@ use crate::import_review::{back_to_the_user, is_free};
 use crate::import_review_read::{Shown, show_all};
 use crate::imports::built_in;
 use crate::support::wire;
-use crate::transactions::check_input;
+use crate::transactions::{accounts_of, check_input};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
 /// Why a review wasn't recorded.
@@ -341,6 +341,8 @@ impl App {
         shown: &Shown<'_>,
     ) -> Result<Written, ApiError> {
         let entry_id = matched(shown)?;
+        // The other side may be an account that only its owner changes.
+        self.ensure_open_to_me([review.account.id.as_str()])?;
         let vis = self.entry_visibility(&entry_id)?;
         let mut changes = Vec::new();
         for leg in self.store.entry_postings(&entry_id)? {
@@ -371,7 +373,8 @@ impl App {
         shown: &Shown<'_>,
     ) -> Result<Written, ApiError> {
         let entry_id = matched(shown)?;
-        let (mut entry, _) = self.stored_entry(&entry_id)?;
+        let (mut entry, stored) = self.stored_entry(&entry_id)?;
+        self.ensure_open_to_me(accounts_of(&stored))?;
         let mut legs = self.store.entry_postings(&entry_id)?;
         legs.retain(|l| !l.deleted);
         let accounts = legs.iter().filter_map(|l| l.account_id.clone()).collect();

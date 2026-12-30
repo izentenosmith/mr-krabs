@@ -299,6 +299,11 @@ pub fn seed_categories(locale: Locale) -> Vec<SeedCategory> {
         .collect()
 }
 
+/// Whether this is the key and the id of a default category.
+pub fn is_seed_category(seed_key: &str, id: &str) -> bool {
+    CATEGORIES.iter().any(|c| c.slug == seed_key) && seed_id(seed_key) == id
+}
+
 /// Whether this is the id of a default account. Accounts have no `seed_key` to tell by.
 pub fn is_seed_account(id: &str) -> bool {
     ACCOUNTS.iter().any(|a| seed_id(a.slug) == id)

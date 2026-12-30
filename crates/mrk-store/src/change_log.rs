@@ -90,6 +90,17 @@ impl LocalClock {
 }
 
 impl Store {
+    pub(crate) fn last_tick(&self) -> Option<Hlc> {
+        self.local.as_ref().map(|l| l.last.get())
+    }
+
+    /// Takes the clock back to what [`Self::last_tick`] said. Only for stamps that nothing kept.
+    pub(crate) fn set_last_tick(&self, last: Option<Hlc>) {
+        if let (Some(local), Some(last)) = (&self.local, last) {
+            local.last.set(last);
+        }
+    }
+
     /// Creates the local device (UUIDv7, no key, no member yet) unless one exists, and
     /// restores the clock from the log. Returns the local device id.
     ///

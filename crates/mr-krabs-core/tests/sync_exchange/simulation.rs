@@ -12,8 +12,9 @@
 //!   copy that made an entry changes its money, deletes it or restores it;
 //! - equal names and keys, moved and deleted categories (8): names, budget months and rate dates
 //!   are each copy's own;
-//! - a change of an account's visibility, and an entry moved to an account that is not fully
-//!   shared (5);
+//! - a change of an account's visibility; and an entry that the other person could see and can't any
+//!   more, because it moved to a private account or its split was undone there (part 2 of 5): what
+//!   is on a private account stays shared;
 //! - the type of an entry changed on one copy and its category on another (6): an entry gets one
 //!   or the other;
 //! - the currency of an account changed while another copy posts to it: only an account that
@@ -30,7 +31,9 @@
 //!   one (6);
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
 //!   that another copy made (5, 6, 8);
-//! - imports, recurring items and settling up (5, 10);
+//! - with three copies, anything shared from a private account, purchases in cuotas, payments and
+//!   reimbursements: only two copies make those;
+//! - imports and recurring items (5, 10);
 //! - currency exchanges, an entry moved between two shared accounts, another copy's change of a
 //!   transfer or an income, a change of a member or of the household's name, and a budget line
 //!   deleted;
@@ -84,11 +87,36 @@ enum Edit {
     Transfer {
         amount: u32,
     },
-    /// An expense, an income or a transfer becomes any of the three.
+    /// The next ones use this copy's private account or card when `hidden`. With two copies only.
+    TransferHidden {
+        amount: u32,
+    },
+    SpendHidden {
+        amount: u32,
+        friend: bool,
+    },
+    /// A shared expense goes to the private account, or comes back.
+    MoveHidden(Index),
+    Pay {
+        amount: u32,
+        hidden: bool,
+    },
+    DeletePayment(Index),
+    Buy {
+        hidden: bool,
+    },
+    /// A friend pays back an expense made for it.
+    Reimburse {
+        amount: u32,
+        hidden: bool,
+    },
+    /// An expense, an income or a transfer becomes any of the three. A transfer may go to the
+    /// private account.
     Retype {
         entry: Index,
         amount: u32,
         to: Index,
+        hidden: bool,
     },
     ChangeMoney {
         entry: Index,
@@ -183,8 +211,17 @@ fn edits() -> impl Strategy<Value = Edit> {
         1 => at().prop_map(Edit::AddFriend),
         3 => at().prop_map(Edit::DropFriend),
         1 => amount().prop_map(|amount| Edit::Transfer { amount }),
-        2 => (at(), amount(), at())
-            .prop_map(|(entry, amount, to)| Edit::Retype { entry, amount, to }),
+        1 => amount().prop_map(|amount| Edit::TransferHidden { amount }),
+        3 => (amount(), any::<bool>())
+            .prop_map(|(amount, friend)| Edit::SpendHidden { amount, friend }),
+        3 => at().prop_map(Edit::MoveHidden),
+        1 => (amount(), any::<bool>()).prop_map(|(amount, hidden)| Edit::Pay { amount, hidden }),
+        1 => at().prop_map(Edit::DeletePayment),
+        1 => any::<bool>().prop_map(|hidden| Edit::Buy { hidden }),
+        1 => (amount(), any::<bool>())
+            .prop_map(|(amount, hidden)| Edit::Reimburse { amount, hidden }),
+        2 => (at(), amount(), at(), any::<bool>())
+            .prop_map(|(entry, amount, to, hidden)| Edit::Retype { entry, amount, to, hidden }),
         3 => (at(), amount(), any::<bool>())
             .prop_map(|(entry, amount, split)| Edit::ChangeMoney { entry, amount, split }),
         3 => (at(), any::<u8>()).prop_map(|(entry, text)| Edit::Describe { entry, text }),
@@ -227,6 +264,8 @@ struct World {
     macs: Vec<Mac>,
     /// Each copy's own open account and private one.
     accounts: Vec<(String, String)>,
+    /// Each copy's own open card and private one.
+    cards: Vec<(String, String)>,
     /// Batches ever made, by (from, to).
     made: Vec<Vec<Batch>>,
     /// Makes every name of the run its own.
@@ -242,7 +281,7 @@ type Tally = BTreeMap<String, (u32, u32)>;
 
 /// Accounts that take new entries.
 const ACCOUNTS: &str = "SELECT id FROM account WHERE deleted = 0 AND visibility = 'shared_full' \
-     AND scope = 'personal' AND name NOT LIKE 'Moneda%' ORDER BY id";
+     AND scope = 'personal' AND kind <> 'credit_card' AND name NOT LIKE 'Moneda%' ORDER BY id";
 
 impl World {
     /// `test` names the folders, which no other test may share.
@@ -281,7 +320,24 @@ impl World {
                 )
             })
             .collect();
+        let card = |m: &Mac, name: String, visibility: &str| {
+            let input = json!({ "name": name, "kind": "credit_card", "currency": "CLP",
+                "scope": "personal", "visibility": visibility, "statementDay": 20, "dueDay": 5 });
+            let made = m.ok("account_create", json!({ "input": input }));
+            made["id"].as_str().unwrap().to_owned()
+        };
+        let cards = macs
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                (
+                    card(m, format!("Tarjeta {i}"), "shared_full"),
+                    card(m, format!("OCULTA {i}"), "private"),
+                )
+            })
+            .collect();
         let mut world = Self {
+            cards,
             made: vec![Vec::new(); copies * copies],
             coins: Vec::new(),
             retyped: BTreeSet::new(),
@@ -328,6 +384,9 @@ impl World {
         let n = self.macs.len();
         match step {
             Step::Edit { on, edit } => {
+                if self.is_left_out(on.index(n), edit) {
+                    return;
+                }
                 let has_changed = self.has_changed(on.index(n), edit);
                 let (asked, done) = tally.entry(kind_of(edit)).or_default();
                 *asked += 1;
@@ -348,6 +407,22 @@ impl World {
                 self.exchange(from, to, deliveries);
             }
         }
+    }
+
+    /// With three copies, what this one never makes: see the top.
+    fn is_left_out(&self, on: usize, edit: &Edit) -> bool {
+        let of_two = matches!(
+            edit,
+            Edit::TransferHidden { .. }
+                | Edit::SpendHidden { .. }
+                | Edit::MoveHidden(_)
+                | Edit::Pay { .. }
+                | Edit::DeletePayment(_)
+                | Edit::Buy { .. }
+                | Edit::Reimburse { .. }
+        );
+        let of_the_first = matches!(edit, Edit::ChangeKind { .. } | Edit::ChangeCurrency { .. });
+        self.macs.len() == 3 && (of_two || (of_the_first && on != 0))
     }
 
     /// Makes an edit, and says whether it changed something.
@@ -415,8 +490,93 @@ impl World {
                 }
             }
             // See the top: with three copies only the first is the only one of its person.
-            Edit::ChangeKind { .. } | Edit::ChangeCurrency { .. }
-                if self.macs.len() == 3 && on != 0 => {}
+            _ if self.is_left_out(on, edit) => {}
+            Edit::TransferHidden { amount } => {
+                mac.ok(
+                    "tx_create",
+                    json!({ "input": { "type": "transfer", "fromAccountId": open,
+                        "toAccountId": private, "amount": clp(*amount), "date": "2026-11-06" } }),
+                );
+            }
+            Edit::SpendHidden { amount, friend } => {
+                let split = if *friend {
+                    mac.with_a_friend()
+                } else {
+                    mac.halves()
+                };
+                spend_shared(mac, &private, *amount, &split);
+            }
+            Edit::MoveHidden(at) => {
+                let mut ids = self.expenses(on, true);
+                ids.retain(|id| self.is_shared(on, id));
+                let Some(id) = pick(ids, at) else {
+                    spend_shared(mac, &private, 900, &mac.halves());
+                    return;
+                };
+                let paid_from = mac.ok("tx_get", json!({ "id": id }))["accountId"].clone();
+                let to = if paid_from == json!(open) {
+                    &private
+                } else {
+                    &open
+                };
+                mac.edit(&id, json!({ "accountId": to }));
+            }
+            Edit::Pay { amount, hidden } => {
+                let theirs = &self.accounts[1 - on].0;
+                let has_it = format!("SELECT count(*) FROM account WHERE id = '{theirs}'");
+                if mac.int(&has_it) == 1 {
+                    let from = if *hidden { &private } else { &open };
+                    mac.ok(
+                        "settlement_create",
+                        json!({ "input": { "fromAccountId": from, "toAccountId": theirs,
+                            "amount": clp(*amount), "date": "2026-11-20" } }),
+                    );
+                }
+            }
+            Edit::DeletePayment(at) => {
+                let paid = mac.lines(
+                    "SELECT id FROM journal_entry WHERE kind = 'settlement' AND deleted = 0 \
+                     ORDER BY id",
+                );
+                match pick(paid, at) {
+                    Some(id) => mac.delete(&id),
+                    None => self.edit(
+                        on,
+                        &Edit::Pay {
+                            amount: 900,
+                            hidden: true,
+                        },
+                    ),
+                }
+            }
+            Edit::Buy { hidden } => {
+                let (seen, unseen) = &self.cards[on];
+                mac.ok(
+                    "tx_create",
+                    json!({ "input": { "type": "installment_purchase",
+                        "accountId": if *hidden { unseen } else { seen },
+                        "categoryId": food(), "price": clp(90_000), "installments": 3,
+                        "installmentAmount": clp(30_000), "budgetMode": "per_installment",
+                        "date": "2026-11-02", "description": "en cuotas",
+                        "split": mac.halves() } }),
+                );
+            }
+            Edit::Reimburse { amount, hidden } => {
+                let account = if *hidden { &private } else { &open };
+                let entry = spend_shared(mac, account, *amount, &mac.with_a_friend());
+                let of_friend = |column: &str| {
+                    mac.text(&format!(
+                        "SELECT {column} FROM entry_share WHERE entry_id = '{entry}' \
+                         AND participant_id IS NOT NULL AND deleted = 0"
+                    ))
+                };
+                mac.ok(
+                    "reimbursement_create",
+                    json!({ "input": { "participantId": of_friend("participant_id"),
+                        "shareIds": [of_friend("id")], "toAccountId": account,
+                        "date": "2026-11-25" } }),
+                );
+            }
             Edit::ChangeKind { account, kind } => {
                 // Only its owner changes what an account is.
                 if let Some(id) = pick(self.own_accounts(on), account) {
@@ -499,14 +659,29 @@ impl World {
                 ids.retain(|id| friends.contains(id));
                 ids.retain(|id| self.may_lose_its_friend(id));
                 if let Some(id) = pick(ids, at) {
-                    mac.edit(&id, json!({ "split": null }));
+                    let is_private = self.is_private(on, &id);
+                    let split = if is_private {
+                        mac.halves()
+                    } else {
+                        Value::Null
+                    };
+                    mac.edit(&id, json!({ "split": split }));
                 }
             }
-            Edit::Retype { entry, amount, to } => {
+            Edit::Retype {
+                entry,
+                amount,
+                to,
+                hidden,
+            } => {
                 // The entries this copy made: another's transfer may also touch its account.
                 let mut ids = mac.lines(&format!(
                     "SELECT DISTINCT p.entry_id FROM posting p JOIN journal_entry e \
-                         ON e.id = p.entry_id AND e.deleted = 0 \
+                         ON e.id = p.entry_id AND e.deleted = 0 AND e.kind = 'regular' \
+                         AND NOT EXISTS (SELECT 1 FROM entry_share s WHERE s.entry_id = e.id \
+                             AND s.settled_entry_id IS NOT NULL AND s.deleted = 0) \
+                         AND NOT EXISTS (SELECT 1 FROM entry_share s \
+                             WHERE s.settled_entry_id = e.id AND s.deleted = 0) \
                      JOIN field_clock c ON c.entity = 'posting' AND c.entity_id = p.id \
                          AND c.field = 'entry_id' AND c.device_id = '{}' \
                      WHERE p.deleted = 0 AND p.account_id = '{open}' ORDER BY p.entry_id",
@@ -517,7 +692,16 @@ impl World {
                 let mut input = json!({ "type": to.get(&["expense", "income", "transfer"]),
                     "amount": clp(*amount), "date": "2026-11-05", "description": "otro tipo" });
                 if input["type"] == "transfer" {
-                    let Some(to) = self.transfer_target(on) else {
+                    // Not off the other person's account: that is refused (DEC-764).
+                    let theirs = format!(
+                        "SELECT count(*) FROM posting p JOIN account a ON a.id = p.account_id \
+                         WHERE p.entry_id = '{id}' AND p.deleted = 0 AND a.scope = 'personal' \
+                           AND a.owner_member_id <> '{}'",
+                        mac.me()
+                    );
+                    let is_hidden = *hidden && self.macs.len() == 2 && mac.int(&theirs) == 0;
+                    let hidden = is_hidden.then(|| private.clone());
+                    let Some(to) = hidden.or_else(|| self.transfer_target(on)) else {
                         return;
                     };
                     input["fromAccountId"] = json!(open);
@@ -551,7 +735,8 @@ impl World {
                 let mut ids = self.expenses(on, true);
                 ids.retain(|id| self.may_lose_its_friend(id));
                 if let Some(id) = pick(ids, entry) {
-                    let split = if *split { mac.halves() } else { Value::Null };
+                    let is_shared = *split || self.is_private(on, &id);
+                    let split = if is_shared { mac.halves() } else { Value::Null };
                     mac.edit(&id, json!({ "amount": clp(*amount), "split": split }));
                 }
             }
@@ -588,8 +773,10 @@ impl World {
             }
             Edit::Restore(at) => {
                 let sql = format!(
-                    "SELECT e.id FROM journal_entry e JOIN posting p ON p.entry_id = e.id \
-                     WHERE e.deleted = 1 AND p.account_id = '{open}' ORDER BY e.id"
+                    "SELECT DISTINCT e.id FROM journal_entry e JOIN posting p ON p.entry_id = e.id \
+                     WHERE e.deleted = 1 AND e.kind = 'regular' AND (p.account_id = '{open}' \
+                         OR (p.account_id = '{private}' AND EXISTS (SELECT 1 FROM entry_share s \
+                             WHERE s.entry_id = e.id AND s.deleted = 0))) ORDER BY e.id"
                 );
                 if let Some(id) = pick(mac.lines(&sql), at) {
                     mac.ok("tx_restore", json!({ "id": id }));
@@ -655,34 +842,66 @@ impl World {
         })
     }
 
-    /// With three copies, not once a batch had its friend's part.
+    /// With three copies, not once a batch had its friend's part (DEC-754).
     fn may_lose_its_friend(&self, id: &str) -> bool {
-        let friend = format!(
-            "SELECT count(*) FROM entry_share WHERE entry_id = '{id}' AND deleted = 0 \
+        let friends = format!(
+            "SELECT id FROM entry_share WHERE entry_id = '{id}' AND deleted = 0 \
              AND participant_id IS NOT NULL"
         );
-        let mut batches = self.made.iter().flatten();
+        let was_sent = |share: &String| {
+            let mut batches = self.made.iter().flatten();
+            batches.any(|b| b.bytes.windows(share.len()).any(|w| w == share.as_bytes()))
+        };
         self.macs.len() == 2
-            || self.macs.iter().all(|m| m.int(&friend) == 0)
-            || !batches.any(|b| b.bytes.windows(id.len()).any(|w| w == id.as_bytes()))
+            || !self
+                .macs
+                .iter()
+                .any(|m| m.lines(&friends).iter().any(was_sent))
     }
 
-    /// Live expenses this copy holds; `own`: only the ones it made.
+    /// Live expenses this copy holds, and of a private account only the shared ones; `own`: only
+    /// the ones it made whose money it may still change.
     fn expenses(&self, on: usize, own: bool) -> Vec<String> {
-        let accounts: Vec<String> = self
-            .accounts
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !own || *i == on)
-            .map(|(_, (open, _))| format!("'{open}'"))
-            .collect();
+        let of = |i: usize| {
+            let (open, private) = &self.accounts[i];
+            format!(
+                "p.account_id = '{open}' OR (p.account_id = '{private}' AND EXISTS \
+                 (SELECT 1 FROM entry_share s WHERE s.entry_id = e.id AND s.deleted = 0))"
+            )
+        };
+        let which = if own {
+            format!(
+                "({}) AND NOT EXISTS (SELECT 1 FROM entry_share s WHERE s.entry_id = e.id \
+                 AND s.deleted = 0 AND s.settled_entry_id IS NOT NULL)",
+                of(on)
+            )
+        } else {
+            let all: Vec<String> = (0..self.accounts.len()).map(of).collect();
+            format!("({} OR p.leg = 'hidden')", all.join(" OR "))
+        };
         self.macs[on].lines(&format!(
-            "SELECT e.id FROM journal_entry e \
-             JOIN posting p ON p.entry_id = e.id AND p.deleted = 0 AND p.leg = 'account' \
+            "SELECT DISTINCT e.id FROM journal_entry e \
+             JOIN posting p ON p.entry_id = e.id AND p.deleted = 0 \
              JOIN posting c ON c.entry_id = e.id AND c.deleted = 0 AND c.leg = 'category' \
-             WHERE e.deleted = 0 AND p.amount_minor < 0 AND p.account_id IN ({}) ORDER BY e.id",
-            accounts.join(", ")
+             WHERE e.deleted = 0 AND e.kind = 'regular' AND p.leg <> 'category' \
+               AND p.amount_minor < 0 AND {which} ORDER BY e.id"
         ))
+    }
+
+    fn is_shared(&self, on: usize, id: &str) -> bool {
+        let shares =
+            format!("SELECT count(*) FROM entry_share WHERE entry_id = '{id}' AND deleted = 0");
+        self.macs[on].int(&shares) > 0
+    }
+
+    /// Paid from this copy's private account.
+    fn is_private(&self, on: usize, id: &str) -> bool {
+        let private = &self.accounts[on].1;
+        let legs = format!(
+            "SELECT count(*) FROM posting WHERE entry_id = '{id}' AND account_id = '{private}' \
+             AND deleted = 0"
+        );
+        self.macs[on].int(&legs) > 0
     }
 
     fn edit_any(&self, on: usize, entry: &Index, changes: Value) {
@@ -742,6 +961,15 @@ impl World {
     }
 }
 
+fn spend_shared(mac: &Mac, account: &str, amount: u32, split: &Value) -> String {
+    // Enough for two parts.
+    let amount = json!({ "amount": (amount + 10).to_string(), "currency": "CLP" });
+    let input = json!({ "type": "expense", "accountId": account, "categoryId": food(),
+        "amount": amount, "date": "2026-11-05", "description": "compartido", "split": split });
+    let made = mac.ok("tx_create", json!({ "input": input }));
+    made["id"].as_str().unwrap().to_owned()
+}
+
 fn kind_of(edit: &Edit) -> String {
     let name = format!("{edit:?}");
     let kind = name.split(|c: char| !c.is_alphanumeric()).next();
@@ -793,16 +1021,32 @@ pub fn run(copies: usize, cases: u32) {
             }
             world.settle();
             let (first, others) = world.macs.split_first().unwrap();
-            let expected = first.shared();
+            let out: BTreeSet<String> = world
+                .macs
+                .iter()
+                .flat_map(Mac::deleted_out_of_sight)
+                .collect();
+            // Left out of the comparison, but not alive anywhere.
+            for mac in &world.macs {
+                let mut alive = mac.lines("SELECT id FROM journal_entry WHERE deleted = 0");
+                alive.retain(|id| out.contains(id));
+                prop_assert_eq!(alive, Vec::<String>::new());
+            }
+            let seen = |mac: &Mac| {
+                let mut lines = mac.shared();
+                lines.retain(|line| !line.split(['|', ' ']).any(|word| out.contains(word)));
+                lines
+            };
+            let expected = seen(first);
             for other in others {
-                prop_assert_eq!(&other.shared(), &expected);
+                prop_assert_eq!(&seen(other), &expected);
             }
             for (i, mac) in world.macs.iter().enumerate() {
                 prop_assert_eq!(mac.broken(), Vec::<String>::new());
                 // Nothing private arrived, and every private entry is still where it was made.
                 let foreign = format!(
-                    "SELECT count(*) FROM account WHERE name LIKE 'RESERVADA%' \
-                     AND name <> 'RESERVADA {i}'"
+                    "SELECT count(*) FROM account WHERE (name LIKE 'RESERVADA%' \
+                     OR name LIKE 'OCULTA%') AND name NOT IN ('RESERVADA {i}', 'OCULTA {i}')"
                 );
                 prop_assert_eq!(mac.int(&foreign), 0);
                 let private: i64 =
@@ -813,7 +1057,8 @@ pub fn run(copies: usize, cases: u32) {
                 let others = format!(
                     "SELECT count(*) FROM change_log WHERE device_id <> '{}' AND entity NOT IN \
                      ('household', 'member', 'category', 'account', 'journal_entry', 'posting', \
-                     'entry_share', 'budget_line', 'fx_rate', 'external_participant')",
+                     'entry_share', 'budget_line', 'fx_rate', 'external_participant', \
+                     'installment_plan', 'installment')",
                     mac.device
                 );
                 prop_assert_eq!(mac.int(&others), 0);

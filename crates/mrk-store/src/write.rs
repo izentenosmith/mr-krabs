@@ -18,7 +18,8 @@ pub struct Write<'a> {
 }
 
 impl Store {
-    /// Runs `f` in one transaction, committed only when it returns `Ok`.
+    /// Runs `f` in one transaction, committed only when it returns `Ok`. Otherwise this Mac's clock
+    /// stays as it was too.
     pub fn write<T, E: From<StoreError>>(
         &self,
         f: impl FnOnce(&Write<'_>) -> std::result::Result<T, E>,
@@ -27,10 +28,16 @@ impl Store {
             .conn
             .unchecked_transaction()
             .map_err(StoreError::from)?;
+        let last = self.last_tick();
         let w = Write { store: self, tx };
-        let out = f(&w)?;
-        w.tx.commit().map_err(StoreError::from)?;
-        Ok(out)
+        let out = f(&w).and_then(|out| {
+            w.tx.commit().map_err(StoreError::from)?;
+            Ok(out)
+        });
+        if out.is_err() {
+            self.set_last_tick(last);
+        }
+        out
     }
 }
 
