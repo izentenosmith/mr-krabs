@@ -222,8 +222,6 @@ describe("FA-2 · Resumen's cards show the dot before their period, muted with i
 
 describe("FD-15 · texts nothing shows are gone, in both languages", () => {
   it.each([esCL, en])("catalogue %#", (texts) => {
-    expect(texts.app).not.toHaveProperty("tagline");
-    expect(texts.period).not.toHaveProperty("rangeInText");
-    expect(texts.recurring.rules).not.toHaveProperty("refetchFailed");
+    for (const key of ["app.tagline", "period.rangeInText", "recurring.rules.refetchFailed"]) expect(texts).not.toHaveProperty(key);
   });
 });

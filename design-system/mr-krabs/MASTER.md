@@ -162,7 +162,7 @@ chart colour, below 3:1 on `muted`, is declared anywhere but the two `:root` rul
 | Role | Size / line-height | Weight | Tailwind |
 |---|---|---|---|
 | Caption, column headers | 12 / 16 | 500 | `text-xs` |
-| Table cell | 13 / 20 | 400 | `text-[13px]` |
+| Table cell | 13 / 18.57 (`text-sm`'s ratio) | 400 | `text-[13px]` |
 | Body (default) | 14 / 20 | 400 | `text-sm` |
 | Section title, dialog title (§7.4) | 16 / 24 | 600 | `text-base font-semibold` |
 | Page title | 20 / 28 | 600 | `text-xl font-semibold` |
@@ -328,8 +328,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 - **Several names in one row** *(approved, DEC-256, DEC-259)*: the pointer shows only the
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
-  column headers, above the first cut name (a rule's two-line sentence in Reglas opens it below, so
-  the focused name stays visible: M5/DEC-545); a row with a single cut name shows that name alone.
+  column headers, above the first cut name (in the two-line rows of Reglas and of Recurrentes' rules it opens
+  below, so the focused name stays visible: M5/DEC-545, Design/DEC-1065); a row with a single cut name shows that name alone.
   A row's hints follow its names in the same tooltip (above, Design/DEC-1018).
   Escape closes it. Focus in a form field of the row (input, select, textarea, checkbox
   included) opens no tooltip and closes an open one, so typing is never covered; the names
