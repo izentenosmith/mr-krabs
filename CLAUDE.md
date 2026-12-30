@@ -6,7 +6,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 **Mr Krabs** — local-first personal & household finance desktop app for macOS. Tauri v2 shell, Rust core, SQLite storage, React + shadcn/ui frontend, P2P LAN sync between two devices. $0 infrastructure, no servers. Base currency chosen at onboarding, **CLP** by default (USD, EUR and UF/CLF built in). UI language es-CL first.
 
-**Status:** M0–M4 are done. M1–M4 are each proved end to end over HTTP by a journey in `apps/devserver/src/` (`journey.rs`, `journey_m2.rs`, `journey_m3.rs`, `journey_m4.rs`). M5 (import) and M9 (backup, export, packaging) are in progress; of the M5 commands, only the three `import_workbook_*` are still `NOT_IMPLEMENTED` stubs. M7 (sync core) and M8 (sync network) are in progress: the exchange between two databases is built and tested, and two Macs can be paired and unpaired by commands (not in the desktop app, which has no key store yet), but nothing syncs yet; choosing what each person receives, resolving conflicts and restoring a backup into sync are still to come in M7. Only M6 (AI extraction) is not started. The status table and each milestone's open follow-ups are in `docs/07-roadmap.md`. Follow it in order; do not start a new milestone unless asked.
+**Status:** M0–M4 are done. M1–M4 are each proved end to end over HTTP by a journey in `apps/devserver/src/` (`journey.rs`, `journey_m2.rs`, `journey_m3.rs`, `journey_m4.rs`). M5 (import) and M9 (backup, export, packaging) are in progress; of the M5 commands, only the three `import_workbook_*` are still `NOT_IMPLEMENTED` stubs. M7 (sync core) and M8 (sync network) are in progress: the exchange between two databases is built and tested, and two Macs can be paired and unpaired by commands (not in the desktop app, which has no key store yet), but nothing syncs yet; the full rules for what each person may see, resolving conflicts and restoring a backup into sync are still to come in M7. Only M6 (AI extraction) is not started. The status table and each milestone's open follow-ups are in `docs/07-roadmap.md`. Follow it in order; do not start a new milestone unless asked.
 
 ## Non-negotiable architecture rules
 
@@ -33,7 +33,7 @@ crates/
   mrk-import/      Statement readers (CSV, XLSX, XLS, PDF), rate CSV (`fecha;valor`) parser
   mrk-ai/          Optional AI provider types (off by default)
   mrk-sync/        HLC, exchange contract, merge rules, positions, batch format; no network and
-                   no storage (mrk-store writes the change log, mr-krabs-core runs the exchange)
+                   no storage (mrk-store writes the change log, mr-krabs-core implements the exchange)
   mrk-net/         Finds the other Mac (mDNS), pairs by typed code, encrypted sessions (Noise)
   mr-krabs-core/   App facade, DTOs (api.rs), command catalogue (commands.rs)
 apps/

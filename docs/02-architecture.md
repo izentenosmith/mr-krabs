@@ -66,7 +66,7 @@ mr-krabs/
 │   ├── mrk-store/                # rusqlite repositories, import staging, change log, migrations (*.sql, no triggers)
 │   ├── mrk-import/               # File readers: CSV, XLSX, XLS, PDF and the rate CSV
 │   ├── mrk-ai/                   # Optional LLM extraction: today only the provider type; behind a cargo feature from M6
-│   ├── mrk-sync/                 # HLC, exchange contract, merge rules, positions, batch format; no network, no storage (mrk-store writes the change log, mr-krabs-core runs the exchange)
+│   ├── mrk-sync/                 # HLC, exchange contract, merge rules, positions, batch format; no network, no storage (mrk-store writes the change log, mr-krabs-core implements the exchange)
 │   ├── mrk-net/                  # Finds the other Mac (its own mDNS), pairs by typed code, encrypted sessions (Noise); depends on no other mrk crate
 │   └── mr-krabs-core/            # Facade: application services + DTOs + command catalogue
 ├── apps/
