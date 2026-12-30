@@ -61,6 +61,29 @@ describe("PeriodStepper year mode", () => {
   });
 });
 
+describe("PeriodStepper look (F17, Design/DEC-1058)", () => {
+  const label = () => screen.getByRole("button", { name: /período actual/ });
+  const arrow = () => label().querySelector("svg");
+
+  it.each(["month", "year"] as const)("in %s mode: full strength always, a hidden return arrow on another period only", (unit) => {
+    const { rerender } = render(<PeriodStepper month={currentMonth()} unit={unit} onChange={vi.fn()} />);
+    expect(label()).toHaveClass("aria-disabled:opacity-100");
+    expect(label()).not.toHaveClass("aria-disabled:opacity-50");
+    expect(arrow()).toBeNull();
+    rerender(<PeriodStepper month="2024-03" unit={unit} onChange={vi.fn()} />);
+    expect(arrow()).toHaveAttribute("aria-hidden", "true");
+    // Out of the flow, and not the button's own child, which would change its padding: nothing moves.
+    expect(arrow()).toHaveClass("absolute");
+    expect(arrow()!.parentElement).not.toBe(label());
+  });
+
+  it("is dimmed and has no arrow while not available: pressing it does nothing", () => {
+    render(<PeriodStepper month="2024-03" onChange={vi.fn()} disabled />);
+    expect(label()).toHaveClass("aria-disabled:opacity-50");
+    expect(arrow()).toBeNull();
+  });
+});
+
 describe("PeriodStepper announcement (F8)", () => {
   afterEach(async () => void (await i18n.changeLanguage("es-CL")));
 

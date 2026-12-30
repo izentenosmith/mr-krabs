@@ -1,11 +1,12 @@
 import { useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { useToday } from "@/lib/civilDay";
 import { addMonths, addYears, monthOf, monthParts } from "@/lib/period";
+import { cn } from "@/lib/utils";
 
 export interface PeriodStepperProps {
   /** The shown month, `YYYY-MM`; year mode shows its year. */
@@ -21,8 +22,8 @@ export interface PeriodStepperProps {
 }
 
 /**
- * MASTER §5.4 period stepper: ‹ label ›. The label returns to the current period and is
- * `aria-disabled` (never `disabled`, which drops focus) while that period is shown. A polite
+ * MASTER §5.4 period stepper: ‹ label ›. The label returns to the current period, which its arrow
+ * says, and is `aria-disabled` (never `disabled`, which drops focus) while that period is shown. A polite
  * live region announces the new period after every step.
  */
 export function PeriodStepper({ month, onChange, unit = "month", disabled, labelRef }: PeriodStepperProps) {
@@ -59,12 +60,18 @@ export function PeriodStepper({ month, onChange, unit = "month", disabled, label
       <Button
         ref={labelRef}
         variant="ghost"
-        className="min-w-36 justify-center text-sm font-medium"
+        // Wide enough for the longest month with the arrow beside it, so no step changes its width.
+        className={cn("min-w-44 justify-center text-sm font-medium", isCurrent && !disabled && "aria-disabled:opacity-100")}
         aria-label={t(isCurrent ? "period.current" : "period.goToCurrent", { shown: label(month), period: label(now) })}
         aria-disabled={isCurrent || disabled || undefined}
         onClick={() => !isCurrent && go(current)}
       >
-        {label(month)}
+        <span className="relative">
+          {label(month)}
+          {!isCurrent && !disabled && (
+            <Undo2 aria-hidden className="text-muted-foreground absolute top-1/2 left-full ml-2 -translate-y-1/2" />
+          )}
+        </span>
       </Button>
       <Button
         variant="ghost"

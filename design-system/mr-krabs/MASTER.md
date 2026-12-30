@@ -561,12 +561,15 @@ and Dueño shown (M9/DEC-903 Q8).
   rows) *(approved, M4/DEC-115)*. While a Mac is paired, the sync status is at the left end of this row (§5.6) *(approved, M8/DEC-822; not built)*.
 - **Period stepper** (Presupuesto, Calendario, Resumen, Patrimonio): in the page's header row, a
   ghost icon button `ChevronLeft` ("Mes anterior" / "Año anterior"), the period label as a
-  ghost button (`text-sm font-medium`, min-width 144px, centered; month name and year in
+  ghost button (`text-sm font-medium`, min-width 176px, centered; month name and year in
   the UI language, e.g. "Noviembre 2026"), and `ChevronRight` ("Mes siguiente" / "Año
   siguiente"). The label button's accessible name starts with the period it shows: "{período}, período
   actual" while that is the current one, else "{período}, ir al período actual ({período actual})"
   *(approved, Design/DEC-1055)*. It is `aria-disabled` (never the native `disabled`, which would drop focus) while the current
-  period is shown, dimmed to 50% like any `aria-disabled` control, with no hover fill *(approved, Design/DEC-1016)*. A visually hidden `aria-live="polite"`
+  period is shown, with no hover fill *(approved, Design/DEC-1016)*, but its text stays at full strength: it is the page's
+  period, not only a control. On another period a `muted-foreground` `Undo2` (16px, decoration only) stands
+  8px after the text, which stays centered; the control never changes width *(approved, Design/DEC-1058)*. While the page is not
+  available it is dimmed to 50%, without the arrow. A visually hidden `aria-live="polite"`
   region announces the new period after every step. Month and weekday names come from the
   i18n catalogue (es-CL and en), never from hand-written formatting.
 - **Shared period:** one month, kept per window across Presupuesto, Calendario, Resumen and
