@@ -1629,9 +1629,9 @@ fn was_claimed_here(conn: &Connection, mine: &Row, me: &str) -> Result<bool> {
 
 /// The Mac that has an account the other may not see is the one that changes the money of its
 /// entries: the amount, the account, the split and their deletion (DEC-706 Q8), also when the other
-/// changed it before the account was hidden: that date could be made up (DEC-765). A payment between
-/// the two, or a transfer between their private accounts, can be deleted from either (DEC-768). The
-/// rest is left out: the sender gets the same answer.
+/// changed it before the account was hidden: that date could be made up (DEC-765, DEC-770). A payment
+/// between the two, or a transfer between their private accounts, can be deleted from either
+/// (DEC-768). The rest is left out: the sender gets the same answer.
 ///
 /// Whether something was left out.
 fn keep_money(

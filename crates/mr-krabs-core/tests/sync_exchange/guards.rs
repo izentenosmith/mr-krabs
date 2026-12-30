@@ -699,6 +699,35 @@ fn an_amount_corrected_before_the_account_was_hidden_waits() {
     assert_eq!(balance(&a, &open), "-21000");
 }
 
+/// DEC-770: the split, the account and the deletion go the way of the amount.
+#[test]
+fn a_split_a_move_or_a_deletion_from_before_the_account_was_hidden_waits() {
+    type Edit = fn(&Mac, &str, &str);
+    let edits: [(&str, Edit); 3] = [
+        ("split", |b, entry, _| {
+            b.edit(entry, json!({ "split": null }))
+        }),
+        ("move", |b, entry, theirs| {
+            b.edit(entry, json!({ "accountId": theirs }))
+        }),
+        ("deletion", |b, entry, _| b.delete(entry)),
+    ];
+    for (name, edit) in edits {
+        let (mut a, b) = home(&format!("before-hiding-{name}"));
+        let open = a.account("Corriente", "shared_full");
+        let theirs = b.account("De Beto", "shared_full");
+        let entry = split_expense(&a, &open, "20000", &a.halves());
+        exchange(&a, &b);
+        edit(&b, &entry, &theirs);
+        a.tick();
+        change(&a, &open, json!({ "visibility": "private" })).unwrap();
+        let before = (get(&a, &entry), balance(&a, &open), balances_between(&a));
+        assert_eq!(try_push(&b, &a).err(), None, "{name}");
+        let after = (get(&a, &entry), balance(&a, &open), balances_between(&a));
+        assert_eq!(after, before, "{name}");
+    }
+}
+
 /// The same, made after: the owner's amount holds and nothing stops.
 #[test]
 fn an_amount_corrected_after_the_account_was_hidden_doesnt_replace_the_owners() {
