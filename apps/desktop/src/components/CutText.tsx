@@ -63,7 +63,7 @@ const isCut = (el: Element) =>
 
 /**
  * A name that truncates with "…" and, when cut, shows its full text in a tooltip (MASTER §5.1,
- * DEC-247) above it, or below it when it takes two `lines`:
+ * DEC-247) above it, or below it when it takes two `lines` or is told to (`side`):
  * - the pointer shows only the tooltip of the name under it; in a row with a single name, anywhere
  *   on the row counts (DEC-256);
  * - keyboard focus anywhere in its row shows one tooltip above the first cut name, listing every
@@ -78,6 +78,7 @@ export function CutText({
   children,
   label,
   lines: maxLines,
+  side = maxLines ? "bottom" : "top",
   explanation,
   word = false,
   className,
@@ -89,6 +90,8 @@ export function CutText({
   label?: string;
   /** Wraps to two lines before it truncates (pages/reglas.md). */
   lines?: 2;
+  /** "bottom" in a two-line row whose name, on the first line, takes the focus (MASTER §5.1). */
+  side?: "top" | "bottom";
   /** An explanatory hint (MASTER §5.1): shows whether or not the name is cut, after it. */
   explanation?: string;
   /** Not a name but a word beside an amount ("crédito"): it doesn't count among the row's names. */
@@ -206,8 +209,9 @@ export function CutText({
         </span>
       </TooltipTrigger>
       {/* Above the text: beside it, it would cover the row's amount (DEC-247). Below two lines,
-          which sit under the row's name: above them it would hide the focused name. */}
-      <TooltipContent side={maxLines ? "bottom" : "top"} align="start">
+          which sit under the row's name: above them it would hide the focused name. The same goes
+          for every name of a two-line row (`side`). */}
+      <TooltipContent side={side} align="start">
         {lines
           ? lines.map((item, i) => (
               <span key={i} className="block">

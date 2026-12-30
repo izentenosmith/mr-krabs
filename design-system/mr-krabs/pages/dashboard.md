@@ -36,7 +36,8 @@ Resumen                                              ‹ Noviembre 2026 ›
   it (`report_spending {from: m, to: m}`); the chart shows the 12 months ending with it
   (`report_cash_flow {from, to}`, the window from the period helper, MASTER §5.4).
 - Sections stack vertically, 24px apart, each a `Card` (border, no shadow, `p-4`); title
-  `text-base font-semibold`, the period after it in `text-sm text-muted-foreground`.
+  `text-base font-semibold`, the period after it, its dot included, in `text-sm text-muted-foreground`
+  *(approved, Design/DEC-1065)*.
 - **Other-currency notes (shared, budget.md):** the cash-flow card shows its DTO's notice naming its
   12-month window; "Gastos por grupo" shows its own, naming the month. The tiles show none (the
   cash-flow DTO's count spans 12 months, not the tile's month).

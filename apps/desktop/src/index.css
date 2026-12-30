@@ -188,6 +188,13 @@ select:focus-visible {
   box-shadow: none;
 }
 
+/* In WebKit a date field's focus sits on its day, month or year, and the field never matches
+   `:focus-visible`: the ring shows while any part has focus, in place of the class's (MASTER §5). */
+input[type="date"]:focus-within {
+  outline: 3px solid var(--focus-ring);
+  box-shadow: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
