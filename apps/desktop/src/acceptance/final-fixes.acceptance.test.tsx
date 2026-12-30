@@ -131,11 +131,17 @@ describe("FB-1 · a grid cell focused by ← or → is brought whole into view",
 
   it("the pinned Total takes its own width from the space cells are shown in, not its least one", async () => {
     // "−$1.250.000 crédito" makes it wider than its 120px (pages/calendar.md "also growing").
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute("role") === "columnheader" && this.textContent === "Total" ? 149 : 80;
+    let width = 149.25;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.getAttribute("role") === "columnheader" && this.textContent === "Total" ? width : 80, 36);
     });
-    const { grid } = await open();
-    expect(grid.closest<HTMLElement>("[data-treegrid-scroll]")!.style.scrollPaddingRight).toBe("149px");
+    const { grid, press } = await open();
+    const region = grid.closest<HTMLElement>("[data-treegrid-scroll]")!;
+    expect(region.style.scrollPaddingRight).toBe("150px");
+    width = 177;
+    act(() => within(grid).getAllByRole("columnheader")[1]!.focus());
+    press("ArrowRight");
+    expect(region.style.scrollPaddingRight).toBe("177px");
   });
 
   it("a footer row's day moves the grid sideways only; the pinned name and Total don't move it sideways", async () => {

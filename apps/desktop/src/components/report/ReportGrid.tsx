@@ -324,7 +324,8 @@ export function ReportGrid<R>({
   const { scrollRef } = rowsView;
   useLayoutEffect(() => {
     const region = scrollRef.current;
-    if (region) region.style.scrollPaddingRight = `${region.querySelector<HTMLElement>("[data-end-column]")?.offsetWidth ?? 0}px`;
+    const end = region?.querySelector("[data-end-column]")?.getBoundingClientRect().width ?? 0;
+    if (region) region.style.scrollPaddingRight = `${Math.ceil(end)}px`;
   });
 
   // The grid's own scroll region (DEC-48): it fills the rest of a grid page and scrolls inside.

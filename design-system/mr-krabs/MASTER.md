@@ -330,7 +330,7 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
   column headers, above the first cut name (a rule's two-line sentence in Reglas and every
-  cut text of Recurrentes' rules open it below, so the focused name stays visible: M5/DEC-545, Design/DEC-1065); a row with a single cut name shows that name alone.
+  cut text of Recurrentes' rules and suggestions' frequency open it below, so the focused name stays visible: M5/DEC-545, Design/DEC-1065); a row with a single cut name shows that name alone.
   A row's hints follow its names in the same tooltip (above, Design/DEC-1018).
   Escape closes it. Focus in a form field of the row (input, select, textarea, checkbox
   included) opens no tooltip and closes an open one, so typing is never covered; the names
