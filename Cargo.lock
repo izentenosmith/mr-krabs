@@ -2675,6 +2675,7 @@ name = "mr-krabs-desktop"
 version = "0.1.0"
 dependencies = [
  "mr-krabs-core",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "tauri",

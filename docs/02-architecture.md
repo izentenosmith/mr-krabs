@@ -163,6 +163,7 @@ The UI refreshes its own queries. An event for changes it didn't ask for, `ledge
 - Tauri main thread: UI/IPC.
 - **Until M7** the core is synchronous: the shell holds one `App` (one SQLite connection, WAL) behind a `Mutex`, and every `App` method is one call and one SQL transaction. Commands that can take long, such as imports, backups and the CSV export, run off the main thread, so the window keeps responding. `import_progress` and `import_cancel` answer without waiting for that lock, and the shell emits `import:progress` meanwhile.
 - **From M7** (sync), the core moves onto a **tokio** runtime owned by the shell: one **writer** connection (serialized through an `mpsc` actor) + a small pool of **read** connections (WAL allows concurrent reads). The `App` API stays the same, so callers don't change.
+- **One process per database**: a shell opens it with `App::open_alone`, which locks an empty file beside it (`mrkrabs.lock`) for as long as the app runs. A second copy says that the app is already open and closes, before it touches the database or has a window. The system releases the lock however the process ends; the file stays and is never deleted. If the lock can't be taken for another reason, the app opens and logs a warning.
 - Pairing (M8) runs beside the `App`, in `SyncService`, on ordinary threads. Each shell gives it a `KeyStore`, the computer's name and the network to use. Its commands start something or read a state, and return; the threads wait for the network, the key store and the two people. They take the `App` only for one short transaction, so `sync_status` and `sync_pairing` answer while an import holds it.
 - Locks are taken in this order: the `App`, the service's state, what is known of the paired Mac. Nobody asks for the `App` while holding the state.
 - The rest of the sync engine will be a background task too.
@@ -187,7 +188,7 @@ flowchart LR
     AppA -. "opt-in only" .-> FX[Public FX source]
 ```
 
-Data location: `~/Library/Application Support/cl.mrkrabs.app/` (`mrkrabs.sqlite`, and the last three `mrkrabs.pre-restore-*.sqlite` copies a restore keeps). Backups go to the folder the user picks ([ADR-0017](adr/0017-backup-file-format.md)).
+Data location: `~/Library/Application Support/cl.mrkrabs.app/` (`mrkrabs.sqlite`, the empty `mrkrabs.lock`, and the last three `mrkrabs.pre-restore-*.sqlite` copies a restore keeps). Backups go to the folder the user picks ([ADR-0017](adr/0017-backup-file-format.md)).
 
 A backup or pre-restore copy made while an import is under review keeps that import's bank text, even after the review is finished or discarded. Backups are encrypted; pre-restore copies are plain SQLite files. The app keeps the newest three pre-restore copies, and you can delete them from this folder by hand.
 

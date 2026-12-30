@@ -212,7 +212,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(_) => SYNC_PORT,
     };
 
-    let app = Arc::new(Mutex::new(App::open(&db_path)?));
+    // As text: `main` prints its error's `Debug`.
+    let app = App::open_alone(&db_path).map_err(|e| e.to_string())?;
+    let app = Arc::new(Mutex::new(app));
     let sync = sync_service(app.clone(), computer_name, sync_port);
     tracing::info!(db = %db_path.display(), %bind, "mr krabs devserver ready");
 
