@@ -167,6 +167,10 @@
   * {
     @apply border-border outline-focus-ring;
   }
+  /* A control scrolled to the window's edge stops short of it, so its focus ring shows whole (MASTER §5). */
+  html {
+    @apply scroll-py-1;
+  }
   body {
     @apply bg-background text-foreground font-sans text-sm antialiased;
   }
