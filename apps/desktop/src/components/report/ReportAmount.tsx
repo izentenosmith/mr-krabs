@@ -28,7 +28,7 @@ export function creditSuffix(money: MoneyDto, expense: boolean, t: TFunction): s
  * A report amount (MASTER §2 "Report grids"): `display` as received, `foreground`, never
  * re-signed. `expense` marks an expense actual/total, where a negative amount is a credit and
  * shows a visible "crédito" with its explanation, in its row's tooltip (MASTER §5.1): the row's
- * focused control opens it. `tabStop`: there is no such control, so the word itself takes focus.
+ * focused control opens it, in a report grid only the cell that holds the word. `tabStop`: there is no such control, so the word itself takes focus.
  */
 export function ReportAmount({ money, expense = false, tabStop = false }: { money: MoneyDto; expense?: boolean; tabStop?: boolean }) {
   const { t } = useTranslation();

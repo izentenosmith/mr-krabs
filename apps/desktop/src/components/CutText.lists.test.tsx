@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { MoneyDto, OccurrenceDto, RecurringSuggestionDto } from "@mr-krabs/api-client";
 
+import { ReportAmount } from "@/components/report/ReportAmount";
 import { ReportGrid } from "@/components/report/ReportGrid";
 import { CategoryTree, type CategoryTreeProps } from "@/features/categories/CategoryTree";
 import { visibleRows } from "@/features/categories/tree";
@@ -87,6 +88,92 @@ describe("ReportGrid", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     act(() => header.focus());
     expect(await tip(long)).toBeInTheDocument();
+  });
+});
+
+// Design/DEC-1052: a report grid's row can be wider than the window, so only the focused cell explains.
+describe("ReportGrid, credits", () => {
+  const why = "Las devoluciones superaron los gastos";
+  const long = "Transporte público y estacionamientos";
+  const credit: MoneyDto = { minor: "-1", currency: "CLP", display: "-$1" };
+  const amounts: Record<string, MoneyDto> = { plain: money("$5"), first: credit, last: credit };
+  const cells = () => {
+    render(
+      <ReportGrid
+        label="Grilla"
+        firstColumnHeader="Categoría"
+        columns={Object.keys(amounts).map((id) => ({
+          id,
+          header: id,
+          minWidth: 120,
+          cell: () => <ReportAmount money={amounts[id]!} expense />,
+        }))}
+        rows={[
+          {
+            category: { id: "t", parentId: null, depth: 0, kind: "expense", name: long, isArchived: false, isGroup: false },
+            data: {},
+          },
+        ]}
+      />,
+    );
+    const name = leafWith(long).closest("th")!;
+    const [plain, first, last] = [...name.closest("tr")!.querySelectorAll<HTMLElement>("[role=gridcell]")];
+    return { row: name.closest("tr")!, name, plain: plain!, first: first!, last: last! };
+  };
+  const focus = async (el: HTMLElement) => {
+    fireEvent.keyDown(document, { key: "ArrowRight" });
+    act(() => el.focus());
+    await settle();
+  };
+  const tips = () => screen.queryAllByRole("tooltip").map((e) => e.textContent);
+  const opened = (cell: HTMLElement) => cell.querySelector("[data-cut-text]")!.getAttribute("aria-describedby");
+
+  it("focus on a cell opens the explanation only when that cell holds a crédito, on its own word", async () => {
+    const { row, name, plain, first, last } = cells();
+    for (const el of [row, name, plain]) {
+      await focus(el);
+      expect(tips()).toEqual([]);
+    }
+    await focus(first);
+    expect(tips()).toEqual([why]);
+    expect(opened(first)).toBeTruthy();
+    await focus(last);
+    expect(tips()).toEqual([why]);
+    expect(opened(last)).toBeTruthy();
+    expect(opened(first)).toBeNull();
+    await focus(plain);
+    expect(tips()).toEqual([]);
+  });
+
+  it("a cut category name comes first in the same tooltip, on the focused cell's word", async () => {
+    cut.add(long);
+    const { name, plain, last } = cells();
+    for (const el of [name, plain]) {
+      await focus(el);
+      expect(tips()).toEqual([long]);
+    }
+    await focus(last);
+    expect(tips()).toEqual([`${long}${why}`]);
+    expect(opened(last)).toBeTruthy();
+  });
+
+  it("a click on another cell closes the explanation the keyboard opened", async () => {
+    const { plain, first } = cells();
+    await focus(first);
+    expect(tips()).toEqual([why]);
+    fireEvent.pointerDown(plain);
+    act(() => plain.focus());
+    await settle();
+    expect(tips()).toEqual([]);
+  });
+
+  it("the pointer still opens it, also while a cell without one holds keyboard focus", async () => {
+    const { plain, first } = cells();
+    await focus(plain);
+    fireEvent.mouseOver(leafWith("crédito", first));
+    await settle();
+    expect(tips()).toEqual([why]);
+    expect(opened(first)).toBeTruthy();
   });
 });
 
