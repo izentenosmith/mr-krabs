@@ -166,7 +166,7 @@ impl Store {
     pub fn row(tx: &Transaction<'_>, entity: &str, id: &str) -> Result<Option<Row>> {
         check_entity(entity, id)?;
         let mut stmt = tx.prepare(&format!("SELECT * FROM {entity} WHERE id = ?1"))?;
-        let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+        let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
         Ok(stmt
             .query_row([id], |r| {
                 names

@@ -474,10 +474,9 @@ fn read(conn: &Connection, table: &Table, id: &str) -> Result<Option<Row>> {
     let mut stmt = conn.prepare_cached(&format!("SELECT * FROM {} WHERE id = ?1", table.name))?;
     let columns: Vec<(usize, String)> = stmt
         .column_names()
-        .iter()
         .enumerate()
         .filter(|(_, name)| table.sends(name))
-        .map(|(i, name)| (i, (*name).to_owned()))
+        .map(|(i, name)| (i, name.to_owned()))
         .collect();
     let values: Option<Vec<(String, Sql)>> = stmt
         .query_row([id], |r| {
