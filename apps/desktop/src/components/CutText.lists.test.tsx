@@ -1,7 +1,10 @@
 // X-213 (DEC-247, DEC-251, DEC-256): every list a cut name sits in shows it whole in a tooltip.
+import { useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { MoneyDto, OccurrenceDto, RecurringSuggestionDto } from "@mr-krabs/api-client";
 
+import { CUT_CELL, CUT_ROW, CutText } from "@/components/CutText";
+import { ReportAmount } from "@/components/report/ReportAmount";
 import { ReportGrid } from "@/components/report/ReportGrid";
 import { CategoryTree, type CategoryTreeProps } from "@/features/categories/CategoryTree";
 import { visibleRows } from "@/features/categories/tree";
@@ -58,6 +61,56 @@ describe("CategoryTree", () => {
   });
 });
 
+// The rename replaces the row's only name, whose listeners are gone when focus leaves the row.
+describe("CategoryTree, a rename left by clicking elsewhere", () => {
+  const long = "Mantención y reparaciones del hogar";
+  function Tree() {
+    const [renaming, setRenaming] = useState(false);
+    const end = () => setRenaming(false);
+    return (
+      <>
+        <CategoryTree
+          rows={visibleRows(
+            [{ id: "a", parentId: null, kind: "expense", name: long, icon: null, isArchived: false, sortOrder: 0, children: [] }],
+            "expense",
+            { showArchived: false, collapsed: new Set() },
+          )}
+          renaming={renaming ? { id: "a" } : null}
+          focusRequest={null}
+          onFocused={noop}
+          onToggle={noop}
+          onAdd={noop}
+          onStartRename={() => setRenaming(true)}
+          onRename={end}
+          onCancelRename={end}
+          onReorder={noop}
+          onMove={noop}
+          onArchive={noop}
+          onDelete={noop}
+        />
+        <button type="button">fuera</button>
+      </>
+    );
+  }
+
+  it("opens no tooltip on the row focus has left", async () => {
+    cut.add(long);
+    render(<Tree />);
+    const cell = leafWith(long).closest("[tabindex]") as HTMLElement;
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    act(() => cell.focus());
+    expect(await tip(long)).toBeInTheDocument();
+    fireEvent.keyDown(cell, { key: "Enter" });
+    await settle();
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    act(() => screen.getByRole("button", { name: "fuera" }).focus());
+    await settle();
+    expect(leafWith(long)).toBeInTheDocument();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
 describe("ReportGrid", () => {
   const long = "Transporte público y estacionamientos";
   const grid = () =>
@@ -87,6 +140,226 @@ describe("ReportGrid", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     act(() => header.focus());
     expect(await tip(long)).toBeInTheDocument();
+  });
+});
+
+// Design/DEC-1052: a report grid's row can be wider than the window, so only the focused cell explains.
+describe("ReportGrid, credits", () => {
+  const why = "Las devoluciones superaron los gastos";
+  const long = "Transporte público y estacionamientos";
+  const credit: MoneyDto = { minor: "-1", currency: "CLP", display: "-$1" };
+  const amounts: Record<string, MoneyDto> = { plain: money("$5"), first: credit, last: credit };
+  const grid = (shown = amounts) => (
+    <ReportGrid
+      label="Grilla"
+      firstColumnHeader="Categoría"
+      columns={Object.keys(shown).map((id) => ({
+        id,
+        header: id,
+        minWidth: 120,
+        cell: () => <ReportAmount money={shown[id]!} expense />,
+      }))}
+      rows={[
+        {
+          category: { id: "t", parentId: null, depth: 0, kind: "expense", name: long, isArchived: false, isGroup: false },
+          data: {},
+        },
+      ]}
+    />
+  );
+  const cells = () => {
+    const { rerender } = render(grid());
+    const name = leafWith(long).closest("th")!;
+    const [plain, first, last] = [...name.closest("tr")!.querySelectorAll<HTMLElement>("[role=gridcell]")];
+    return { rerender, row: name.closest("tr")!, name, plain: plain!, first: first!, last: last! };
+  };
+  const focus = async (el: HTMLElement) => {
+    fireEvent.keyDown(document, { key: "ArrowRight" });
+    act(() => el.focus());
+    await settle();
+  };
+  const tips = () => screen.queryAllByRole("tooltip").map((e) => e.textContent);
+  const opened = (cell: HTMLElement) => cell.querySelector("[data-cut-text]")!.getAttribute("aria-describedby");
+
+  it("focus on a cell opens the explanation only when that cell holds a crédito, on its own word", async () => {
+    const { row, name, plain, first, last } = cells();
+    for (const el of [row, name, plain]) {
+      await focus(el);
+      expect(tips()).toEqual([]);
+    }
+    await focus(first);
+    expect(tips()).toEqual([why]);
+    expect(opened(first)).toBeTruthy();
+    await focus(last);
+    expect(tips()).toEqual([why]);
+    expect(opened(last)).toBeTruthy();
+    expect(opened(first)).toBeNull();
+    await focus(plain);
+    expect(tips()).toEqual([]);
+  });
+
+  it("a cut category name comes first in the same tooltip, on the focused cell's word", async () => {
+    cut.add(long);
+    const { name, plain, last } = cells();
+    for (const el of [name, plain]) {
+      await focus(el);
+      expect(tips()).toEqual([long]);
+    }
+    await focus(last);
+    expect(tips()).toEqual([`${long}${why}`]);
+    expect(opened(last)).toBeTruthy();
+  });
+
+  it("a click on another cell closes the explanation the keyboard opened", async () => {
+    const { name, plain, first } = cells();
+    for (const clicked of [plain, name]) {
+      await focus(first);
+      expect(tips()).toEqual([why]);
+      fireEvent.pointerDown(clicked);
+      act(() => clicked.focus());
+      await settle();
+      expect(tips()).toEqual([]);
+    }
+  });
+
+  it("the pointer still opens it, also while a cell without one holds keyboard focus", async () => {
+    const { plain, first } = cells();
+    await focus(plain);
+    fireEvent.mouseOver(leafWith("crédito", first));
+    await settle();
+    expect(tips()).toEqual([why]);
+    expect(opened(first)).toBeTruthy();
+  });
+
+  it("the pointer on a crédito explains it beside the cut name another cell's focus shows, in one tooltip", async () => {
+    cut.add(long);
+    const { rerender, row, plain, first, last } = cells();
+    await focus(plain);
+    fireEvent.mouseOver(leafWith("crédito", first));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+    expect(opened(first)).toBeTruthy();
+    // A change in the row reads its names again: the pointer is still on the word.
+    rerender(grid({ ...amounts, plain: money("$6") }));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+    fireEvent.mouseLeave(row);
+    await settle();
+    expect(tips()).toEqual([long]);
+    // The focused crédito keeps the tooltip while the pointer is on another one.
+    await focus(last);
+    fireEvent.mouseOver(leafWith("crédito", first));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+    expect(opened(last)).toBeTruthy();
+  });
+
+  it("the pointer anywhere on the row still shows its one cut name, and on a crédito only its explanation", async () => {
+    cut.add(long);
+    const { row, plain, first } = cells();
+    fireEvent.mouseOver(plain);
+    await settle();
+    expect(tips()).toEqual([long]);
+    fireEvent.mouseOver(leafWith("crédito", first));
+    // As a browser sends it; `fireEvent.mouseEnter` adds a mouseover on the row itself.
+    fireEvent(row, new MouseEvent("mouseenter"));
+    await settle();
+    expect(tips()).toEqual([why]);
+  });
+
+  it("a refetch that turns the focused cell into a credit explains it; after Escape it stays closed", async () => {
+    cut.add(long);
+    const { rerender, plain } = cells();
+    await focus(plain);
+    rerender(grid({ ...amounts, plain: credit }));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+    expect(opened(plain)).toBeTruthy();
+    rerender(grid());
+    await settle();
+    expect(tips()).toEqual([long]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    rerender(grid({ ...amounts, plain: credit }));
+    await settle();
+    expect(tips()).toEqual([]);
+  });
+
+  it("a crédito a refetch brings into another cell of the focused row joins its one tooltip under the pointer", async () => {
+    cut.add(long);
+    const { rerender, plain, first, last } = cells();
+    for (const focused of [last, first]) {
+      rerender(grid());
+      await focus(focused);
+      rerender(grid({ ...amounts, plain: credit }));
+      await settle();
+      fireEvent.mouseOver(leafWith("crédito", plain));
+      await settle();
+      expect(tips()).toEqual([`${long}${why}`]);
+      expect(opened(focused)).toBeTruthy();
+      fireEvent.mouseLeave(plain.closest("tr")!);
+    }
+  });
+
+  it("after a click, a key that moves no focus and a refetch leave no second tooltip", async () => {
+    cut.add(long);
+    const { rerender, plain } = cells();
+    fireEvent.pointerDown(plain);
+    act(() => plain.focus());
+    fireEvent.mouseOver(plain);
+    await settle();
+    expect(tips()).toEqual([long]);
+    fireEvent.keyDown(document, { key: "Meta" });
+    rerender(grid({ ...amounts, plain: credit }));
+    await settle();
+    expect(tips()).toHaveLength(1);
+  });
+
+  it("outside a grid, a crédito that a refetch brings into a focused row joins its one tooltip", async () => {
+    cut.add(long);
+    const row = (money: MoneyDto) => (
+      <div {...CUT_ROW}>
+        <button type="button">
+          <CutText>{long}</CutText>
+        </button>
+        <ReportAmount money={money} expense />
+      </div>
+    );
+    const { rerender } = render(row(money("$5")));
+    await focus(screen.getByRole("button"));
+    rerender(row(credit));
+    await settle();
+    fireEvent.mouseOver(leafWith("crédito"));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+  });
+
+  it("a crédito that mounts beside a focused form field opens nothing (DEC-275)", async () => {
+    const row = (money: MoneyDto) => (
+      <div {...CUT_ROW}>
+        <div {...CUT_CELL}>
+          <input aria-label="Monto" />
+          <ReportAmount money={money} expense />
+        </div>
+      </div>
+    );
+    const { rerender } = render(row(money("$5")));
+    await focus(screen.getByLabelText("Monto"));
+    rerender(row(credit));
+    await settle();
+    expect(tips()).toEqual([]);
+  });
+
+  it("a cut group name outside a grid shows with the pointer anywhere on its credit row", async () => {
+    cut.add(long);
+    render(
+      <div {...CUT_ROW} data-testid="row">
+        <CutText>{long}</CutText>
+        <ReportAmount money={credit} expense />
+      </div>,
+    );
+    fireEvent.mouseOver(screen.getByTestId("row"));
+    await settle();
+    expect(tips()).toEqual([long]);
   });
 });
 
