@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { MoneyDto, OccurrenceDto, RecurringSuggestionDto } from "@mr-krabs/api-client";
 
-import { CUT_ROW, CutText } from "@/components/CutText";
+import { CUT_CELL, CUT_ROW, CutText } from "@/components/CutText";
 import { ReportAmount } from "@/components/report/ReportAmount";
 import { ReportGrid } from "@/components/report/ReportGrid";
 import { CategoryTree, type CategoryTreeProps } from "@/features/categories/CategoryTree";
@@ -229,6 +229,71 @@ describe("ReportGrid, credits", () => {
     expect(tips()).toEqual([long]);
     fireEvent.keyDown(document, { key: "Escape" });
     rerender(grid({ ...amounts, plain: credit }));
+    await settle();
+    expect(tips()).toEqual([]);
+  });
+
+  it("a crédito a refetch brings into another cell of the focused row joins its one tooltip under the pointer", async () => {
+    cut.add(long);
+    const { rerender, plain, first, last } = cells();
+    for (const focused of [last, first]) {
+      rerender(grid());
+      await focus(focused);
+      rerender(grid({ ...amounts, plain: credit }));
+      await settle();
+      fireEvent.mouseOver(leafWith("crédito", plain));
+      await settle();
+      expect(tips()).toEqual([`${long}${why}`]);
+      expect(opened(focused)).toBeTruthy();
+      fireEvent.mouseLeave(plain.closest("tr")!);
+    }
+  });
+
+  it("after a click, a key that moves no focus and a refetch leave no second tooltip", async () => {
+    cut.add(long);
+    const { rerender, plain } = cells();
+    fireEvent.pointerDown(plain);
+    act(() => plain.focus());
+    fireEvent.mouseOver(plain);
+    await settle();
+    expect(tips()).toEqual([long]);
+    fireEvent.keyDown(document, { key: "Meta" });
+    rerender(grid({ ...amounts, plain: credit }));
+    await settle();
+    expect(tips()).toHaveLength(1);
+  });
+
+  it("outside a grid, a crédito that a refetch brings into a focused row joins its one tooltip", async () => {
+    cut.add(long);
+    const row = (money: MoneyDto) => (
+      <div {...CUT_ROW}>
+        <button type="button">
+          <CutText>{long}</CutText>
+        </button>
+        <ReportAmount money={money} expense />
+      </div>
+    );
+    const { rerender } = render(row(money("$5")));
+    await focus(screen.getByRole("button"));
+    rerender(row(credit));
+    await settle();
+    fireEvent.mouseOver(leafWith("crédito"));
+    await settle();
+    expect(tips()).toEqual([`${long}${why}`]);
+  });
+
+  it("a crédito that mounts beside a focused form field opens nothing (DEC-275)", async () => {
+    const row = (money: MoneyDto) => (
+      <div {...CUT_ROW}>
+        <div {...CUT_CELL}>
+          <input aria-label="Monto" />
+          <ReportAmount money={money} expense />
+        </div>
+      </div>
+    );
+    const { rerender } = render(row(money("$5")));
+    await focus(screen.getByLabelText("Monto"));
+    rerender(row(credit));
     await settle();
     expect(tips()).toEqual([]);
   });

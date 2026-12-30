@@ -16,16 +16,12 @@ const cellOf = (el: Element) => el.closest("[data-cut-cell]");
 // Whether the last input was a pointer press: focus that follows one (a click, a dialog closed by
 // a click handing focus back to its row) is not keyboard focus, so it opens no tooltips (DEC-256).
 let pointerLast = false;
-// Whether Escape closed the tooltips since focus last moved.
-let escaped = false;
+// The rows whose keyboard focus shows a list, for a name that a refetch mounts in one of them later.
+const focusedRows = new WeakSet<Element>();
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", () => (pointerLast = true), true);
   document.addEventListener("mousedown", () => (pointerLast = true), true);
-  document.addEventListener("keydown", (e) => {
-    pointerLast = false;
-    if (e.key === "Escape") escaped = true;
-  }, true);
-  document.addEventListener("focusin", () => (escaped = false), true);
+  document.addEventListener("keydown", () => (pointerLast = false), true);
 }
 
 /**
@@ -122,25 +118,31 @@ export function CutText({
       pointed.current = null;
       setHint((h) => ({ ...h, hover: false, list: h.focus ? cutList(row, el, null) : null }));
     };
+    const blurred = () => {
+      focusedRows.delete(row);
+      setHint((h) => ({ ...h, focus: false, list: null }));
+    };
+    const focused = () => {
+      focusedRows.add(row);
+      setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList(row, el, pointed.current) }));
+    };
     const focusIn = (e: FocusEvent) => {
       // A form field holds the user's typing: it opens no row tooltip, and closes one, whether
       // reached by keyboard or by a click (DEC-275).
-      if ((e.target as Element).matches("input, select, textarea"))
-        setHint((h) => ({ ...h, focus: false, list: null }));
-      else if (!pointerLast) setHint((h) => ({ ...h, focus: true, cut: cut(), list: cutList(row, el, pointed.current) }));
+      if ((e.target as Element).matches("input, select, textarea")) blurred();
+      else if (!pointerLast) focused();
       // A click moved focus inside a grid's row: the explanation of the cell it left goes.
-      else if (row.querySelector("[data-cut-cell]")) setHint((h) => ({ ...h, focus: false, list: null }));
+      else if (row.querySelector("[data-cut-cell]")) blurred();
     };
     const focusOut = (e: FocusEvent) => {
-      if (!row.contains(e.relatedTarget as Node | null)) setHint((h) => ({ ...h, focus: false, list: null }));
+      if (!row.contains(e.relatedTarget as Node | null)) blurred();
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setHint((h) => ({ ...h, hover: false, focus: false, list: null }));
+      if (e.key !== "Escape") return;
+      blurred();
+      setHint((h) => ({ ...h, hover: false }));
     };
-    // A refetch turned the focused cell into a credit: its word mounts after the focus it answers to.
-    const cell = cellOf(el);
-    if (cell?.contains(document.activeElement) && !pointerLast && !escaped)
-      setHint((h) => ({ ...h, focus: true, list: cutList(row, el, null) }));
+    if (focusedRows.has(row)) focused();
     row.addEventListener("mouseover", over);
     row.addEventListener("mouseenter", enter);
     row.addEventListener("mouseleave", leave);
