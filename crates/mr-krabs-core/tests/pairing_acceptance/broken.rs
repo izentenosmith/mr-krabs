@@ -310,6 +310,39 @@ fn ac12_what_cannot_be_undone_is_listed_without_a_key_until_it_is_unpaired() {
     let (_host, _pairing) = is_joined_by(&peer(7), &new, &air);
 }
 
+/// Neither can be taken back at first, as with a full disk: the Mac that was refused must not be
+/// trusted when the app opens again.
+#[test]
+fn ac12_a_key_that_cannot_be_deleted_is_tried_again() {
+    let air = Air::new();
+    let mut new = Mac::new("ac12-delete", "Mac Segundo", &air);
+    let (_host, pairing) = is_joined_by(&peer(7), &new, &air);
+    new.ok("sync_join_confirm", json!({}));
+    let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
+    let raw = new.raw();
+    raw.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
+    new.keys.refuse(true);
+    confirmed.refuse(CANCELLED);
+    assert_eq!(new.at("ended")["why"], "cancelledThere");
+    raw.connection().execute_batch("ROLLBACK").unwrap();
+    drop(raw);
+    thread::sleep(ms(300));
+    assert!(new.keys.entry().is_some(), "it was not refused");
+    new.keys.refuse(false);
+    soon("the key's end", || new.keys.entry().is_none());
+
+    let expected = json!({ "pairedMac": { "computerName": "Mac Ajeno" }, "problem": "keyMissing" });
+    new.reopen(|_| {});
+    new.has_status(expected);
+    assert_eq!(new.ok("sync_unpair", json!({})), alone());
+    // Whoever tries again doesn't stand in the way of a new window.
+    new.keys.refuse(true);
+    new.ok("sync_join_start", json!({}));
+    assert_eq!(new.at("ended")["why"], "keyRefused");
+    new.keys.refuse(false);
+    let (_host, _pairing) = is_joined_by(&peer(7), &new, &air);
+}
+
 #[test]
 fn ac13_cancelling_while_it_confirms_ends_as_the_first_mac_decided() {
     let air = Air::new();

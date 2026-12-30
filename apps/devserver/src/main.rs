@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::extract::{Path, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -90,14 +90,28 @@ fn router_with(app: &Shared, sync: Arc<SyncService>) -> Router {
 
 /// Serves only requests addressed to this machine or to compose's `back` (the Vite proxy's
 /// target): a page from another name that re-resolves to 127.0.0.1 (DNS rebinding) gets 403
-/// and runs nothing (Q-fx-rates-exchange-3). Browsers always send Host; a request without
-/// one is not a browser's and passes.
+/// and runs nothing (Q-fx-rates-exchange-3). So does a page of another site, which its browser
+/// names in Origin (X-831). Browsers always send Host, and Origin with any POST; a request
+/// without them is not a browser's and passes.
 async fn local_host_only(req: Request, next: Next) -> Response {
-    match req.headers().get(header::HOST).map(|h| h.to_str()) {
-        None => next.run(req).await,
-        Some(Ok(host)) if is_local_host(host) => next.run(req).await,
-        Some(_) => StatusCode::FORBIDDEN.into_response(),
+    let headers = req.headers();
+    if is_each(headers, header::HOST, is_local_host)
+        && is_each(headers, header::ORIGIN, is_local_page)
+    {
+        next.run(req).await
+    } else {
+        StatusCode::FORBIDDEN.into_response()
     }
+}
+
+/// Whether every header of this name is fine; with none, it is.
+fn is_each(headers: &HeaderMap, name: HeaderName, is_fine: fn(&str) -> bool) -> bool {
+    let mut all = headers.get_all(name).iter();
+    all.all(|value| value.to_str().is_ok_and(is_fine))
+}
+
+fn is_local_page(origin: &str) -> bool {
+    origin.strip_prefix("http://").is_some_and(is_local_host)
 }
 
 /// `name` or `name:port`, the name one of this machine's or `back`, any case.
@@ -484,6 +498,44 @@ mod tests {
             r#"{"input":{"name":"Casa","myName":"Yo","baseCurrency":"CLP"}}"#,
         ))
         .unwrap()
+    }
+
+    /// X-831: a page of another site needs no preflight for a POST with no body, and the browser
+    /// addresses it to this machine by its right name.
+    #[tokio::test]
+    async fn a_foreign_page_is_refused_and_runs_nothing() {
+        let app = test_router();
+        let post = |origin: Option<&str>, command: &str| {
+            let mut req = Request::post(format!("/api/invoke/{command}"));
+            req = req.header("host", "127.0.0.1:7878");
+            if let Some(origin) = origin {
+                req = req.header("origin", origin);
+            }
+            app.clone().oneshot(req.body(Body::empty()).unwrap())
+        };
+        for origin in [
+            "https://evil.example",
+            "http://evil.example:7878",
+            "http://localhost.evil.example",
+            "null",
+            "",
+            "file://",
+        ] {
+            let resp = post(Some(origin), "sync_join_start").await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{origin}");
+        }
+        // No window was opened.
+        let resp = post(None, "sync_pairing").await.unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 1_000).await.unwrap();
+        assert_eq!(&body[..], b"null");
+        for origin in [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://[::1]:5173",
+        ] {
+            let resp = post(Some(origin), "sync_status").await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{origin}");
+        }
     }
 
     /// Q-fx-rates-exchange-3 (F2): a request naming another host (a DNS-rebinding page) is

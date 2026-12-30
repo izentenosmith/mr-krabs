@@ -8,7 +8,7 @@ ADR-0004 chose a 6-digit code and SPAKE2 for the pairing, and Noise for the sess
 Six digits are a million values, so everything depends on nobody being able to try many of them, neither against a Mac nor at home against a recording.
 
 ## Decision
-- **A typed code, no QR.** Six digits from the system's random source, every one as likely. Valid for 2 minutes, the time asleep included, for 3 started attempts and for one use. An attempt counts from its first whole message, before the answer, whatever follows. The new Mac counts too, and never proves the same code a fourth time, whatever came of the others and also after a cancel (M8/N-804). It counts for as long as the app keeps its `Joiner`: a new one starts over.
+- **A typed code, no QR.** Six digits from the system's random source, every one as likely. Valid for 2 minutes, the time asleep included, for 3 started attempts and for one use. An attempt counts from its first whole message, before the answer, whatever follows. The new Mac counts too, and never proves the same code a fourth time, whatever came of the others and also after a cancel (M8/N-804). It counts in however many windows, for the 2 minutes after the code was first proved, when it has ended by itself.
 - **SPAKE2 (`spake2` 0.4) makes a key, and Noise takes it.** The 32 bytes that SPAKE2 yields are, unchanged, the pre-shared key of `Noise_XXpsk0_25519_ChaChaPoly_BLAKE2s` (`snow`). Both libraries are used as documented. No hash, key derivation or comparison is ours.
 - **The key goes in position 0.** The joiner's first Noise message proves the code to the host, and the host's answer proves it to the joiner. Only then does each say its public key, device id and card. With `XXpsk3`, the usual one for XX, both would have said it before the code was checked.
 - **What is bound:** the two roles into SPAKE2; the purpose, both long-term keys, the version, the device ids and the cards into Noise.
@@ -23,7 +23,7 @@ Six digits are a million values, so everything depends on nobody being able to t
 
 ## Consequences
 - ✅ A recording of a pairing gives nothing to test codes against, and shows no key, id or card.
-- ✅ A stranger gets at most 6 guesses in 1,000,000 for each code: 3 against the first Mac, and one each time the person types it at a false Mac, up to 3 while the new Mac's `Joiner` lasts.
+- ✅ A stranger gets at most 6 guesses in 1,000,000 for each code: 3 against the first Mac, and one each time the person types it at a false Mac, up to 3 in the 2 minutes after it was first proved, in however many windows.
 - ❌ Anyone on the network can prevent a pairing: by using up a code's attempts, or with silent connections, which are served one at a time and cost up to 2 seconds each. Five in a row outlast the joiner's 10 seconds. They gain nothing else.
 - ❌ If the Mac sleeps and its clock is then set back by about as long, both clocks count too little and the code outlives its 2 minutes. The three attempts still hold.
 - ❌ If the host's last word is lost, the host alone counts the two as paired. It says no such word when 10 seconds have passed since it heard the confirmation. No protocol avoids it: whoever speaks last never knows if it was heard. It is safe, since the host trusts only the key that proved the code, and the joiner tells the person.

@@ -243,9 +243,9 @@ impl Run<'_> {
 
     fn type_code(&self, discovery: &Discovery, this: &ThisMac) -> Result<String, PairingEnd> {
         self.check()?;
-        // One for the window: it counts how often each code was proved.
         let limits = self.shared.network.limits.clone();
-        let mut joiner = Joiner::new(this, limits).map_err(end_of)?;
+        let joiner = Joiner::counting_in(&self.shared.tries, this, limits);
+        let mut joiner = joiner.map_err(end_of)?;
         let pairing = self.search_and_try(discovery, &mut joiner)?;
         while self.with(|w| matches!(w.step, Step::Confirm { .. })) == Some(true) {
             if self.is_cancelled() {

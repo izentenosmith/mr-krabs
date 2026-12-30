@@ -16,7 +16,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use mrk_net::discovery::Interface;
-use mrk_net::{Discovery, Limits, NetError, Network, ReadableName, StaticKey};
+use mrk_net::{Discovery, Limits, NetError, Network, ReadableName, StaticKey, Tries};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -34,6 +34,9 @@ use window::{Step, Window};
 const FALLBACK_NAME: &str = "Mac";
 /// For the goodbyes when closing. A key store that is asking a person isn't waited for.
 const CLOSING: Duration = Duration::from_secs(3);
+/// Before trying again to delete a key; each wait doubles the one before.
+const DELETE_AGAIN: Duration = Duration::from_secs(1);
+const DELETE_AT_MOST: Duration = Duration::from_secs(60);
 
 /// What a shell knows of the Mac it runs on.
 pub struct Machine {
@@ -103,6 +106,8 @@ struct Shared {
     network: SyncNetwork,
     discovery: Result<Discovery, NetError>,
     state: Mutex<State>,
+    /// Of the codes typed here, in whichever window.
+    tries: Tries,
 }
 
 struct State {
@@ -157,6 +162,7 @@ impl SyncService {
                 network: Network::Unknown,
                 last_job: None,
             }),
+            tries: Tries::default(),
         });
         // A restore changes them, with the app held.
         let weak = Arc::downgrade(&shared);
@@ -418,10 +424,28 @@ impl Shared {
         self.settle();
     }
 
+    /// Tries again until it works, or another job comes: each of those begins or ends by deleting
+    /// it. Left there, it could make this Mac trust again one that was taken back.
     fn delete_key(&self) {
-        if let Err(e) = self.machine.keys.delete() {
+        let mut wait = DELETE_AGAIN;
+        while let Err(e) = self.machine.keys.delete() {
             tracing::warn!(reason = %e, "the key was not deleted");
+            let since = Instant::now();
+            while since.elapsed() < wait {
+                if !self.is_last_job() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            wait = (wait * 2).min(DELETE_AT_MOST);
         }
+    }
+
+    /// Whether nothing waits for this thread to end: neither another job nor the closing.
+    fn is_last_job(&self) -> bool {
+        let state = lock(&self.state);
+        let last = state.last_job.as_ref().map(|job| job.thread().id());
+        last == Some(thread::current().id())
     }
 
     // ---- The paired Mac ----

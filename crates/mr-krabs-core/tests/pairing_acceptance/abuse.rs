@@ -177,6 +177,16 @@ fn ac19_one_code_is_proved_three_times_at_most_in_a_window() {
     new.types(&id, &typed);
     assert_eq!(new.tried(), json!({ "type": "codeGone" }));
     assert_eq!(hosts[3].tries_left(), 3, "it was dialled");
+    // Nor in the next window, while the code can be good.
+    new.ok("sync_pair_cancel", json!({}));
+    new.at("ended");
+    let id = finds(&new, &hosts[3], &air);
+    new.types(&id, &typed);
+    assert_eq!(new.tried(), json!({ "type": "codeGone" }));
+    assert_eq!(hosts[3].tries_left(), 3, "another window dialled it");
+    // The contrast: another code can be tried.
+    new.types(&id, &wrong(&typed));
+    assert!(new.tried()["type"] != "codeGone");
 }
 
 #[test]
