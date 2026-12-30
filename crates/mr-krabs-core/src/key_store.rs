@@ -14,7 +14,13 @@ pub trait KeyStore: Send + Sync {
     fn load(&self) -> Result<Option<StoredKey>, KeyStoreError>;
     /// In the place of any other.
     fn save(&self, key: &StoredKey) -> Result<(), KeyStoreError>;
-    /// Deleting what isn't there is no error.
+    /// Deleting what isn't there is no error. A key left behind can make this Mac trust one that was
+    /// unpaired, so a store that lasts must do more (X-832):
+    /// - It works with a full disk, and never asks the person: it is tried again until it works.
+    /// - The key is in no backup of the system. Put back together with an older database, it would
+    ///   match again a Mac that has been unpaired since.
+    /// - What it deleted stays deleted after a power cut, and what failed is always an error.
+    /// - A key that can't be removed is made unreadable.
     fn delete(&self) -> Result<(), KeyStoreError>;
 }
 
