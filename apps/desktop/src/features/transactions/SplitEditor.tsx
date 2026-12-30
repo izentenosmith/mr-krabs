@@ -156,6 +156,7 @@ export function SplitEditor(props: SplitEditorProps) {
     <div role="group" aria-label={t("tx.split.parts")} className="grid gap-3 rounded-md border p-3">
       <ToggleGroup
         type="single"
+        aria-label={t("tx.split.mode")}
         variant="outline"
         size="sm"
         value={state.mode}

@@ -12,6 +12,8 @@ use tracing::{debug, info, warn};
 
 use crate::code::{Moment, Validity};
 use crate::decision::Decision;
+use crate::discovery::{Interfaces, home_interfaces};
+use crate::door::Door;
 use crate::{Closer, Code, Limits, NetError, OtherMac, PairingError, ThisMac};
 use crate::{lock, proof, wait_while};
 
@@ -50,6 +52,7 @@ pub struct PairingHost {
 }
 
 struct Shared {
+    door: Door,
     this_mac: ThisMac,
     code: Code,
     limits: Limits,
@@ -66,17 +69,31 @@ struct State {
 }
 
 impl PairingHost {
-    /// Listens on exactly this address; the caller chooses the interface.
+    /// Listens on exactly this address, and the caller chooses the interface; or on every one,
+    /// and then only the home network is served.
     pub fn start(
         address: SocketAddr,
         this_mac: &ThisMac,
         limits: Limits,
     ) -> Result<Self, PairingError> {
+        Self::start_among(home_interfaces(), address, this_mac, limits)
+    }
+
+    /// For the tests: with these interfaces as this Mac's.
+    #[doc(hidden)]
+    pub fn start_among(
+        interfaces: Interfaces,
+        address: SocketAddr,
+        this_mac: &ThisMac,
+        limits: Limits,
+    ) -> Result<Self, PairingError> {
         this_mac.check()?;
-        Self::with_code(address, this_mac, limits, Code::random()?)
+        let door = Door::of(address, interfaces);
+        Self::with_code(door, address, this_mac, limits, Code::random()?)
     }
 
     fn with_code(
+        door: Door,
         address: SocketAddr,
         this_mac: &ThisMac,
         limits: Limits,
@@ -87,6 +104,7 @@ impl PairingHost {
         socket.set_nonblocking(true).map_err(NetError::from)?;
         let address = socket.local_addr().map_err(NetError::from)?;
         let shared = Arc::new(Shared {
+            door,
             this_mac: this_mac.clone(),
             code,
             state: Mutex::new(State {
@@ -175,7 +193,8 @@ impl Shared {
         while !lock(&self.state).is_closed {
             self.watch_code();
             match socket.accept() {
-                Ok((stream, _)) => self.receive(Arc::new(stream)),
+                Ok((stream, _)) if self.door.admits(&stream) => self.receive(Arc::new(stream)),
+                Ok(_) => debug!("a connection from outside the home network"),
                 Err(e) => {
                     if e.kind() != ErrorKind::WouldBlock {
                         warn!(reason = %e.kind(), "accept failed");
@@ -352,7 +371,8 @@ mod tests {
 
     fn with_code(code: &Code) -> PairingHost {
         let anywhere = "127.0.0.1:0".parse().unwrap();
-        PairingHost::with_code(anywhere, &mac(1), Limits::default(), code.clone()).unwrap()
+        let (door, limits) = (Door::Open, Limits::default());
+        PairingHost::with_code(door, anywhere, &mac(1), limits, code.clone()).unwrap()
     }
 
     /// Only here can two hosts have the same code.

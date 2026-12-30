@@ -5,9 +5,11 @@
 //! build it; `cargo test -p mrk-net -- ::ac` does, and runs only these.
 //!
 //! `pairing` is REQ-802, the same way, with `spake2` too; its second process is `pairing_peer`.
+//! `home` is who may connect to a port that is open on every address (X-829).
 //! `discovery` is REQ-803, and its second process is `discovery_peer`.
 
 mod discovery;
+mod home;
 mod hostile;
 mod limits;
 mod pairing;

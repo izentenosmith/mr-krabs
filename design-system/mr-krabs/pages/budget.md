@@ -252,7 +252,8 @@ follow-up for the nexus.
 - **Accessible name:** "{display, or 'Sin monto'}, editar planificado de {categoría},
   {mes}" (on a group: "{roll-up display, or 'Sin monto'}, editar monto propio de {categoría},
   {mes}"): 'Sin monto' whenever the cell is blank.
-- **Start:** Enter, double-click or typing a digit. The cell becomes a `MoneyInput` (MASTER
+- **Start:** Enter, a click (VoiceOver's press is one; a double click starts the same edit) or typing
+  a digit; the arrows only move *(approved, M9/DEC-967)*. The cell becomes a `MoneyInput` (MASTER
   §7.1, `h-8`) seeded with the line it edits — `months[m].planned.display` on a leaf,
   `ownPlanned[m].display` on a group, blank when that `minor` is 0 — text selected; typing a
   digit replaces it. While editing, every key goes to the input (arrows, Home and End move the
