@@ -35,6 +35,12 @@ const PRE_RESTORE_PREFIX: &str = "mrkrabs.pre-restore-";
 const PRE_RESTORE_KEEP: usize = 3;
 /// DEC-907: at least 8 Unicode scalar values, no other rule.
 const PASSPHRASE_MIN: usize = 8;
+/// DEC-964: a new backup's scrypt cost, 2^18. Fixed, because `age` would otherwise pick it from
+/// one timing of about 1 ms, which a busy Mac gets wrong (X-920).
+const SCRYPT_COST: u8 = 18;
+/// DEC-964: the highest scrypt cost a restore accepts, 2^22 (4 GiB). The highest measured in what
+/// `age` picked by itself was 2^20.
+const SCRYPT_COST_MAX: u8 = 22;
 
 /// A backup passphrase (DEC-907). Never printable: `Debug` is redacted and there is no
 /// `Display`.
@@ -339,7 +345,11 @@ fn encrypt_into(
     out.write_all(MAGIC).map_err(io_internal)?;
     serde_json::to_writer(&mut out, header).map_err(ApiError::internal)?;
     out.write_all(b"\n").map_err(io_internal)?;
-    let encryptor = age::Encryptor::with_user_passphrase(passphrase.0.clone());
+    let mut recipient = age::scrypt::Recipient::new(passphrase.0.clone());
+    recipient.set_work_factor(SCRYPT_COST);
+    let encryptor =
+        age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+            .map_err(|_| ApiError::internal("the backup could not be encrypted"))?;
     let mut writer = encryptor.wrap_output(out).map_err(io_internal)?;
     io::copy(&mut File::open(snapshot).map_err(io_internal)?, &mut writer).map_err(io_internal)?;
     let out = writer.finish().map_err(io_internal)?;
@@ -421,14 +431,23 @@ fn read_header(reader: &mut impl Read) -> Result<Header, ApiError> {
     Ok(header)
 }
 
+/// Opens an age stream written with a scrypt cost of 2^`cost_max` at most. A higher one is
+/// refused before any scrypt work.
+fn open_stream(
+    reader: impl Read,
+    passphrase: &Passphrase,
+    cost_max: u8,
+) -> Result<impl Read, age::DecryptError> {
+    let mut identity = age::scrypt::Identity::new(passphrase.0.clone());
+    identity.set_max_work_factor(cost_max);
+    age::Decryptor::new(reader)?.decrypt(std::iter::once(&identity as &dyn age::Identity))
+}
+
 /// Decrypts the age stream into a new file at `dest`. Any failure — wrong passphrase, a
 /// truncated or tampered stream — is `BACKUP_PASSPHRASE` (DEC-903: indistinguishable).
 fn decrypt_into(reader: impl Read, dest: &Path, passphrase: &Passphrase) -> Result<(), ApiError> {
-    let decryptor = age::Decryptor::new(reader).map_err(|_| passphrase_error())?;
-    let identity = age::scrypt::Identity::new(passphrase.0.clone());
-    let mut stream = decryptor
-        .decrypt(std::iter::once(&identity as &dyn age::Identity))
-        .map_err(|_| passphrase_error())?;
+    let mut stream =
+        open_stream(reader, passphrase, SCRYPT_COST_MAX).map_err(|_| passphrase_error())?;
     let out = File::options()
         .write(true)
         .create_new(true)
@@ -535,6 +554,79 @@ mod tests {
             "path leaked: {}",
             e.message
         );
+    }
+
+    /// An age stream of `plain`, written with scrypt cost 2^`cost`.
+    fn age_stream(plain: &[u8], passphrase: &Passphrase, cost: u8) -> Vec<u8> {
+        let mut to = age::scrypt::Recipient::new(passphrase.0.clone());
+        to.set_work_factor(cost);
+        let mut out = Vec::new();
+        let mut w = age::Encryptor::with_recipients(std::iter::once(&to as &dyn age::Recipient))
+            .unwrap()
+            .wrap_output(&mut out)
+            .unwrap();
+        w.write_all(plain).unwrap();
+        w.finish().unwrap();
+        out
+    }
+
+    fn temp_dest() -> TempFile {
+        TempFile::new(std::env::temp_dir().join(format!("mrk-x920-{}", uuid::Uuid::now_v7())))
+    }
+
+    /// DEC-964 (X-920): 2^20 is the highest cost measured in files made before the cost was
+    /// fixed. They open.
+    #[test]
+    fn x920_a_file_written_at_cost_20_opens() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let file = age_stream(b"synthetic bytes", &passphrase, 20);
+        assert!(file.windows(4).any(|w| w == b" 20\n"), "not at cost 20");
+        let dest = temp_dest();
+        decrypt_into(&file[..], dest.path(), &passphrase).unwrap();
+        assert_eq!(fs::read(dest.path()).unwrap(), b"synthetic bytes");
+    }
+
+    /// DEC-964: a file asking for 2^23 is refused before any scrypt work. `age` compares the
+    /// cost with the limit first and says `ExcessiveWork`; a key it had computed and found wrong
+    /// is another error. The file is a cheap one with its cost rewritten.
+    #[test]
+    fn x920_a_file_over_the_cost_limit_is_refused_without_scrypt_work() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let mut file = age_stream(b"synthetic bytes", &passphrase, 10);
+        let at = file.windows(4).position(|w| w == b" 10\n").unwrap();
+        file[at..at + 4].copy_from_slice(b" 23\n");
+
+        // The code alone would not tell a refusal from a wrong key: read the cause.
+        let cause = open_stream(&file[..], &passphrase, SCRYPT_COST_MAX).err();
+        assert!(
+            matches!(
+                cause,
+                Some(age::DecryptError::ExcessiveWork { required: 23, .. })
+            ),
+            "{cause:?}"
+        );
+
+        let dest = temp_dest();
+        let e = decrypt_into(&file[..], dest.path(), &passphrase).unwrap_err();
+        assert_eq!(e.code, ErrorCode::BackupPassphrase);
+        assert!(!dest.path().exists());
+    }
+
+    /// DEC-964: the limit is the one given, never one timed on this machine. A timed one is 2^14
+    /// or more, so it would accept this file both times.
+    #[test]
+    fn x920_the_cost_limit_is_the_one_given() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let file = age_stream(b"synthetic bytes", &passphrase, 10);
+        let cause = open_stream(&file[..], &passphrase, 9).err();
+        assert!(
+            matches!(
+                cause,
+                Some(age::DecryptError::ExcessiveWork { required: 10, .. })
+            ),
+            "{cause:?}"
+        );
+        assert!(open_stream(&file[..], &passphrase, 10).is_ok());
     }
 
     #[test]
