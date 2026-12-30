@@ -1,5 +1,5 @@
-// What the REQ-910 acceptance tests leave to the parts: focus after Reintentar (MASTER §7.3 R11 d)
-// and arriving at a card while the cards above it are still loading.
+// What the REQ-910 acceptance tests leave to the parts: focus after Reintentar (MASTER §7.3 R11 d),
+// arriving at a card while the cards above it are still loading, and a new day with the app open.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type SettingsDto } from "@mr-krabs/api-client";
 
@@ -73,4 +73,21 @@ it("arriving at Respaldo, the card comes into view only once the cards above it 
   expect(shown).not.toContain(respaldo);
   await act(async () => answer(withHousehold.settings!));
   await waitFor(() => expect(shown).toContain(respaldo));
+});
+
+it("with the app left open past midnight, the notice appears when the new day makes it due", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 29, 23, 50) });
+  try {
+    renderApp("/");
+    await waitFor(() => expect(api.backup.status).toHaveBeenCalled());
+    api.backup.status.mockResolvedValue({ lastBackup: "2026-11-28", reminderDue: true });
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(screen.queryByRole("link", { name: "Ver en Ajustes" })).not.toBeInTheDocument();
+    vi.setSystemTime(new Date(2026, 11, 30, 0, 1));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(await screen.findByRole("link", { name: "Ver en Ajustes" })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
