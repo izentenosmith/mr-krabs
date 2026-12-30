@@ -749,8 +749,9 @@ impl KeyStore for NoKeyStore {
     fn save(&self, _: &StoredKey) -> Result<(), KeyStoreError> {
         Err(KeyStoreError::Unavailable)
     }
+    /// It never has one.
     fn delete(&self) -> Result<(), KeyStoreError> {
-        Err(KeyStoreError::Unavailable)
+        Ok(())
     }
 }
 
