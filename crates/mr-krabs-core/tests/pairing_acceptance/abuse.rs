@@ -62,6 +62,7 @@ fn ac16_a_stranger_in_the_place_of_a_mac_costs_one_try_and_the_next_press_pairs(
     assert_eq!(new.tried(), json!({ "type": "wrongCode", "triesLeft": 2 }));
     new.types(&id, &code);
     let pairing = proved(&right);
+    new.at("confirm");
     new.ok("sync_join_confirm", json!({}));
     let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
     confirmed.accept().unwrap();
