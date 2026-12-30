@@ -54,7 +54,7 @@ flowchart TB
 
 ## Repository layout
 
-Target layout. Not there yet: `src-tauri/src/commands/` and `adapters/` (the shell is still one `lib.rs`), the AI providers (M6), and the sync protocol and transport (M7, M8).
+Target layout. Not there yet: `src-tauri/src/commands/` and `adapters/` (the shell is still one `lib.rs`), and the AI providers (M6). The two sync crates are there, but nothing syncs yet (M7, M8).
 
 ```text
 mr-krabs/
@@ -66,7 +66,8 @@ mr-krabs/
 │   ├── mrk-store/                # rusqlite repositories, import staging, change log, migrations (*.sql, no triggers)
 │   ├── mrk-import/               # File readers: CSV, XLSX, XLS, PDF and the rate CSV
 │   ├── mrk-ai/                   # Optional LLM extraction: today only the provider type; behind a cargo feature from M6
-│   ├── mrk-sync/                 # HLC, protocol, mDNS, Noise transport, pairing (the change log is written by mrk-store)
+│   ├── mrk-sync/                 # HLC, exchange contract, merge rules, positions, batch format; no network, no storage (mrk-store writes the change log, mr-krabs-core runs the exchange)
+│   ├── mrk-net/                  # Finds the other Mac (its own mDNS), pairs by typed code, encrypted sessions (Noise); depends on no other mrk crate
 │   └── mr-krabs-core/            # Facade: application services + DTOs + command catalogue
 ├── apps/
 │   ├── devserver/                # Dev-only HTTP shell over the core (docker compose `back`, ADR-0007)
@@ -106,13 +107,14 @@ flowchart LR
     import[mrk-import]
     ai["mrk-ai<br/>(types only until M6)"]
     sync[mrk-sync]
+    net[mrk-net]
     core[mr-krabs-core]
     tauri[src-tauri]
 
     domain --> money
-    store -- "HLC" --> sync
+    store --> sync
     import --> domain & money
-    core --> store & import & ai & sync & domain & money
+    core --> store & import & ai & sync & net & domain & money
     tauri --> core
     devserver["devserver<br/>(dev only)"] --> core
 ```
