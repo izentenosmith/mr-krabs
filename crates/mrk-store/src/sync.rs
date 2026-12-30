@@ -860,8 +860,8 @@ fn read(conn: &Connection, table: &Table, id: &str) -> Result<Option<Row>> {
 
 /// The last change of an entry's `rows` that this Mac knows, per device, from its log: a clock
 /// keeps only the change that won. A change of nothing but columns that don't go, or go masked, is
-/// not mentioned: a masked one has no stamp, and one that ever changed has. Of a deleted hidden part,
-/// what the other Mac was told while it was live counts too.
+/// not mentioned: a masked one has no stamp, and one that ever changed has. Of a deleted hidden
+/// part, what the other Mac was told while it was live counts too.
 /// Empty for a row by itself, which has no money side.
 fn seen(conn: &Connection, rows: &[Row]) -> Result<Position> {
     let mut seen = Position::default();
@@ -942,30 +942,10 @@ impl Write<'_> {
         );
         let (member, viewer) = (mine.as_deref(), theirs.as_deref());
 
-        let hidden = hidden_roots(conn, payload, viewer)?;
-        let catalogue = payload.catalogue.iter().map(std::slice::from_ref);
-        let groups = payload.groups.iter().map(|g| g.rows.as_slice());
-        let mut open_rows: Vec<&Row> = Vec::new();
-        for rows in catalogue.chain(groups) {
-            if is_unknown_deletion(conn, rows)? {
-                continue;
-            }
-            if is_lost_here(conn, rows, member)? {
-                // Slice 11 decides what the person sees of it.
-                tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
-            } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
-                open_rows.extend(rows);
-            } else if takes_over(conn, &rows[0], peer, member, viewer)? {
-                tracing::warn!(account = %rows[0].id, "only its owner changes who sees an account");
-            } else if !self.is_old_news(rows, me)? {
-                return Err(SyncError::Malformed);
-            }
-        }
-
         let mut changes = Vec::new();
         // What the other member changed of this one's accounts and only its owner may.
         let mut kept: Vec<(&Row, Vec<&str>)> = Vec::new();
-        for theirs in open_rows {
+        for theirs in self.open_rows(payload, (peer, viewer), (me, member))? {
             let table = Table::named(&theirs.table).ok_or(SyncError::Malformed)?;
             let mine = read(conn, table, &theirs.id)?;
             // The deletion of a part this Mac never had.
@@ -989,12 +969,10 @@ impl Write<'_> {
             if let Some(mine) = mine.as_ref().filter(|m| is_of(m, member, viewer))
                 && !was_taken_here(conn, mine, theirs, me)?
             {
-                let is_owners = |f: &&str| {
-                    OWNERS.contains(f) && mine.fields[*f].value != theirs.fields[*f].value
-                };
-                if won.iter().any(is_owners) {
-                    kept.push((theirs, won.iter().copied().filter(is_owners).collect()));
-                    won.retain(|f| !is_owners(f));
+                let owners = owners_fields(mine, theirs, &won);
+                if !owners.is_empty() {
+                    won.retain(|f| !owners.contains(f));
+                    kept.push((theirs, owners));
                 }
             }
             if !won.is_empty() {
@@ -1054,6 +1032,37 @@ impl Write<'_> {
                 .map(|g| g.rows[0].id.clone())
                 .collect(),
         })
+    }
+
+    /// The rows of a batch to merge, without those this Mac leaves out. One it keeps to itself may
+    /// only bring what it has had already.
+    fn open_rows<'p>(
+        &self,
+        payload: &'p Payload,
+        (peer, viewer): (&str, Viewer<'_>),
+        (me, member): (&str, Viewer<'_>),
+    ) -> SyncResult<Vec<&'p Row>> {
+        let conn: &Connection = self.tx();
+        let hidden = hidden_roots(conn, payload, viewer)?;
+        let catalogue = payload.catalogue.iter().map(std::slice::from_ref);
+        let groups = payload.groups.iter().map(|g| g.rows.as_slice());
+        let mut open: Vec<&Row> = Vec::new();
+        for rows in catalogue.chain(groups) {
+            if is_unknown_deletion(conn, rows)? {
+                continue;
+            }
+            if is_lost_here(conn, rows, member)? {
+                // Slice 11 decides what the person sees of it.
+                tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
+            } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
+                open.extend(rows);
+            } else if takes_over(conn, &rows[0], peer, member, viewer)? {
+                tracing::warn!(account = %rows[0].id, "only its owner changes who sees an account");
+            } else if !self.is_old_news(rows, me)? {
+                return Err(SyncError::Malformed);
+            }
+        }
+        Ok(open)
     }
 
     /// These rows hold no change this Mac hasn't had. It is told from what the sender knows already,
@@ -1287,6 +1296,13 @@ fn hidden_roots<'p>(
 /// An account of this Mac's `member`, seen from the Mac of another one.
 fn is_of(row: &Row, member: Viewer<'_>, sender: Viewer<'_>) -> bool {
     row.table == "account" && member != sender && Account::of_row(row).belongs_to(member)
+}
+
+/// Of the fields that `won`, those that only its owner may change and would change.
+fn owners_fields<'p>(mine: &Row, theirs: &Row, won: &[&'p str]) -> Vec<&'p str> {
+    let is_owners =
+        |f: &&str| OWNERS.contains(f) && mine.fields[*f].value != theirs.fields[*f].value;
+    won.iter().copied().filter(is_owners).collect()
 }
 
 /// The other member's Mac says it changed who sees this one's private account, or whose it is. Told
@@ -1534,8 +1550,8 @@ fn touches(group: &Group, changed: &HashSet<(&str, &str)>) -> bool {
     group.rows.iter().any(is_changed)
 }
 
-/// What changed is something this Mac's `member` may see, the categories still form a tree and none was
-/// merged into itself by way of others, and no account has two opening balances.
+/// What changed is something this Mac's `member` may see, the categories still form a tree and none
+/// was merged into itself by way of others, and no account has two opening balances.
 fn check_result(
     conn: &Connection,
     payload: &Payload,
