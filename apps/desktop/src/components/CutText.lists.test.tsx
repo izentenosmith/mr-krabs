@@ -109,6 +109,63 @@ describe("CategoryTree, a rename left by clicking elsewhere", () => {
     expect(leafWith(long)).toBeInTheDocument();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
+
+  it("nor when the click lands on the same row (X-1039)", async () => {
+    cut.add(long);
+    render(<Tree />);
+    const cell = leafWith(long).closest("[tabindex]") as HTMLElement;
+    const row = cell.closest("[role=row]") as HTMLElement;
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    act(() => cell.focus());
+    fireEvent.keyDown(cell, { key: "Enter" });
+    await settle();
+    fireEvent.pointerDown(row);
+    act(() => row.focus());
+    await settle();
+    expect(leafWith(long)).toBeInTheDocument();
+    expect(row).toHaveFocus();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+// WebKit sends no focusout for a focused element that is removed; neither does jsdom.
+describe("a focused control that goes while its row stays (X-1037)", () => {
+  const long = "Mantención y reparaciones del hogar";
+  const Row = ({ controls }: { controls: string[] }) => (
+    <div {...CUT_ROW}>
+      <CutText>{long}</CutText>
+      {controls.map((c) => (
+        <button key={c} type="button">
+          {c}
+        </button>
+      ))}
+    </div>
+  );
+
+  it("closes the row's tooltip; focus on another control opens it again", async () => {
+    cut.add(long);
+    const { rerender } = render(<Row controls={["Registrar", "Omitir"]} />);
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button", { name: "Registrar" }).focus());
+    expect(await tip(long)).toBeInTheDocument();
+    rerender(<Row controls={["Omitir"]} />);
+    await settle();
+    expect(document.body).toHaveFocus();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    act(() => screen.getByRole("button", { name: "Omitir" }).focus());
+    expect(await tip(long)).toBeInTheDocument();
+  });
+
+  it("stays open when a control without focus goes", async () => {
+    cut.add(long);
+    const { rerender } = render(<Row controls={["Registrar", "Omitir"]} />);
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button", { name: "Registrar" }).focus());
+    expect(await tip(long)).toBeInTheDocument();
+    rerender(<Row controls={["Registrar"]} />);
+    await settle();
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+  });
 });
 
 describe("ReportGrid", () => {

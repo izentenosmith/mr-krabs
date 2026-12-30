@@ -815,16 +815,24 @@ Lists over 50 rows are virtualized (NFR-05).
   the macOS popup menu is the native feel (§1.4). Searchable or
   long lists use `SearchSelect` (a `Popover` with a `Command` inside). Its popover is named by the
   field's label, and "Sin resultados" is announced outside the list *(approved, Design/DEC-1016)*.
-- `MoneyInput`: text input, `inputMode="decimal"`, right-aligned `tabular-nums`, currency code
-  as a `muted-foreground` suffix. Text goes to Rust as typed.
+- `MoneyInput`: text input, `inputMode="decimal"`, right-aligned `tabular-nums`, the currency
+  as text names it ("CLP"; "UF", never "CLF") as a `muted-foreground` suffix. Text goes to Rust as typed.
 - Field error: `text-xs text-destructive` line under the control with the `CircleAlert` icon;
   control gets `aria-invalid` and `aria-describedby` to it. Server `ApiError.fields` map to
   the same place.
 - Field hint: the control's `aria-describedby` names it, together with the error when there is one
-  *(approved, Design/DEC-1016)*.
+  *(approved, Design/DEC-1016)*. So it does a line under two fields, for both, and what stands beside
+  the control: `MoneyInput`'s currency, a count's unit. In this order: what stands beside it, the
+  hint, the error *(approved, M9/DEC-967)*.
 - Form-level error (no field): `role="alert"` block above the footer, `CircleAlert` +
   `text-destructive` text from the code → copy map (§9, never the raw code).
   It goes away when the field or line it points to is no longer shown *(approved, Design/DEC-1016)*.
+- **A refused save** *(approved, M9/DEC-967)*: focus goes to the first field with a problem, in the
+  form's order, whose message is read with it and is brought into view, whether the form or Rust
+  found it. When focus is in that field already (Enter), its message is announced instead; so
+  is a message that appears or changes under any field while it has focus. A refusal
+  that names no field is announced and focus stays. Focus the user moved while Rust answered stays
+  where they put it (§7.3 R6). A page's own target for a refusal wins.
 
 ### 7.2 States and feedback
 - **Loading:** one `muted-foreground` "Cargando…" line with `aria-busy` on the region; no spinners in rows or tables.

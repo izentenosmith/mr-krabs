@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { NotAvailable } from "@/components/NotAvailable";
@@ -152,9 +153,11 @@ function AccountForm({
     setValue,
     watch,
     formState: { errors, isSubmitting },
-  } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults });
+  } = useForm<FormValues>({ resolver: zodResolver(schema), shouldFocusError: false, defaultValues: defaults });
+  const { form, refused } = useRefusedFocus(isSubmitting);
   const [moved, setMoved] = useState(false);
   const save = useRef<HTMLButtonElement>(null);
+  const dayHintId = useId();
   const [archiving, setArchiving] = useState(false);
   // One write at a time: a save or an archive in flight locks the whole footer (R4).
   const busy = isSubmitting || archiving;
@@ -177,8 +180,9 @@ function AccountForm({
       applyServerErrors(err, setError, FIELD_MAP);
       // CONFLICT: focus on Guardar, wherever the submit came from (Enter in a field, ledger F8).
       if (ApiError.from(err).code === "CONFLICT") save.current?.focus();
+      else refused();
     }
-  });
+  }, refused);
 
   const archive = async () => {
     setArchiving(true);
@@ -209,7 +213,7 @@ function AccountForm({
   );
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+    <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
       <DialogBody>
       <Field label={t("accounts.name")} error={msg(errors.name?.message)}>
         <input className={controlClass} autoComplete="off" {...register("name")} />
@@ -304,14 +308,11 @@ function AccountForm({
       {isCard && (
         <div className="flex flex-col gap-4">
           <p className="text-sm font-medium">{t("accounts.card.section")}</p>
-          <Field label={t("accounts.card.limit")} error={msg(errors.creditLimit?.message)}>
+          <Field label={t("accounts.card.limit")} error={msg(errors.creditLimit?.message)} hint={base !== undefined && currency !== base ? t("accounts.card.limitHint") : undefined}>
             <MoneyInput currency={currency} {...register("creditLimit")} />
           </Field>
-          {base !== undefined && currency !== base && (
-            <p className="text-muted-foreground -mt-2 text-xs">{t("accounts.card.limitHint")}</p>
-          )}
           <div className="grid grid-cols-2 gap-4">
-            <Field label={t("accounts.card.statementDay")} error={msg(errors.statementDay?.message)}>
+            <Field label={t("accounts.card.statementDay")} describedBy={dayHintId} error={msg(errors.statementDay?.message)}>
               <select className={controlClass} {...register("statementDay")}>
                 <option value="">{t("accounts.card.notSet")}</option>
                 {DAYS.map((d) => (
@@ -321,7 +322,7 @@ function AccountForm({
                 ))}
               </select>
             </Field>
-            <Field label={t("accounts.card.dueDay")} error={msg(errors.dueDay?.message)}>
+            <Field label={t("accounts.card.dueDay")} describedBy={dayHintId} error={msg(errors.dueDay?.message)}>
               <select className={controlClass} {...register("dueDay")}>
                 <option value="">{t("accounts.card.notSet")}</option>
                 {DAYS.map((d) => (
@@ -332,7 +333,7 @@ function AccountForm({
               </select>
             </Field>
           </div>
-          <p className="text-muted-foreground -mt-2 text-xs">{t("accounts.card.dayHint")}</p>
+          <p id={dayHintId} className="text-muted-foreground -mt-2 text-xs">{t("accounts.card.dayHint")}</p>
           {base !== undefined && currency === base && (
             <Field label={t("accounts.card.usdSection")} error={msg(errors.linkedAccountId?.message)}>
               <select className={controlClass} {...register("linkedAccountId")}>

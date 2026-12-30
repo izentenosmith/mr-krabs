@@ -22,6 +22,9 @@ export function useInstallmentPreview(
   return useLivePreview(input, preview);
 }
 
+/** The schedule's columns, in order (`tx.form.preview.*`). */
+const COLUMNS = ["colNumber", "colMonth", "colAmount"] as const;
+
 /** The schedule's rows and the total line, all from Rust's `display` strings. */
 export function InstallmentSchedule({
   schedule,
@@ -40,6 +43,16 @@ export function InstallmentSchedule({
     <>
       <ScheduleRegion busy={busy}>
         <table className="w-full text-sm">
+          {/* Read, not seen: the text is hidden and not the row, which would stop being one in WebKit. */}
+          <thead>
+            <tr>
+              {COLUMNS.map((col) => (
+                <th key={col} scope="col" className="relative p-0">
+                  <span className="sr-only">{t(`tx.form.preview.${col}`)}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
           <tbody>
             {schedule.map((i) => (
               <tr key={i.number} className="h-7">
