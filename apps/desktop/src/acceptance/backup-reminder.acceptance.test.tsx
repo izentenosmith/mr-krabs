@@ -94,6 +94,8 @@ const goTo = async (link: string) => {
   await screen.findByRole("heading", { level: 2, name: link });
 };
 const announced = (text: string) => screen.queryAllByRole("status").filter((s) => s.textContent === text);
+/** Also in the part of the page an open dialog hides from screen readers. */
+const announcedAnywhere = (text: string) => screen.queryAllByRole("status", { hidden: true }).filter((s) => s.textContent === text);
 
 /** The window is hidden, and later shown again. */
 function windowShown(visible: boolean) {
@@ -352,6 +354,28 @@ describe("REQ-910 — the notice", () => {
     await settled();
     seen.disconnect();
     expect(refilled).toEqual([]);
+  });
+
+  // An open dialog hides the page from screen readers, so a text put there is not heard (Design/X-1033).
+  it("is announced once per launch, when the dialog that was open as it appeared closes", async () => {
+    status("2026-11-28", false);
+    await launch("/");
+    await settled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Nueva cuenta" })[0]!);
+    const dialog = await screen.findByRole("dialog");
+    expect(title().closest('[aria-hidden="true"]')).not.toBeNull();
+    windowShown(false);
+    status("2026-11-28", true);
+    windowShown(true);
+    await findNotice(OLD);
+    await settled();
+    expect(announcedAnywhere(OLD)).toHaveLength(0);
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // Found by role, so the region is one a screen reader can reach.
+    await waitFor(() => expect(announced(OLD)).toHaveLength(1));
   });
 
   it("axe finds nothing on the notice or the card", async () => {
