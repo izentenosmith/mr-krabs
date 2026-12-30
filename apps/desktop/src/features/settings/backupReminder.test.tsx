@@ -91,3 +91,24 @@ it("with the app left open past midnight, the notice appears when the new day ma
     vi.useRealTimers();
   }
 });
+
+it("due again in the same launch (an old backup restored), the notice shows but is not announced again", async () => {
+  const text = "El último respaldo es del 28 de noviembre de 2026, hace más de 30 días.";
+  const answer = (reminderDue: boolean) => {
+    api.backup.status.mockResolvedValue({ lastBackup: "2026-11-28", reminderDue });
+    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+  };
+  const announced = () => screen.queryAllByRole("status").filter((s) => s.textContent === text);
+  const link = () => screen.queryByRole("link", { name: "Ver en Ajustes" });
+  // A new launch: the tests above may have announced it already.
+  vi.resetModules();
+  const fresh = await import("@/acceptance/harness");
+  api.backup.status.mockResolvedValue({ lastBackup: "2026-11-28", reminderDue: true });
+  fresh.renderApp("/");
+  await waitFor(() => expect(announced()).toHaveLength(1));
+  answer(false);
+  await waitFor(() => expect(link()).not.toBeInTheDocument());
+  answer(true);
+  await waitFor(() => expect(link()).toBeInTheDocument());
+  expect(announced()).toHaveLength(0);
+});
