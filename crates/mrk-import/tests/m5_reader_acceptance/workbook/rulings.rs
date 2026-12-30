@@ -1,8 +1,8 @@
 //! The five rules of DEC-582, on workbooks written here. Every name and amount is invented.
 
 use super::headings::{
-    Given, IN, NONE, NOT, OUT, SAVED, as_answers, asking, asks, keys, known, labels, list, list_of,
-    proposals, read, read_exactly, wanted,
+    DEPENDS, Given, IN, NONE, NOT, OUT, SAVED, as_answers, asking, asks, keys, known, labels, list,
+    list_of, proposals, read, read_exactly, wanted,
 };
 use super::*;
 use pretty_assertions::assert_eq;
@@ -97,8 +97,14 @@ fn workbook_ac44_names_with_amounts_that_say_a_part_can_be_no_headings() {
     assert!(list.headings.iter().any(|h| h.key == "ahorro"));
     let read = read_exactly(&bytes, YEAR, &as_answers(&both));
     let labels = labels(&read.expect("a workbook").0);
-    let rows = ["Sueldo inventado", "Sueldos", "Ahorro", "Luz inventada"];
-    assert_eq!(labels, rows.map(|name| known(name, SheetPart::Income)));
+    let wanted = [
+        known("Sueldo inventado", SheetPart::Income),
+        known("Sueldos", SheetPart::Income),
+        // It says the other direction (DEC-585).
+        asks("Ahorro", Some(SheetPart::Income)),
+        known("Luz inventada", SheetPart::Income),
+    ];
+    assert_eq!(labels, wanted);
 }
 
 /// F161: an unknown word can turn round what the first one says.
@@ -480,4 +486,109 @@ fn workbook_ac42_one_month_with_another_remark_is_enough() {
     assert_eq!(proposals(&sheets), wanted(&[("tarjeta", None)]));
     let sheets = all_year(&[heading("GASTOS OTROS"), light()]);
     assert_eq!(proposals(&sheets), wanted(&[("gastos otros", None)]));
+}
+
+/// F189: one that says a part is no row of the opposite direction without a word (DEC-585).
+#[test]
+fn workbook_ac47_a_row_that_says_the_other_direction_asks() {
+    let own = |name| line(name, &[(4, "5")]);
+    let lines = [
+        heading("INGRESOS"),
+        pay(),
+        own("GASTOS"),
+        heading("COMIDA"),
+        light(),
+    ];
+    assert_eq!(asking(&all_year(&lines), &[]), ["GASTOS"]);
+    let asks_under = |first, name| {
+        let lines = [heading(first), water(), own(name)];
+        !asking(&all_year(&lines), &[]).is_empty()
+    };
+    for (first, name) in [
+        ("INGRESOS", "Ahorro"),
+        ("INGRESOS", "Gastos comunes"),
+        ("INGRESOS", "Otros gastos"),
+        ("GASTOS", "Ingreso inventado"),
+        ("AHORRO", "Sueldos"),
+    ] {
+        assert!(asks_under(first, name), "{first} / {name}");
+    }
+    for (first, name) in [
+        ("GASTOS", "Ahorro"),
+        ("AHORRO", "Gastos comunes"),
+        ("INGRESOS", "Sueldos"),
+        ("INGRESOS", "Reembolso de gastos"),
+        ("INGRESOS", "Comida"),
+    ] {
+        assert!(!asks_under(first, name), "{first} / {name}");
+    }
+}
+
+/// F190: two months with the same slip (DEC-585).
+#[test]
+fn workbook_ac47_months_that_lack_the_same_heading_prove_nothing() {
+    let written = [heading("INGRESOS"), pay(), heading("GASTOS"), light()];
+    let slip = [heading("INGRESOS"), pay(), gift()];
+    let sheets = |may: Vec<Line<'static>>| {
+        year(|month| match month {
+            3 | 4 => slip.to_vec(),
+            5 => may.clone(),
+            _ => written.to_vec(),
+        })
+    };
+    let asked = asking(&sheets(written.to_vec()), &[]);
+    assert_eq!(asked, ["Regalo inventado"]);
+    // A month with all its headings does.
+    let may = [&slip[..], &written[2..]].concat();
+    assert!(asking(&sheets(may), &[]).is_empty());
+    // Each lacks another one: only what lacks the same proves nothing.
+    let saved = || line("Fondo ficticio", &[(9, "3")]);
+    let whole = [&written[..], &[heading("AHORRO"), saved()]].concat();
+    let sheets = year(|month| match month {
+        3 => [&slip[..], &whole[4..]].concat(),
+        4 => [&slip[..], &whole[2..4]].concat(),
+        _ => whole.clone(),
+    });
+    assert!(asking(&sheets, &[]).is_empty());
+}
+
+/// F191: under one of the same part, everything is the same (DEC-585).
+#[test]
+fn workbook_ac47_a_heading_of_the_same_part_is_not_missing() {
+    let written = [heading("INGRESOS"), pay(), heading("GASTOS"), light()];
+    let march = [heading("INGRESOS"), pay(), heading("EGRESOS"), light()];
+    assert!(asking(&in_march(&march, &written), &[]).is_empty());
+    // With another part, it is.
+    let sheets = in_march(&march, &written);
+    assert_eq!(asking(&sheets, &[("egresos", SAVED)]), ["Luz inventada"]);
+    // One that depends on the row can be of any.
+    let twice = [&written[..], &[heading("GASTOS"), water()]].concat();
+    let march = [heading("INGRESOS"), pay(), gift()];
+    let asked = asking(&in_march(&march, &twice), &[("gastos", DEPENDS)]);
+    assert!(asked.contains(&"Regalo inventado".to_owned()), "{asked:?}");
+}
+
+/// F192: a heading that is there fewer times than in most months (DEC-585).
+#[test]
+fn workbook_ac47_a_heading_that_is_there_fewer_times_is_missing() {
+    let twice = [
+        heading("GASTOS"),
+        light(),
+        heading("INGRESOS"),
+        pay(),
+        heading("GASTOS"),
+        water(),
+    ];
+    let once = [&twice[..4], &[gift()]].concat();
+    let given = [("gastos", OUT)];
+    let asked = asking(&in_march(&once, &twice), &given);
+    assert_eq!(asked, ["Regalo inventado"]);
+    let two_slips = year(|month| match month {
+        3 | 4 => once.clone(),
+        _ => twice.to_vec(),
+    });
+    assert_eq!(asking(&two_slips, &given), ["Regalo inventado"]);
+    // More times than the others lacks nothing.
+    let more = [&twice[..], &[gift()]].concat();
+    assert!(asking(&in_march(&more, &twice[..4]), &given).is_empty());
 }

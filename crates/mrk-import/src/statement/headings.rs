@@ -5,9 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::entries::{Entry, Place};
 use super::formulas::Refers;
-use super::words::{
-    begins_with_a_part, has_unknown_words, is_called_a_sum, part_proposed, part_said,
-};
+use super::words::{first_part, has_unknown_words, is_called_a_sum, part_proposed, part_said};
 use super::{HeadingAnswer, HeadingAnswers, SheetPart};
 
 /// What a line has beside its name.
@@ -84,7 +82,7 @@ impl Headings {
             let is_rejected = answer == Some(&Some(HeadingAnswer::NotHeading));
             let is_chosen = answer.is_some() && !is_rejected && seen.something == 0;
             let is_heading = seen.is_heading(key) || is_chosen;
-            let says_a_part = seen.looks_like_heading && begins_with_a_part(key);
+            let says_a_part = seen.looks_like_heading && first_part(key).is_some();
             let heading = Heading {
                 said: seen.said(key).filter(|_| is_heading),
                 // Once it has a part, its own amounts keep it.

@@ -12,7 +12,7 @@ use super::formulas::Refers;
 use super::grid::Line;
 use super::headings::is_plain;
 use super::sums::{SumOfRows, Tally};
-use super::words::is_called_a_sum;
+use super::words::{first_part, is_called_a_sum};
 
 /// The rows under a heading, or those that no heading has.
 pub(super) struct Section<'a> {
@@ -258,7 +258,15 @@ impl<'e, 'a> Sections<'e, 'a> {
         parts.chain([&self.of_section, &self.of_sheet])
     }
 
+    /// Whether its name says a part of the other direction (DEC-585).
+    fn is_of_other_direction(&self, entry: &Entry) -> bool {
+        let is_income = |part: SheetPart| part == SheetPart::Income;
+        let parts = first_part(&entry.short_key).zip(self.open.part);
+        parts.is_some_and(|(said, of_section)| is_income(said) != is_income(of_section))
+    }
+
     pub(super) fn row(&mut self, entry: &Entry<'a>, is_unsure: bool, may_be_sum: bool) {
+        let is_unsure = is_unsure || self.is_of_other_direction(entry);
         for tally in self.tallies_of_open() {
             tally.add(entry, may_be_sum);
         }
