@@ -16,6 +16,7 @@ import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
 import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
 import { addMonths } from "@/lib/period";
+import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
@@ -546,5 +547,33 @@ describe("X-214: a cut group name in Gastos por grupo shows a tooltip (DEC-247, 
     fireEvent.mouseOver(link);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+describe("A1 — axe on Resumen (REQ-908)", () => {
+  it("the chart with a month's tooltip open", async () => {
+    renderApp("/");
+    const group = await plot();
+    act(() => group.focus());
+    fireEvent.keyDown(group, { key: "ArrowLeft" });
+    screen.getByRole("tooltip");
+    await expectNoAxeViolations();
+  });
+
+  it("the table view", async () => {
+    renderApp("/");
+    await plot();
+    fireEvent.click(screen.getByRole("radio", { name: "Tabla" }));
+    await screen.findByRole("table", { name: /^Flujo de caja/ });
+    await expectNoAxeViolations();
+  });
+
+  it("the cash flow error, with spending not available", async () => {
+    api.report.cashFlow.mockRejectedValue(new ApiError("INTERNAL", "x"));
+    api.report.spending.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"));
+    renderApp("/");
+    await screen.findByRole("button", { name: "Reintentar" });
+    await screen.findByText("Aún no disponible");
+    await expectNoAxeViolations();
   });
 });
