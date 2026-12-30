@@ -15,6 +15,8 @@ use pretty_assertions::assert_eq;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+#[path = "sync_exchange/form_saves.rs"]
+mod form_saves;
 #[path = "sync_exchange/mac.rs"]
 mod mac;
 #[path = "sync_exchange/measure.rs"]
