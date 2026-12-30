@@ -26,10 +26,10 @@ use crate::import_places::{LabelKey, Places, SheetCell, key_of, key_of_row, kind
 use crate::import_read::{HEADINGS_MISSING, ImportFile, YEAR_EMPTY, open_import_file, refused};
 use crate::import_review::new_row;
 use crate::import_review_read::show_all;
-use crate::imports::{ImportRun, issue_dto};
+use crate::imports::issue_dto;
 use crate::rules::Categories;
 use crate::support::{command, field_error, from_wire, new_id, wire};
-use crate::{ApiError, App, ErrorCode};
+use crate::{ApiError, App, ErrorCode, ImportRun};
 
 /// The most that all its amounts can add up to, so that no sum of them is too large.
 const MAX_TOTAL: i128 = 1 << 60;

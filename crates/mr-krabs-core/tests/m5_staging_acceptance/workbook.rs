@@ -1135,7 +1135,15 @@ fn workbook_ac24_a_category_deleted_closes_the_review_that_uses_it() {
     let mine = label(MARKET, "expense", "expense", Some(id.clone()));
     let book = env.update(&book, json!({ "labels": [mine] }));
     assert_eq!(book["batch"]["isPrepared"], true);
-    env.ok("category_delete", json!({ "input": { "id": id } }));
+    // While a row has it, it can't be deleted alone.
+    let delete = json!({ "input": { "id": id } });
+    env.refused("category_delete", delete.clone());
+    for row in env.rows(&book["batch"]) {
+        if row["categoryId"] == id {
+            env.patch(&book, &row, json!({ "categoryId": food() }));
+        }
+    }
+    env.ok("category_delete", delete);
     let listed = env.list();
     let listed = listed.iter().find(|b| b["id"] == book["batch"]["id"]);
     assert_eq!(listed.unwrap()["isPrepared"], false);
