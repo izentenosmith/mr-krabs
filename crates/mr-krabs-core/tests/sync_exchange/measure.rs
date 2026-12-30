@@ -1,6 +1,7 @@
 //! How long the exchange takes with a large ledger (REQ-719). It prints the times and checks no
 //! limit, because a slow machine would fail it. The owner's limits for one call (DEC-732): 0.5 s in
-//! normal use, 2 s while a Mac joins. On 2026-12-28 the slowest took 0.35 s and 1.6 s.
+//! normal use, 2 s while a Mac joins. On 2026-12-30 the slowest took 0.35 s and 0.85 s, with hidden
+//! parts too.
 //!
 //! `cargo test --release --locked -p mr-krabs-core --test sync_exchange -- --ignored --nocapture
 //! --test-threads=1 time_of`
@@ -16,13 +17,21 @@ use super::mac::{Mac, couple, food};
 use super::visibility::{details, home};
 
 /// An expense of 1.000 on `account` for each of `rows`, logged as the app logs one: an entry and its
-/// two postings, and the two members' shares when `is_split`. The entry's memo is `note`.
+/// two postings, and the two members' shares and who paid when `is_split`. The entry's memo is `note`.
 fn spend_many(mac: &Mac, account: &str, rows: Range<u64>, note: &str, is_split: bool) {
     let mut raw = mac.raw();
     raw.ensure_local_device().unwrap();
     raw.set_now_ms(Some(mac.now() + 1_000));
     let (food, text) = (food(), "x".repeat(20));
     let members = mac.lines("SELECT id FROM member ORDER BY id");
+    let owner = mac.text(&format!(
+        "SELECT owner_member_id FROM account WHERE id = '{account}'"
+    ));
+    let payer = if is_split {
+        format!("'{owner}'")
+    } else {
+        "NULL".to_owned()
+    };
     let tx = raw.connection().unchecked_transaction().unwrap();
     let add = |entity: &str, id: &str, sql: &str| {
         raw.track(&tx, entity, id, Visibility::Household, |tx| {
@@ -38,8 +47,10 @@ fn spend_many(mac: &Mac, account: &str, rows: Range<u64>, note: &str, is_split: 
             "journal_entry",
             &entry,
             &format!(
-                "INSERT INTO journal_entry (id, entry_date, description, memo, hlc, hlc_device)
-                 VALUES ('{entry}', '2026-{:02}-{:02}', '{text}', '{note}', 0, '')",
+                "INSERT INTO journal_entry (id, entry_date, description, memo, payer_member_id,
+                     hlc, hlc_device)
+                 VALUES ('{entry}', '2026-{:02}-{:02}', '{text}', '{note}', {payer},
+                     0, '')",
                 1 + n % 12,
                 1 + n % 28
             ),
@@ -169,15 +180,14 @@ fn time_of_sending_2_000_hidden_parts_among_20_000_transactions() {
     send_all("joining, 2,000 of 20,000 with a hidden part", &a, &b);
     let hidden = b.lines("SELECT entry_id FROM posting WHERE leg = 'hidden' ORDER BY entry_id");
     assert_eq!(hidden.len(), 2_000);
-    for (what, from, to, entries) in [
-        ("300 changed by the owner", &a, &b, &hidden[..300]),
-        ("300 changed by the other", &b, &a, &hidden[300..600]),
-    ] {
-        for entry in entries {
-            let changes = json!({ "description": "corregida" });
-            from.ok("tx_edit_details", details(from, entry, changes));
-        }
-        send_all(what, from, to);
+    let changes = json!({ "description": "corregida" });
+    for entry in &hidden[..300] {
+        a.edit(entry, changes.clone());
     }
+    send_all("300 changed by the owner", &a, &b);
+    for entry in &hidden[300..600] {
+        b.ok("tx_edit_details", details(&b, entry, changes.clone()));
+    }
+    send_all("300 changed by the other", &b, &a);
     assert_eq!(a.shared(), b.shared());
 }
