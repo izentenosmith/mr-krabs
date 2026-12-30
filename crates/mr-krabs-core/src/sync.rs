@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use mrk_domain::{
     Leg, StoredLeg, normalize_name, roles, validate_balanced, validate_civil_date, validate_period,
 };
-use mrk_money::parse_rate_stored;
+use mrk_money::{is_within_limit, parse_rate_stored};
 use mrk_store::{EntryRow, EntryShareRow, Write};
 use mrk_sync::wire::{FORMAT, Payload, Row, State, Value};
 use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, Position, SyncEngine, SyncError};
@@ -392,6 +392,10 @@ fn is_valid(row: &Row) -> bool {
         let is_empty = |name: &&str| value(name) == Some(&Value::Null);
         text("kind") == "credit_card" || of_cards.iter().all(is_empty)
     };
+    let is_limited = |name: &str| match value(name) {
+        Some(Value::Int(minor)) => is_within_limit(*minor),
+        _ => true,
+    };
     let is_short = |name: &str, most: usize| text(name).chars().count() <= most;
     let is_name = |name: &str, most: usize| !text(name).trim().is_empty() && is_short(name, most);
     // Nobody logged the default rows (ADR-0008). Any other row was made by someone.
@@ -415,6 +419,7 @@ fn is_valid(row: &Row) -> bool {
                     && !is_full_number(text("number_mask"))
                     && is_short("usual_split_json", USUAL_SPLIT_MAX)
                     && is_card_or_plain()
+                    && is_limited("credit_limit_minor")
             }
             "category" => {
                 is_placed()

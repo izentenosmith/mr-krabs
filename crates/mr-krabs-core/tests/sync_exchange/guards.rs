@@ -2804,3 +2804,30 @@ fn a_link_in_the_bytes_doesnt_tell_whether_a_card_has_a_hidden_one() {
         exchange(&a, &b);
     }
 }
+
+/// F99, DEC-771. Every amount that is received has the limit, not only an entry's.
+#[test]
+fn a_budget_or_a_card_limit_over_the_limit_is_malformed() {
+    let (a, b) = home("f99");
+    let more = json!({ "kind": "credit_card", "creditLimit": clp("1000"), "statementDay": 20,
+        "dueDay": 5 });
+    let card = account_of(&b, &b.me(), "Tarjeta", "shared_full", more);
+    b.budget("2026-11", &food(), "household", "50000");
+    let line = b.text("SELECT id FROM budget_line");
+    for (n, (id, field)) in [(&card, "credit_limit_minor"), (&line, "amount_minor")]
+        .into_iter()
+        .enumerate()
+    {
+        for (amount, is_taken) in [(MAX_AMOUNT_MINOR, true), (MAX_AMOUNT_MINOR + 1, false)] {
+            let to = a.twin(&format!("f99-{n}-{is_taken}"));
+            let answer = craft(&b, &to, |batch, _| {
+                row(batch, id)["fields"][field][0] = json!(amount);
+            });
+            assert_eq!(
+                answer.err(),
+                (!is_taken).then_some(SyncError::Malformed),
+                "{field}"
+            );
+        }
+    }
+}

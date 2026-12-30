@@ -1038,17 +1038,17 @@ fn text<'r>(row: &'r Row, field: &str) -> Option<&'r str> {
     }
 }
 
-/// A live entry with an amount over the limit (DEC-771): one from before there was a limit. It
-/// isn't sent, and the other Mac takes none. A deleted one adds nothing to a balance, so it goes.
+/// A live entry or budget line with an amount over the limit (DEC-771): one from before there was a
+/// limit. It isn't sent, and the other Mac takes none. A deleted one adds nothing, so it goes.
 fn is_over_limit(rows: &[Row]) -> bool {
     let is_large = |r: &Row| {
         let amount = r.fields.get("amount_minor").map(|f| &f.value);
         matches!(amount, Some(Value::Int(minor)) if !is_within_limit(*minor))
     };
     rows.first().is_some_and(|entry| !is_dead(entry))
-        && rows
-            .iter()
-            .any(|r| r.table == "posting" && !is_dead(r) && is_large(r))
+        && rows.iter().any(|r| {
+            ["posting", "budget_line"].contains(&r.table.as_str()) && !is_dead(r) && is_large(r)
+        })
 }
 
 fn is_dead(row: &Row) -> bool {
