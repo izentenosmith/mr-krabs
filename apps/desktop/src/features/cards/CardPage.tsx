@@ -7,6 +7,7 @@ import { api, ApiError, type CardPlanDto, type NewTxInput, type TxDetailDto } fr
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { LoadError } from "@/components/LoadError";
+import { MemberDot } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { AccountDialogContainer } from "@/features/accounts/AccountDialogContainer";
@@ -20,6 +21,7 @@ import { isNotImplemented } from "@/lib/api-errors";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 import { takeTitleFocusRequest } from "@/lib/page-focus";
 import { today } from "@/lib/period";
+import { cn } from "@/lib/utils";
 
 import { CardTiles, PlansCard, UsdSection } from "./CardSummaryView";
 
@@ -55,6 +57,9 @@ export function CardPage({ accountId }: { accountId: string }) {
   });
 
   const account = detail.data?.account;
+  // A personal card says whose it is, once there are two members (cards.md "M3").
+  const members = dialogData.household.status === "ready" ? dialogData.household.members : [];
+  const owner = account?.scope === "personal" && members.length > 1 ? members.find((m) => m.id === account.ownerMemberId) : undefined;
   const isGone =
     (detail.isError && gone(detail.error)) ||
     (account !== undefined && (account.kind !== "credit_card" || account.isArchived)) ||
@@ -162,11 +167,20 @@ export function CardPage({ accountId }: { accountId: string }) {
 
   return (
     <section className="flex flex-col gap-6">
-      <header className="flex min-h-11 flex-wrap items-center gap-3">
-        <div className="flex min-w-0 flex-col">
-          <h2 ref={title} tabIndex={-1} {...CUT_ROW} className="text-xl font-semibold focus-visible:outline-hidden">
-            <CutText className="block">{account?.name ?? t("accounts.card.section")}</CutText>
-          </h2>
+      <header {...CUT_ROW} className="flex min-h-11 flex-wrap items-center gap-3">
+        {/* Takes the room the controls leave: long names are cut, the owner's first, and never make them wrap. */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex items-baseline gap-2">
+            <h2 ref={title} tabIndex={-1} className={cn("shrink-0 text-xl font-semibold focus-visible:outline-hidden", owner ? "max-w-[calc(100%-4rem)]" : "max-w-full")}>
+              <CutText className="block">{account?.name ?? t("accounts.card.section")}</CutText>
+            </h2>
+            {owner && (
+              <span className="text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-sm">
+                <MemberDot color={owner.color} />
+                <CutText>{owner.displayName}</CutText>
+              </span>
+            )}
+          </div>
           {account && (account.institution || account.numberMask) && (
             <p className="text-muted-foreground text-sm">
               {[account.institution, account.numberMask && `••${account.numberMask}`].filter(Boolean).join(" · ")}

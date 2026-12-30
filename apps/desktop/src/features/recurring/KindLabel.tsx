@@ -1,4 +1,4 @@
-import { ArrowLeftRight, CalendarClock, CreditCard, HandCoins, Receipt, RefreshCw, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Banknote, CalendarClock, CreditCard, Receipt, RefreshCw, type LucideIcon } from "lucide-react";
 import type { RecurringKind } from "@mr-krabs/api-client";
 
 import { cn } from "@/lib/utils";
@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 export const kindIcon: Record<RecurringKind | "card" | "installment", LucideIcon> = {
   bill: Receipt,
   subscription: RefreshCw,
-  income: HandCoins,
+  income: Banknote,
   transfer: ArrowLeftRight,
   card: CreditCard,
   installment: CalendarClock,

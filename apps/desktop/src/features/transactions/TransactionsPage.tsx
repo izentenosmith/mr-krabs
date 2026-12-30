@@ -75,10 +75,9 @@ const NO_ROWS: TxRowDto[] = [];
 
 /**
  * The open dialog; `key` identifies one opening so late answers can't touch a newer one. `byId`:
- * opened from `?entryId=`, its detail still loading while `detail` is undefined. `returnTo`:
- * opened by ⌘N, the control a cancel gives focus back to.
+ * opened from `?entryId=`, its detail still loading while `detail` is undefined.
  */
-type OpenDialog = ({ mode: "create"; returnTo?: HTMLElement | null } | { mode: "edit"; detail: TxDetailDto; byId?: false } | { mode: "edit"; detail?: TxDetailDto; byId: true }) & {
+type OpenDialog = ({ mode: "create" } | { mode: "edit"; detail: TxDetailDto; byId?: false } | { mode: "edit"; detail?: TxDetailDto; byId: true }) & {
   key: number;
 };
 
@@ -175,6 +174,8 @@ export function TransactionsPage({
   // A category still being named hides the whole line, so the member alone never understates it.
   const drillWaiting = categoryId !== undefined && category === undefined;
   const lineShown = !!onClearDrillDown && !drillWaiting && (drillShown || member !== undefined);
+  // What "Quitar filtro" clears: the account select keeps its choice (DEC-61).
+  const isFiltered = listMemberId !== undefined || Object.values(filter).some((v) => v !== undefined);
   const clearDrillDown = () => {
     onClearDrillDown?.();
     title.current?.focus(); // the line goes away: focus isn't lost with it
@@ -211,19 +212,40 @@ export function TransactionsPage({
     el?.focus();
     return !!el;
   });
-  const focusNuevo = () => (nuevo.current?.disabled ? title.current : nuevo.current)?.focus();
-  /** `wrote`: a save or delete armed `focusAfter`, which moves focus once the list refetches (R6). */
+  const nuevoOrTitle = () => (nuevo.current?.disabled ? title.current : nuevo.current);
+  const focusNuevo = () => nuevoOrTitle()?.focus();
+  // The control the open dialog came from; none when a link on another page opened it.
+  const opener = useRef<HTMLElement | null>(null);
+  const active = () => (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  // Where focus goes once no dialog is left. Given while one is still on screen, its focus trap
+  // takes it back and it is lost to the page's body with the dialog (X-1018).
+  const focusOnceClosed = useRef<(() => HTMLElement | null) | null>(null);
+  const isDialogOpen = dialog !== null || ruleOffer.start !== null;
+  useEffect(() => {
+    const target = focusOnceClosed.current;
+    if (isDialogOpen || !target) return;
+    focusOnceClosed.current = null;
+    // After the press that closed it, and only if nothing took focus meanwhile (R10): a toast doesn't
+    // count, the one whose action opened the dialog is leaving. The list may be scrolled: it keeps
+    // its place.
+    setTimeout(() => {
+      const held = document.activeElement;
+      if (held !== document.body && !held?.closest("[data-sonner-toast]")) return;
+      const to = target();
+      (to?.isConnected ? to : nuevoOrTitle())?.focus({ preventScroll: true });
+    }, 0);
+  });
+  /** `wrote`: a save or delete, which then arms `focusAfter` to move focus once the list refetches (R6). */
   const close = (key: number, wrote = false) => {
-    if (dialog?.key === key && dialog.mode === "edit" && dialog.byId) {
-      // Opened by a link on another page: that opener is gone, so a cancel goes to Nuevo (R11 c),
-      // and the param goes, replacing history (R12).
-      onEntryDone?.();
-      if (!wrote) setTimeout(() => focusNuevo(), 0);
-    } else if (dialog?.key === key && dialog.mode === "create" && dialog.returnTo) {
-      // It may be scrolled out of view (the list keeps its place) or gone with its row.
-      const to = dialog.returnTo;
-      setTimeout(() => (to.isConnected ? to : nuevo.current)?.focus({ preventScroll: true }), 0);
-    } else if (lastOpen.current === key) focusAfter.closed(); // back to the opener (R11 b)
+    if (dialog?.key === key) {
+      if (dialog.mode === "edit" && dialog.byId) onEntryDone?.(); // the param goes, replacing history (R12)
+      // Back to the opener (R11 b). When it is gone, or never had focus: the title while a write's
+      // refetch runs (R6), else Nuevo (R11 c).
+      const from = opener.current;
+      const to = from?.isConnected && from !== document.body ? from : wrote ? title.current : nuevoOrTitle();
+      focusAfter.opened(to); // `arm` moves focus on only from here
+      focusOnceClosed.current = () => to;
+    }
     setDialog((d) => (d?.key === key ? null : d));
   };
 
@@ -233,7 +255,7 @@ export function TransactionsPage({
   useEffect(() => {
     if (!entryId) return;
     let live = true;
-    focusAfter.opened();
+    opener.current = null;
     const key = ++lastOpen.current;
     setDialog({ mode: "edit", byId: true, key });
     void (async () => {
@@ -246,11 +268,11 @@ export function TransactionsPage({
         if (live && key === lastOpen.current) setDialog({ mode: "edit", byId: true, detail, key });
       } catch (raw) {
         if (!live || key !== lastOpen.current) return;
+        focusOnceClosed.current = nuevoOrTitle;
         setDialog((d) => (d?.key === key ? null : d));
         onEntryDone?.();
         if (ApiError.from(raw).code === "NOT_FOUND") toast.error(t("settleUp.entryNotFound"));
         else toastError(raw);
-        setTimeout(() => focusNuevo(), 0);
       }
     })();
     return () => void (live = false);
@@ -258,10 +280,11 @@ export function TransactionsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryId]);
 
-  const openCreate = (returnTo?: HTMLElement | null) => {
+  /** `from` is named, not read from the page: a press gives a button no focus in the Mac app's engine. */
+  const openCreate = (from: HTMLElement | null) => {
     ruleOffer.close();
-    focusAfter.opened(returnTo ?? undefined);
-    setDialog({ mode: "create", returnTo, key: ++lastOpen.current });
+    opener.current = from;
+    setDialog({ mode: "create", key: ++lastOpen.current });
   };
 
   // ⌘N does what Nuevo does, once Nuevo can be pressed. A cancel gives focus back to the page's
@@ -269,16 +292,16 @@ export function TransactionsPage({
   const newTxAsked = useNewTxAsked();
   useEffect(() => {
     if (!newTxAsked || !treesSettled || !takeNewTx() || notAvailable) return;
-    const active = document.activeElement;
-    const isControl = active instanceof HTMLElement && active !== title.current && section.current?.contains(active);
-    openCreate(isControl ? active : nuevo.current);
+    const from = active();
+    const isControl = from && from !== title.current && section.current?.contains(from);
+    openCreate(isControl ? from : nuevo.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per ⌘N
   }, [newTxAsked, treesSettled]);
 
   const open = async (row: TxRowDto) => {
     takeNewTx(); // the row is the later request: a ⌘N still waiting is dropped
     ruleOffer.close();
-    focusAfter.opened();
+    opener.current = active();
     const key = ++lastOpen.current;
     try {
       const [detail] = await Promise.all([
@@ -308,8 +331,8 @@ export function TransactionsPage({
   const saveDetails = async (target: OpenDialog, input: TxEditDetailsInput) => afterSave(target, await api.tx.editDetails(input));
 
   const afterSave = (target: OpenDialog, saved: TxDetailDto) => {
-    focusAfter.arm(saved.id, focusNuevo);
     close(target.key, true);
+    focusAfter.arm(saved.id, focusNuevo);
     void refresh();
     ruleOffer.withdraw();
     const before = target.mode === "edit" ? target.detail?.categoryId : undefined;
@@ -324,15 +347,15 @@ export function TransactionsPage({
   // to the page control that had it, else to Nuevo.
   const lastFocus = useRef<HTMLElement | null>(null);
   const closeRule = () => {
+    focusOnceClosed.current = () => lastFocus.current;
     ruleOffer.close();
-    setTimeout(() => (lastFocus.current?.isConnected ? lastFocus.current.focus() : focusNuevo()), 0);
   };
 
   const remove = (key: number, detail: TxDetailDto) =>
     txDelete.remove(detail, () => {
       ruleOffer.withdraw();
-      focusAfter.arm(detail.id, focusNuevo);
       close(key, true);
+      focusAfter.arm(detail.id, focusNuevo);
     });
 
   return (
@@ -344,8 +367,9 @@ export function TransactionsPage({
         if (e.currentTarget.contains(e.target)) lastFocus.current = e.target;
       }}
     >
+      {/* One row inside the window: the account select gives way first, and cuts its text (SB-1). */}
       <header className="flex h-11 items-center gap-3">
-        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+        <h2 ref={title} tabIndex={-1} className="shrink-0 text-xl font-semibold focus-visible:outline-hidden">
           {t("tx.title")}
         </h2>
         <label htmlFor="tx-filter" className="sr-only">
@@ -355,7 +379,7 @@ export function TransactionsPage({
           id="tx-filter"
           value={accountId ?? ""}
           onChange={(e) => onAccountIdChange(e.target.value || undefined)}
-          className="border-input focus-visible:ring-ring/50 ml-auto h-9 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+          className="border-input focus-visible:ring-ring/50 ml-auto h-9 min-w-0 truncate rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
         >
           <option value="">{t("tx.allAccounts")}</option>
           <AccountOptions accounts={filterOptions} />
@@ -369,7 +393,7 @@ export function TransactionsPage({
               id="tx-member"
               value={memberId ?? ""}
               onChange={(e) => onMemberIdChange(e.target.value || undefined)}
-              className="border-input focus-visible:ring-ring/50 h-9 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+              className="border-input focus-visible:ring-ring/50 h-9 max-w-40 shrink-0 truncate rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
             >
               <option value="">{t("tx.member.all")}</option>
               <MemberOptions members={members} />
@@ -380,7 +404,7 @@ export function TransactionsPage({
           query={{ view, accountId, memberId: listMemberId, ...filter }}
           locked={notAvailable || list.isPending || rows.length === 0}
         />
-        <Button ref={nuevo} onClick={() => openCreate()} disabled={notAvailable || !treesSettled}>
+        <Button ref={nuevo} onClick={() => openCreate(nuevo.current)} disabled={notAvailable || !treesSettled}>
           <Plus aria-hidden />
           {t("tx.new")}
         </Button>
@@ -413,7 +437,7 @@ export function TransactionsPage({
         supportFailure ? null : (
           <LoadError error={list.error} onRetry={() => void list.refetch()} />
         )
-      ) : rows.length === 0 && member !== undefined ? (
+      ) : rows.length === 0 && isFiltered ? (
         <StateBlock icon={Inbox} title={t("tx.member.noRows")}>
           <Button variant="ghost" size="sm" onClick={clearDrillDown}>
             {t("tx.clearFilter")}

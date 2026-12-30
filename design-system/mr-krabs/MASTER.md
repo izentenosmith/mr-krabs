@@ -908,6 +908,10 @@ these rules apply. R4's rule for a button that started a write holds on every pa
   (Enter on a plot). It swaps to "Cargando…" only when the inputs were changed from a control
   outside it (a stepper, a toggle). A page that keeps data in other cases says so. Reads and
   writes never pause offline (M2/DEC-69).
+  *(approved, Design/DEC-1047)*: when the local date changes while the app is open, the page's reads
+  are asked again once and what is marked as today moves with it. The shown period, open forms,
+  focus and a preview the user is about to confirm stay; what the user asked for with a button is
+  not asked again.
 
 **Focus that a refetch, a removal or a navigation would lose**
 

@@ -6,12 +6,12 @@ export const PREVIEW_DEBOUNCE_MS = 300;
 
 /**
  * A live preview's state. `busy` marks an answer kept on screen while the one for newer input
- * is asked; `last` is the last good answer, kept under a refusal (the split editor shows it).
+ * is asked. A refusal keeps no earlier answer (Design/DEC-1009).
  */
 export type LivePreview<D> =
   | { status: "empty" }
   | { status: "ready"; data: D; busy: boolean }
-  | { status: "invalid" | "notAvailable" | "error"; busy: boolean; last?: D; fields?: FieldErrors | null };
+  | { status: "invalid" | "notAvailable" | "error"; busy: boolean; fields?: FieldErrors | null };
 
 /**
  * A preview command for the input being typed (the installment schedule, the split). `input`
@@ -23,12 +23,10 @@ export function useLivePreview<I, D>(input: I | null, ask: ((input: I) => Promis
   const [state, setState] = useState<LivePreview<D>>({ status: "empty" });
   const key = input && ask ? JSON.stringify(input) : null;
   const asked = useRef<string | null>(null);
-  const last = useRef<D | undefined>(undefined);
 
   useEffect(() => {
     asked.current = key;
     if (key === null || !ask) {
-      last.current = undefined;
       setState({ status: "empty" });
       return;
     }
@@ -37,7 +35,6 @@ export function useLivePreview<I, D>(input: I | null, ask: ((input: I) => Promis
       ask(JSON.parse(key) as I).then(
         (data) => {
           if (asked.current !== key) return;
-          last.current = data;
           setState({ status: "ready", data, busy: false });
         },
         (raw: unknown) => {
@@ -46,7 +43,6 @@ export function useLivePreview<I, D>(input: I | null, ask: ((input: I) => Promis
           setState({
             status: code === "VALIDATION" ? "invalid" : code === "NOT_IMPLEMENTED" ? "notAvailable" : "error",
             busy: false,
-            last: last.current,
             fields,
           });
         },

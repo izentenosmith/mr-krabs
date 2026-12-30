@@ -1053,12 +1053,30 @@ describe("X-214: a cut card name in the page title shows a tooltip (DEC-247, DEC
     expect(heading.querySelector("[title]")).toBeNull();
     fireEvent.mouseOver(leafWith(long, heading));
     expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
-    fireEvent.mouseLeave(heading);
+    // The title's row is the whole header: its buttons are the row's controls (MASTER §5.1).
+    fireEvent.mouseLeave(heading.closest("header")!);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Tab" });
     act(() => heading.focus());
     expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+  });
+
+  it("Design P4: keyboard focus on the header's controls shows the cut title and the cut owner", async () => {
+    const owner = { id: "m2", displayName: "Pareja Prueba de Nombre Larguísimo", color: "member_b" };
+    const boot = await api.app.bootstrap();
+    api.app.bootstrap.mockResolvedValue({ ...boot, members: [...boot.members, owner] });
+    const named = { ...card, name: long, scope: "personal" as const, ownerMemberId: "m2" };
+    api.account.get.mockResolvedValue(detailOf(named));
+    cut.add(long);
+    cut.add(owner.displayName);
+    renderAt("/cards/k1");
+    await screen.findByText(owner.displayName);
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("link", { name: "Ver movimientos" }).focus());
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(long);
+    expect(tip).toHaveTextContent(owner.displayName);
   });
 
   it("AC4 edge: a title that fits shows none", async () => {
@@ -1067,5 +1085,76 @@ describe("X-214: a cut card name in the page title shows a tooltip (DEC-247, DEC
     fireEvent.mouseOver(heading);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+// ---------- Design alignment (REQ-1007) ----------
+
+describe("Design P4 — card page", () => {
+  const cut = stubCut();
+  const plansTable = () => screen.findByRole("table", { name: "Cuotas pendientes" });
+
+  it("SC-9: a long purchase and category are cut, and the row's one tooltip lists both by column", async () => {
+    const long = "Refrigerador de dos puertas con dispensador de agua";
+    const group = "Electrodomésticos y equipamiento de la casa";
+    api.card.summary.mockResolvedValue(cardSummary({ plans: [plan("p1", long)] }));
+    api.category.tree.mockImplementation(async (q: { kind?: string }) => (q.kind === "income" ? [] : [node("c1", group)]));
+    cut.add(long).add(group);
+    renderAt("/cards/k1");
+    const table = await plansTable();
+    await within(table).findByText(group);
+    const button = within(table).getByRole("button", { name: `Ver compra ${long}, 12 de noviembre de 2026` });
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => button.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(`Compra: ${long}Categoría: ${group}`);
+    // The date is not part of what is cut.
+    expect(leafWith(long, table)).toHaveClass("truncate");
+    expect(within(button).getByText("12 de noviembre")).not.toHaveClass("truncate");
+  });
+
+  it("SC-10, SC-13: column headers are weight 500 and card titles 16/24, 600", async () => {
+    renderAt("/cards/k1");
+    const table = await plansTable();
+    for (const th of within(table).getAllByRole("columnheader")) expect(th).toHaveClass("font-medium");
+    for (const name of [/Sección en dólares/, "Cuotas pendientes"])
+      expect(screen.getByRole("heading", { level: 3, name })).toHaveClass("text-base", "font-semibold");
+  });
+
+  describe("SC-11: the owner after the title", () => {
+    const pareja = { id: "m2", displayName: "Pareja Prueba", color: "member_b" };
+    const own = (extra: Partial<AccountDto>) =>
+      api.account.get.mockImplementation(async () => detailOf({ ...card, scope: "personal", ownerMemberId: "m2", ...extra }));
+    const withTwo = async () => {
+      const boot = await api.app.bootstrap();
+      api.app.bootstrap.mockResolvedValue({ ...boot, members: [...boot.members, pareja] });
+    };
+    const header = async () => (await title()).closest("header")!;
+
+    it("a personal card shows its owner's dot and name, outside the title's own name", async () => {
+      await withTwo();
+      own({});
+      renderAt("/cards/k1");
+      const h = await header();
+      expect(within(h).getByText("Pareja Prueba")).toBeInTheDocument();
+      expect(h.querySelector(".bg-member-b")).toHaveAttribute("aria-hidden", "true");
+    });
+
+    it("a household card, or a single member, shows none", async () => {
+      own({});
+      renderAt("/cards/k1");
+      expect(within(await header()).queryByText("Pareja Prueba")).not.toBeInTheDocument();
+      cleanup();
+      await withTwo();
+      own({ scope: "household", ownerMemberId: null });
+      renderAt("/cards/k1");
+      expect((await header()).querySelector("[class*=bg-member]")).toBeNull();
+    });
+  });
+
+  it("SA-25: 'Agregar tasas' is drawn as the app's links, with its focus ring", async () => {
+    const base = cardSummary();
+    api.card.summary.mockResolvedValue(cardSummary({ linked: { ...base.linked!, state: "noRate" } }));
+    renderAt("/cards/k1");
+    expect(await screen.findByRole("link", { name: "Agregar tasas" })).toHaveClass("text-primary", "underline", "focus-visible:ring-[3px]");
   });
 });

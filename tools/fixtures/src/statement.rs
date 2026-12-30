@@ -160,6 +160,7 @@ impl Table {
         let sheet = Sheet {
             name: sheet,
             lines: &lines,
+            ..Sheet::default()
         };
         xlsx::parts(&[sheet], options)
     }

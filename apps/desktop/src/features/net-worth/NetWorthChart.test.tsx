@@ -54,6 +54,21 @@ const dotsY = (svg: Element) =>
 beforeEach(() => setNetWorthView("chart"));
 
 describe("NetWorthChart", () => {
+  it("the point of the month in course says Hoy, and stops when the month ends (Design/DEC-1047)", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 2, 31, 12) });
+    try {
+      renderChart("2026-03");
+      act(() => plot().focus());
+      expect(screen.getByText(/^Hoy, /)).toBeInTheDocument();
+      vi.setSystemTime(new Date(2026, 3, 1, 8));
+      act(() => void window.dispatchEvent(new Event("focus")));
+      expect(screen.queryByText(/^Hoy, /)).toBeNull();
+      expect(plot()).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("F37: plots Rust's net-worth coordinates, one dot per month, higher net higher up", () => {
     renderChart();
     const svg = plot().querySelector("svg")!;
