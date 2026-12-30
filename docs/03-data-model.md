@@ -1,6 +1,6 @@
 # 03 · Data Model
 
-The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](../crates/mrk-store/migrations/), applied in order, `0001_init.sql` to `0013_import_label_asks.sql`. 0002 implements the accepted schema review in [`db-review/proposal/proposal.md`](db-review/proposal/proposal.md). This document explains the schema (v12) and the Rust domain types that sit on top.
+The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](../crates/mrk-store/migrations/), applied in order, `0001_init.sql` to `0012_import_label_asks.sql`. 0002 implements the accepted schema review in [`db-review/proposal/proposal.md`](db-review/proposal/proposal.md). This document explains the schema (v12) and the Rust domain types that sit on top.
 
 ## Principles
 
@@ -248,7 +248,7 @@ Migrations:
 - `0009_import_checks`: a PDF's own sums (`checks_json`).
 - `0010_import_row_item`: what a row took from the recurring item it pays (`item_json`).
 - `0011_hidden_leg`: a posting on an account this Mac doesn't have, and a purchase in *cuotas* with no card here (M7, REQ-704).
-- `0013_import_label_asks`: a workbook's label can wait for its type, have no part of the sheet, and keeps the file's order; how many rows of sums were left out (`sums_left_out`).
+- `0012_import_label_asks`: a workbook's label can wait for its type, have no part of the sheet, and keeps the file's order; how many rows of sums were left out (`sums_left_out`).
 
 "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504). What is deleted is overwritten with zeros in the database file (`secure_delete`), and the write-ahead log is emptied after a review is discarded, so its texts don't stay behind; copies made before, such as backups, keep them (DEC-549).
 
