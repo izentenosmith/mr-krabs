@@ -479,7 +479,8 @@ describe("U3 B — Tasas de cambio, round 2", () => {
     fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
     const dialog = await screen.findByRole("dialog");
     const value = within(dialog).getByLabelText("Valor");
-    const hint = "Si ya hay una tasa para esa fecha, se reemplaza.";
+    // What it compares comes first (Design/DEC-1060).
+    const hint = "CLP por 1 USD Si ya hay una tasa para esa fecha, se reemplaza.";
     expect(value).toHaveAccessibleDescription(hint);
     fireEvent.change(value, { target: { value: "0" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));

@@ -313,6 +313,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | overdue | Atrasado | Overdue |
 | post | Registrar | Record |
 | skip | Omitir | Skip |
+| post / skip, accessible name *(approved, Design/DEC-1060)* | Registrar {nombre}, {fecha} / Omitir {nombre}, {fecha} | Record {name}, {date} / Skip {name}, {date} |
 | act on oldest first | Primero registra u omite el {fecha}. | First record or skip {date}. |
 | all clear | Todo al día: no hay movimientos recurrentes pendientes. | All caught up: no recurring transactions pending. |
 | post title | Registrar {nombre} · {fecha} | Record {name} · {date} |
@@ -368,6 +369,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | candidate gone | Ese movimiento ya no está disponible. | That transaction is no longer available. |
 | edit rule name | Editar {nombre} | Edit {name} |
 | create rule / dismiss | Crear regla / Descartar | Create rule / Dismiss |
+| create rule / dismiss, accessible name *(approved, Design/DEC-1060)* | Crear regla para {descripción} / Descartar {descripción} | Create rule for {description} / Dismiss {description} |
 | no suggestions | No encontramos patrones nuevos en los últimos 12 meses. | No new patterns in the last 12 months. |
 | banner | Tienes {n} movimientos recurrentes pendientes desde la última vez. | You have {n} recurring transactions pending since last time. |
 | banner (1) | Tienes 1 movimiento recurrente pendiente desde la última vez. | You have 1 recurring transaction pending since last time. |

@@ -75,6 +75,7 @@ export function RateDialog({
   const submit = (e: FormEvent) => (busy ? e.preventDefault() : void send(e));
   const rateError = err("rate");
   const hintId = `${rateId}-hint`;
+  const comparesId = `${rateId}-compares`;
   const errorId = `${rateId}-error`;
   return (
     // A write in flight cannot be closed (MASTER §7.3 R4).
@@ -110,11 +111,14 @@ export function RateDialog({
                   inputMode="decimal"
                   autoComplete="off"
                   aria-invalid={rateError ? true : undefined}
-                  aria-describedby={[!edit && hintId, rateError && errorId].filter(Boolean).join(" ") || undefined}
+                  aria-describedby={[comparesId, !edit && hintId, rateError && errorId].filter(Boolean).join(" ") || undefined}
                   className={cn(controlClass, "text-right tabular-nums")}
                   {...register("rate")}
                 />
                 <span className="text-muted-foreground shrink-0 text-sm">{baseLabel}</span>
+                <span id={comparesId} hidden>
+                  {t("rates.compares", { base: baseLabel, currency: currencyLabel })}
+                </span>
               </div>
               {!edit && (
                 <p id={hintId} className="text-muted-foreground text-xs">

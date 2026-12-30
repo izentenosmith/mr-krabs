@@ -1,16 +1,22 @@
 // REQ-1010 criteria 3, 6, 7 and 8 (audit F9, F12, F13, F19, M9/DEC-967): what a screen reader is told about
 // a field, a table or a row, beyond its label.
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import type { AccountDto, RecurringRuleDto } from "@mr-krabs/api-client";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type { AccountDto, InstallmentDto, OccurrenceDto, RecurringRuleDto, RecurringSuggestionDto } from "@mr-krabs/api-client";
 
 import { Field } from "@/components/form/Field";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { AccountDialog } from "@/features/accounts/AccountDialog";
+import { RateDialog } from "@/features/rates/RateDialog";
 import { RuleEditor } from "@/features/recurring/RuleEditor";
 import { RulesTable } from "@/features/recurring/RulesTable";
 import { RatesTable } from "@/features/rates/RatesTable";
+import { SinceLastRunList } from "@/features/recurring/SinceLastRunList";
+import { SuggestionsList } from "@/features/recurring/SuggestionsList";
+import { InstallmentSchedule } from "@/features/transactions/InstallmentSchedule";
 import { TransactionsTable } from "@/features/transactions/TransactionsTable";
 import { TxDialog, type TxDialogProps } from "@/features/transactions/TxDialog";
+
+import i18n from "@/i18n";
 
 import { account, detail } from "./harness";
 import { me, partner, txRow } from "./m3-fixtures";
@@ -150,5 +156,82 @@ describe("F12, F19 · tables and rows", () => {
     expect(screen.getByRole("table", { name: "Reglas" })).toBeInTheDocument();
     render(<RatesTable busy={false} rates={[]} currencyLabel="USD" onEdit={noop} onDelete={noop} />);
     expect(screen.getByRole("table", { name: "Tasas de cambio" })).toBeInTheDocument();
+  });
+});
+
+// Texts of Design/DEC-1060, in both languages.
+const occurrence = (over: Partial<OccurrenceDto> = {}): OccurrenceDto => ({
+  ruleId: "r1",
+  ruleName: "Luz",
+  kind: "bill",
+  date: "2026-11-12",
+  windowEnd: "2026-11-12",
+  currency: "CLP",
+  expected: null,
+  overdue: false,
+  actionable: true,
+  ruleNextDate: "2026-11-12",
+  ...over,
+});
+const suggestion = { key: "s1", kind: "subscription", description: "Netflix", accountName: "Cuenta Prueba", categoryName: "Ocio", toAccountName: null, recurrence: { freq: "monthly", interval: 1, monthDay: 5 }, startDate: "2027-01-05", windowDays: 0, amount: { mode: "exact", amount: money("$9.990") }, count: 6 } as unknown as RecurringSuggestionDto;
+const inLanguage = async (language: "es-CL" | "en") => void (await act(() => i18n.changeLanguage(language)));
+afterEach(() => inLanguage("es-CL"));
+
+describe("F10 · a row's button says what it acts on, starting with the word it shows", () => {
+  it.each([
+    ["es-CL", ["Registrar Luz, 12 nov", "Omitir Luz, 12 nov"], ["Crear regla para Netflix", "Descartar Netflix"]],
+    ["en", ["Record Luz, Nov 12", "Skip Luz, Nov 12"], ["Create rule for Netflix", "Dismiss Netflix"]],
+  ] as const)("in %s", async (language, since, suggested) => {
+    await inLanguage(language);
+    render(<SinceLastRunList occurrences={[occurrence()]} accountsText={() => undefined} onPost={noop} onSkip={noop} />);
+    render(<SuggestionsList suggestions={[suggestion]} onCreate={noop} onDismiss={noop} dismissing={undefined} />);
+    for (const name of [...since, ...suggested]) {
+      const button = screen.getByRole("button", { name });
+      expect(name.startsWith(button.textContent!)).toBe(true);
+    }
+  });
+});
+
+describe("F12 · the schedule and the split", () => {
+  const schedule = [1, 2].map((number) => ({ number, dueMonth: `2027-0${number}`, amount: money("$10.000") })) as unknown as InstallmentDto[];
+
+  it.each([
+    ["es-CL", ["Cuota", "Mes", "Monto"]],
+    ["en", ["Installment", "Month", "Amount"]],
+  ] as const)("the cuotas schedule has column headers, unseen (%s)", async (language, headers) => {
+    await inLanguage(language);
+    render(<InstallmentSchedule schedule={schedule} total={money("$20.000")} interest={money("$0")} />);
+    const table = within(screen.getByRole("region", { name: language === "en" ? "Installments" : "Cuotas" })).getByRole("table");
+    const shown = within(table).getAllByRole("columnheader");
+    expect(shown.map((h) => h.textContent)).toEqual(headers);
+    for (const h of shown) expect(h.firstElementChild).toHaveClass("sr-only");
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("the split's mode choice is a named group", async () => {
+    const own = account("p1", "Personal Prueba", "checking", "$0", { scope: "personal", ownerMemberId: me.id }).account;
+    render(<TxDialog open onOpenChange={noop} mode="create" accounts={[own]} categories={categories} household={{ status: "ready", members: [me, partner], participants: [] }} onSubmit={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Cuenta"), { target: { value: "p1" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Compartir" }));
+    const group = screen.getByRole("radiogroup", { name: "Forma de dividir" });
+    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Partes iguales", "Porcentaje", "Montos fijos"]);
+    await inLanguage("en");
+    expect(screen.getByRole("radiogroup", { name: "How to split" })).toBe(group);
+  });
+});
+
+describe("F13 · Tasas' rate field says what it compares", () => {
+  const rate = (currencyLabel: string) =>
+    render(<RateDialog currency={currencyLabel === "UF" ? "CLF" : "USD"} currencyLabel={currencyLabel} base="CLP" baseLabel="CLP" edit={{ date: "2026-12-01", rate: "900" }} defaultDate="2026-12-01" onOpenChange={noop} onSubmit={vi.fn()} onCloseAutoFocus={noop} />);
+
+  it("in both languages, and with UF, never CLF", async () => {
+    const { unmount } = rate("USD");
+    expect(screen.getByLabelText("Valor")).toHaveAccessibleDescription("CLP por 1 USD");
+    await inLanguage("en");
+    expect(screen.getByLabelText("Rate")).toHaveAccessibleDescription("CLP per 1 USD");
+    unmount();
+    await inLanguage("es-CL");
+    rate("UF");
+    expect(screen.getByLabelText("Valor")).toHaveAccessibleDescription("CLP por 1 UF");
   });
 });
