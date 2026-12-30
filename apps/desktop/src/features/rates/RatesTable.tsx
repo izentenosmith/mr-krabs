@@ -118,7 +118,7 @@ export const RatesTable = forwardRef<RatesTableHandle, RatesTableProps>(function
 
   return (
     <div className="bg-card rounded-lg border">
-      <table className="w-full border-separate border-spacing-0 text-[13px]" aria-busy={busy || undefined} aria-rowcount={rates.length + 1}>
+      <table aria-label={t("rates.title")} className="w-full border-separate border-spacing-0 text-[13px]" aria-busy={busy || undefined} aria-rowcount={rates.length + 1}>
         <thead>
           <tr className="h-9">
             <th scope="col" className={`${head} rounded-tl-lg text-left`}>

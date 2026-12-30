@@ -8,6 +8,7 @@ import type { CategoryInput, CategoryKind } from "@mr-krabs/api-client";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { SearchSelect } from "@/components/form/SearchSelect";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
@@ -41,8 +42,10 @@ export function CreateCategoryDialog({ kind, parents, parentId, name = "", kindF
   const { t } = useTranslation();
   const { register, handleSubmit, setError, setValue, watch, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: { name, parentId: parentId ?? "" },
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const live = (id: string) => shownChoice(parents, id);
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const submit = handleSubmit(async (v) => {
@@ -50,15 +53,16 @@ export function CreateCategoryDialog({ kind, parents, parentId, name = "", kindF
       await onSubmit({ kind, parentId: live(v.parentId) || null, name: v.name });
     } catch (raw) {
       applyServerErrors(raw, setError, FIELD_MAP);
+      refused();
     }
-  });
+  }, refused);
   return (
     <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
       <DialogContent showCloseButton={false} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t("categories.new")}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+        <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
           <DialogBody>
             <Field label={t("categories.form.name")} error={err("name")}>
               <input className={controlClass} autoComplete="off" {...register("name")} />

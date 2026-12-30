@@ -135,6 +135,7 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 | more actions | Más acciones para la tasa del {fecha} | More actions for the rate of {date} |
 | edit / delete | Editar… / Eliminar | Edit… / Delete |
 | new title / edit title | Nueva tasa {moneda} / Editar tasa del {fecha} | New {currency} rate / Edit rate of {date} |
+| what Valor compares, read with the field *(approved, Design/DEC-1060)* | {base} por 1 {moneda} | {base} per 1 {currency} |
 | replace hint | Si ya hay una tasa para esa fecha, se reemplaza. | A rate for that date is replaced. |
 | delete title / body | ¿Eliminar la tasa del {fecha}? / Los informes usarán la tasa anterior más cercana, o ninguna, en las fechas hasta la siguiente tasa. | Delete the rate of {date}? / Reports will use the closest earlier rate, or none, on the dates up to the next rate. |
 | deleted | Tasa del {fecha} eliminada | Rate of {date} deleted |

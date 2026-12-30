@@ -89,6 +89,7 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(group).toHaveAccessibleName(/solo lectura en Todo$/);
     act(() => cell.focus());
     fireEvent.keyDown(cell, { key: "Enter" });
+    fireEvent.click(cell);
     fireEvent.doubleClick(cell);
     fireEvent.keyDown(cell, { key: "5" });
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();

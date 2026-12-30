@@ -7,6 +7,7 @@ import type { MemberDto, TxDetailDto, TxEditDetailsInput } from "@mr-krabs/api-c
 
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
@@ -76,8 +77,10 @@ export function DetailsForm({
   });
   const { register, handleSubmit, setError, clearErrors, setValue, getValues, setFocus, watch, formState } = useForm<DetailsDraft>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: start,
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const err = (field: keyof DetailsDraft) => fieldMessage(t, formState.errors[field]?.message);
   const saving = formState.isSubmitting;
   useEffect(() => onBusy(saving), [saving, onBusy]);
@@ -96,11 +99,12 @@ export function DetailsForm({
       await onSubmit({ id: detail.id, ...v });
     } catch (raw) {
       applyServerErrors(raw, setError, FIELD_MAP);
+      refused();
     }
-  });
+  }, refused);
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
+    <form ref={form} onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
       <DialogBody className="grid">
         {owner && <p className="text-muted-foreground text-sm">{t(detail.isAccountHidden ? "tx.hidden.detailsOnly" : "tx.hidden.friendsPart", { name: owner })}</p>}
         <Fixed label={t("tx.form.account")}>

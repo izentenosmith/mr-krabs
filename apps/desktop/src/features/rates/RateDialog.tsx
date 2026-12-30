@@ -7,6 +7,7 @@ import type { FxRateInput } from "@mr-krabs/api-client";
 
 import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -56,8 +57,10 @@ export function RateDialog({
   const rateId = useId();
   const { register, handleSubmit, setError, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: { date: edit?.date ?? defaultDate, rate: edit?.rate ?? "" },
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const busy = formState.isSubmitting;
   const send = handleSubmit(async (v) => {
@@ -65,13 +68,15 @@ export function RateDialog({
       await onSubmit({ base: currency, quote: base, date: v.date, rate: v.rate });
     } catch (raw) {
       applyServerErrors(raw, setError, edit ? EDIT_FIELD_MAP : FIELD_MAP);
+      refused();
     }
-  });
+  }, refused);
   // R4: while the write is in flight the buttons keep focus (aria-disabled, never native
   // `disabled`) and a second Enter or click does nothing.
   const submit = (e: FormEvent) => (busy ? e.preventDefault() : void send(e));
   const rateError = err("rate");
   const hintId = `${rateId}-hint`;
+  const comparesId = `${rateId}-compares`;
   const errorId = `${rateId}-error`;
   return (
     // A write in flight cannot be closed (MASTER §7.3 R4).
@@ -84,7 +89,7 @@ export function RateDialog({
               : t("rates.newTitle", { currency: currencyLabel })}
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+        <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
           <DialogBody>
             {edit ? (
               <div className="flex flex-col gap-1.5">
@@ -96,7 +101,7 @@ export function RateDialog({
                 <input type="date" className={controlClass} {...register("date")} />
               </Field>
             )}
-            <div className="flex flex-col gap-1.5">
+            <div data-field className="flex flex-col gap-1.5">
               <label htmlFor={rateId} className="text-sm font-medium">
                 {t("rates.fieldValue")}
               </label>
@@ -107,18 +112,21 @@ export function RateDialog({
                   inputMode="decimal"
                   autoComplete="off"
                   aria-invalid={rateError ? true : undefined}
-                  aria-describedby={[!edit && hintId, rateError && errorId].filter(Boolean).join(" ") || undefined}
+                  aria-describedby={[comparesId, !edit && hintId, rateError && errorId].filter(Boolean).join(" ") || undefined}
                   className={cn(controlClass, "text-right tabular-nums")}
                   {...register("rate")}
                 />
                 <span className="text-muted-foreground shrink-0 text-sm">{baseLabel}</span>
+                <span id={comparesId} hidden>
+                  {t("rates.compares", { base: baseLabel, currency: currencyLabel })}
+                </span>
               </div>
               {!edit && (
                 <p id={hintId} className="text-muted-foreground text-xs">
                   {t("rates.replaceHint")}
                 </p>
               )}
-              {rateError && <FieldError id={errorId}>{rateError}</FieldError>}
+              {rateError && <FieldError key={rateError} id={errorId} controlId={rateId}>{rateError}</FieldError>}
             </div>
           </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />

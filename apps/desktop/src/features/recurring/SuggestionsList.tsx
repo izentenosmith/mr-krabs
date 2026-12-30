@@ -50,7 +50,7 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }
               {t("recurring.suggestions.count", { count: s.count })}
             </div>
             <div className="flex shrink-0 gap-1">
-              <Button data-create size="sm" variant="outline" onClick={(e) => onCreate(s, e.currentTarget)}>
+              <Button data-create size="sm" variant="outline" aria-label={t("recurring.suggestions.createName", { description: s.description })} onClick={(e) => onCreate(s, e.currentTarget)}>
                 {t("recurring.suggestions.create")}
               </Button>
               <LockedButton
@@ -58,6 +58,7 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }
                 variant="ghost"
                 locked={dismissing === s.key}
                 aria-busy={dismissing === s.key || undefined}
+                aria-label={t("recurring.suggestions.dismissName", { description: s.description })}
                 onClick={(e) => onDismiss(s, e.currentTarget)}
               >
                 {t("recurring.suggestions.dismiss")}
