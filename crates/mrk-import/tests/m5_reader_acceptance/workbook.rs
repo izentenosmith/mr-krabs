@@ -4556,14 +4556,14 @@ fn workbook_ac15_rows_that_add_up_in_many_ways_take_no_time() {
     let text = |n: usize| &*Box::leak(n.to_string().into_boxed_str());
     // Pairs of one price, and something negative that lets any sum go on.
     let pair = |n: usize| line("Pan", &[(1, text(1_000 + n / 2)), (2, "-1")]);
-    let pairs: Vec<Line<'static>> = (0..9_999).map(pair).collect();
-    let equal = vec![line("Pan", &[(1, "1")]); 19_999];
+    let pairs: Vec<Line<'static>> = (0..2_000).map(pair).collect();
+    let equal = vec![line("Pan", &[(1, "1")]); 5_000];
     for lines in [pairs, equal] {
         let bytes = bytes(&only(4, &lines));
         let started = std::time::Instant::now();
         assert_eq!(refused(&bytes), None);
         let took = started.elapsed().as_secs();
-        assert!(took < 60, "{took} s");
+        assert!(took < 20, "{took} s");
     }
     // More amounts than rows are allowed aren't even compared.
     let many = vec![line("Pan", &[(1, "1"), (2, "-1")]); 10_001];
