@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type AccountDetailDto, type AccountInput } from "@mr-krabs/api-client";
 
@@ -34,6 +35,9 @@ export function AccountDialogContainer({
     queryFn: () => api.account.get(editId!),
     enabled: editId !== null,
   });
+  // The account whose form this dialog has shown, from a good read.
+  const [formOf, setFormOf] = useState<string | null>(null);
+  if (detail.isSuccess && formOf !== editId) setFormOf(editId);
   const accounts = useQuery(accountsListQuery("combined"));
   const baseCurrency = bootstrap.data?.household?.baseCurrency;
   const people = usePeople();
@@ -63,7 +67,7 @@ export function AccountDialogContainer({
   return (
     <AccountDialog
       key={editId ?? "create"}
-      state={editing.mode === "create" ? { mode: "create", baseCurrency: baseCurrency ?? "CLP" } : dialogState(detail)}
+      state={editing.mode === "create" ? { mode: "create", baseCurrency: baseCurrency ?? "CLP" } : dialogState(detail, formOf === editId)}
       baseCurrency={baseCurrency}
       cards={accounts.data?.map((s) => s.account)}
       onOpenChange={(open) => !open && onClose()}
@@ -76,11 +80,14 @@ export function AccountDialogContainer({
   );
 }
 
-type Load<T> = { isPending: boolean; error: unknown; data: T | undefined };
+type Load<T> = { isPending: boolean; isError: boolean; error: unknown; data: T | undefined };
 
-function dialogState(q: Load<AccountDetailDto>): AccountDialogState {
-  // Data first: a failed re-read must not replace a form being filled in.
-  if (q.data) return { mode: "edit", status: "ready", detail: q.data };
+/**
+ * A failed re-read keeps a form being filled in. A dialog just opened shows the failure instead:
+ * its form would start from values that may be older than the last save.
+ */
+function dialogState(q: Load<AccountDetailDto>, hasForm: boolean): AccountDialogState {
   if (q.isPending) return { mode: "edit", status: "loading" };
-  return { mode: "edit", ...failureState(q.error) };
+  if (q.isError && !hasForm) return { mode: "edit", ...failureState(q.error) };
+  return { mode: "edit", status: "ready", detail: q.data! };
 }

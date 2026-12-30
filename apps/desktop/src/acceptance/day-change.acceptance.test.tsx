@@ -11,7 +11,7 @@ import { account, detail, renderApp, testQueryClient, withHousehold } from "./ha
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
   settings: { get: vi.fn() },
-  account: { list: vi.fn(), get: vi.fn() },
+  account: { list: vi.fn(), get: vi.fn(), update: vi.fn() },
   category: { tree: vi.fn() },
   budget: { matrix: vi.fn() },
   report: { monthCalendar: vi.fn() },
@@ -160,6 +160,26 @@ it("4 · an account being edited keeps its fields when its own re-read fails", a
   expect(name).toHaveValue("A medio escribir");
   expect(name).toHaveFocus();
   expect(d.queryByRole("alert")).toBeNull();
+});
+
+it("4 · an account opened again after its re-read failed waits for the saved values, never the old ones", async () => {
+  const named = (name: string) => detail(account("a1", name, "checking", "$1"), null);
+  api.account.get.mockResolvedValueOnce(named("Antes"));
+  api.account.update.mockResolvedValue({ id: "a1" });
+  renderApp("/calendar");
+  const edit = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Editar Corriente Prueba" }));
+    return within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
+  };
+  let d = await edit();
+  fireEvent.change(await d.findByLabelText("Nombre"), { target: { value: "Después" } });
+  api.account.get.mockRejectedValueOnce(new ApiError("INTERNAL", "x")); // the re-read after the save
+  fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await pass(1_000);
+  api.account.get.mockResolvedValue(named("Después"));
+  d = await edit();
+  expect(await d.findByLabelText("Nombre")).toHaveValue("Después");
 });
 
 describe("5 · the launch banner follows the date (pages/recurring.md)", () => {
