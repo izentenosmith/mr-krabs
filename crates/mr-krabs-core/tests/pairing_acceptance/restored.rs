@@ -35,6 +35,12 @@ fn ac07_a_restored_mac_says_pair_again_and_keeps_its_ledger() {
         let door = first.door(&air);
         let session = door.knock(&new.keys.key()).unwrap();
 
+        // The backup carries its own day (REQ-910), and ending the pairing must leave it there.
+        let last_day = "SELECT value FROM local_setting WHERE key = 'backup.last_day'";
+        let day = first.text(last_day);
+        let other_day =
+            "UPDATE local_setting SET value = '2020-01-01' WHERE key = 'backup.last_day'";
+        first.raw().connection().execute(other_day, []).unwrap();
         first.restore(&backup);
         let (_sender, mut receiver) = session.split();
         assert!(receiver.recv().is_err(), "the session goes on");
@@ -49,6 +55,7 @@ fn ac07_a_restored_mac_says_pair_again_and_keeps_its_ledger() {
             let third = Mac::new("ac07", "Mac Tercero", &air);
             pair(&first, &third);
         }
+        assert_eq!(first.text(last_day), day);
     }
 }
 
