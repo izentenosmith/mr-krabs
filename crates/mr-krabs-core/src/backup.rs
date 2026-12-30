@@ -181,6 +181,7 @@ impl App {
             .join(format!("mrkrabs.backup-{}.tmp", uuid::Uuid::now_v7()));
         let snapshot = TempFile::new(scratch);
         snapshot_into(&self.store, snapshot.path())?;
+        date_snapshot(snapshot.path(), day)?;
 
         let header = Header {
             format: FORMAT,
@@ -368,6 +369,15 @@ fn local_day(ms: u64) -> Result<Date, ApiError> {
         .map(|at| at.to_zoned(jiff::tz::TimeZone::system()).date())
         .and_then(|day| day.to_string().parse().ok())
         .ok_or_else(|| ApiError::internal("the first change has no civil date"))
+}
+
+/// Writes the backup's own day into the copy it is made from, so a restore brings it back.
+fn date_snapshot(snapshot: &Path, day: Date) -> Result<(), ApiError> {
+    // SQLite's error text can name the file, so it does not leave here.
+    let failed = |_| ApiError::internal("the database copy could not be dated");
+    let copy = Store::open(snapshot).map_err(failed)?;
+    record_backup_day(&copy, day)?;
+    copy.close().map_err(failed)
 }
 
 fn record_backup_day(store: &Store, day: Date) -> Result<(), ApiError> {
