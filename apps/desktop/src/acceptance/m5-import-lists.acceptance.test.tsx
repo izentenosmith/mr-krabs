@@ -26,7 +26,7 @@ afterEach(async () => {
   toast.dismiss();
   await i18n.changeLanguage("es-CL");
 });
-const heading = (name: string) => screen.queryByRole("heading", { level: 3, name });
+const heading = (name: string) => screen.queryByRole("heading", { level: 2, name });
 const inDialog = async (name: string) => within(await screen.findByRole("dialog", { name }));
 
 describe("C13: Sin terminar", () => {

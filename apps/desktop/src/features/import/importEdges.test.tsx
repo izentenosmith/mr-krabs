@@ -367,7 +367,7 @@ it("a cancel answered after its import ended doesn't cancel the next one", async
 
 describe("Reintentar, where more than one can fail or a dialog holds focus", () => {
   const failure = new ApiError("INTERNAL", "x");
-  const card = (name: string) => within(screen.getByRole("heading", { level: 3, name }).closest("section")!);
+  const card = (name: string) => within(screen.getByRole("heading", { level: 2, name }).closest("section")!);
   const pressRetry = async (name: string) => {
     const button = await waitFor(() => card(name).getByRole("button", { name: "Reintentar" }));
     act(() => button.focus());
