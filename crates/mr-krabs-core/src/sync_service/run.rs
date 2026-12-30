@@ -232,31 +232,7 @@ impl Run<'_> {
         // One for the window: it counts how often each code was proved.
         let limits = self.shared.network.limits.clone();
         let mut joiner = Joiner::new(this, limits).map_err(end_of)?;
-        let searching = discovery.search().map_err(net_end)?;
-        self.step(Step::Searching(Search::new(joiner.closer())));
-        let pairing = loop {
-            self.check()?;
-            if let Some(nearby) = discovery.next(LOOK).map_err(net_end)? {
-                lock(&self.shared.state).network = nearby.network;
-                self.search(|search| search.hear(&nearby));
-            }
-            let Some(press) = self.search(Search::take_press).flatten() else {
-                continue;
-            };
-            match try_code(&mut joiner, &press) {
-                Ok(pairing) if self.is_proved(&pairing) => break pairing,
-                Ok(pairing) => {
-                    pairing.refuse(CANCELLED);
-                    self.failed(&mut joiner, &press, LastTry::ConnectionLost, None);
-                }
-                Err(NoPairing::Failed { why, spent_at }) => {
-                    self.failed(&mut joiner, &press, why, spent_at);
-                }
-                Err(NoPairing::Ended(why)) => return Err(why),
-            }
-        };
-        drop(searching);
-
+        let pairing = self.search_and_try(discovery, &mut joiner)?;
         while self.with(|w| matches!(w.step, Step::Confirm { .. })) == Some(true) {
             if self.is_cancelled() {
                 break;
@@ -275,6 +251,13 @@ impl Run<'_> {
                 return Err(why);
             }
         };
+        self.confirm(pairing)
+            .map_err(|why| self.undo(&before, why))?;
+        Ok(name)
+    }
+
+    /// Tells the other Mac, and waits for what it decides.
+    fn confirm(&self, pairing: JoinerPairing) -> Result<(), PairingEnd> {
         // From here on, cancelling refuses it; what was cancelled before is seen now.
         let refuser = pairing.refuser();
         let is_cancelled = self.with(|window| {
@@ -283,16 +266,44 @@ impl Run<'_> {
         });
         if is_cancelled != Some(false) {
             pairing.refuse(CANCELLED);
-            return Err(self.undo(&before, PairingEnd::Cancelled));
+            return Err(PairingEnd::Cancelled);
         }
-        pairing.confirm().map_err(|e| {
-            let why = match self.is_cancelled() {
-                true => PairingEnd::Cancelled,
-                false => end_of(e),
+        match pairing.confirm() {
+            Ok(_) => Ok(()),
+            Err(_) if self.is_cancelled() => Err(PairingEnd::Cancelled),
+            Err(e) => Err(end_of(e)),
+        }
+    }
+
+    /// Lists the Macs that show a code, and tries what is typed until one proves it.
+    fn search_and_try(
+        &self,
+        discovery: &Discovery,
+        joiner: &mut Joiner,
+    ) -> Result<JoinerPairing, PairingEnd> {
+        let _searching = discovery.search().map_err(net_end)?;
+        self.step(Step::Searching(Search::new(joiner.closer())));
+        loop {
+            self.check()?;
+            if let Some(nearby) = discovery.next(LOOK).map_err(net_end)? {
+                lock(&self.shared.state).network = nearby.network;
+                self.search(|search| search.hear(&nearby));
+            }
+            let Some(press) = self.search(Search::take_press).flatten() else {
+                continue;
             };
-            self.undo(&before, why)
-        })?;
-        Ok(name)
+            match try_code(joiner, &press) {
+                Ok(pairing) if self.is_proved(&pairing) => return Ok(pairing),
+                Ok(pairing) => {
+                    pairing.refuse(CANCELLED);
+                    self.failed(joiner, &press, LastTry::ConnectionLost, None);
+                }
+                Err(NoPairing::Failed { why, spent_at }) => {
+                    self.failed(joiner, &press, why, spent_at);
+                }
+                Err(NoPairing::Ended(why)) => return Err(why),
+            }
+        }
     }
 
     fn search<T>(&self, change: impl FnOnce(&mut Search) -> T) -> Option<T> {
