@@ -37,8 +37,8 @@ function BootstrapGate() {
   const hasHousehold = !!bootstrap.data?.household;
   // A re-read that fails keeps what is on screen, and what was typed in it. Only a first read has
   // nothing to keep, as has the one after Comenzar: its last answer, "no household", is out of date.
-  const [created, setCreated] = useState(false);
-  const hasFailed = bootstrap.isError && (!bootstrap.data || (created && !hasHousehold));
+  const [isOutdated, setIsOutdated] = useState(false);
+  const hasFailed = bootstrap.isError && (!bootstrap.data || (isOutdated && !hasHousehold));
   const acted = useRef(false);
   const target = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -48,7 +48,7 @@ function BootstrapGate() {
     if (target.current) target.current.focus();
     else if (hasHousehold) focusPageTitle();
     else document.querySelector<HTMLElement>("main [type=submit]")?.focus(); // the first screen's primary button (R11 c)
-  }, [bootstrap.status, bootstrap.error, hasHousehold]); // a quick second failure never shows the loading status
+  }, [bootstrap.status, bootstrap.error, hasFailed, hasHousehold]); // a quick second failure never shows the loading status
 
   if (bootstrap.isPending) {
     return (
@@ -81,7 +81,7 @@ function BootstrapGate() {
           className="mt-4"
           onClick={() => {
             acted.current = true;
-            void bootstrap.refetch();
+            void bootstrap.refetch().then((read) => read.isSuccess && setIsOutdated(false));
           }}
         >
           {t("shell.retry")}
@@ -95,8 +95,8 @@ function BootstrapGate() {
         onSubmit={async (input) => {
           await api.household.create(input);
           acted.current = true;
-          setCreated(true);
           await qc.invalidateQueries({ queryKey: bootstrapKey });
+          setIsOutdated(qc.getQueryState(bootstrapKey)?.status === "error");
         }}
       />
     );
