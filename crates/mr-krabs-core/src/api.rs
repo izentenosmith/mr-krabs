@@ -2234,6 +2234,15 @@ pub struct BackupDto {
     pub app_version: String,
 }
 
+/// `backup_status`: the day of the last backup recorded in this Mac's database (`YYYY-MM-DD`,
+/// `null` when none is) and whether a reminder to make one is due (REQ-910).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupStatusDto {
+    pub last_backup: Option<String>,
+    pub reminder_due: bool,
+}
+
 /// `backup_restore`: the backup file the user picked and its passphrase. `Debug` shows
 /// neither.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

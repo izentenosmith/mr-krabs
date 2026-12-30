@@ -181,6 +181,8 @@ mod acceptance_e1;
 #[cfg(test)]
 mod backup_acceptance;
 #[cfg(test)]
+mod backup_reminder_acceptance;
+#[cfg(test)]
 mod journey;
 #[cfg(test)]
 mod journey_m2;

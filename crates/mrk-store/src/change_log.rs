@@ -162,6 +162,18 @@ impl Store {
         self.local.as_ref().map(|l| l.device.as_str())
     }
 
+    /// When this device logged its first change, in milliseconds since 1970; `None` before one.
+    pub fn first_own_change_ms(&self) -> Result<Option<u64>> {
+        let first: Option<i64> = self.conn.query_row(
+            "SELECT min(hlc) FROM change_log WHERE device_id = ?1",
+            [self.local_device_id()],
+            |r| r.get(0),
+        )?;
+        Ok(first
+            .and_then(|hlc| u64::try_from(hlc).ok())
+            .map(|hlc| Hlc::from_u64(hlc).millis()))
+    }
+
     /// Reads one row of a replicated table by id.
     pub fn row(tx: &Transaction<'_>, entity: &str, id: &str) -> Result<Option<Row>> {
         check_entity(entity, id)?;
