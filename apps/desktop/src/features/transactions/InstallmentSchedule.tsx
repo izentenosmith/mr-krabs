@@ -42,12 +42,12 @@ export function InstallmentSchedule({
   return (
     <>
       <ScheduleRegion busy={busy}>
-        <table className="relative w-full text-sm">
+        <table className="w-full text-sm">
           {/* Read, not seen: the text is hidden and not the row, which would stop being one in WebKit. */}
           <thead>
             <tr>
               {COLUMNS.map((col) => (
-                <th key={col} scope="col" className="p-0">
+                <th key={col} scope="col" className="relative p-0">
                   <span className="sr-only">{t(`tx.form.preview.${col}`)}</span>
                 </th>
               ))}
