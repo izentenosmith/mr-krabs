@@ -436,7 +436,7 @@ became actionable is reached the same way, by position, never by jumping to it.)
   primary).
 - **A banner appearing or disappearing** never moves focus; if it pushes the focused element out
   of view (a grid cell near the region's bottom), that element is scrolled back into view on the
-  block axis only (budget.md's rule).
+  block axis only (budget.md's rule). Under a dialog, that is the element focus returns to when it closes.
 
 ## Scrolling
 

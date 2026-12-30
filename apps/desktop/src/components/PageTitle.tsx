@@ -29,8 +29,8 @@ export const PageTitle = forwardRef<HTMLHeadingElement, { children: ReactNode; t
     }, [takeLostFocus]);
     useEffect(() => {
       document.title = `${ref.current?.textContent} · ${t("shell.brand")}`;
-      return () => void (document.title = t("shell.brand"));
     }, [t, children]);
+    useEffect(() => () => void (document.title = t("shell.brand")), [t]);
     return (
       <h1 ref={ref} {...{ [TITLE_ATTR]: "" }} tabIndex={-1} className={cn("text-xl font-semibold focus-visible:outline-hidden", className)}>
         {children}

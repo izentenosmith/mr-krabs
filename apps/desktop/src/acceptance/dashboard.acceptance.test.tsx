@@ -12,6 +12,7 @@ import {
   type ReportCategoryDto,
 } from "@mr-krabs/api-client";
 
+import i18n from "@/i18n";
 import { setCashFlowView } from "@/features/dashboard/CashFlowChart";
 import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
@@ -200,7 +201,11 @@ describe("Resumen (REQ-30)", () => {
     expect(within(screen.getByRole("tooltip")).getByText("Noviembre 2026")).toBeInTheDocument();
     fireEvent.keyDown(group, { key: "ArrowLeft" });
     expect(within(screen.getByRole("tooltip")).getByText("Octubre 2026")).toBeInTheDocument();
-    expect(screen.getByText(/^octubre 2026: ingresos/)).toHaveAttribute("aria-live", "polite");
+    const heard = screen.getByText(/^octubre 2026: ingresos/);
+    expect(heard).toHaveAttribute("aria-live", "polite");
+    await act(() => i18n.changeLanguage("en")); // F8: it follows the language
+    expect(heard).toHaveTextContent(/^October 2026: income/);
+    await act(() => i18n.changeLanguage("es-CL"));
     fireEvent.keyDown(group, { key: "Home" });
     expect(within(screen.getByRole("tooltip")).getByText("Diciembre 2025")).toBeInTheDocument();
     fireEvent.keyDown(group, { key: "Escape" });

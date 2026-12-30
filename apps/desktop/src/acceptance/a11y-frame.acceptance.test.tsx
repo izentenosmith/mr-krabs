@@ -23,7 +23,10 @@ beforeEach(() => {
   resetApi();
   launchBanner.reset();
 });
-afterEach(async () => void (await i18n.changeLanguage("es-CL")));
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await i18n.changeLanguage("es-CL");
+});
 
 const main = () => screen.getByRole("main");
 const occurrence = { ruleId: "r1", date: "2026-12-01" };
@@ -61,12 +64,13 @@ describe.each([
   ["light", light],
   ["dark", dark],
 ])("F3, F4 · seen at 3:1 or more, %s", (_, tokens) => {
-  it.each(["background", "card", "popover", "muted"])("on %s", (surface) => {
+  it.each(["background", "card", "popover", "muted", "accent"])("on %s", (surface) => {
     const under = drawn(tokens[surface]!, [0, 0, 0]);
     const strength = Number(/^color-mix\(in oklab, var\(--ring\) (\d+)%, transparent\)$/.exec(tokens["focus-ring"]!)![1]) / 100;
     const full = drawn(tokens.ring!, under);
     const ring = under.map((c, i) => c + (full[i]! - c) * strength) as Rgb;
     expect(contrast(ring, under)).toBeGreaterThanOrEqual(3);
+    if (surface === "accent") return; // a field there is being typed in, with its ring (MASTER §2)
     expect(contrast(drawn(tokens.input!, under), under)).toBeGreaterThanOrEqual(3);
   });
 });
@@ -78,8 +82,8 @@ describe("F3 · one strength for every focus ring", () => {
       .filter((f) => /\.(tsx?|css)$/.test(f) && !f.includes(".test."))
       // A `ring` class, or a mix of the token; `index.css` mixes it once, in `--focus-ring`.
       .filter((f) => {
-        const text = readFileSync(join(src, f), "utf8").replace(/--focus-ring: .*/, "").replaceAll("-focus-ring", "");
-        return /(ring|outline)-ring\b|var\(--(color-)?ring\) \d+%/.test(text);
+        const text = readFileSync(join(src, f), "utf8").replace(/--focus-ring: .*/, "");
+        return /\b(ring|outline)-(ring|primary)\b(?!-)|focus-ring\/|var\(--(color-)?ring\) \d+%/.test(text.replaceAll("ring-focus-ring ", ""));
       });
     expect(own).toEqual([]);
   });
@@ -91,6 +95,7 @@ describe("F6 · Ir al contenido", () => {
     const skip = screen.getByRole("link", { name: "Ir al contenido" });
     const first = document.querySelector("a[href], button, input, select, textarea, [tabindex='0']");
     expect(skip).toBe(first);
+    expect(skip).toHaveClass("not-focus:sr-only"); // seen only while focused
     skip.focus();
     expect(fireEvent.click(skip)).toBe(false); // the address holds the route: the link must not change it
     expect(screen.getByRole("heading", { level: 1, name: "Reglas de movimientos" })).toHaveFocus();
@@ -163,6 +168,65 @@ describe("F7, X-1034 · the launch banner", () => {
     await act(async () => answer([occurrence]));
     await waitFor(() => expect(spoken()).toBeDefined());
     expect(spoken()!.closest("[aria-hidden=true]")).toBeNull();
+    const heard = vi.fn();
+    const watch = new MutationObserver(heard);
+    watch.observe(spoken()!, { childList: true, characterData: true, subtree: true });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await dialogGone();
+    watch.disconnect();
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  /** jsdom has no layout: the banner and its gap take 82 of the window's 768. */
+  const layout = (el: HTMLElement, bottom: number) => {
+    el.scrollIntoView = vi.fn();
+    el.getBoundingClientRect = () => new DOMRect(0, bottom - 36, 300, 36);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(58);
+    return el.scrollIntoView;
+  };
+
+  it.each([
+    ["behind its region's edge", 706, true],
+    ["shown but for a border before it", 711, true],
+    ["already behind the footer rows", 720, false],
+    ["behind its region's footer rows", 660, true],
+    ["still shown", 620, false],
+  ])("in a page that scrolls in a region, brings back a focused row %s", async (_, bottom, scrolls) => {
+    let answer: (due: unknown) => void = () => {};
+    api.recurring.sinceLastRun.mockReturnValue(new Promise((r) => (answer = r)));
+    renderApp("/categories");
+    const region = (await screen.findByRole("treegrid")).closest<HTMLElement>("[data-treegrid-scroll]")!;
+    // The region ends at 700 and its last 72 are footer rows: rows show down to 628.
+    region.getBoundingClientRect = () => new DOMRect(0, 200, 300, 500);
+    Object.defineProperty(region, "clientHeight", { value: 500 });
+    region.style.scrollPaddingBottom = "72px";
+    region.scrollLeft = 40;
+    const row = within(region).getAllByRole("row").find((r) => r.tabIndex === 0)!;
+    row.focus();
+    const scrolled = layout(row, bottom);
+    await act(async () => answer([occurrence]));
+    await waitFor(() => expect(spoken()).toBeDefined());
+    if (scrolls) expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+    else expect(scrolled).not.toHaveBeenCalled();
+    expect(region.scrollLeft).toBe(40);
+  });
+
+  it("brings back the element a dialog returns focus to, when it was pushed out meanwhile", async () => {
+    let answer: (due: unknown) => void = () => {};
+    api.recurring.sinceLastRun.mockReturnValue(new Promise((r) => (answer = r)));
+    await openRules();
+    const opener = await screen.findByRole("button", { name: "Arriendo" });
+    opener.focus();
+    fireEvent.click(opener);
+    await screen.findByRole("dialog");
+    const scrolled = layout(opener, 800);
+    await act(async () => answer([occurrence]));
+    await waitFor(() => expect(spoken()).toBeDefined());
+    expect(scrolled).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await dialogGone();
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
   });
 
   it.each([

@@ -4,6 +4,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type MoneyDto, type NetWorthDto, type NetWorthPointDto } from "@mr-krabs/api-client";
 
+import i18n from "@/i18n";
 import { setNetWorthView } from "@/features/net-worth/NetWorthPage";
 import { chooseLens } from "@/features/lens/lens";
 import { setShownMonth } from "@/features/period/usePeriod";
@@ -107,6 +108,10 @@ describe("U3 C — Patrimonio", () => {
     const tip = await screen.findByRole("tooltip");
     expect(within(tip).getByText("Octubre 2026")).toBeInTheDocument();
     expect(within(tip).getByText("n-2026-10")).toBeInTheDocument();
+    const heard = screen.getByText(/^octubre 2026: activos/);
+    await act(() => i18n.changeLanguage("en")); // F8: it follows the language
+    expect(heard).toHaveTextContent(/^October 2026: assets/);
+    await act(() => i18n.changeLanguage("es-CL"));
   });
 
   it("C4 (REQ-53 step 2): the table view lists every month oldest first with the three figures", async () => {

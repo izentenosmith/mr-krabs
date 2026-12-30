@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { toast } from "sonner";
 import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
 
+import i18n from "@/i18n";
 import { afterTurns, renderApp, testQueryClient, withHousehold } from "./harness";
 
 const api = vi.hoisted(() => ({
@@ -231,7 +232,10 @@ describe("U1 Categories page", () => {
     // Comida passes Transporte (Ocio, archived, is counted but not visible): index 2.
     fireEvent.keyDown(comida, { key: "ArrowDown", altKey: true });
     await waitFor(() => expect(api.category.move).toHaveBeenCalledWith({ id: "c", parentId: null, index: 2 }));
-    expect(await screen.findByText("Comida: posición 2 de 2")).toBeInTheDocument();
+    const heard = await screen.findByText("Comida: posición 2 de 2");
+    await act(() => i18n.changeLanguage("en")); // F8: it follows the language
+    expect(heard).toHaveTextContent("Comida: position 2 of 2");
+    await act(() => i18n.changeLanguage("es-CL"));
 
     // Transporte passes Comida upwards: index 0.
     const transporte = rowOf("Transporte");

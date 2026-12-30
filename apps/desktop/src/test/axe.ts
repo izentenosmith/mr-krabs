@@ -1,7 +1,7 @@
 import axe from "axe-core";
 
 /**
- * One `h1` and one `main` in the page shown. jsdom lacks the call these two rules use to look for an
+ * At least one `h1`, and one `main`, in the page shown. jsdom lacks the call these two rules use to look for an
  * open dialog, so in a plain run axe marks them "incomplete" and a page without them passes; here
  * they get that call. Behind a dialog or menu (what Radix hides is marked) there is no page to check.
  */
@@ -25,7 +25,7 @@ async function pageStructure(): Promise<axe.Result[]> {
  * checked in the real browser. Pass `options` to narrow the run (`runOnly`) or switch other rules
  * off (`rules: { "<id>": { enabled: false } }`), and say why in the test.
  *
- * The whole document must also have one `h1` and one `main`. Other rules jsdom leaves "incomplete" still
+ * The whole document must also have an `h1` and one `main`. Other rules jsdom leaves "incomplete" still
  * pass, and are checked in the real browser: `label-content-name-mismatch` (needs a canvas), and
  * `aria-hidden-focus`, `form-field-multiple-labels` and `aria-required-children` (axe asks for a person).
  */

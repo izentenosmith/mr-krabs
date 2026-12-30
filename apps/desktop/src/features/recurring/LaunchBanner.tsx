@@ -13,6 +13,27 @@ import { sinceLastRunQuery } from "./queries";
 export const RECURRING_PATH = "/recurring";
 /** The page's section gap under the banner (`gap-6`, MASTER §4). */
 const GAP = 24;
+/** A row next to a footer row lies up to this much under its borders, and still reads as shown. */
+const BORDERS = 2;
+
+/** Scrolls `el` back, on the block axis only, if moving it down by `pushed` is what took it out of view. */
+function bringBack(el: Element, pushed: number) {
+  const { top, bottom } = el.getBoundingClientRect();
+  const region = el.closest<HTMLElement>("[data-treegrid-scroll]");
+  let from = pushed;
+  let to = window.innerHeight;
+  if (region) {
+    // Rows show between its sticky header and footer rows, which its scroll padding measures.
+    const edge = region.getBoundingClientRect().top + region.clientTop;
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(region);
+    from = edge + (parseFloat(scrollPaddingTop) || 0);
+    to = Math.min(to, edge + region.clientHeight - (parseFloat(scrollPaddingBottom) || 0));
+  }
+  if (top < from || bottom - pushed > to + BORDERS || bottom <= to) return;
+  const left = region?.scrollLeft;
+  el.scrollIntoView({ block: "nearest" });
+  if (region && left !== undefined) region.scrollLeft = left;
+}
 
 /**
  * pages/recurring.md "Launch banner": once per launch, above the header row of every page but
@@ -45,13 +66,18 @@ export function LaunchBanner() {
     }
   }, [shown]);
 
-  // It pushes the page down: a focused element it takes out of the window comes back into view.
+  // It pushes the page down: a focused element it takes out of view comes back. Under a dialog, that is
+  // the element focus returns to when it closes.
   useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (!shown || !box.current || !active?.closest("main")) return;
+    if (!shown || !box.current) return;
     const pushed = box.current.offsetHeight + GAP;
-    const { top, bottom } = active.getBoundingClientRect();
-    if (top - pushed >= 0 && bottom - pushed <= window.innerHeight && bottom > window.innerHeight) active.scrollIntoView({ block: "nearest" });
+    const active = document.activeElement;
+    if (active?.closest("main")) return bringBack(active, pushed);
+    if (!active?.closest("[role=dialog], [role=alertdialog]")) return;
+    const main = box.current.closest("main");
+    const onReturn = (e: FocusEvent) => bringBack(e.target as Element, pushed);
+    main?.addEventListener("focusin", onReturn, { once: true });
+    return () => main?.removeEventListener("focusin", onReturn);
   }, [shown]);
 
   return (

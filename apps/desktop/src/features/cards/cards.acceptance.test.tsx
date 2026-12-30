@@ -269,6 +269,7 @@ describe("U1 card fields and card page — acceptance", () => {
   it("account form: a credit card shows the card fields and saves them as AccountInput", async () => {
     renderAt("/cards/k1");
     await title();
+    expect(document.title).toBe("Visa Prueba · Mr Krabs");
     fireEvent.click(main().getByRole("button", { name: "Editar tarjeta" }));
     const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
     expect(await d.findByText("Tarjeta de crédito", { selector: "p, h3, legend, span" })).toBeInTheDocument();
