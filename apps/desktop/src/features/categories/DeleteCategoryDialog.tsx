@@ -33,10 +33,11 @@ export interface DeleteCategoryDialogProps {
 export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: DeleteCategoryDialogProps) {
   const { t } = useTranslation();
   const cancel = useRef<HTMLButtonElement>(null);
-  const { form, refused } = useRefusedFocus();
   const { handleSubmit, setError, clearErrors, setValue, watch, formState } = useForm<FormValues>({
+    shouldFocusError: false,
     defaultValues: { mergeIntoId: "" },
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const submit = handleSubmit(async (v) => {
     try {
       await onSubmit(shownChoice(targets, v.mergeIntoId) || null);

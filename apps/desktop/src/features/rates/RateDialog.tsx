@@ -55,11 +55,12 @@ export function RateDialog({
   const { t } = useTranslation();
   const names = usePeriodNames();
   const rateId = useId();
-  const { form, refused } = useRefusedFocus();
   const { register, handleSubmit, setError, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: { date: edit?.date ?? defaultDate, rate: edit?.rate ?? "" },
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const busy = formState.isSubmitting;
   const send = handleSubmit(async (v) => {
@@ -69,7 +70,7 @@ export function RateDialog({
       applyServerErrors(raw, setError, edit ? EDIT_FIELD_MAP : FIELD_MAP);
       refused();
     }
-  });
+  }, refused);
   // R4: while the write is in flight the buttons keep focus (aria-disabled, never native
   // `disabled`) and a second Enter or click does nothing.
   const submit = (e: FormEvent) => (busy ? e.preventDefault() : void send(e));
@@ -100,7 +101,7 @@ export function RateDialog({
                 <input type="date" className={controlClass} {...register("date")} />
               </Field>
             )}
-            <div className="flex flex-col gap-1.5">
+            <div data-field className="flex flex-col gap-1.5">
               <label htmlFor={rateId} className="text-sm font-medium">
                 {t("rates.fieldValue")}
               </label>
@@ -125,7 +126,7 @@ export function RateDialog({
                   {t("rates.replaceHint")}
                 </p>
               )}
-              {rateError && <FieldError id={errorId}>{rateError}</FieldError>}
+              {rateError && <FieldError id={errorId} controlId={rateId}>{rateError}</FieldError>}
             </div>
           </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />

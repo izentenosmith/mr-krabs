@@ -70,7 +70,7 @@ export function PostDialog({
   const [fieldErrors, setFieldErrors] = useState<{ amount?: string; date?: string }>({});
   const [message, setMessage] = useState<FormMessage>();
   const [busy, setBusy] = useState(false);
-  const { form, refused } = useRefusedFocus();
+  const { form, refused } = useRefusedFocus(busy);
   const group = useRef<HTMLFieldSetElement>(null);
   /** The candidate the last Vincular VALIDATION answered: its message explains that candidate. */
   const answered = useRef<string | null>(null);

@@ -405,6 +405,7 @@ function TxForm({
   const { t } = useTranslation();
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, setFocus, formState } = useForm<TxFormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: initial
       ? editDefaults(initial, keepsCategory(categories, initial))
       : createDefaults(
@@ -413,6 +414,7 @@ function TxForm({
           !!listFor(categories, preset?.type ?? preset?.kind ?? "expense")?.some((c) => c.id === preset?.categoryId),
         ),
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   // Messages are i18n keys (ours or the server's); `Field` wires id and aria (MASTER §7.1).
   const err = (field: TxField) => fieldMessage(t, formState.errors[field]?.message);
   const type = watch("type");
@@ -600,7 +602,6 @@ function TxForm({
     shareable &&
     !(household?.status === "error" && mode === "create" && type === "expense" && householdSource);
 
-  const { form, refused } = useRefusedFocus();
   const validated = handleSubmit(async (v) => {
     splitField.clearRefusal();
     if (membersBlockSave) return;
@@ -650,7 +651,7 @@ function TxForm({
         refused();
       }
     }
-  });
+  }, refused);
 
   // A transfer's or exchange's input has no `split`: the contract's shape check, before any
   // other field's (no request; transactions.md "Type changes").

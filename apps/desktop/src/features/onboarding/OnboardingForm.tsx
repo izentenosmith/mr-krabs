@@ -38,10 +38,11 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: { name: "", myName: "", baseCurrency: "CLP" },
   });
+  const { form, refused } = useRefusedFocus(isSubmitting);
 
-  const { form, refused } = useRefusedFocus();
   const submit = handleSubmit(async (values) => {
     try {
       await onSubmit({
@@ -53,7 +54,7 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
       applyServerErrors(err, setError, { name: "name", myName: "myName", baseCurrency: "baseCurrency" });
       refused();
     }
-  });
+  }, refused);
 
   // Once the household exists the app takes this screen's place, and Comenzar goes with its focus:
   // the page's title takes it (MASTER §7.3 R11 d).

@@ -1,4 +1,4 @@
-import { useId, type ReactElement } from "react";
+import { useId, useState, type ReactElement } from "react";
 import { CircleAlertIcon } from "lucide-react";
 import { Slot } from "@radix-ui/react-slot";
 
@@ -40,15 +40,23 @@ export function Field({ label, error, hint, describedBy: line, children }: Field
           {hint}
         </p>
       )}
-      {error && <FieldError id={errorId}>{error}</FieldError>}
+      {error && (
+        <FieldError id={errorId} controlId={id}>
+          {error}
+        </FieldError>
+      )}
     </div>
   );
 }
 
-/** A field's error line (MASTER §7.1), for a control Field does not wrap (a radio group). */
-export function FieldError({ id, children }: { id: string; children: string }) {
+/**
+ * A field's error line (MASTER §7.1), for a control Field does not wrap (a radio group). When the
+ * control has focus as its error appears, no focus will come to read it: the line is an alert.
+ */
+export function FieldError({ id, controlId, children }: { id: string; controlId?: string; children: string }) {
+  const [isAlert] = useState(() => controlId !== undefined && document.activeElement?.id === controlId);
   return (
-    <p id={id} className="text-destructive flex items-center gap-1 text-xs">
+    <p id={id} role={isAlert ? "alert" : undefined} className="text-destructive flex items-center gap-1 text-xs">
       <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />
       {children}
     </p>

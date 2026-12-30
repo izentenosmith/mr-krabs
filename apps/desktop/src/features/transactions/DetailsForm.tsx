@@ -77,8 +77,10 @@ export function DetailsForm({
   });
   const { register, handleSubmit, setError, clearErrors, setValue, getValues, setFocus, watch, formState } = useForm<DetailsDraft>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: start,
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const err = (field: keyof DetailsDraft) => fieldMessage(t, formState.errors[field]?.message);
   const saving = formState.isSubmitting;
   useEffect(() => onBusy(saving), [saving, onBusy]);
@@ -92,7 +94,6 @@ export function DetailsForm({
   useEffect(() => setValue("categoryId", getValues("categoryId")), [options, setValue, getValues]);
   const categoryId = watch("categoryId");
 
-  const { form, refused } = useRefusedFocus();
   const submit = handleSubmit(async (v) => {
     try {
       await onSubmit({ id: detail.id, ...v });
@@ -100,7 +101,7 @@ export function DetailsForm({
       applyServerErrors(raw, setError, FIELD_MAP);
       refused();
     }
-  });
+  }, refused);
 
   return (
     <form ref={form} onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">

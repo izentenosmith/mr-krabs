@@ -812,8 +812,9 @@ Lists over 50 rows are virtualized (NFR-05).
   It goes away when the field or line it points to is no longer shown *(approved, Design/DEC-1016)*.
 - **A refused save** *(approved, M9/DEC-967)*: focus goes to the first field with a problem, in the
   form's order, whose message is read with it and is brought into view, whether the form or Rust
-  found it. A refusal that names no field is announced and focus stays; so does a focus the user has
-  moved out of the form meanwhile (§7.3 R10). A page's own target for a refusal wins.
+  found it. When focus is in that field already (Enter), its message is announced instead. A refusal
+  that names no field is announced and focus stays. Focus the user moved while Rust answered stays
+  where they put it (§7.3 R6). A page's own target for a refusal wins.
 
 ### 7.2 States and feedback
 - **Loading:** one `muted-foreground` "Cargando…" line with `aria-busy` on the region; no spinners in rows or tables.

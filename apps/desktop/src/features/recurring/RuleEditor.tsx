@@ -317,7 +317,8 @@ export function RuleEditor({
   const { t } = useTranslation();
   const rule = source.type === "rule" ? source.rule : undefined;
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, formState } =
-    useForm<RuleFormValues>({ resolver: zodResolver(schema), defaultValues: editorDefaults(source) });
+    useForm<RuleFormValues>({ resolver: zodResolver(schema), shouldFocusError: false, defaultValues: editorDefaults(source) });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const err = (f: RuleField) => fieldMessage(t, formState.errors[f]?.message);
   const kind = watch("kind");
   const freq = watch("freq");
@@ -362,7 +363,6 @@ export function RuleEditor({
     if (currency) lastCurrency.current = currency;
   }, [currency, setValue]);
 
-  const { form, refused } = useRefusedFocus();
   const freqHintId = useId();
 
   // M3: a Gasto rule paid from a personal account is shared by weights (pages/recurring.md).

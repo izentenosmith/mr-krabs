@@ -153,7 +153,8 @@ function AccountForm({
     setValue,
     watch,
     formState: { errors, isSubmitting },
-  } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults });
+  } = useForm<FormValues>({ resolver: zodResolver(schema), shouldFocusError: false, defaultValues: defaults });
+  const { form, refused } = useRefusedFocus(isSubmitting);
   const [moved, setMoved] = useState(false);
   const save = useRef<HTMLButtonElement>(null);
   const dayHintId = useId();
@@ -162,7 +163,6 @@ function AccountForm({
   const busy = isSubmitting || archiving;
   useEffect(() => onBusy(busy), [busy, onBusy]);
 
-  const { form, refused } = useRefusedFocus();
   const submit = handleSubmit(async (values) => {
     if (people === undefined || archiving) return;
     // A CONFLICT is the shared-entries refusal only when this edit moves the account (DEC-203 Q11.4).
@@ -182,7 +182,7 @@ function AccountForm({
       if (ApiError.from(err).code === "CONFLICT") save.current?.focus();
       else refused();
     }
-  });
+  }, refused);
 
   const archive = async () => {
     setArchiving(true);

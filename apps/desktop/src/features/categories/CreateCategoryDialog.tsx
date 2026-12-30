@@ -42,9 +42,10 @@ export function CreateCategoryDialog({ kind, parents, parentId, name = "", kindF
   const { t } = useTranslation();
   const { register, handleSubmit, setError, setValue, watch, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: { name, parentId: parentId ?? "" },
   });
-  const { form, refused } = useRefusedFocus();
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const live = (id: string) => shownChoice(parents, id);
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const submit = handleSubmit(async (v) => {
@@ -54,7 +55,7 @@ export function CreateCategoryDialog({ kind, parents, parentId, name = "", kindF
       applyServerErrors(raw, setError, FIELD_MAP);
       refused();
     }
-  });
+  }, refused);
   return (
     <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
       <DialogContent showCloseButton={false} aria-describedby={undefined}>

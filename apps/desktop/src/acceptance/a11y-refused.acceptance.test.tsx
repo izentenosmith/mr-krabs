@@ -20,6 +20,7 @@ const summary = account("a1", "Cuenta Prueba", "checking", "$0");
 const money = (display: string) => ({ minor: "7", currency: "CLP", display });
 const categories = { expense: [{ id: "c1", name: "Supermercado" }], income: [] };
 const invalid = "errors.field.unknown";
+const MESSAGE: Record<string, string> = { [invalid]: "Revisa este campo", "errors.field.mergeRequired": "Esta categoría está en uso" };
 
 type Refuse = (input?: unknown) => Promise<never>;
 interface Case {
@@ -198,8 +199,7 @@ describe.each(CASES)("F1 · a refused save: $name", ({ show, submit, fields, fir
       await waitFor(() => expect(screen.getByLabelText(first)).toHaveFocus());
       const field = screen.getByLabelText(first);
       expect(field).toHaveAttribute("aria-invalid", "true");
-      const read = (field.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent);
-      expect(read.join(" ")).not.toBe("");
+      expect(field).toHaveAccessibleDescription(expect.stringContaining(MESSAGE[Object.values(fields)[0]!]!) as unknown as string);
     }
   });
 
@@ -208,5 +208,41 @@ describe.each(CASES)("F1 · a refused save: $name", ({ show, submit, fields, fir
     const save = press(submit);
     expect(within(await screen.findByRole("alert")).getByText(/\S/)).toBeInTheDocument();
     expect(save).toHaveFocus();
+  });
+});
+
+// The form's own check refuses before anything is sent: the same rule, in the order fields are shown and
+// not the one they were registered in.
+describe("F1 · a save the form itself refuses", () => {
+  const empty = "Este campo es obligatorio";
+  const pressAndRead = async (first: string) => {
+    press("Guardar");
+    await waitFor(() => expect(screen.getByLabelText(first)).toHaveFocus());
+    // The library's own focus comes later, in a timer.
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByLabelText(first)).toHaveFocus();
+    expect(screen.getByLabelText(first)).toHaveAccessibleDescription(expect.stringContaining(empty) as unknown as string);
+  };
+
+  it("purchase in cuotas: Tarjeta, not Categoría", async () => {
+    render(<TxDialog open onOpenChange={noop} mode="create" accounts={[]} categories={categories} onSubmit={vi.fn()} />);
+    fireEvent.click(screen.getByRole("radio", { name: "En cuotas" }));
+    await pressAndRead("Tarjeta");
+  });
+
+  it("a rule turned into a transfer: Desde, not Cada", async () => {
+    render(<RuleEditor source={{ type: "rule", rule }} accounts={[summary.account]} categories={categories} household={household} onCancel={noop} onSubmit={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "transfer" } });
+    fireEvent.change(screen.getByLabelText("Cada"), { target: { value: "" } });
+    await pressAndRead("Desde");
+  });
+
+  it("Enter in the field that Rust refuses: its message is announced", async () => {
+    render(<PostDialog occurrence={occurrence} candidates={{ status: "ok", items: [] }} onCancel={noop} onPost={() => Promise.reject(new ApiError("VALIDATION", "x", { amount: invalid }))} onLink={vi.fn()} />);
+    const amount = screen.getByLabelText("Monto");
+    act(() => amount.focus());
+    fireEvent.submit(amount.closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Revisa este campo");
+    expect(amount).toHaveFocus();
   });
 });
