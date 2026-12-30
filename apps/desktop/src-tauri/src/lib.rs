@@ -958,10 +958,7 @@ pub fn run() {
         .expect("error while running Mr Krabs");
     // Before `run`, which creates the window: a second copy never has one.
     match open_core(&app) {
-        Ok(core) => {
-            tracing::info!(version = env!("CARGO_PKG_VERSION"), "mr krabs started");
-            manage_core(&app, core);
-        }
+        Ok(core) => manage_core(&app, core),
         Err(OpenAloneError::AlreadyOpen) => {
             tracing::info!("mr krabs is already open: this copy closes");
             say_already_open(&app);
@@ -969,12 +966,17 @@ pub fn run() {
         }
         Err(e) => panic!("error while opening Mr Krabs: {e}"),
     }
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app, event| match event {
+        // The window is built by now, which the release's launch check takes this line to prove.
+        RunEvent::Ready => {
+            tracing::info!(version = env!("CARGO_PKG_VERSION"), "mr krabs started");
+        }
+        RunEvent::Exit => {
             // The other Mac hears that this one goes. There is none if the app couldn't start.
             if let Some(sync) = app.try_state::<SyncService>() {
                 sync.close();
             }
         }
+        _ => {}
     });
 }
