@@ -23,7 +23,8 @@ import { useLens } from "@/features/lens/lens";
 import { useShownMonth } from "@/features/period/usePeriod";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { errorCopyKey, failureState } from "@/lib/api-errors";
-import { addMonths, currentMonth, monthParts } from "@/lib/period";
+import { useToday } from "@/lib/civilDay";
+import { addMonths, monthOf, monthParts } from "@/lib/period";
 
 import {
   monthColumns,
@@ -292,10 +293,10 @@ function useMatrixColumns(
   const names = usePeriodNames();
   const currency = dto?.baseCurrency ?? "";
   const { editFor, start, change, commit, cancel, discard } = editor;
+  const now = monthOf(useToday()); // the year's columns mark it
   // `names` is rebuilt every render from `t`, so `t` stands for it in the dependencies.
   return useMemo(() => {
     const year = monthParts(month).year;
-    const now = currentMonth();
     if (mode === "month") {
       const editing = {
         editFor: (categoryId: string) => editFor(editKey(view, categoryId)),
@@ -317,5 +318,5 @@ function useMatrixColumns(
       monthInText: (i) => names.inText(addMonths(`${year}-01`, i)),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, month, view, currency, t, editFor, start, change, commit, cancel, discard]);
+  }, [mode, month, now, view, currency, t, editFor, start, change, commit, cancel, discard]);
 }

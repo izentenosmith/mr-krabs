@@ -18,7 +18,7 @@ import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { TxDialog } from "@/features/transactions/TxDialog";
 import { useTxDialogData } from "@/features/transactions/useTxDialogData";
 import { isNotImplemented } from "@/lib/api-errors";
-import { today } from "@/lib/period";
+import { useToday } from "@/lib/civilDay";
 
 import { CalendarGrid, hasNoAmounts, type QuickAddTarget } from "./CalendarGrid";
 
@@ -35,6 +35,7 @@ export function CalendarPage() {
     queryKey: calendarKey(month, view),
     queryFn: () => api.report.monthCalendar({ month, view }),
   });
+  const today = useToday();
   const dialogData = useTxDialogData(view);
   const grid = useRef<ReportGridHandle>(null);
   // One quick-add at a time; `key` identifies the opening.
@@ -91,7 +92,7 @@ export function CalendarPage() {
           )}
           <CalendarGrid
             calendar={calendar.data}
-            today={today()}
+            today={today}
             onQuickAdd={openQuickAdd}
             handleRef={grid}
             busy={calendar.isFetching}

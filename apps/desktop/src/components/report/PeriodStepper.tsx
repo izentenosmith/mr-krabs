@@ -4,7 +4,8 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { addMonths, addYears, currentMonth, monthParts } from "@/lib/period";
+import { useToday } from "@/lib/civilDay";
+import { addMonths, addYears, monthOf, monthParts } from "@/lib/period";
 
 export interface PeriodStepperProps {
   /** The shown month, `YYYY-MM`; year mode shows its year. */
@@ -30,7 +31,7 @@ export function PeriodStepper({ month, onChange, unit = "month", disabled, label
   const yearly = unit === "year";
   const label = (ym: string) => (yearly ? String(monthParts(ym).year) : names.label(ym));
   const step = (n: number) => (yearly ? addYears(month, n) : addMonths(month, n));
-  const now = currentMonth();
+  const now = monthOf(useToday());
   // Year mode keeps the shown month number when it returns to the current year.
   const current = yearly ? addYears(month, monthParts(now).year - monthParts(month).year) : now;
   const isCurrent = label(month) === label(now);

@@ -388,6 +388,16 @@ describe("U2 budget matrix", () => {
     expect(stepperLabel()).toHaveTextContent("Octubre 2026");
   });
 
+  it("year mode marks the new month when the app is still open at its midnight (Design/DEC-1047)", async () => {
+    await openBudget();
+    fireEvent.click(screen.getByRole("radio", { name: "Año" }));
+    expect(screen.getAllByRole("columnheader")[11]).toHaveAttribute("aria-current", "date");
+    vi.setSystemTime(new Date(2026, 11, 1, 0, 0, 1));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(screen.getAllByRole("columnheader")[12]).toHaveAttribute("aria-current", "date");
+    expect(screen.getAllByRole("columnheader")[11]).not.toHaveAttribute("aria-current");
+  });
+
   it("AC8 year mode: actuals per month plus the year total, year stepping, current month marked", async () => {
     await openBudget();
     fireEvent.click(screen.getByRole("radio", { name: "Año" }));
