@@ -55,12 +55,14 @@ function renderAt(path: string) {
     settings: { baseCurrency: "CLP", locale: "es-CL", budgetMode: "at_purchase" },
     schemaVersion: 3,
   });
-  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [path] }) });
+  const history = createMemoryHistory({ initialEntries: [path] });
+  const router = createRouter({ routeTree, history });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RouterProvider router={router as never} />
     </QueryClientProvider>,
   );
+  return history;
 }
 
 /**
@@ -151,6 +153,28 @@ it("any other page keeps window scroll", async () => {
   expect(main.parentElement).not.toHaveClass("h-screen");
   // The sidebar holds its place while the window scrolls.
   expectFixedSidebar();
+});
+
+it("after a navigation to a page whose title takes no focus, the layout keeps no observer on the page (F30)", async () => {
+  const live = new Set<MutationObserver>();
+  const { observe, disconnect } = MutationObserver.prototype;
+  const observing = vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (this: MutationObserver, target, options) {
+    if ((target as Element).tagName === "MAIN") live.add(this);
+    return observe.call(this, target, options);
+  });
+  const leaving = vi.spyOn(MutationObserver.prototype, "disconnect").mockImplementation(function (this: MutationObserver) {
+    live.delete(this);
+    return disconnect.call(this);
+  });
+  const history = renderAt("/grid");
+  await screen.findByRole("heading", { name: "Grilla" });
+  act(() => history.push("/plain"));
+  await screen.findByRole("heading", { name: "Página" });
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  expect(document.body).toHaveFocus();
+  expect(live.size).toBe(0);
+  observing.mockRestore();
+  leaving.mockRestore();
 });
 
 it("a caller's classes can't undo the region's sizing or scrolling (F15)", () => {

@@ -8,6 +8,7 @@ import { ReportAmount, creditSuffix, isZero } from "@/components/report/ReportAm
 import { ReportGrid, type ReportGridColumn, type ReportGridHandle } from "@/components/report/ReportGrid";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { dayOf, weekdayOf } from "@/lib/period";
+import { cn } from "@/lib/utils";
 
 /** What a quick-add opens the transaction dialog with, and the cell to return focus to. */
 export interface QuickAddTarget {
@@ -35,6 +36,13 @@ export interface CalendarGridProps {
   handleRef?: Ref<ReportGridHandle>;
   busy?: boolean;
 }
+
+/**
+ * A quick-add button fills its cell: 36px less the cell's bottom border, so the row stays at 36px
+ * (MASTER §4). Its plus shows at the top-left on hover and focus (calendar.md "Quick-add").
+ */
+const FILL_CELL = "group relative -mx-3 flex h-[calc(2.25rem-1px)] w-[calc(100%+1.5rem)] px-3";
+const PLUS = "text-muted-foreground absolute top-1 left-1 size-3 opacity-0 group-hover:opacity-100";
 
 const dayColumn = (d: number) => `d${d}`;
 
@@ -102,8 +110,9 @@ export function CalendarGrid({ calendar, today, onQuickAdd, handleRef, busy }: C
               tabIndex={-1}
               aria-label={t("calendar.addDay", { day: dayName })}
               onClick={() => onQuickAdd({ date, rowKey: "header", columnId })}
-              className="flex w-full flex-col items-end"
+              className={cn(FILL_CELL, "flex-col items-end justify-center")}
             >
+              <Plus aria-hidden className={cn(PLUS, "[th:focus-visible_&]:opacity-100")} />
               <span className="text-foreground text-xs font-medium">{d}</span>
               <span className="text-muted-foreground text-xs">{names.weekdayInitial(weekdayOf(month, d))}</span>
             </button>
@@ -150,12 +159,9 @@ export function CalendarGrid({ calendar, today, onQuickAdd, handleRef, busy }: C
                     columnId,
                   })
                 }
-                className="group relative -mx-3 flex h-9 w-[calc(100%+1.5rem)] items-center justify-end px-3"
+                className={cn(FILL_CELL, "items-center justify-end")}
               >
-                <Plus
-                  aria-hidden
-                  className="text-muted-foreground absolute top-1 left-1 size-3 opacity-0 group-hover:opacity-100 [td:focus-visible_&]:opacity-100"
-                />
+                <Plus aria-hidden className={cn(PLUS, "[td:focus-visible_&]:opacity-100")} />
                 {!isZero(money) && <ReportAmount money={money} expense={row.data.expense} />}
               </button>
             );

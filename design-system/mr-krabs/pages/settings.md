@@ -396,7 +396,7 @@ and the problems, with their icons and texts, are MASTER §5.6's.
 - **Paired:** "Mac de {nombre}" (`text-sm font-medium`); under it, `text-xs text-muted-foreground`, the computer name, which came from that Mac after the code, and the day of pairing. Every date here has its year when it isn't this one.
 - **The status line** (`text-sm`): MASTER §5.6's icon and word, then the last sync. A problem's text goes under it, `text-sm`, with what to do. It is all in view, never in a tooltip.
 - **"Sincronizar ahora"** looks for the other Mac at once. While it looks, the button reads "Buscando…" and is locked (R4). Not found: "No se encontró el Mac de {nombre}." and the help of "Sin conexión" (below). Found: the status line says the rest. It isn't
-  shown while the Macs have to be paired again (MASTER §5.6: another household, unpaired by the other, pair again on either Mac), nor while the key can't be read.
+  shown while the Macs have to be paired again (MASTER §5.6: another household, unpaired by the other, pair again on either Mac), nor while the key can't be read, is gone or is being waited for.
 - **"Sin conexión"** shows MASTER §5.6's sentence for it, `text-xs text-muted-foreground`. After a "Sincronizar ahora" that found nothing, the help is a list: Mr Krabs open there; the same network, not the guest Wi-Fi; a VPN or the
   local network permission, together (X-803); and that it may have been unpaired or restored from a backup there, which this Mac isn't always told (X-806).
 - **First sync not finished** (the other Mac is still copying, or its copy was interrupted): "Primera sincronización sin terminar" in the place of the last sync, here and in the footer's popover.
@@ -421,7 +421,7 @@ One more sentence in the restore dialog (it adds to the text approved in M9/DEC-
 ## States (MASTER §7.2)
 
 - **Loading / Load error / Not yet available:** as the other cards.
-- **The key can't be read** (REQ-804): MASTER §5.6; the rest of the app works.
+- **The key can't be read, or is gone** (REQ-804): MASTER §5.6; the rest of the app works.
 - **Unpairing fails:** the dialog stays open with its `ErrorAlert`. The Mac is still paired and the card says so.
 
 ## Copy (es-CL / en)

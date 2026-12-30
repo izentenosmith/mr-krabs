@@ -687,6 +687,10 @@ sidebar's adds the Conflictos item and a balance-only row.
 | Not reachable | `Unplug`, `muted-foreground` | Sin conexión | no connection with the other Mac. It is the usual state with the other one closed, so it is never a warning |
 | Needs you | `CircleAlert`, `warning` | Revisar | sync is stopped until a person does something (the problems below) |
 
+**This Mac has no network, or it is blocked** *(M8/DEC-842)*: "Sin conexión", with a sentence of its own, because the other Mac isn't the cause. Blocked isn't "Revisar", though a denied permission waits for a person: a VPN may be on by choice, and the app can't tell them apart (X-803).
+
+**While macOS asks for the key** *(M8/DEC-842)*: "Sin conexión" too, with the sentence that says why it asks. If it isn't given, "Revisar".
+
 "Revisar" holds over the others until its cause is gone. Conflicts are not one of its causes: they have their own item (§5.5).
 
 **In the sidebar footer**
@@ -703,7 +707,7 @@ sidebar's adds the Conflictos item and a balance-only row.
 
 **Problems** (state "Revisar"). Each says what to do and on which Mac. The ledger works as always meanwhile. When there are several, the first of this order shows, with "pair again" first, then "unpaired by the other", before any other. Where each comes from, in `SyncError`'s words:
 `UpdateNeeded` (its `this_mac` says which), or the network's own version check · `OtherHousehold` · refused by the other Mac · `IdentityReset`, told to the other Mac by the closing message · `ClockAhead` · `TooLarge` · `Malformed`, or the same answer twice ·
-`Storage` · any of them on the other Mac · the Keychain, when it doesn't give this Mac its key (C1). `UnknownPeer` on this Mac means it was unpaired **here**: that is the state "not paired", not a problem.
+`Storage` · any of them on the other Mac · the Keychain, when it doesn't give this Mac its key, or no longer has it (C1). `UnknownPeer` on this Mac means it was unpaired **here**: that is the state "not paired", not a problem.
 
 | Problem | es-CL | en |
 |---|---|---|
@@ -719,7 +723,8 @@ sidebar's adds the Conflictos item and a balance-only row.
 | can't be read, or no progress | Lo que llegó del Mac de {nombre} no se pudo leer. No se cambió nada con eso. Actualiza Mr Krabs en los dos y sincroniza de nuevo; si se repite, desvincúlalos y vincúlalos otra vez. | What came from {name}'s Mac couldn't be read. Nothing was changed with it. Update Mr Krabs on both and sync again; if it happens again, unpair them and pair them once more. |
 | this Mac's data | No se pudieron leer o guardar los datos de este Mac. Revisa que quede espacio en el disco, cierra y abre Mr Krabs, y sincroniza de nuevo. | This Mac's data couldn't be read or saved. Check that there is space on the disk, close and open Mr Krabs, and sync again. |
 | a problem on the other Mac | La sincronización se detuvo en el Mac de {nombre}. Abre Mr Krabs allá: dice qué hacer. | Syncing stopped on {name}'s Mac. Open Mr Krabs there: it says what to do. |
-| the pairing key can't be read | Este Mac no pudo leer la clave con la que se conecta al Mac de {nombre}, y la sincronización está detenida. **What to do: open**, until signing is decided (M8/X-803, M9/X-913). | This Mac couldn't read the key it uses to connect to {name}'s Mac, and syncing is stopped. **What to do: open.** |
+| the pairing key can't be read *(M8/DEC-842)* | Este Mac no pudo leer la clave con la que se conecta al Mac de {nombre}, y la sincronización está detenida. Cierra y abre Mr Krabs; cuando macOS pida la contraseña de este Mac, escríbela y elige Permitir siempre. Si no resulta, desvincúlalos en los dos Mac y vincúlalos de nuevo. | This Mac couldn't read the key it uses to connect to {name}'s Mac, and syncing is stopped. Close and open Mr Krabs; when macOS asks for this Mac's password, type it and choose Always Allow. If that doesn't work, unpair them on both Macs and pair them again. |
+| the pairing key is gone *(M8/DEC-842)* | La clave con la que este Mac se conecta al Mac de {nombre} ya no está, y la sincronización está detenida. Este Mac conserva sus datos. Desvincúlalos en los dos Mac y vincúlalos de nuevo. | The key this Mac uses to connect to {name}'s Mac is gone, and syncing is stopped. This Mac keeps its data. Unpair them on both Macs and pair them again. |
 
 **The other texts.** With no description, "too large" shows what the list shows for that transaction (`pages/transactions.md`), else its category.
 
@@ -730,6 +735,9 @@ sidebar's adds the Conflictos item and a balance-only row.
 | sentence, up to date | No queda nada por enviar ni por recibir. | There is nothing left to send or receive. |
 | sentence, syncing | Pasando cambios con el Mac de {nombre}. | Exchanging changes with {name}'s Mac. |
 | sentence, not connected | El Mac de {nombre} no está abierto o no está en esta red. Se sincronizan solos cuando se encuentren. | {name}'s Mac isn't open or isn't on this network. They sync by themselves when they find each other. |
+| sentence, no network *(M8/DEC-842)* | Este Mac no está conectado a una red local. Se sincronizan solos cuando los dos estén en la misma. | This Mac isn't connected to a local network. They sync by themselves when both are on the same one. |
+| sentence, blocked *(M8/DEC-842)* | Este Mac no puede usar la red. Activa Mr Krabs en Ajustes del Sistema → Privacidad y seguridad → Red local; si usas una VPN, apágala para sincronizar. | This Mac can't use the network. Turn on Mr Krabs in System Settings → Privacy & Security → Local Network; if you use a VPN, turn it off to sync. |
+| sentence, waiting for the key *(M8/DEC-842)* | Esperando la clave para conectarse al Mac de {nombre}. Si macOS pide la contraseña de este Mac, es para esto: escríbela y elige Permitir siempre. | Waiting for the key to connect to {name}'s Mac. If macOS asks for this Mac's password, this is why: type it and choose Always Allow. |
 | see in settings | Ver en Ajustes | See in Settings |
 
 **Focus:** the popover opens on its first control and Esc returns to the button. If the button goes while it had focus (unpaired from the other Mac), the page title (§7.3 R11 d). **Scrolling:** the footer never scrolls; the popover fits at
