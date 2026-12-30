@@ -14,7 +14,9 @@ import { me, partner } from "./m3-fixtures";
 
 const noop = () => {};
 const REQUIRED = "Este campo es obligatorio";
-const refuse = (fields: Record<string, string>) => vi.fn(() => Promise.reject(new ApiError("VALIDATION", "x", fields)));
+/** Rust's refusal; as over IPC, it never arrives in the same task as the request. */
+const refuse = (fields: Record<string, string>) =>
+  vi.fn(() => new Promise<never>((_, reject) => setTimeout(() => reject(new ApiError("VALIDATION", "x", fields)))));
 const personal = account("p1", "Personal Prueba", "checking", "$0", { scope: "personal", ownerMemberId: me.id }).account;
 const shared = account("h1", "Hogar Prueba", "checking", "$0").account;
 const enterIn = (el: HTMLElement) => {
