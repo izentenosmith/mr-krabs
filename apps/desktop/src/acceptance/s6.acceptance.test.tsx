@@ -11,8 +11,10 @@ import {
   household,
   noHousehold,
   renderApp,
+  testQueryClient,
   withHousehold,
 } from "./harness";
+import { bootstrapKey } from "@/features/shell/bootstrap";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -164,6 +166,46 @@ describe("P3 the first screen keeps focus (Design/DEC-1005) and has a main landm
     fireEvent.click(retry);
     await waitFor(() => expect(retry).not.toBeInTheDocument());
     await waitFor(() => expect(target()).toHaveFocus());
+  });
+
+  it.each(["INTERNAL", "NOT_IMPLEMENTED"] as const)("X-1031: a later re-read that fails (%s) keeps the app, its open dialog and what was typed", async (code) => {
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    const dialog = await openNewAccount();
+    fill("Nombre", "Cuenta a medio escribir");
+    api.app.bootstrap.mockRejectedValue(new ApiError(code, "boom"));
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    expect(dialog.getByLabelText("Nombre")).toHaveValue("Cuenta a medio escribir");
+    expect(screen.getByRole("region", { name: "Cuentas", hidden: true })).toBeInTheDocument();
+    expect(screen.queryByText("No pudimos iniciar la app")).not.toBeInTheDocument();
+  });
+
+  it("X-1031: on the first screen a re-read that fails keeps what was typed", async () => {
+    api.app.bootstrap.mockResolvedValueOnce(noHousehold);
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    await screen.findByRole("button", { name: "Comenzar" });
+    fill("Nombre del hogar", "Casa a medio escribir");
+    api.app.bootstrap.mockRejectedValue(new ApiError("INTERNAL", "boom"));
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    expect(screen.getByLabelText("Nombre del hogar")).toHaveValue("Casa a medio escribir");
+  });
+
+  it("X-1031: once the app shows, a re-read that fails moves no focus, even after Reintentar", async () => {
+    api.app.bootstrap.mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
+    const qc = testQueryClient();
+    renderApp("/", qc);
+    fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+    const title = await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await waitFor(() => expect(title).toHaveFocus());
+    act(() => title.blur());
+    api.app.bootstrap.mockRejectedValue(new ApiError("INTERNAL", "boom"));
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await waitFor(() => expect(qc.getQueryState(bootstrapKey)?.status).toBe("error"));
+    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
   });
 
   it("X-1024: an ordinary start moves no focus", async () => {

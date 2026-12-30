@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Outlet } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -35,10 +35,16 @@ function BootstrapGate() {
   // Once the user has acted here (Comenzar, Reintentar), the screen that takes this one's place
   // takes its focus too, never the body (MASTER §7.3 R11). A plain start moves nothing.
   const hasHousehold = !!bootstrap.data?.household;
+  // A re-read that fails keeps what is on screen, and what was typed in it. Only a first read has
+  // nothing to keep, as has the one after Comenzar: its last answer, "no household", is out of date.
+  const [created, setCreated] = useState(false);
+  const hasFailed = bootstrap.isError && (!bootstrap.data || (created && !hasHousehold));
   const acted = useRef(false);
   const target = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!acted.current || document.activeElement !== document.body) return;
+    if (!acted.current) return;
+    if (bootstrap.status === "success") acted.current = false; // answered: a later read is not the user's doing
+    if (document.activeElement !== document.body) return;
     if (target.current) target.current.focus();
     else if (hasHousehold) focusPageTitle();
     else document.querySelector<HTMLElement>("main [type=submit]")?.focus(); // the first screen's primary button (R11 c)
@@ -51,7 +57,7 @@ function BootstrapGate() {
       </StatusScreen>
     );
   }
-  if (bootstrap.isError) {
+  if (hasFailed) {
     const failure = failureState(bootstrap.error);
     if (failure.status === "notAvailable") {
       return (
@@ -89,6 +95,7 @@ function BootstrapGate() {
         onSubmit={async (input) => {
           await api.household.create(input);
           acted.current = true;
+          setCreated(true);
           await qc.invalidateQueries({ queryKey: bootstrapKey });
         }}
       />
