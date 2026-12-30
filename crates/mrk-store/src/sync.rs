@@ -420,38 +420,32 @@ fn hold_back_settlements(
 /// The friends these rows name. They go with whatever names them: the position doesn't say whether
 /// the other Mac has one that nothing sent had named.
 fn named_participants(conn: &Connection, rows: &[Row]) -> Result<Vec<Row>> {
-    let ids: BTreeSet<&str> = rows
-        .iter()
-        .filter_map(|r| text(r, "participant_id"))
-        .collect();
-    let Some(table) = Table::named("external_participant") else {
-        return Ok(Vec::new());
-    };
-    let mut named = Vec::new();
-    for id in ids {
-        named.extend(read(conn, table, id)?);
-    }
-    Ok(named)
+    let ids = rows.iter().filter_map(|r| text(r, "participant_id"));
+    participants(conn, ids.map(str::to_owned).collect())
 }
 
 /// The friends these usual splits name, which hold ids inside their text.
 fn named_in_splits(conn: &Connection, splits: &[&str]) -> Result<Vec<Row>> {
+    let mut stmt =
+        conn.prepare_cached("SELECT id FROM external_participant WHERE instr(?1, id) > 0")?;
+    let mut ids = BTreeSet::new();
+    for split in splits {
+        for id in stmt.query_map([split], |r| r.get(0))? {
+            ids.insert(id?);
+        }
+    }
+    participants(conn, ids)
+}
+
+fn participants(conn: &Connection, ids: BTreeSet<String>) -> Result<Vec<Row>> {
     let Some(table) = Table::named("external_participant") else {
         return Ok(Vec::new());
     };
-    let mut stmt = conn.prepare_cached(
-        "SELECT id FROM external_participant WHERE instr(?1, id) > 0 ORDER BY id",
-    )?;
-    let mut named = BTreeMap::new();
-    for split in splits {
-        for id in stmt.query_map([split], |r| r.get::<_, String>(0))? {
-            let id = id?;
-            if let Some(row) = read(conn, table, &id)? {
-                named.insert(id, row);
-            }
-        }
+    let mut rows = Vec::new();
+    for id in ids {
+        rows.extend(read(conn, table, &id)?);
     }
-    Ok(named.into_values().collect())
+    Ok(rows)
 }
 
 /// The catalogue rows and groups with a change past `held`, of any device but `peer`: each with
