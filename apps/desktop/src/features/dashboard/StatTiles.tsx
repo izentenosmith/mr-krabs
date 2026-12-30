@@ -24,7 +24,7 @@ export function StatTiles({ month, busy }: { month: CashFlowMonthDto; busy?: boo
         </StatTile>
         <StatTile caption={t("dashboard.expense")}>
           <p className={heroFigure}>
-            <ReportAmount money={month.expense} expense />
+            <ReportAmount money={month.expense} expense tabStop />
           </p>
         </StatTile>
         <StatTile caption={t("dashboard.saved")}>

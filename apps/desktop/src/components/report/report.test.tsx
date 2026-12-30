@@ -59,7 +59,8 @@ describe("ReportAmount (credit rule)", () => {
   it("shows display as received and a visible crédito only on a negative expense", () => {
     const { rerender } = render(<ReportAmount money={money("-1200000", "-$12.000")} expense />);
     expect(screen.getByText("-$12.000")).toBeInTheDocument();
-    expect(screen.getByText("crédito")).toHaveAttribute("title", "Las devoluciones superaron los gastos");
+    expect(screen.getByText("crédito")).toHaveAttribute("data-cut-explanation", "Las devoluciones superaron los gastos");
+    expect(screen.getByText("crédito")).not.toHaveAttribute("title");
     rerender(<ReportAmount money={money("-1200000", "-$12.000")} />);
     expect(screen.queryByText("crédito")).not.toBeInTheDocument();
     rerender(<ReportAmount money={money("1200000", "$12.000")} expense />);
