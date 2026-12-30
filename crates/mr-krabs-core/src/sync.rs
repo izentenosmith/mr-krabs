@@ -64,7 +64,7 @@ impl SyncHandle {
     /// one, each once `peer` holds all of it. Before, nothing is removed.
     ///
     /// Works on either Mac. Safe to repeat: the second call changes nothing and is `Ok` too.
-    /// `Ok` only once the mark is stored. A new device id starts without it.
+    /// `Ok` only once the mark is on the disk. A new device id starts without it.
     ///
     /// `UnknownPeer`: never paired, or revoked. `Storage`: not stored; call again.
     pub fn mark_join_final(&self, peer: &PeerId) -> Result<(), SyncError> {
@@ -76,6 +76,9 @@ impl SyncHandle {
 
     /// Runs `f` in one transaction, once `peer` is known to be paired. A panic in `f` rolls it back
     /// and leaves the app usable. What stops a sync is always in the log.
+    ///
+    /// What `f` wrote is on the disk before this returns: the other Mac acts on every answer, and a
+    /// power cut must not take back what it was told (DEC-772, N-728).
     fn call<T>(
         &self,
         peer: &PeerId,
@@ -96,7 +99,7 @@ impl SyncHandle {
     ) -> Result<T, SyncError> {
         let app = self.app.lock().map_err(|_| SyncError::Storage)?;
         let run = || {
-            app.store.write(|w| {
+            app.store.write_to_disk(|w| {
                 if !app.store.is_paired(peer.as_str())? {
                     return Err(SyncError::UnknownPeer);
                 }
@@ -113,7 +116,7 @@ impl SyncEngine for SyncHandle {
     }
 
     fn next_batch(&self, peer: &PeerId, peer_state: &[u8]) -> Result<Option<Batch>, SyncError> {
-        self.call(peer, |app, _| {
+        self.call(peer, |app, w| {
             let theirs = State::decode(peer_state, app.store.schema_version()?)?;
             if !names_devices(&theirs.position) {
                 return Err(SyncError::Malformed);
@@ -132,6 +135,7 @@ impl SyncEngine for SyncHandle {
             };
             let is_joining = theirs.household.is_none();
             app.store.next_batch(
+                w,
                 peer.as_str(),
                 &household,
                 theirs.position,
@@ -442,9 +446,8 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_panic_inside_a_call_is_storage_and_the_app_still_works() {
-        let app = App::open_in_memory().unwrap();
+    /// An app paired with another Mac, whose id is this.
+    fn paired(app: App) -> (SyncHandle, PeerId) {
         app.store
             .connection()
             .execute_batch(
@@ -453,7 +456,69 @@ mod tests {
             )
             .unwrap();
         let engine = SyncHandle::new(Arc::new(Mutex::new(app)));
-        let peer = PeerId::from_device_id("peer");
+        (engine, PeerId::from_device_id("peer"))
+    }
+
+    fn pragma(app: &App, name: &str) -> bool {
+        let read = format!("PRAGMA {name}");
+        let connection = app.store.connection();
+        connection.query_row(&read, [], |r| r.get(0)).unwrap()
+    }
+
+    /// DEC-772, N-728: every answer waits for the disk. The app's own commands commit as they always
+    /// did, however the call ended.
+    #[test]
+    fn a_sync_call_waits_for_the_disk_and_nothing_after_it_does() {
+        let dir = std::env::temp_dir().join(format!("mrk-to-disk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::open(&dir.join("mrkrabs.sqlite")).unwrap();
+        app.household_create(crate::api::HouseholdInput {
+            name: "Casa".into(),
+            my_name: "Ana".into(),
+            base_currency: "CLP".into(),
+            locale: None,
+        })
+        .unwrap();
+        let joining = State {
+            format: FORMAT,
+            schema: app.store.schema_version().unwrap(),
+            household: None,
+            position: Position::default(),
+        };
+        let (engine, peer) = paired(app);
+        let is_on = |name: &str| pragma(&engine.app.lock().unwrap(), name);
+        assert!(is_on("checkpoint_fullfsync"));
+        assert!(!is_on("fullfsync"));
+        // FULL or more: below it a commit doesn't wait for the disk, whatever the other two say.
+        let level: i64 = {
+            let app = engine.app.lock().unwrap();
+            let connection = app.store.connection();
+            connection
+                .query_row("PRAGMA synchronous", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert!(level >= 2, "{level}");
+
+        let during = engine.call(&peer, |app, _| Ok(pragma(app, "fullfsync")));
+        assert_eq!(during, Ok(true));
+        assert!(!is_on("fullfsync"));
+        let batch = engine.next_batch(&peer, &joining.encode().unwrap());
+        assert!(matches!(batch, Ok(Some(_))), "{batch:?}");
+        assert!(!is_on("fullfsync"), "after a batch");
+        let refused = engine.next_batch(&peer, b"nothing that can be read");
+        assert_eq!(refused, Err(SyncError::Malformed));
+        assert!(!is_on("fullfsync"), "after a refusal");
+        let out: Result<(), SyncError> = engine.call(&peer, |_, _| panic!("on purpose"));
+        assert_eq!(out, Err(SyncError::Storage));
+        assert!(!is_on("fullfsync"), "after a panic");
+        assert!(is_on("checkpoint_fullfsync"));
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_panic_inside_a_call_is_storage_and_the_app_still_works() {
+        let (engine, peer) = paired(App::open_in_memory().unwrap());
         let out: Result<(), SyncError> = engine.call(&peer, |app, _| {
             app.store
                 .connection()

@@ -12,6 +12,9 @@ pub fn is_clock_ahead<'a>(stamps: impl IntoIterator<Item = &'a Stamp>, now_ms: u
 
 /// The fields of `theirs` that replace this Mac's: those with the later stamp, or all of them when
 /// this Mac lacks the row. `me` is this Mac's device and `now_ms` its clock.
+///
+/// A change of this very Mac never replaces what it has, with no word about it: this Mac has its own
+/// changes, so a later one there was made up, and a refusal would say when the real one was made.
 pub fn winners<'a>(
     mine: Option<&Row>,
     theirs: &'a Row,
@@ -22,14 +25,10 @@ pub fn winners<'a>(
     for (name, their) in &theirs.fields {
         let my = mine.and_then(|r| r.fields.get(name));
         // No stamp is before every stamp.
-        let is_later = my.is_none_or(|my| their.stamp > my.stamp);
-        if let Some(stamp) = &their.stamp {
-            if is_clock_ahead([stamp], now_ms) {
-                return Err(SyncError::ClockAhead);
-            }
-            if is_later && stamp.device == me {
-                return Err(SyncError::IdentityReset);
-            }
+        let is_from_here = their.stamp.as_ref().is_some_and(|s| s.device == me);
+        let is_later = my.is_none_or(|my| their.stamp > my.stamp && !is_from_here);
+        if is_clock_ahead(&their.stamp, now_ms) {
+            return Err(SyncError::ClockAhead);
         }
         if is_later {
             won.push(name.as_str());
@@ -118,19 +117,14 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_this_mac_that_it_does_not_have_is_an_identity_reset() {
+    fn a_change_of_this_mac_never_replaces_what_it_has() {
         let theirs = row(&[("name", 2, Some(stamp(5, ME)))]);
-        let lost = Err(SyncError::IdentityReset);
-        assert_eq!(winners(None, &theirs, ME, NOW), lost);
-        for (mine, answer) in [
-            (stamp(4, ME), lost),
-            (stamp(5, ME), Ok(vec![])),
-            // Replaced here since: they still have the old one.
-            (stamp(6, "a"), Ok(vec![])),
-        ] {
+        // Made up, known, and replaced here since: they still have the old one.
+        for mine in [stamp(4, ME), stamp(4, "a"), stamp(5, ME), stamp(6, "a")] {
             let mine = row(&[("name", 1, Some(mine))]);
-            assert_eq!(winners(Some(&mine), &theirs, ME, NOW), answer);
+            assert_eq!(winners(Some(&mine), &theirs, ME, NOW), Ok(vec![]));
         }
+        assert_eq!(winners(None, &theirs, ME, NOW), Ok(vec!["name"]));
     }
 
     #[test]

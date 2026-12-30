@@ -96,14 +96,13 @@ impl Mac {
     }
 
     fn batch(&self, to: &Mac) -> Option<Batch> {
+        self.batch_of(to, MAX_BATCH_ROWS)
+    }
+
+    fn batch_of(&self, to: &Mac, rows: usize) -> Option<Batch> {
+        let held = to.store.held().unwrap();
         self.store
-            .next_batch(
-                &to.device,
-                "h",
-                to.store.held().unwrap(),
-                false,
-                MAX_BATCH_ROWS,
-            )
+            .write(|w| self.store.next_batch(w, &to.device, "h", held, false, rows))
             .unwrap()
     }
 
@@ -341,11 +340,7 @@ fn a_hidden_part_deleted_after_a_batch_cut_short_is_deleted_there() {
     a.expense("e", "open");
     a.expense("f", "open");
     a.leg("e-x", "e", Some("closed"), SECRET);
-    let cut = a
-        .store
-        .next_batch(&b.device, "h", b.store.held().unwrap(), false, 1)
-        .unwrap()
-        .unwrap();
+    let cut = a.batch_of(&b, 1).unwrap();
     let schema = a.store.schema_version().unwrap();
     b.merge(&Payload::decode(&cut.bytes, schema).unwrap())
         .unwrap();
@@ -632,11 +627,7 @@ fn cut_after_one_batch(later: impl FnOnce(&Mac)) -> (Mac, Mac, Mac) {
     a.expense("e", "open");
     a.expense("f", "open");
     later(&a);
-    let batch = a
-        .store
-        .next_batch(&b.device, "h", b.store.held().unwrap(), false, 1)
-        .unwrap()
-        .unwrap();
+    let batch = a.batch_of(&b, 1).unwrap();
     assert_eq!(batch.remaining, 3);
     let schema = a.store.schema_version().unwrap();
     b.merge(&Payload::decode(&batch.bytes, schema).unwrap())

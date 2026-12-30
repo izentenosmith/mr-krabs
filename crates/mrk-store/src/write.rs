@@ -41,6 +41,40 @@ impl Store {
     }
 }
 
+/// While it lives, a commit waits until the disk has written it. macOS answers an ordinary sync
+/// before that, and a power cut then loses the commit.
+struct FullSync<'a>(&'a Store);
+
+impl<'a> FullSync<'a> {
+    /// Before the transaction begins: SQLite ignores the setting inside one.
+    fn new(store: &'a Store) -> Result<Self> {
+        store.conn.pragma_update(None, "fullfsync", true)?;
+        Ok(Self(store))
+    }
+}
+
+impl Drop for FullSync<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.conn.pragma_update(None, "fullfsync", false) {
+            // Every commit takes a few milliseconds longer until the app opens again.
+            tracing::warn!(error = %e, "the full sync to disk stays on");
+        }
+    }
+}
+
+impl Store {
+    /// Like [`Store::write`], and what was written is on the disk once it returns, with everything
+    /// committed before. For what another Mac is told right after (DEC-772). Nothing written costs
+    /// nothing.
+    pub fn write_to_disk<T, E: From<StoreError>>(
+        &self,
+        f: impl FnOnce(&Write<'_>) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let _on = FullSync::new(self)?;
+        self.write(f)
+    }
+}
+
 impl Write<'_> {
     pub(crate) fn tx(&self) -> &Transaction<'_> {
         &self.tx

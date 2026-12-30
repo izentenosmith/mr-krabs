@@ -134,6 +134,13 @@ impl Filling {
         }
     }
 
+    /// The latest change of `device` in the rows added so far. [`Payload::to`] may be lower: it
+    /// stops before the first change left out.
+    pub fn last_of(&self, device: &str) -> Option<Hlc> {
+        let stamps = self.payload.rows().flat_map(Row::stamps);
+        stamps.filter(|s| s.device == device).map(|s| s.hlc).max()
+    }
+
     /// `None` when there is nothing to send.
     pub fn finish(mut self) -> Result<Option<Batch>, SyncError> {
         if self.payload.catalogue.is_empty() && self.payload.groups.is_empty() {
@@ -387,6 +394,21 @@ mod tests {
         assert_eq!(read(&batch).to, position(&[("a", 1), ("b", 2)]));
         let batch = fill(filling(9), &groups).unwrap().unwrap();
         assert_eq!(read(&batch).to, position(&[("a", 9), ("b", 2)]));
+    }
+
+    #[test]
+    fn the_last_change_in_the_rows_counts_also_where_the_batch_doesnt_reach_it() {
+        let mut f = filling(1);
+        assert_eq!(f.last_of("a"), None);
+        let first = [stamp(1, "a"), stamp(9, "a"), stamp(12, "b")];
+        assert_eq!(f.add("g", group(&first, 1), vec![], &first), Ok(true));
+        let left = [stamp(5, "a")];
+        assert_eq!(f.add("h", group(&left, 1), vec![], &left), Ok(false));
+        f.leave(1, &left);
+        assert_eq!(f.last_of("a"), Some(Hlc::from_u64(9)));
+        assert_eq!(f.last_of("c"), None);
+        let batch = f.finish().unwrap().unwrap();
+        assert_eq!(read(&batch).to, position(&[("a", 1), ("b", 12)]));
     }
 
     proptest! {

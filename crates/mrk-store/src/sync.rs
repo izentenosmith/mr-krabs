@@ -121,6 +121,10 @@ const MAX_DEVICES: usize = 200;
 /// `local_setting` key of a device whose join is final.
 const JOINED: &str = "sync.join_final.";
 
+/// `local_setting` key of the latest change of a device of this Mac's that it ever sent, by that
+/// device's id: a Mac with a new id has sent nothing yet.
+const SENT: &str = "sync.sent.";
+
 /// Who gets a row: the member a Mac belongs to, `None` while it has none. Always read from this
 /// Mac's list of devices, never from what the other one sends.
 type Viewer<'a> = Option<&'a str>;
@@ -245,25 +249,28 @@ impl Store {
         Ok(row.is_none_or(|r| knows(peer, held, &[r])))
     }
 
-    /// `held`, of another Mac, names a change of this one that is not in its log: the database was
-    /// put back.
+    /// `held`, of another Mac, names a change of this one later than any it sent: the database was
+    /// put back. It is told only from what the other one knows already, so no answer says when
+    /// something private changed (DEC-772).
     pub fn has_lost_changes(&self, held: &Position) -> Result<bool> {
         let me = self.local_device_id().ok_or(StoreError::NoLocalDevice)?;
-        let Some(hlc) = held.get(me) else {
-            return Ok(false);
-        };
-        let is_logged: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM change_log WHERE device_id = ?1 AND hlc = ?2)",
-            params![me, column_hlc(hlc)],
-            |r| r.get(0),
-        )?;
-        Ok(!is_logged)
+        Ok(held.get(me) > self.last_sent(me)?)
+    }
+
+    /// The latest change of `me`, this Mac, that ever went in a row. `None` before the first.
+    fn last_sent(&self, me: &str) -> Result<Option<Hlc>> {
+        let sent = self.local_setting(&format!("{SENT}{me}"))?;
+        Ok(sent.and_then(|s| s.parse().ok()).map(Hlc::from_u64))
     }
 
     /// The next batch for `peer`, which holds `from`. One that `is_joining` has no household yet and
     /// gets the whole catalogue with the first: nobody logged the defaults, so no change names them.
+    ///
+    /// Notes in `w` the latest change of this Mac in it. The caller sends nothing before that is on
+    /// the disk: see [`Store::write_to_disk`].
     pub fn next_batch(
         &self,
+        w: &Write<'_>,
         peer: &str,
         household: &str,
         from: Position,
@@ -338,6 +345,12 @@ impl Store {
         fill(conn, &mut filling, &pending, viewer, |s| {
             s.device == peer || from.holds(s)
         })?;
+        let last = filling.last_of(me);
+        if last > self.last_sent(me)?
+            && let Some(last) = last
+        {
+            w.set_local_setting(&format!("{SENT}{me}"), &last.as_u64().to_string())?;
+        }
         filling.finish()
     }
 }
@@ -1029,6 +1042,12 @@ impl Write<'_> {
         if payload.groups.iter().any(|g| is_over_limit(&g.rows)) {
             return Err(SyncError::Malformed);
         }
+        // Asked of every row before this Mac looks at its own: see `has_lost_changes`.
+        let sent = self.store().last_sent(me)?;
+        let mut stamps = payload.rows().flat_map(Row::stamps);
+        if stamps.any(|s| s.device == me && Some(s.hlc) > sent) {
+            return Err(SyncError::IdentityReset);
+        }
         let (mine, theirs) = (
             self.store().local_member_id()?,
             self.store().member_of(peer)?,
@@ -1241,13 +1260,15 @@ impl Write<'_> {
     }
 
     /// This Mac has had all of these changes: it holds them, or one came with a batch that could not
-    /// claim it yet, and won.
+    /// claim it yet, and won. Its own it always has: the log is not asked for one, or the answer to
+    /// a made-up group would say when something private changed.
     fn are_known<'s>(&self, stamps: impl Iterator<Item = &'s Stamp>) -> Result<bool> {
         let held = self.store().held()?;
+        let me = self.store().local_device_id();
         let mut logged = self.tx().prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM change_log WHERE device_id = ?1 AND hlc = ?2)",
         )?;
-        for s in stamps.filter(|s| !held.holds(s)) {
+        for s in stamps.filter(|s| Some(s.device.as_str()) != me && !held.holds(s)) {
             if !logged.query_row(params![s.device, column_hlc(s.hlc)], |r| r.get(0))? {
                 return Ok(false);
             }

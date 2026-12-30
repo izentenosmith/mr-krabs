@@ -4,6 +4,7 @@
 
 use mr_krabs_core::ErrorCode;
 use mrk_money::MAX_AMOUNT_MINOR;
+use mrk_sync::wire::Payload;
 use mrk_sync::{Hlc, SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -1564,6 +1565,36 @@ fn a_search_for_the_balance_of_a_private_account_hears_one_answer() {
     }
 }
 
+/// M8's third condition: a hello that names a private change of this Mac hears what one that names
+/// a moment beside it does.
+#[test]
+fn a_search_for_the_time_of_a_private_change_hears_one_answer() {
+    let (mut a, b) = home("r-position");
+    let open = a.account("Corriente", "shared_full");
+    a.spend(&open, &food(), "1000", "pan");
+    exchange(&a, &b);
+    a.tick();
+    let secret = a.account("SECRETA", "private");
+    let entry = a.spend(&secret, &food(), "2000", "RESERVADO");
+    let private = hlc_of(&a, &entry, "description");
+    a.tick();
+    a.spend(&open, &food(), "3000", "leche");
+    let hello: Value = serde_json::from_slice(&b.hello_for(&a)).unwrap();
+    let ask = |hlc: u64| {
+        let mut state = hello.clone();
+        state["position"][&a.device] = json!(hlc);
+        let answer = a
+            .engine
+            .next_batch(&b.peer(), &serde_json::to_vec(&state).unwrap());
+        // Asked from later on, less is left to send: only whether it answers counts.
+        answer.map(|_| ()).map_err(|e| format!("{e:?}"))
+    };
+    // One save logs several changes in a row: a whole millisecond away there is none.
+    let ms = 1 << 16;
+    let answers = [private - ms, private, private + ms].map(ask);
+    assert!(answers.iter().all(|x| *x == answers[0]), "{answers:?}");
+}
+
 /// F50, F51. Dated by the partner's Mac, by a stranger and by this very one.
 #[test]
 fn no_date_on_a_hidden_account_gets_another_answer() {
@@ -1849,4 +1880,151 @@ fn a_live_amount_over_the_limit_is_refused_and_a_deleted_one_is_taken() {
             assert_eq!(to.everything(), before, "{name}");
         }
     }
+}
+
+/// The latest change of this Mac that it says it ever sent.
+fn last_sent(mac: &Mac) -> u64 {
+    let sql = format!(
+        "SELECT value FROM local_setting WHERE key = 'sync.sent.{}'",
+        mac.device
+    );
+    mac.text(&sql).parse().unwrap()
+}
+
+/// The stamps of `mac` in the rows of a batch.
+fn own_stamps(mac: &Mac, bytes: &[u8]) -> Vec<u64> {
+    let schema = mac.raw().schema_version().unwrap();
+    let batch = Payload::decode(bytes, schema).unwrap();
+    let stamps = batch.rows().flat_map(|r| r.stamps());
+    stamps
+        .filter(|s| s.device == mac.device)
+        .map(|s| s.hlc.as_u64())
+        .collect()
+}
+
+/// DEC-772. Read through another connection, as an app that opens after a power cut would.
+#[test]
+fn what_was_sent_last_is_saved_before_the_bytes_are_out_and_tells_nothing_private() {
+    let (mut a, b) = home("sent");
+    let open = a.account("Corriente", "shared_full");
+    let secret = a.account("SECRETA", "private");
+    exchange(&a, &b);
+    let before = last_sent(&a);
+    a.tick();
+    a.spend(&open, &food(), "1000", "pan");
+    a.tick();
+    a.spend(&secret, &food(), "2000", "RESERVADO");
+    let position = a.engine.position();
+    let batch = a.batch_for(&b, &b.hello_for(&a)).unwrap();
+    let own = own_stamps(&a, &batch.bytes);
+    assert_eq!(Some(&last_sent(&a)), own.iter().max());
+    assert!(last_sent(&a) > before);
+    assert_eq!(a.engine.position(), position, "nobody has to be told");
+
+    b.take(&a, &batch).unwrap();
+    let everything = a.everything();
+    assert_eq!(a.batch_for(&b, &b.hello_for(&a)), None);
+    assert_eq!(a.everything(), everything, "nothing new was sent");
+}
+
+/// Puts in the place of `table`, whose key is its first column, one with the same rows that takes
+/// only new ones that pass `check`: a write that fails. Answers what puts the first one back.
+fn narrow(mac: &Mac, table: &str, second: &str, check: &str) -> String {
+    let key = mac.text(&format!(
+        "SELECT name FROM pragma_table_info('{table}') WHERE cid = 0"
+    ));
+    mac.exec(&format!(
+        "ALTER TABLE {table} RENAME TO kept; \
+         CREATE TABLE {table} ({key} TEXT PRIMARY KEY, {second}, CHECK ({check})) STRICT; \
+         INSERT INTO {table} SELECT * FROM kept;"
+    ));
+    format!("DROP TABLE {table}; ALTER TABLE kept RENAME TO {table};")
+}
+
+/// N-728: no receipt for what couldn't be saved. Once there is one, another connection reads it.
+#[test]
+fn a_receipt_and_the_final_mark_are_answered_only_once_saved() {
+    let (a, b) = home("saved");
+    let account = a.account("Corriente", "shared_full");
+    a.spend(&account, &food(), "1000", "pan");
+    let batch = a.batch_for(&b, &b.hello_for(&a)).unwrap();
+    let held = format!(
+        "SELECT max_hlc FROM peer_state WHERE origin_device_id = '{}'",
+        a.device
+    );
+    let before = b.int(&held);
+    let check = format!("max_hlc <= {before}");
+    let put_back = narrow(&b, "peer_state", "max_hlc INTEGER NOT NULL", &check);
+    assert_eq!(b.take(&a, &batch), Err(SyncError::Storage));
+    assert_eq!(b.int(&held), before);
+    b.exec(&put_back);
+    let receipt = b.take(&a, &batch).unwrap().receipt;
+    let told: Value = serde_json::from_slice(&receipt).unwrap();
+    assert!(b.int(&held) > before);
+    assert_eq!(told["position"][&a.device], json!(b.int(&held)));
+
+    let check = "key NOT LIKE 'sync.join_final.%'";
+    b.exec("DELETE FROM local_setting WHERE key LIKE 'sync.join_final.%'");
+    let put_back = narrow(&b, "local_setting", "value TEXT NOT NULL", check);
+    assert_eq!(b.engine.mark_join_final(&a.peer()), Err(SyncError::Storage));
+    b.exec(&put_back);
+    assert_eq!(b.engine.mark_join_final(&a.peer()), Ok(()));
+    let marks = "SELECT count(*) FROM local_setting WHERE key LIKE 'sync.join_final.%'";
+    assert_eq!(b.int(marks), 1);
+}
+
+/// DEC-772: a batch that couldn't be noted isn't sent.
+#[test]
+fn a_batch_whose_last_change_cant_be_saved_is_storage_and_the_next_call_gives_it() {
+    let (a, b) = home("sent-fails");
+    let account = a.account("Corriente", "shared_full");
+    a.spend(&account, &food(), "1000", "pan");
+    let state = b.hello_for(&a);
+    let expected = a.twin("sent-fails").batch_for(&b, &state);
+    assert!(expected.is_some());
+    // It takes no later change than the one it has.
+    let check = format!("key NOT LIKE 'sync.sent.%' OR value = '{}'", last_sent(&a));
+    let put_back = narrow(&a, "local_setting", "value TEXT NOT NULL", &check);
+    let refused = a.engine.next_batch(&b.peer(), &state);
+    assert_eq!(refused, Err(SyncError::Storage));
+    a.exec(&put_back);
+    assert_eq!(a.batch_for(&b, &state), expected);
+}
+
+/// A change of this Mac's that it never sent, whether it made one then or not: the partner's Mac
+/// can't have it.
+#[test]
+fn a_row_dated_by_this_mac_after_what_it_sent_hears_one_answer() {
+    let (mut a, b) = home("sent-rows");
+    let open = a.account("Corriente", "shared_full");
+    let entry = a.spend(&open, &food(), "1000", "pan");
+    exchange(&a, &b);
+    a.tick();
+    let secret = a.account("SECRETA", "private");
+    let hidden = a.spend(&secret, &food(), "2000", "RESERVADO");
+    let private = hlc_of(&a, &hidden, "description");
+    // The note keeps the date that the batch says it reaches.
+    b.edit(&entry, json!({ "description": "x", "memo": "y" }));
+    let sent = last_sent(&a);
+    let ms = 1 << 16;
+    for (n, hlc) in [private - ms, private, private + ms, sent + 1]
+        .into_iter()
+        .enumerate()
+    {
+        let to = a.twin(&format!("sent-rows-{n}"));
+        let answer = craft(&b, &to, |batch, _| {
+            let field = &mut row(batch, &entry)["fields"]["description"];
+            field[1] = json!(hlc);
+            field[2] = json!(a.device);
+        });
+        assert_eq!(answer, Err(SyncError::IdentityReset), "{n}");
+    }
+    // Made up as well, but not later: this Mac keeps what it has and says nothing.
+    let answer = craft(&b, &a, |batch, _| {
+        let field = &mut row(batch, &entry)["fields"]["description"];
+        field[1] = json!(sent);
+        field[2] = json!(a.device);
+    });
+    assert_eq!(answer, Ok(1), "the note");
+    assert_eq!(get(&a, &entry)["description"], "pan");
 }

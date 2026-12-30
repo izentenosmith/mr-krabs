@@ -179,6 +179,10 @@ sequenceDiagram
 
 **No amount is over 10^15 minor units** (DEC-771): the app refuses a larger one when it is typed, and when it adds one up for a new purchase in cuotas or a friend's reimbursement. An entry from before that limit goes on working on its Mac and isn't sent while it is live, with a line in the log; the rest goes, and so does that one once it is corrected or deleted. A live one that arrives is `Malformed`, whatever account it is on. Near the edge of what a balance can hold, one answer or the other would tell how much is on a hidden account. With the limit it takes over 9,000 entries on it to get there, each one kept and seen: that is harder, not impossible.
 
+**The other Mac hears one word, "refused",** for `ClockAhead`, `Malformed` and `Storage` (DEC-772), and that direction stops until the next connection. The kind stays on this Mac. Two answers that differ would tell what is private.
+
+**The latest change of its own that a Mac ever sent** is kept in `local_setting`, under its device id. A later one that comes back, in a hello, a receipt or a row, was sent by a database this Mac no longer has: `IdentityReset`. It is compared with nothing else, so no answer says when a private change was made. It is on the disk before the bytes leave, as what a receipt says and the final mark of a join are before they are answered (N-728): `fullfsync` is on during every call of the engine, and `checkpoint_fullfsync` always. On a disk that doesn't support the full sync SQLite does the ordinary one without a word.
+
 **`mark_join_final`** records that the other Mac can no longer cancel its first sync. It is this Mac's own note and is never sent.
 
 ### What is refused for now
