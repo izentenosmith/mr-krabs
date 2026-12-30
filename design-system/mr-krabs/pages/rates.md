@@ -113,12 +113,14 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 
 ## States (MASTER §7.2)
 
-- **Loading:** "Cargando…" with `aria-busy` on the table region.
+- **Loading:** "Cargando…" with `aria-busy` on the table region; "Nueva tasa" and "Importar CSV" are
+  disabled *(approved, Design/DEC-1065)*.
 - **Empty** (no rates for the chosen currency): `Inbox` block "Aún no hay tasas de {moneda}.
   Agrega una con «Nueva tasa» o importa un archivo." (points at the primary).
 - **Not yet available:** the Hourglass block replaces the table; "Nueva tasa" and "Importar CSV"
   are disabled.
-- **Load error:** `ErrorAlert` + outline "Reintentar".
+- **Load error:** `ErrorAlert` + outline "Reintentar"; the two buttons are disabled, as while it loads
+  *(approved, Design/DEC-1065)*.
 - **Base currency unknown:** as above (Layout).
 
 ## Copy (es-CL / en)

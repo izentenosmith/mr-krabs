@@ -29,7 +29,8 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }
         const freq = text.frequency(s.recurrence, s.startDate);
         return (
           <li key={s.key} {...CUT_ROW} data-suggestion={s.key} className="flex min-h-14 items-center gap-3 border-b py-1.5 last:border-b-0">
-            <div className="min-w-0 flex-1">
+            {/* The description keeps 9rem (MASTER §5.1): the frequency gives way, on two lines. */}
+            <div className="min-w-36 flex-1">
               <p className="text-sm font-medium">
                 <CutText className="block">{s.description}</CutText>
               </p>
@@ -37,13 +38,11 @@ export function SuggestionsList({ suggestions, onCreate, onDismiss, dismissing }
                 <CutText className="block">{accounts}</CutText>
               </p>
             </div>
-            <div className="text-[13px] whitespace-nowrap">
-              {freq}
-              {s.windowDays > 0 && (
-                <CutText explanation={t("recurring.freq.windowTitle", { count: s.windowDays })}>
-                  {t("recurring.freq.window", { n: s.windowDays })}
-                </CutText>
-              )}
+            <div className="min-w-0 text-[13px]">
+              <CutText lines={2} explanation={s.windowDays > 0 ? t("recurring.freq.windowTitle", { count: s.windowDays }) : undefined}>
+                {freq}
+                {s.windowDays > 0 && t("recurring.freq.window", { n: s.windowDays })}
+              </CutText>
             </div>
             <div className="text-[13px] whitespace-nowrap tabular-nums">{text.amount(s.amount)}</div>
             <div className="text-muted-foreground text-xs whitespace-nowrap">
