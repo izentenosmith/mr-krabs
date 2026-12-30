@@ -223,7 +223,7 @@ impl App {
 
 /// Whether the format keeps the names of this review (DEC-509).
 fn remembers(profile: &ImportProfileRow, review: &OpenReview) -> bool {
-    profile.scope != "household" || review.account.visibility == "shared_full"
+    profile.scope != "household" || review.default_account.visibility == "shared_full"
 }
 
 /// The same on every Mac (ADR-0008), so that a name remembered on two of them is one.

@@ -6,10 +6,9 @@ use std::collections::BTreeMap;
 use mrk_domain::recurring::Date;
 use mrk_domain::{OpeningBalance, opening_after};
 use mrk_money::Money;
-use mrk_store::ImportBatchRow;
 
 use crate::api::{ImportBalanceDto, ImportDecision, MoneyDto};
-use crate::import_review_read::{Context, Shown, show_all};
+use crate::import_review_read::{Context, Shown};
 use crate::support::currency_code;
 use crate::{ApiError, App};
 
@@ -33,19 +32,14 @@ impl OpeningChange {
 impl Shown<'_> {
     /// What Commit would add to its account, as far as it is known: a row that still waits counts.
     fn movement(&self) -> Result<Option<(Date, Money)>, ApiError> {
-        use ImportDecision as D;
-        let is_added = match self.decision {
-            D::Pending | D::Create | D::Transfer | D::Convert => true,
-            // The workbook has no cuotas: these are already counted.
-            D::InstallmentPurchase | D::InstallmentRest => false,
-            D::Skip | D::Merge | D::InstallmentKnown | D::InOpeningBalance => false,
+        let minor = match self.decision {
+            ImportDecision::Pending => self.row.amount_minor,
+            _ => self.recorded_minor(),
         };
-        let (Some(date), Some(minor)) = (&self.row.txn_date, self.row.amount_minor) else {
+        // A row of 0 moves no date either.
+        let (Some(date), Some(minor)) = (&self.row.txn_date, minor.filter(|m| *m != 0)) else {
             return Ok(None);
         };
-        if !is_added {
-            return Ok(None);
-        }
         let amount = Money::new(minor, currency_code(&self.row.currency_code)?);
         Ok(Some((date.parse().map_err(ApiError::internal)?, amount)))
     }
@@ -84,10 +78,10 @@ impl App {
     /// What the page of a workbook shows, before its review is opened too.
     pub(crate) fn balance_dtos(
         &self,
-        batch: &ImportBatchRow,
+        context: &Context,
+        rows: &[Shown<'_>],
     ) -> Result<Vec<ImportBalanceDto>, ApiError> {
-        let (rows, context) = self.imported_rows(batch)?;
-        let changes = self.opening_changes(&context, &show_all(&rows, &context)?)?;
+        let changes = self.opening_changes(context, rows)?;
         let today = self.balances()?;
         let balances = changes.into_iter().map(|change| {
             let zero = Money::zero(change.after.amount.currency);

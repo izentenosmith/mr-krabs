@@ -294,10 +294,11 @@ fn sheets_found(bytes: &[u8]) -> Result<Option<MonthSheets>, Refusal> {
 pub fn answered(
     file: &SourceFile,
     year: i16,
-) -> Result<(WorkbookHeadings, HeadingAnswers), Refusal> {
+) -> Result<(WorkbookHeadings, HeadingAnswers), ReadError> {
     // Each time that it is read has limits of its own.
     let spent = &mut Spent::default();
-    let list = file.workbook_headings(year, Currency::CLP, &HeadingAnswers::new(), spent)?;
+    let go_on = &mut |_| ControlFlow::Continue(());
+    let list = file.workbook_headings(year, Currency::CLP, &HeadingAnswers::new(), spent, go_on)?;
     let expenses = HeadingAnswer::Part(SheetPart::Expense);
     let answers = list.headings.iter();
     let answers = answers.map(|h| (h.key.clone(), Some(h.proposed.unwrap_or(expenses))));
@@ -402,7 +403,10 @@ fn workbook_ac03_a_generated_year_gives_exactly_its_amounts() {
     let read = read.expect("it reads");
     assert!(file.rows.len() >= 200);
     assert_eq!(read.rows.len(), file.rows.len());
-    assert_eq!(told, (1..).take(file.rows.len()).collect::<Vec<u32>>());
+    // Before each sheet is compared, and then after each row.
+    let (sheets, rows) = told.split_at(12);
+    assert_eq!(sheets, [0; 12]);
+    assert_eq!(rows, (1..).take(file.rows.len()).collect::<Vec<u32>>());
     for (row, wanted) in read.rows.iter().zip(&file.rows) {
         let day = wanted.day.unsigned_abs();
         assert_eq!((row.month, row.day), (wanted.month.unsigned_abs(), day));
@@ -4556,14 +4560,14 @@ fn workbook_ac15_rows_that_add_up_in_many_ways_take_no_time() {
     let text = |n: usize| &*Box::leak(n.to_string().into_boxed_str());
     // Pairs of one price, and something negative that lets any sum go on.
     let pair = |n: usize| line("Pan", &[(1, text(1_000 + n / 2)), (2, "-1")]);
-    let pairs: Vec<Line<'static>> = (0..2_000).map(pair).collect();
-    let equal = vec![line("Pan", &[(1, "1")]); 5_000];
+    let pairs: Vec<Line<'static>> = (0..9_999).map(pair).collect();
+    let equal = vec![line("Pan", &[(1, "1")]); 19_999];
     for lines in [pairs, equal] {
         let bytes = bytes(&only(4, &lines));
         let started = std::time::Instant::now();
         assert_eq!(refused(&bytes), None);
         let took = started.elapsed().as_secs();
-        assert!(took < 20, "{took} s");
+        assert!(took < 60, "{took} s");
     }
     // More amounts than rows are allowed aren't even compared.
     let many = vec![line("Pan", &[(1, "1"), (2, "-1")]); 10_001];

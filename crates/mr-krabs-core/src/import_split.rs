@@ -40,7 +40,7 @@ impl App {
         let review = self.review_to_change(&input.batch_id)?;
         let chosen = self.select_rows(&review, &input.rows)?;
         let split = input.split.as_ref();
-        let account = &review.account;
+        let account = &review.default_account;
         let accounts = self.accounts_by_id()?;
         let is_workbook = review.batch.workbook_year.is_some();
         if let Some(split) = split.filter(|_| !is_one(&input.rows)) {

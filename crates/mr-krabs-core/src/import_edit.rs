@@ -29,7 +29,8 @@ const MEMO_MAX: usize = 2_000;
 /// A review while its rows change.
 pub(crate) struct OpenReview {
     pub batch: ImportBatchRow,
-    pub account: AccountRow,
+    /// Each row of a workbook can have another: `Places::account_of`.
+    pub default_account: AccountRow,
     pub rows: Vec<ImportRowRow>,
     pub context: Context,
 }
@@ -105,7 +106,7 @@ impl App {
         let account = account.flatten();
         let (rows, context) = self.rows_in_context(&batch)?;
         Ok(OpenReview {
-            account: account.ok_or_else(|| ApiError::internal("a review of no account"))?,
+            default_account: account.ok_or_else(|| ApiError::internal("a review of no account"))?,
             batch,
             rows,
             context,
@@ -120,7 +121,7 @@ impl App {
         let patch = self.check_patch(&review, &input.patch)?;
         if let Some(id) = patch.account_id {
             let account = self.importable_account("accountId", id)?;
-            if account.currency_code != review.account.currency_code {
+            if account.currency_code != review.default_account.currency_code {
                 return Err(refused("accountId", FieldReason::CurrencyMismatch));
             }
             let side = self.side_of(&account)?;
@@ -246,7 +247,7 @@ impl App {
         review: &OpenReview,
         patch: &'a ImportRowPatch,
     ) -> Result<Patch<'a>, ApiError> {
-        let account = &review.account;
+        let account = &review.default_account;
         let is_workbook = review.batch.workbook_year.is_some();
         let mut f = Fields::default();
         let currency = built_in(&account.currency_code)?;
@@ -592,7 +593,7 @@ impl Editor<'_> {
         let arrived = self.review.context.arrived.as_ref();
         let arrived = arrived.filter(|_| !row.is_share_edited);
         self.app
-            .share_as_usual(row, &self.review.account, arrived)?;
+            .share_as_usual(row, &self.review.default_account, arrived)?;
         let is_other = row.amount_minor != old.amount_minor || cuota(row) != cuota(old);
         Ok(Restart {
             marked,

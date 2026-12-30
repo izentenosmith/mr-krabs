@@ -68,7 +68,17 @@ pub(crate) fn kind_of(label: &ImportLabelRow) -> Result<Option<ImportLabelKind>,
     label.kind.as_deref().map(from_wire).transpose()
 }
 
-type LabelKey = (String, String);
+/// A label's name and part, which tell it apart (DEC-511).
+pub(crate) type LabelKey = (String, String);
+
+pub(crate) fn key_of(label: &ImportLabelRow) -> LabelKey {
+    (label.name_key.clone(), label.sheet_part.clone())
+}
+
+pub(crate) fn key_of_row(row: &ImportRowRow) -> LabelKey {
+    let name = normalize_name(row.source_category.as_deref().unwrap_or_default());
+    (name, row.sheet_part.clone().unwrap_or_default())
+}
 
 #[derive(Default)]
 pub(crate) struct Places {
@@ -88,9 +98,8 @@ impl Places {
     }
 
     pub(crate) fn of_labels(account_id: &str, labels: &[ImportLabelRow]) -> Self {
-        let key = |l: &ImportLabelRow| (l.name_key.clone(), l.sheet_part.clone());
         Self {
-            labels: labels.iter().map(|l| (key(l), l.clone())).collect(),
+            labels: labels.iter().map(|l| (key_of(l), l.clone())).collect(),
             ..Self::one_account(account_id)
         }
     }
@@ -112,9 +121,7 @@ impl Places {
         if self.labels.is_empty() {
             return None;
         }
-        let name = normalize_name(row.source_category.as_deref()?);
-        let part = row.sheet_part.clone().unwrap_or_default();
-        self.labels.get(&(name, part))
+        self.labels.get(&key_of_row(row))
     }
 
     /// Where a row goes that has no account of its own.
@@ -144,7 +151,8 @@ impl Places {
 }
 
 impl App {
-    /// Of a review, or of an import that was recorded.
+    /// Of a review. Once a workbook is recorded its rows no longer say their label nor their month,
+    /// so this gives every one of them the default account.
     pub(crate) fn places(&self, batch: &ImportBatchRow) -> Result<Places, ApiError> {
         if batch.workbook_year.is_none() {
             return Ok(Places {

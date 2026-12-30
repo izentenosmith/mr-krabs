@@ -351,12 +351,13 @@ impl ImportFile {
         year: i16,
         currency: Currency,
         answers: &HeadingAnswers,
+        run: &ImportRun,
     ) -> Result<WorkbookHeadings, ApiError> {
         let spent = &mut Spent::default();
-        let list = self
-            .source
-            .workbook_headings(year, currency, answers, spent);
-        list.map_err(refused)
+        reading(&mut |rows| run.advance(rows), |on_sheet| {
+            self.source
+                .workbook_headings(year, currency, answers, spent, on_sheet)
+        })
     }
 
     /// Reads every amount of a workbook's year, as `read` does.

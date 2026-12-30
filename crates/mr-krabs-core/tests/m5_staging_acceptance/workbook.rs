@@ -925,3 +925,372 @@ fn workbook_ac51_a_label_that_asks_waits_for_its_type() {
         .collect();
     assert!(names.contains(&text(&last["name"])));
 }
+
+/// The headings are read, and a workbook is prepared, under the same control as a statement.
+#[test]
+fn workbook_ac49_reading_a_workbook_can_be_cancelled() {
+    let mut env = Env::new("wb-49b");
+    let year = household_mixed(3);
+    let input = json!({ "input": env.workbook_input(&year) });
+    let headings = heading_input(&text(&input["input"]["path"]), &json!([]));
+    let control = env.app.import_control();
+    let steps = [
+        ("import_workbook_headings", "reading", headings),
+        ("import_workbook_stage", "reading", input.clone()),
+        ("import_workbook_stage", "matching", input.clone()),
+        ("import_workbook_stage", "preparing", input.clone()),
+    ];
+    for (command, step, args) in steps {
+        let reached = Arc::new(Mutex::new(false));
+        let (stop, seen) = (control.clone(), Arc::clone(&reached));
+        control.on_progress(move |p| {
+            if p.is_some_and(|p| json!(p.step) == step && p.cancellable) {
+                *seen.lock().unwrap() = stop.cancel();
+            }
+        });
+        let error = env.refused(command, args);
+        assert_eq!(error.code, ErrorCode::ImportCancelled, "{command} {step}");
+        assert!(
+            *reached.lock().unwrap(),
+            "{command}: {step} was never reached"
+        );
+        assert!(control.progress().is_none());
+    }
+    control.on_progress(|_| ());
+    env.ok("import_workbook_stage", input);
+}
+
+/// A preparation that ends badly leaves nothing of the file, not even in the log.
+#[test]
+fn workbook_ac28_a_preparation_that_fails_leaves_no_text() {
+    let mut env = Env::new("wb-28b");
+    let year = household_mixed(3);
+    let input = json!({ "input": env.workbook_input(&year) });
+    env.sql("CREATE UNIQUE INDEX stop ON import_row(currency_code, source_category, sheet_part)");
+    let error = env.refused("import_workbook_stage", input);
+    assert_eq!(error.code, ErrorCode::Internal);
+    for gone in [MARKET, SALARY, "Compra ficticia"] {
+        assert!(!env.has_text(gone), "{gone}");
+    }
+}
+
+#[test]
+fn workbook_ac25_an_account_in_use_keeps_its_balance_of_today() {
+    let mut env = Env::new("wb-25b");
+    let year = household_mixed(3);
+    let wallet = env.account(
+        "wallet",
+        json!({ "kind": "checking",
+            "openingBalance": { "amount": clp(500_000), "date": "2025-01-01" } }),
+    );
+    env.spend("wallet", "2025-02-01", "Otra cosa", 20_000);
+    let book = env.opened(&year);
+    let rows = env.rows(&book["batch"]);
+    // One row moved there by hand, which its label doesn't say.
+    let moved = rows
+        .iter()
+        .find(|r| r["fileDescription"] == MARKET)
+        .unwrap();
+    env.patch(&book, moved, json!({ "accountId": wallet }));
+    let id = json!({ "id": book["batch"]["id"] });
+    let book = env.ok("import_workbook_get", id);
+    let of = |account: &str| {
+        let b = find(&book["balances"], "accountId", account);
+        json!([
+            minor(&b["openingAfter"]),
+            b["openingAfterDate"],
+            minor(&b["today"])
+        ])
+    };
+    let amount = minor(&moved["amount"]);
+    assert!(amount < 0);
+    assert_eq!(
+        of(&wallet),
+        json!([500_000 - amount, "2025-01-01", 480_000])
+    );
+    let checking = env.accounts["checking"].clone();
+    assert_eq!(of(&checking)[0], json!(-(net(&year, |_| true) - amount)));
+}
+
+#[test]
+fn workbook_ac20_a_row_without_a_date_waits_and_moves_no_balance() {
+    let mut env = Env::new("wb-20b");
+    let year = household_mixed(3);
+    let book = env.stage_workbook(&year);
+    // As a number under a day that its month doesn't have.
+    let issue = json!([{ "code": "date_unreadable", "field": "date", "cell": "31",
+        "isCharge": null, "isCorrected": false }]);
+    env.sql(&format!(
+        "UPDATE import_row SET txn_date = NULL, issues_json = '{issue}'
+             WHERE row_no = (SELECT min(row_no) FROM import_row WHERE source_category = '{MARKET}')"
+    ));
+    let book = env.update(&book, json!({ "labels": all_labels(), "isPrepared": true }));
+    let rows = env.rows(&book["batch"]);
+    let undated: Vec<&Value> = rows.iter().filter(|r| r["date"].is_null()).collect();
+    assert_eq!(undated.len(), 1);
+    assert_eq!(undated[0]["decision"], "pending");
+    assert_eq!(book["batch"]["canCommit"], false);
+    let after = minor(&book["balances"][0]["openingAfter"]);
+    assert_eq!(after, minor(&undated[0]["amount"]) - net(&year, |_| true));
+    // It is of its sheet's month all the same.
+    let january = json!({ "months": [{ "period": "2026-01", "isIncluded": false }] });
+    let book = env.update(&book, january);
+    let rows = env.rows(&book["batch"]);
+    assert!(rows.iter().all(|r| !r["date"].is_null()));
+}
+
+#[test]
+fn workbook_ac22_a_label_only_in_a_month_left_out_is_not_needed() {
+    let mut env = Env::new("wb-22c");
+    let book = env.stage_workbook(&household_mixed(3));
+    env.sql(&format!(
+        "DELETE FROM import_row WHERE source_category = '{MARKET}'
+             AND json_extract(raw_json, '$.month') <> '2026-02'"
+    ));
+    let id = json!({ "id": book["batch"]["id"] });
+    let missing = |book: &Value| label_of(book, MARKET, "expense")["isMissing"].clone();
+    assert_eq!(missing(&env.ok("import_workbook_get", id)), true);
+    let february = json!({ "months": [{ "period": "2026-02", "isIncluded": false }] });
+    let book = env.update(&book, february);
+    assert_eq!(missing(&book), false);
+    let mut others = all_labels();
+    others
+        .as_array_mut()
+        .unwrap()
+        .retain(|l| l["name"] != MARKET);
+    let book = env.update(&book, json!({ "labels": others, "isPrepared": true }));
+    assert_eq!(book["batch"]["isPrepared"], true);
+    // Back with its month, it closes the review.
+    let february = json!({ "months": [{ "period": "2026-02", "isIncluded": true }] });
+    let book = env.update(&book, february);
+    assert_eq!(
+        json!([book["batch"]["isPrepared"], book["missingCount"]]),
+        json!([false, 1])
+    );
+}
+
+#[test]
+fn workbook_ac23_another_default_account_leaves_the_labels_that_have_their_own() {
+    let mut env = Env::new("wb-23e");
+    let book = env.opened(&household_mixed(3));
+    let mut market = label(MARKET, "expense", "expense", Some(food()));
+    market["accountId"] = json!(env.accounts["savings"]);
+    let book = env.update(&book, json!({ "labels": [market] }));
+    let rows = env.rows(&book["batch"]);
+    let of = |name: &str| rows.iter().find(|r| r["fileDescription"] == name).unwrap();
+    let (kept, follows) = (of(MARKET), of(SALARY));
+    for row in [kept, follows] {
+        env.patch(&book, row, json!({ "choice": { "type": "skip" } }));
+    }
+    let other = env.account("other", json!({ "kind": "checking" }));
+    let book = env.update(&book, json!({ "accountId": other }));
+    let (kept, follows) = (env.line(&book, kept), env.line(&book, follows));
+    assert_eq!(
+        json!([
+            kept["accountId"],
+            kept["decision"],
+            follows["accountId"],
+            follows["decision"]
+        ]),
+        json!([env.accounts["savings"], "skip", other, "create"])
+    );
+}
+
+#[test]
+fn workbook_ac20_the_page_says_what_each_month_and_label_has() {
+    let mut env = Env::new("wb-20c");
+    let year = household_mixed(3);
+    let book = env.stage_workbook(&year);
+    let sum = |month: i8| {
+        let rows = year.rows.iter().filter(|r| r.month == month);
+        let signed = rows.map(|r| match r.part {
+            mrk_fixtures::Part::Income => r.amount_minor,
+            _ => -r.amount_minor,
+        });
+        signed.sum::<i64>()
+    };
+    for (number, month) in (1i8..).zip(array(&book["months"])) {
+        let rows = year.rows.iter().filter(|r| r.month == number).count();
+        assert_eq!(month["period"], format!("2026-{number:02}"));
+        assert_eq!(month["rowCount"], rows);
+        assert_eq!(minor(&month["rowsTotal"]), sum(number));
+        // May's says one peso more than its rows, all of the sign of its first row.
+        let more = (minor(&month["sheetTotal"]) - sum(number)).abs();
+        assert_eq!(more, i64::from(number == 5), "{month}");
+    }
+    for l in array(&book["labels"]) {
+        let rows = year.rows.iter().filter(|r| {
+            l["name"] == r.label && l["part"] == format!("{:?}", r.part).to_lowercase()
+        });
+        assert_eq!(l["rowCount"], rows.count(), "{l}");
+    }
+}
+
+#[test]
+fn workbook_ac24_a_category_deleted_closes_the_review_that_uses_it() {
+    let mut env = Env::new("wb-24c");
+    let input = json!({ "input": { "name": "Prueba", "kind": "expense" } });
+    let id = text(&env.ok("category_create", input)["id"]);
+    let book = env.opened(&household_mixed(3));
+    let mine = label(MARKET, "expense", "expense", Some(id.clone()));
+    let book = env.update(&book, json!({ "labels": [mine] }));
+    assert_eq!(book["batch"]["isPrepared"], true);
+    env.ok("category_delete", json!({ "input": { "id": id } }));
+    let listed = env.list();
+    let listed = listed.iter().find(|b| b["id"] == book["batch"]["id"]);
+    assert_eq!(listed.unwrap()["isPrepared"], false);
+}
+
+#[test]
+fn workbook_ac27_an_update_says_each_thing_once() {
+    let mut env = Env::new("wb-27b");
+    let book = env.stage_workbook(&household_mixed(3));
+    let market = |id: String| label(MARKET, "expense", "expense", Some(id));
+    let month = |is: bool| json!({ "period": "2026-01", "isIncluded": is });
+    for (changes, field) in [
+        (
+            json!({ "labels": [market(food()), market(pharmacy())] }),
+            "labels.1.name",
+        ),
+        (
+            json!({ "months": [month(true), month(false)] }),
+            "months.1.period",
+        ),
+    ] {
+        let error = env.update_refused(&book, changes);
+        assert_eq!(field_of(&error), [field]);
+    }
+}
+
+#[test]
+fn workbook_ac24_a_review_with_nothing_to_import_cannot_be_recorded() {
+    let mut env = Env::new("wb-24d");
+    let book = env.stage_workbook(&household_mixed(3));
+    let months = array(&book["months"]).into_iter();
+    let months = months.map(|m| json!({ "period": m["period"], "isIncluded": false }));
+    let months = months.collect::<Vec<_>>();
+    let book = env.update(&book, json!({ "months": months, "isPrepared": true }));
+    assert_eq!(
+        json!([
+            book["missingCount"],
+            book["batch"]["counts"]["all"],
+            book["batch"]["canCommit"]
+        ]),
+        json!([0, 0, false])
+    );
+}
+
+#[test]
+fn workbook_ac24_a_rule_made_from_the_review_changes_only_what_it_shows() {
+    let mut env = Env::new("wb-24e");
+    let year = household_mixed(3);
+    let book = env.opened(&year);
+    let january = json!({ "months": [{ "period": "2026-01", "isIncluded": false }] });
+    let book = env.update(&book, january);
+    let input = json!({ "name": "Feria", "isEnabled": true, "scope": "household",
+        "reviewId": book["batch"]["id"],
+        "conditions": [{ "type": "description", "op": "contains", "text": MARKET }],
+        "actions": [{ "type": "memo", "text": "De la regla" }] });
+    let saved = env.ok("rule_save", json!({ "input": input }));
+    let shown = year
+        .rows
+        .iter()
+        .filter(|r| r.label == MARKET && r.month != 1);
+    let shown = shown.filter(|r| r.note.is_none()).count();
+    assert!(shown > 0);
+    assert_eq!(saved["reviewRowsChanged"], shown);
+    let kept = "SELECT count(*) FROM import_row WHERE memo = 'De la regla'";
+    assert_eq!(env.count(kept), shown);
+}
+
+#[test]
+fn workbook_ac19_a_statement_of_the_same_file_is_not_its_open_review() {
+    let mut env = Env::new("wb-19b");
+    let year = household_mixed(3);
+    let book = env.stage_workbook(&year);
+    let hash = env.lines("SELECT file_sha256 FROM import_batch")[0].clone();
+    env.ok("import_discard", json!({ "id": book["batch"]["id"] }));
+    let csv = "Fecha;Detalle;Monto\n01/02/2026;a;-1\n";
+    env.stage_csv("a.csv", "checking", csv);
+    env.sql(&format!("UPDATE import_batch SET file_sha256 = '{hash}'"));
+    let path = env.write(FILE, &year.bytes);
+    let seen = env.ok("import_detect", json!({ "input": { "path": path } }));
+    assert_eq!(seen["openBatchId"], Value::Null);
+}
+
+/// Criterion 41, for what PR 2 adds, at the most rows a workbook can have. A debug time says nothing.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
+fn workbook_ac41_a_workbook_is_prepared_and_read_within_its_budget() {
+    let mut env = Env::new("wb-35");
+    env.record_many();
+    let mut slow = Vec::new();
+    let book = env.opened(&household_mixed(3));
+    let id = text(&book["batch"]["id"]);
+    let per_row = env.count("SELECT count(*) FROM import_row");
+    let columns = env.lines("SELECT name FROM pragma_table_info('import_row')");
+    let list = columns.join(",");
+    let copied = columns.iter().map(|c| match c.as_str() {
+        "id" => "r.id || '-' || n.i".to_owned(),
+        "row_no" => format!("r.row_no + {per_row} * 1000 * n.i"),
+        "line_key" => "NULL".to_owned(),
+        c => format!("r.{c}"),
+    });
+    let copied = copied.collect::<Vec<_>>().join(",");
+    let copies = 20_000 / per_row - 1;
+    env.sql(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {copies})
+         INSERT INTO import_row ({list}) SELECT {copied} FROM import_row r, n"
+    ));
+    let rows = env.count("SELECT count(*) FROM import_row");
+    assert!(rows > 19_000, "{rows}");
+    let page = json!({ "id": id });
+    timed(
+        &mut env,
+        &mut slow,
+        rows,
+        ("import_workbook_get", page),
+        1_000,
+    );
+    let change = |changes: Value| {
+        let mut input = changes;
+        input["batchId"] = json!(id);
+        json!({ "input": input })
+    };
+    let other = label(MARKET, "expense", "expense", Some(pharmacy()));
+    let one = change(json!({ "labels": [other] }));
+    timed(
+        &mut env,
+        &mut slow,
+        rows,
+        ("import_workbook_update", one),
+        10_000,
+    );
+    let savings = env.accounts["savings"].clone();
+    let all = change(json!({ "accountId": savings }));
+    timed(
+        &mut env,
+        &mut slow,
+        rows,
+        ("import_workbook_update", all),
+        10_000,
+    );
+    assert!(slow.is_empty(), "{slow:#?}");
+}
+
+#[test]
+fn workbook_ac27_the_account_of_one_row_cannot_become_something_else() {
+    let mut env = Env::new("wb-27c");
+    let book = env.opened(&household_mixed(3));
+    let row = env.rows(&book["batch"])[0].clone();
+    let savings = env.accounts["savings"].clone();
+    let args = |kind: &str, currency: &str| {
+        let input = json!({ "name": "savings", "kind": kind, "currency": currency });
+        json!({ "id": savings, "input": input })
+    };
+    env.ok("account_update", args("cash", "CLP"));
+    env.patch(&book, &row, json!({ "accountId": savings }));
+    for (kind, currency) in [("savings", "CLP"), ("cash", "USD")] {
+        env.refused("account_update", args(kind, currency));
+    }
+}

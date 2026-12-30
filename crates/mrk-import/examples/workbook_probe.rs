@@ -40,12 +40,12 @@ fn read(path: &OsStr, year: i16) -> Result<(WorkbookHeadings, Workbook), ReadErr
     let mut source = File::open(path).map_err(|_| Refusal::CannotOpen)?;
     let file = open(&mut source, "xlsx", None, &mut Spent::default())?;
     let (clp, none) = (Currency::CLP, HeadingAnswers::new());
-    let list = file.workbook_headings(year, clp, &none, &mut Spent::default())?;
+    let go_on = &mut |_| ControlFlow::Continue(());
+    let list = file.workbook_headings(year, clp, &none, &mut Spent::default(), go_on)?;
     let answers = list.headings.iter().map(|heading| {
         let answer = heading.proposed.unwrap_or(HeadingAnswer::DependsOnRow);
         (heading.key.clone(), Some(answer))
     });
-    let go_on = &mut |_| ControlFlow::Continue(());
     let answers = answers.collect();
     let workbook = file.read_workbook(year, clp, &answers, &mut Spent::default(), go_on)?;
     Ok((list, workbook))

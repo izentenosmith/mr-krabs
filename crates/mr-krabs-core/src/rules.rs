@@ -107,7 +107,13 @@ impl App {
             let review = input
                 .review_id
                 .as_deref()
-                .map(|id| Ok::<_, ApiError>((id, self.review(id)?)))
+                .map(|id| {
+                    let review = self.review(id)?;
+                    // A workbook leaves out what isn't imported, and everything until it opens.
+                    let (rows, _) = self.rows_in_context(&self.batch(id)?)?;
+                    let seen = rows.into_iter().map(|row| row.id).collect();
+                    Ok::<_, ApiError>((id, review, seen))
+                })
                 .transpose()?;
 
             let first = book.rules.first().map(|r| &r.row);
@@ -129,7 +135,9 @@ impl App {
             let review_rows_changed = self.store.write(|w| {
                 write_rule(w, &row, old, conditions, actions)?;
                 match &review {
-                    Some((id, review)) => self.use_on_review(w, &row.id, id, review).map(Some),
+                    Some((id, review, seen)) => {
+                        self.use_on_review(w, &row.id, id, review, seen).map(Some)
+                    }
                     None => Ok(None),
                 }
             })?;
@@ -442,14 +450,15 @@ impl App {
 
     /// Fills in what a new rule decides on the review it was made from: the category where there
     /// is none or a suggested one, the note and status where neither a rule nor the user set
-    /// them (DEC-503). It is first in the order, so nothing before it decides otherwise. Answers
-    /// how many rows changed.
+    /// them (DEC-503). It is first in the order, so nothing before it decides otherwise. Only the
+    /// `seen` rows take it. Answers how many changed.
     fn use_on_review(
         &self,
         w: &Write<'_>,
         rule_id: &str,
         review_id: &str,
         review: &Review,
+        seen: &BTreeSet<String>,
     ) -> Result<u32, ApiError> {
         let book = self.rule_book()?;
         let set = RuleSet::new(vec![book.rule(book.find(rule_id)?)?]);
@@ -459,7 +468,8 @@ impl App {
             items.iter().any(|item| Some(item.id.as_str()) == id)
         };
         let mut changed = 0;
-        for row in &self.store.review_rows(review_id)? {
+        let rows = self.store.review_rows(review_id)?;
+        for row in rows.iter().filter(|row| seen.contains(&row.id)) {
             // One that writes nothing, or changes a recorded transaction, takes nothing. A
             // payment has its recurring item's category (N-531).
             let (takes_category, takes_rest) = match row.decision.as_str() {

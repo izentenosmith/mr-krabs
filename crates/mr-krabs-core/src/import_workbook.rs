@@ -22,11 +22,11 @@ use crate::api::{
     ShareScope, Visibility,
 };
 use crate::import_edit::refused as not_taken;
-use crate::import_places::{Places, SheetCell, kind_of, part_of};
-
+use crate::import_places::{LabelKey, Places, SheetCell, key_of, key_of_row, kind_of, part_of};
 use crate::import_read::{HEADINGS_MISSING, ImportFile, YEAR_EMPTY, open_import_file, refused};
 use crate::import_review::new_row;
-use crate::imports::issue_dto;
+use crate::import_review_read::show_all;
+use crate::imports::{ImportRun, issue_dto};
 use crate::rules::Categories;
 use crate::support::{command, field_error, from_wire, new_id, wire};
 use crate::{ApiError, App, ErrorCode};
@@ -118,26 +118,40 @@ fn check_months(file: &ImportFile) -> Result<(), ApiError> {
         .ok_or_else(|| refused(Refusal::SheetsMissing))
 }
 
-/// Whether a label has rows in a ticked month.
+impl Prepared {
+    /// The labels that need the user before the review can open: those with rows in a ticked month.
+    fn missing(
+        &self,
+        rows: &[ImportRowRow],
+        targets: &Targets,
+    ) -> Result<HashSet<LabelKey>, ApiError> {
+        let used = labels_in_use(rows, &self.months)?;
+        let mut out = HashSet::new();
+        for label in &self.labels {
+            let key = key_of(label);
+            if used.contains(&key) && targets.is_open(label)? {
+                out.insert(key);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Those with rows in a ticked month.
 fn labels_in_use(
     rows: &[ImportRowRow],
     months: &[ImportMonthRow],
-) -> Result<HashSet<(String, String)>, ApiError> {
+) -> Result<HashSet<LabelKey>, ApiError> {
     let ticked = months.iter().filter(|m| m.is_included);
     let ticked: HashSet<&str> = ticked.map(|m| m.period.as_str()).collect();
     let mut out = HashSet::new();
     for row in rows {
         let month = SheetCell::of(row)?.map(|cell| cell.month);
         if month.is_some_and(|m| ticked.contains(m.as_str())) {
-            let name = normalize_name(row.source_category.as_deref().unwrap_or_default());
-            out.insert((name, row.sheet_part.clone().unwrap_or_default()));
+            out.insert(key_of_row(row));
         }
     }
     Ok(out)
-}
-
-fn is_in(used: &HashSet<(String, String)>, label: &ImportLabelRow) -> bool {
-    used.contains(&(label.name_key.clone(), label.sheet_part.clone()))
 }
 
 impl App {
@@ -146,7 +160,10 @@ impl App {
         &self,
         input: ImportWorkbookHeadingsInput,
     ) -> Result<ImportWorkbookHeadingsDto, ApiError> {
-        command("import_workbook_headings", || self.headings(&input))
+        command("import_workbook_headings", || {
+            let run = self.imports.begin(ImportStep::Reading, None);
+            self.headings(&input, &run)
+        })
     }
 
     /// Reads a workbook, with an answer for each of its headings, into a review.
@@ -173,12 +190,13 @@ impl App {
     fn headings(
         &self,
         input: &ImportWorkbookHeadingsInput,
+        run: &ImportRun,
     ) -> Result<ImportWorkbookHeadingsDto, ApiError> {
         let year = check_year(input.year)?;
         let answers = answers_of(&input.answers)?;
         let file = open_import_file(&input.path, None)?;
         check_months(&file)?;
-        let list = file.workbook_headings(year, self.household_currency()?, &answers)?;
+        let list = file.workbook_headings(year, self.household_currency()?, &answers, run)?;
         if list.headings.iter().all(|h| h.amounts == 0) {
             return Err(year_empty());
         }
@@ -221,7 +239,7 @@ impl App {
             self.check_same_file(id, file.sha256(), ImportKind::Workbook)?;
         }
         check_months(&file)?;
-        let list = file.workbook_headings(year, currency, &answers)?;
+        let list = file.workbook_headings(year, currency, &answers, &run)?;
         if list.headings.iter().all(|h| h.amounts == 0) {
             return Err(year_empty());
         }
@@ -274,7 +292,7 @@ impl App {
             run.advance(done)?;
             preparer.prepare(row)?;
         }
-        self.store.write(|w| {
+        let saved = self.store.write(|w| {
             if let Some(id) = &input.replaces_batch_id {
                 w.delete_import_review(id)?;
             }
@@ -285,10 +303,12 @@ impl App {
             self.match_reviews(w, Some(&run))?;
             // Before the commit: a cancel that was accepted leaves nothing.
             run.finish()
-        })?;
-        if input.replaces_batch_id.is_some() {
+        });
+        // One that failed can have left the file's text in the log too.
+        if saved.is_err() || input.replaces_batch_id.is_some() {
             self.forget_deleted_text();
         }
+        saved?;
         self.workbook_dto(&batch.id)
     }
 
@@ -433,36 +453,42 @@ impl App {
 
     fn workbook_dto(&self, id: &str) -> Result<ImportWorkbookDto, ApiError> {
         let batch = self.open_workbook(id)?;
-        let labels = self.store.import_labels(id)?;
-        let months = self.store.import_months(id)?;
+        let prepared = Prepared {
+            labels: self.store.import_labels(id)?,
+            months: self.store.import_months(id)?,
+        };
         let rows = self.store.import_rows(id)?;
-        let labels = self.label_dtos(&batch, &labels, &months, &rows)?;
+        let labels = self.label_dtos(&batch, &prepared, &rows)?;
+        let months = self.month_dtos(&batch, &prepared.months, &rows)?;
+        let (rows, context) = self.imported_rows(&batch, rows)?;
+        let shown = show_all(&rows, &context)?;
         let missing = labels.iter().filter(|l| l.is_missing).count();
         Ok(ImportWorkbookDto {
             missing_count: u32::try_from(missing).map_err(ApiError::internal)?,
             sums_left_out_count: u32::try_from(batch.sums_left_out.unwrap_or_default())
                 .map_err(ApiError::internal)?,
             labels,
-            months: self.month_dtos(&batch, &months, &rows)?,
-            balances: self.balance_dtos(&batch)?,
-            batch: self.import_batch_dto(id)?,
+            months,
+            balances: self.balance_dtos(&context, &shown)?,
+            // The review shows nothing until it is opened.
+            batch: match batch.is_prepared {
+                true => self.shown_batch_dto(&batch, &context, &shown)?,
+                false => self.import_batch_dto(id)?,
+            },
         })
     }
 
     fn label_dtos(
         &self,
         batch: &ImportBatchRow,
-        labels: &[ImportLabelRow],
-        months: &[ImportMonthRow],
+        prepared: &Prepared,
         rows: &[ImportRowRow],
     ) -> Result<Vec<ImportLabelDto>, ApiError> {
         let targets = self.targets()?;
-        let used = labels_in_use(rows, months)?;
-        let mut counts: HashMap<(String, String), u32> = HashMap::new();
+        let missing = prepared.missing(rows, &targets)?;
+        let mut counts: HashMap<LabelKey, u32> = HashMap::new();
         for row in rows {
-            let name = normalize_name(row.source_category.as_deref().unwrap_or_default());
-            let part = row.sheet_part.clone().unwrap_or_default();
-            *counts.entry((name, part)).or_default() += 1;
+            *counts.entry(key_of_row(row)).or_default() += 1;
         }
         let account = |id: Option<&String>| id.and_then(|id| targets.accounts.get(id));
         let default = account(batch.account_id.as_ref());
@@ -473,12 +499,12 @@ impl App {
         };
         let shared = wire(Visibility::SharedFull);
         let mut out = Vec::new();
-        for label in labels {
+        for label in &prepared.labels {
             let goes_to = account(label.account_id.as_ref()).or(default);
             let is_shared = goes_to.is_some_and(|a| a.visibility == shared);
             let part = part_of(&label.sheet_part)?;
             let kind = kind_of(label)?;
-            let key = (label.name_key.clone(), label.sheet_part.clone());
+            let key = key_of(label);
             out.push(ImportLabelDto {
                 name: label.name.clone(),
                 part,
@@ -486,7 +512,7 @@ impl App {
                 category_id: label.category_id.clone(),
                 account_id: label.account_id.clone(),
                 row_count: counts.get(&key).copied().unwrap_or_default(),
-                is_missing: is_in(&used, label) && targets.is_open(label)?,
+                is_missing: missing.contains(&key),
                 is_remembered: part.is_some()
                     && kind != Some(ImportLabelKind::Skip)
                     && (!is_household || is_shared),
@@ -552,7 +578,7 @@ impl App {
                 months: self.store.import_months(&batch.id)?,
             };
             let rows = self.store.import_rows(&batch.id)?;
-            if is_any_missing(&prepared, &rows, &targets)? {
+            if !prepared.missing(&rows, &targets)?.is_empty() {
                 w.set_import_prepared(&batch.id, false)?;
             }
         }
@@ -595,13 +621,31 @@ impl App {
             labels: old.labels.clone(),
             months: old.months.clone(),
         };
+        let mut given = HashSet::new();
         for (i, label) in input.labels.iter().flatten().enumerate() {
+            if !given.insert((normalize_name(&label.name), label.part.map(wire))) {
+                return Err(not_taken(
+                    &format!("labels.{i}.name"),
+                    FieldReason::Duplicate,
+                ));
+            }
             self.change_label(&mut new.labels, i, label, &targets, currency)?;
         }
-        for (i, month) in input.months.iter().flatten().enumerate() {
-            change_month(&mut new.months, i, month, &rows)?;
+        let mut with_rows = HashSet::new();
+        for row in rows.iter().filter(|_| input.months.is_some()) {
+            with_rows.extend(SheetCell::of(row)?.map(|cell| cell.month));
         }
-        let is_missing = is_any_missing(&new, &rows, &targets)?;
+        let mut given = HashSet::new();
+        for (i, month) in input.months.iter().flatten().enumerate() {
+            if !given.insert(&month.period) {
+                return Err(not_taken(
+                    &format!("months.{i}.period"),
+                    FieldReason::Duplicate,
+                ));
+            }
+            change_month(&mut new.months, i, month, &with_rows)?;
+        }
+        let is_missing = !new.missing(&rows, &targets)?.is_empty();
         if input.is_prepared == Some(true) && is_missing {
             return Err(not_taken("isPrepared", FieldReason::NotAllowed));
         }
@@ -740,36 +784,18 @@ fn period(year: i16, month: u8) -> String {
     format!("{year:04}-{month:02}")
 }
 
-fn is_any_missing(
-    prepared: &Prepared,
-    rows: &[ImportRowRow],
-    targets: &Targets,
-) -> Result<bool, ApiError> {
-    let used = labels_in_use(rows, &prepared.months)?;
-    for label in prepared.labels.iter().filter(|l| is_in(&used, l)) {
-        if targets.is_open(label)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn change_month(
     months: &mut [ImportMonthRow],
     at: usize,
     input: &ImportMonthInput,
-    rows: &[ImportRowRow],
+    with_rows: &HashSet<String>,
 ) -> Result<(), ApiError> {
     let field = |name: &str| format!("months.{at}.{name}");
     let month = months
         .iter_mut()
         .find(|m| m.period == input.period)
         .ok_or_else(|| not_taken(&field("period"), FieldReason::NotFound))?;
-    let mut is_empty = true;
-    for row in rows {
-        is_empty &= SheetCell::of(row)?.is_none_or(|cell| cell.month != month.period);
-    }
-    if input.is_included && is_empty {
+    if input.is_included && !with_rows.contains(&month.period) {
         return Err(not_taken(&field("isIncluded"), FieldReason::NotAllowed));
     }
     month.is_included = input.is_included;

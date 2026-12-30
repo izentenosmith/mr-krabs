@@ -243,8 +243,10 @@ impl App {
     ) -> Result<ImportDetectDto, ApiError> {
         let file = open_import_file(&input.path, input.password.as_ref())?;
         run.advance(0)?;
-        let open_batch_id = self.store.open_import_of(file.sha256())?;
-        if let Some(months) = file.month_sheets()? {
+        let months = file.month_sheets()?;
+        let is_workbook = months.is_some();
+        let open_batch_id = self.store.open_import_of(file.sha256(), is_workbook)?;
+        if let Some(months) = months {
             return Ok(ImportDetectDto {
                 file_name: file.file_name().to_owned(),
                 kind: ImportKind::Workbook,

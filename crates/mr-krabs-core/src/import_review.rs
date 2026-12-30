@@ -69,7 +69,7 @@ impl App {
             self.share_as_usual(&mut row, &account, usual.as_ref())?;
             rows.push(row);
         }
-        self.store.write(|w| {
+        let saved = self.store.write(|w| {
             let profile_id = App::keep_import_format(w, &format)?;
             if file.layout().is_some() {
                 w.set_local_setting(&last_account_key(&profile_id), &account.id)?;
@@ -83,10 +83,12 @@ impl App {
             self.match_reviews(w, Some(&run))?;
             // Before the commit: a cancel that was accepted leaves nothing.
             run.finish()
-        })?;
-        if input.replaces_batch_id.is_some() {
+        });
+        // One that failed can have left the file's text in the log too.
+        if saved.is_err() || input.replaces_batch_id.is_some() {
             self.forget_deleted_text();
         }
+        saved?;
         self.import_batch_dto(&batch.id)
     }
 

@@ -248,14 +248,23 @@ impl App {
     pub(crate) fn import_batch_dto(&self, id: &str) -> Result<ImportBatchDto, ApiError> {
         let batch = self.batch(id)?;
         let (rows, context) = self.rows_in_context(&batch)?;
-        let shown = show_all(&rows, &context)?;
-        let mut dto = batch_dto(&batch, &context, &shown)?;
+        self.shown_batch_dto(&batch, &context, &show_all(&rows, &context)?)
+    }
+
+    /// The same, for who already has the rows that the review shows.
+    pub(crate) fn shown_batch_dto(
+        &self,
+        batch: &ImportBatchRow,
+        context: &Context,
+        shown: &[Shown<'_>],
+    ) -> Result<ImportBatchDto, ApiError> {
+        let mut dto = batch_dto(batch, context, shown)?;
         if dto.status == ImportStatus::Staged {
-            dto.closing = self.closing(&batch, &shown)?;
-            dto.checks = self.checks(&batch)?;
+            dto.closing = self.closing(batch, shown)?;
+            dto.checks = self.checks(batch)?;
             dto.totals_exclude_payments =
-                self.totals_exclude_payments(&batch, &context, dto.checks.as_deref())?;
-            dto.warnings = self.warnings(&batch, &context, &shown)?;
+                self.totals_exclude_payments(batch, context, dto.checks.as_deref())?;
+            dto.warnings = self.warnings(batch, context, shown)?;
             let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
             dto.can_commit &= !dto.warnings.iter().any(is_archived);
             let changes =
@@ -501,17 +510,18 @@ impl App {
             let context = self.context(batch, self.places(batch)?, &[])?;
             return Ok((Vec::new(), context));
         }
-        self.imported_rows(batch)
+        self.imported_rows(batch, self.store.import_rows(&batch.id)?)
     }
 
     /// The same, whether a workbook is opened or not.
     pub(crate) fn imported_rows(
         &self,
         batch: &ImportBatchRow,
+        all: Vec<ImportRowRow>,
     ) -> Result<(Vec<ImportRowRow>, Context), ApiError> {
         let places = self.places(batch)?;
         let mut rows = Vec::new();
-        for row in self.store.import_rows(&batch.id)? {
+        for row in all {
             if places.has(&row)? {
                 rows.push(row);
             }
@@ -942,19 +952,21 @@ impl Shown<'_> {
     /// and a transaction it merges with is already counted, unless it is among the `later` ones,
     /// recorded after the period. `None` when it is too large.
     fn added_minor(&self, later: &BTreeSet<String>) -> Option<i64> {
+        let entry = self.row.outcome.matched_entry_id.as_ref();
+        let is_later = entry.is_some_and(|id| later.contains(id));
+        match self.decision {
+            ImportDecision::Merge if is_later => Some(self.row.amount_minor.unwrap_or_default()),
+            _ => self.recorded_minor(),
+        }
+    }
+
+    /// What Commit adds to the row's own account; `None` when it isn't known.
+    pub(crate) fn recorded_minor(&self) -> Option<i64> {
         use ImportDecision as D;
-        let amount = self.row.amount_minor.unwrap_or_default();
         Some(match self.decision {
-            D::Create | D::Transfer | D::Convert => amount,
+            D::Create | D::Transfer | D::Convert => self.row.amount_minor.unwrap_or_default(),
             D::InstallmentPurchase | D::InstallmentRest => -self.purchase?.total_minor,
-            D::Merge => {
-                let entry = self.row.outcome.matched_entry_id.as_ref();
-                match entry.is_some_and(|id| later.contains(id)) {
-                    true => amount,
-                    false => 0,
-                }
-            }
-            D::Pending | D::Skip | D::InstallmentKnown | D::InOpeningBalance => 0,
+            D::Pending | D::Skip | D::Merge | D::InstallmentKnown | D::InOpeningBalance => 0,
         })
     }
 }
@@ -1019,7 +1031,7 @@ fn batch_dto(
         suggested_count,
         can_commit: status == ImportStatus::Staged
             && counts.unresolved == 0
-            && (batch.workbook_year.is_none() || batch.is_prepared),
+            && (batch.workbook_year.is_none() || batch.is_prepared && counts.all > 0),
         transaction_count,
         opening_balance_count: 0,
         created_count: count(batch.created_count)?,

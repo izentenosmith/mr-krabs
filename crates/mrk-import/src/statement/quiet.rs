@@ -19,7 +19,9 @@ static HOOK: Once = Once::new();
 
 /// Only this thread is silent, and only until `read` ends: any other panic goes to the hook that
 /// was there before (N-533, condition 2).
-pub(super) fn while_reading<T>(read: impl FnOnce() -> Result<T, Refusal>) -> Result<T, Refusal> {
+pub(super) fn while_reading<T, E: From<Refusal>>(
+    read: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
     HOOK.call_once(|| {
         let usual = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
@@ -33,14 +35,15 @@ pub(super) fn while_reading<T>(read: impl FnOnce() -> Result<T, Refusal>) -> Res
             let _ = IS_OURS.try_with(|cell| cell.set(is_ours));
         }));
     });
-    IS_READING.set(true);
+    // One inside another leaves it silent.
+    let was_reading = IS_READING.replace(true);
     let read = || with_default(NoSubscriber::default(), read);
     let result = panic::catch_unwind(AssertUnwindSafe(read));
-    IS_READING.set(false);
+    IS_READING.set(was_reading);
     match result {
         Ok(result) => result,
         Err(panic) if cfg!(debug_assertions) && IS_OURS.get() => panic::resume_unwind(panic),
-        Err(_) => Err(Refusal::Damaged),
+        Err(_) => Err(Refusal::Damaged.into()),
     }
 }
 
@@ -53,6 +56,11 @@ mod tests {
         let ours = || while_reading(|| -> Result<(), Refusal> { panic!("a mistake") });
         assert_eq!(panic::catch_unwind(ours).is_err(), cfg!(debug_assertions));
         // The library's own is proved with a file, by criterion 23.
-        assert_eq!(while_reading(|| Ok(7)), Ok(7));
+        assert_eq!(while_reading(|| Ok::<_, Refusal>(7)), Ok(7));
+        let is_silent = while_reading(|| {
+            while_reading(|| Ok::<_, Refusal>(()))?;
+            Ok::<_, Refusal>(IS_READING.get())
+        });
+        assert_eq!((is_silent, IS_READING.get()), (Ok(true), false));
     }
 }
