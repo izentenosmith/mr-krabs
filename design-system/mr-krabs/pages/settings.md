@@ -88,6 +88,7 @@ Ajustes
 
 - Focus stays on the chosen radio through the save; a failure returns the selection, and focus
   stays on the group (on the radio now checked).
+- Arriving at a card (`?section=hogar` from Liquidar cuentas, `?section=respaldo` from the backup notice): the title takes focus without scrolling, and the card's top comes into view once the cards above it have loaded. The parameter is then dropped.
 - Arriving from the footer button: focus stays on it (the sidebar is not unmounted, MASTER §7.3 R13).
 
 ## Scrolling
@@ -256,7 +257,9 @@ backup passphrase has at least 8 characters, Rust's `VALIDATION` on `passphrase`
 check the length). Data: `backup_create {input: {folder, passphrase}}` → `BackupDto {fileName,
 schemaVersion, appVersion}`; `backup_restore {input: {path, passphrase}}` → `RestoreDto
 {backupSchemaVersion, schemaVersion, preRestoreFileName}`; shell-only pickers `dialog.openFolder`
-and `dialog.openFile`. Builder: B1 `feat/backup-restore`. The sections above (M4, M3) are
+and `dialog.openFile`. Builder: B1 `feat/backup-restore`. The last backup's date and the notice
+*(approved, M9/DEC-963)*: `backup_status` → `BackupStatusDto {lastBackup, reminderDue}`; builder:
+`feat/backup-reminder`. The sections above (M4, M3) are
 unchanged; this adds the last card. Lens-independent (M3).
 
 While a backup or restore is in flight, its fields and buttons are `aria-disabled` and ignore
@@ -272,6 +275,7 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
 │ Si creas un respaldo con una importación en revisión, el archivo       │
 │ conserva su texto del banco, aunque después termines o descartes la    │
 │ revisión.                                                              │
+│ Último respaldo   28 de noviembre de 2026                              │
 │ [Crear respaldo…]  [Restaurar…]                                         │
 │ ✓ Respaldo guardado: mrkrabs-20261221-174500.mrkbackup                  │
 └────────────────────────────────────────────────────────────────────────┘
@@ -279,6 +283,10 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
 
 - The card matches the others (`SettingsCard`): max width 720px, title `text-base font-semibold`. Description in `text-sm text-muted-foreground`.
 - Under the description, `text-xs text-muted-foreground`: what a backup keeps of an import under review *(DEC-936)*. It always shows.
+- **Last backup** *(approved, M9/DEC-963)*: one line under every text of the card (those of a paired Mac included) and right above the buttons, drawn like "Moneda base": `text-sm`, the label in `muted-foreground`, then the date in words or "Ninguno registrado".
+  - Loading: "Cargando…". Failed: `LoadError` with "Reintentar". The two buttons work in both.
+  - After "Reintentar", focus goes to "Crear respaldo…" if it worked, or back to "Reintentar" if it didn't; never if the user moved it.
+  - It changes as soon as a backup or a restore finishes. After a restore it is the day the restored backup was made.
 - Buttons: "Crear respaldo…" is `default`, "Restaurar…" is `outline`. The ellipsis says a dialog follows. They sit side by side, 8px apart.
 - Result line: `text-xs text-muted-foreground`, `role="status"`, with a `Check` icon. It shows the file name only, never the folder path, and stays until the next action.
 
@@ -314,6 +322,27 @@ input, the form is `aria-busy`, and nothing is native `disabled`, which would dr
    - `BACKUP_INVALID`: "El archivo no es un respaldo válido de Mr Krabs."
    - any other code: the generic error message (MASTER §7.2).
 
+## The backup notice
+
+*(approved, M9/DEC-963)*
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ⛁  El último respaldo es del 28 de noviembre de 2026,      Ver en Ajustes  ✕ │
+│    hace más de 30 días.                                                      │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **When:** from day 31 after the last backup, or after this Mac's first recorded change when no backup is recorded. Rust decides (`reminderDue`).
+- **Where:** at the top of the content column, above the header row, on every page but Ajustes, whose card has the date. A visit to Ajustes doesn't hide it elsewhere, unlike the launch banner and Recurrentes.
+- **Look:** the launch banner's (`pages/recurring.md`), with Lucide `DatabaseBackup`. Information, never `warning`. Its text wraps and is never cut.
+- **One notice at a time**, after the launch banner (MASTER §7.2).
+- **"Ver en Ajustes"** opens Ajustes at this card (`?section=respaldo`, Focus above).
+- **"Ocultar aviso"** hides it until the app is opened again: kept in memory, never stored or synced.
+- **Read out** once per launch from its own hidden `role="status"`, in the active language. If a dialog is open when it appears, once the dialog closes. It never takes focus.
+- **Focus:** when it goes away holding focus, the page title takes it (R11 d).
+- **Late results:** the latest answer decides. A failed read shows no notice and no toast.
+
 ## In the browser (devserver)
 
 Dev only: the HTTP transport has no native picker, so both pickers are the dev path prompt the
@@ -328,6 +357,12 @@ check #2).
 | backup card | Respaldo | Backup |
 | backup desc | Guarda una copia cifrada de todos los datos en la carpeta que elijas (por ejemplo, iCloud Drive). | Save an encrypted copy of all your data to a folder you choose (for example, iCloud Drive). |
 | import under review (DEC-936) | Si creas un respaldo con una importación en revisión, el archivo conserva su texto del banco, aunque después termines o descartes la revisión. | If you create a backup while an import is under review, the file keeps its bank text, even if you later finish or discard the review. |
+| last backup | Último respaldo | Last backup |
+| none recorded | Ninguno registrado | None recorded |
+| notice, old backup | El último respaldo es del {date}, hace más de 30 días. | The last backup is from {date}, more than 30 days ago. |
+| notice, none recorded | No hay ningún respaldo registrado de los datos de este Mac. | There is no recorded backup of this Mac's data. |
+| notice link | Ver en Ajustes | See in Settings |
+| notice hide | Ocultar aviso | Hide notice |
 | create button | Crear respaldo… | Create backup… |
 | restore button | Restaurar… | Restore… |
 | create title | Crear respaldo | Create backup |
