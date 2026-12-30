@@ -1,6 +1,6 @@
 # ADR-0005 · HLC + per-field LWW change log
 
-**Status:** Accepted · amended 2026-12-27 (DEC-553), see [Amendment](#amendment-2026-12-27)
+**Status:** Accepted · amended 2026-12-27 (DEC-553), see [Amendment](#amendment-2026-12-27) · amended by [ADR-0024](0024-the-money-of-an-entry-is-one-value.md): the money of an entry merges whole, never field by field
 
 ## Context
 Both partners edit offline. We need deterministic convergence without a server and with good auditability.

@@ -6,7 +6,7 @@
 | [0002](0002-logic-in-rust-sqlite-as-storage.md) | All logic in Rust; SQLite as storage only | Accepted |
 | [0003](0003-double-entry-integer-minor-units.md) | Double-entry ledger with integer minor units | Accepted; amended (2026-12-28) |
 | [0004](0004-noise-protocol-for-lan.md) | Noise XX + SPAKE2 pairing for LAN sync | Accepted; amended (0022) |
-| [0005](0005-hlc-per-field-lww.md) | HLC + per-field LWW change log | Accepted; amended (2026-12-27) |
+| [0005](0005-hlc-per-field-lww.md) | HLC + per-field LWW change log | Accepted; amended (2026-12-27; 0024) |
 | [0006](0006-ai-optional-extractor-only.md) | AI is optional and only proposes | Accepted; amended (2026-12-28) |
 | [0007](0007-devserver-http-shell.md) | Dev-only HTTP shell for Docker development | Accepted; amended (2026-12-28) |
 | [0008](0008-deterministic-ids-for-seeded-rows.md) | Deterministic ids for seeded rows | Accepted; amended (2026-12-28; M7/DEC-725: a Mac that joins seeds none) |
@@ -24,5 +24,6 @@
 | [0020](0020-por-cobrar-system-account.md) | What friends owe sits in a system account, "Por cobrar" | Accepted (M3/DEC-201, DEC-210, DEC-211; Design/DEC-1014, DEC-1022) |
 | [0021](0021-what-the-exchange-sends.md) | The exchange sends current values with their stamps; a Mac that joins seeds nothing (amends 0008) | Accepted (M7/DEC-703, DEC-718, DEC-724, DEC-725) |
 | [0022](0022-pairing-with-a-typed-code.md) | Two Macs are paired by a typed 6-digit code, through SPAKE2 and Noise XXpsk0 (amends 0004) | Accepted (M8/DEC-806, DEC-829) |
+| [0024](0024-the-money-of-an-entry-is-one-value.md) | The money of an entry is one value, and the version that lost is kept in a conflict (amends 0005) | Accepted (M7/DEC-704, DEC-706, DEC-714, DEC-745) |
 
 Template: Context → Decision → Consequences.

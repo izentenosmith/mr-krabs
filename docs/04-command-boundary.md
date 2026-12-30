@@ -177,7 +177,7 @@ M1/DEC-6 from C0's brief.)*
 | | `sync_pair_start` | – | `{ code, qrSvg, expiresAt }` |
 | | `sync_pair_join` | `{ peerId, code }` | `PeerDto` |
 | | `sync_now` / `sync_unpair` | `{ peerId }` | `()` |
-| | `sync_conflicts` / `sync_conflict_resolve` | … | … |
+| | `sync_conflicts` / `sync_conflict_resolve` | – / a conflict and the version to keep | over core's `open_conflicts` and `answer_conflict`, which exist: the open conflicts of entries, with the version that lost, when and on which Mac / `CONFLICT` when it is no longer open or that version can't be written today |
 | **Data** | `backup_create` | `{ input: { folder, passphrase } }` (folder from `dialog_open_folder`) | `BackupDto { fileName, schemaVersion, appVersion }` — `VALIDATION` (passphrase < 8 chars, DEC-907; no folder) |
 | | `backup_restore` | `{ input: { path, passphrase } }` (file from `dialog_open_file`) | `RestoreDto { backupSchemaVersion, schemaVersion, preRestoreFileName }` — `BACKUP_PASSPHRASE` / `BACKUP_TOO_NEW` / `BACKUP_INVALID` (DEC-903 Q7; format: ADR-0017 "backup file format v1") |
 | | `tx_export_csv` | `{ input: { query: TxQuery, path } }` (path from `dialog_save_file`; no `cursor` or `limit`) | `TxExportCsvDto { rows }` ([CSV export](#csv-export-m9)) |

@@ -53,7 +53,9 @@ erDiagram
 No command fills these tables yet: `payee`, `tag`, `entry_tag`, `reconciliation`, `attachment` and `savings_goal`. The first four are in the diagram and the last two are not. Code touches a `payee` in two places: to show its name in an old rule, and to count or move its default category when a category is deleted or merged.
 
 Not in the diagram:
-- **For sync:** `change_log` and `field_clock` are written today, `peer_state` and `sync_conflict` from M7 ([docs/05](05-sync.md)).
+- **For sync** ([docs/05](05-sync.md)): `change_log` and `field_clock`, written since M1, and `peer_state`, by the exchange. Two more keep what a merge leaves ([ADR-0024](adr/0024-the-money-of-an-entry-is-one-value.md)):
+  - `sync_conflict` is replicated and travels with its entry. It keeps the version that lost, whole, as JSON (`lost_json`), the change that made it (`lost_*`), the version in force when it was raised (`against_*`) and the change that answered it (`answered_*`). Its kinds are `entry_money` and `edit_vs_delete`, and for later slices of M7 `possible_duplicate`, `duplicate_name` and `tree_cycle`. Whether it is open isn't stored.
+  - `entry_seen` is local: the last change of each entry that this Mac has known, per device.
 - **Local import tables:** under [Import and rules](#import-and-rules-m5).
 
 ## How common transactions are recorded
