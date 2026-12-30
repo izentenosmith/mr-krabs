@@ -92,7 +92,8 @@ pub(super) fn lines(
     let text = decode(bytes, encoding);
     let mut grid = Builder::new(spent);
     records(&text, delimiter, &mut |record, column, field| {
-        grid.add(record, column, Cell::Text(field.into()))
+        grid.add(record, column, Cell::Text(field.into()))?;
+        Ok(())
     })?;
     Ok(grid.finish())
 }

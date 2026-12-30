@@ -11,9 +11,9 @@ use crate::styles::{moved_beside, open_xlsx, with_parts};
 use crate::support::*;
 use crate::xls;
 
-const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+pub const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+pub const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const SHEET: &str = "xl/worksheets/sheet1.xml";
 
 pub fn sheet(rows: &str) -> String {
