@@ -131,8 +131,8 @@ function reimbursement(onSubmit = vi.fn(() => Promise.resolve())) {
   render(<ReimbursementDialog group={group} people={{ members: [me], meId: me.id }} accounts={[personal]} today="2026-12-30" onOpenChange={noop} onSubmit={onSubmit} onCloseAutoFocus={noop} />);
 }
 
-const openTx = (onSubmit = vi.fn(() => Promise.resolve())) => {
-  render(<TxDialog open onOpenChange={noop} mode="create" accounts={[personal, shared]} categories={{ expense: [{ id: "c1", name: "Supermercado" }], income: [] }} household={{ status: "ready", members: [me, partner], participants: [] }} onSubmit={onSubmit} />);
+const openTx = (onSubmit = vi.fn(() => Promise.resolve()), ...cards: (typeof shared)[]) => {
+  render(<TxDialog open onOpenChange={noop} mode="create" accounts={[personal, shared, ...cards]} categories={{ expense: [{ id: "c1", name: "Supermercado" }], income: [] }} household={{ status: "ready", members: [me, partner], participants: [] }} onSubmit={onSubmit} />);
   fireEvent.change(screen.getByLabelText("Cuenta"), { target: { value: "p1" } });
   fireEvent.click(screen.getByRole("switch", { name: "Compartir" }));
 };
@@ -173,6 +173,24 @@ describe("FB-3 · the household message shows once under Cuenta and is read once
     await waitFor(() => expect(screen.queryByText(MESSAGE)).not.toBeInTheDocument());
     fireEvent.change(cuenta, { target: { value: "h1" } });
     expect(screen.getByText(MESSAGE)).toHaveClass("text-muted-foreground");
+  });
+
+  it("under Tarjeta too, for a purchase in cuotas", async () => {
+    const card = account("k1", "Tarjeta Hogar", "credit_card", "$0").account;
+    openTx(refuse({ split: "errors.field.householdAccount" }) as never, card);
+    fireEvent.click(screen.getByRole("radio", { name: "En cuotas" }));
+    const tarjeta = screen.getByLabelText("Tarjeta");
+    fireEvent.change(tarjeta, { target: { value: "k1" } });
+    expect(screen.getByText(MESSAGE)).toHaveClass("text-muted-foreground");
+    fireEvent.change(screen.getByLabelText("Categoría"), { target: { value: "c1" } });
+    fireEvent.change(screen.getByLabelText("Precio"), { target: { value: "1000" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Cuotas" }), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Valor cuota"), { target: { value: "400" } });
+    fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Pan" } });
+    guardar();
+    await waitFor(() => expect(tarjeta).toHaveAttribute("aria-invalid", "true"));
+    expect(screen.getAllByText(MESSAGE)).toHaveLength(1);
+    expect(tarjeta).toHaveAccessibleDescription(MESSAGE);
   });
 
   it("another problem in Cuenta shows beside the note, and both are read", async () => {

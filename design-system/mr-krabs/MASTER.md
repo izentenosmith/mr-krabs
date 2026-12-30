@@ -251,7 +251,8 @@ Focus ring always visible on controls: `ring-[3px] ring-focus-ring` (Tailwind `f
 `ring` at 75%, 3:1 or more on every surface, and `index.css` is the only place that sets its strength
 *(approved, Design/DEC-1056)*.
 A native `<select>` draws the same ring as an outline, by one rule in `index.css`, because WebKit
-drops its shadow *(approved, M9/DEC-967)*.
+drops its shadow *(approved, M9/DEC-967)*. So does a date field, while its day, month or year has focus: WebKit
+puts the focus on that part, not on the field *(approved, Design/DEC-1064)*.
 **Skip link:** the first stop of the Tab key is "Ir al contenido", an `outline` button at the top left
 (8px from each edge, above the sidebar), seen only while it has focus. It moves focus to the page's title. The first screen, loading and
 start errors have none *(approved, Design/DEC-1055)*.
@@ -328,8 +329,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 - **Several names in one row** *(approved, DEC-256, DEC-259)*: the pointer shows only the
   tooltip of the name under it. Keyboard focus on the row shows one tooltip listing every cut
   name in it, one per line, each labelled by its column ("Categoría: …") where the list has
-  column headers, above the first cut name (in the two-line rows of Reglas and of Recurrentes' rules it opens
-  below, so the focused name stays visible: M5/DEC-545, Design/DEC-1065); a row with a single cut name shows that name alone.
+  column headers, above the first cut name (a rule's two-line sentence in Reglas and every
+  cut text of Recurrentes' rules open it below, so the focused name stays visible: M5/DEC-545, Design/DEC-1065); a row with a single cut name shows that name alone.
   A row's hints follow its names in the same tooltip (above, Design/DEC-1018).
   Escape closes it. Focus in a form field of the row (input, select, textarea, checkbox
   included) opens no tooltip and closes an open one, so typing is never covered; the names

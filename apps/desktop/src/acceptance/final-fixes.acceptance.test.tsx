@@ -129,6 +129,15 @@ describe("FB-1 · a grid cell focused by ← or → is brought whole into view",
     expect(isLeftToTheBrowser(heads[30]!, { key: "ArrowRight", altKey: true })).toBe(true);
   });
 
+  it("the pinned Total takes its own width from the space cells are shown in, not its least one", async () => {
+    // "−$1.250.000 crédito" makes it wider than its 120px (pages/calendar.md "also growing").
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "columnheader" && this.textContent === "Total" ? 149 : 80;
+    });
+    const { grid } = await open();
+    expect(grid.closest<HTMLElement>("[data-treegrid-scroll]")!.style.scrollPaddingRight).toBe("149px");
+  });
+
   it("a footer row's day moves the grid sideways only; the pinned name and Total don't move it sideways", async () => {
     const { grid, press } = await open();
     const total = grid.querySelectorAll<HTMLElement>("tfoot tr")[0]!;
