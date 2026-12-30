@@ -18,6 +18,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
+pub(crate) use interfaces::home_interfaces;
 pub use interfaces::{Interface, Interfaces, choose};
 pub use name::ReadableName;
 
@@ -169,7 +170,7 @@ impl State {
 impl Discovery {
     /// Keep one while the app is open: the others know this Mac by a name that is new in each.
     pub fn new(limits: Limits) -> Result<Self, NetError> {
-        Self::on(PORT, Arc::new(interfaces::of_this_mac), limits)
+        Self::on(PORT, home_interfaces(), limits)
     }
 
     /// For the tests: another port, and the interfaces that `interfaces` gives, unchecked.

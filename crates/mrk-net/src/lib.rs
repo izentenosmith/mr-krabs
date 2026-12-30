@@ -51,6 +51,7 @@ mod decision;
 mod dialer;
 #[doc(hidden)] // Its interfaces and port are for the tests; the rest is re-exported here.
 pub mod discovery;
+mod door;
 mod error;
 mod handshake;
 mod host;
