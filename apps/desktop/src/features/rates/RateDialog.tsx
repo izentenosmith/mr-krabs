@@ -64,6 +64,8 @@ export function RateDialog({
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const busy = formState.isSubmitting;
   const send = handleSubmit(async (v) => {
+    // Left as it opened, nothing is sent, also when the rate changed meanwhile (DEC-760).
+    if (edit && v.rate === edit.rate) return onOpenChange(false);
     try {
       await onSubmit({ base: currency, quote: base, date: v.date, rate: v.rate });
     } catch (raw) {

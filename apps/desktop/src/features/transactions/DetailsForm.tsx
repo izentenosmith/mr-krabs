@@ -47,6 +47,7 @@ function Fixed({ label, children }: { label: string; children: ReactNode }) {
 export function DetailsForm({
   detail,
   draft,
+  opened = detail,
   notice,
   accountName,
   members,
@@ -57,12 +58,14 @@ export function DetailsForm({
 }: {
   detail: TxDetailDto;
   draft?: DetailsDraft;
+  /** The entry as the form where `draft` was typed opened with it. */
+  opened?: TxDetailDto;
   notice: ReactNode;
   /** Of the account it was paid with, when only the friends' part is hidden. */
   accountName: string | undefined;
   members: MemberDto[];
   categories: CategoryOptions;
-  onSubmit: (input: TxEditDetailsInput) => Promise<void>;
+  onSubmit: (input: TxEditDetailsInput, opened: TxEditDetailsInput) => Promise<void>;
   onCancel: () => void;
   onBusy: (busy: boolean) => void;
 }) {
@@ -75,6 +78,14 @@ export function DetailsForm({
     const categoryId = typed && options?.some((c) => c.id === typed) ? typed : keepsCategory(categories, detail) ? (detail.categoryId ?? "") : "";
     return { ...(draft ?? { date: detail.date, description: detail.description, memo: detail.memo }), categoryId };
   });
+  // Its own category, also when the list no longer offers it. `detail` may be read again meanwhile.
+  const [before] = useState<TxEditDetailsInput>(() => ({
+    id: opened.id,
+    date: opened.date,
+    description: opened.description,
+    memo: opened.memo,
+    categoryId: opened.categoryId ?? "",
+  }));
   const { register, handleSubmit, setError, clearErrors, setValue, getValues, setFocus, watch, formState } = useForm<DetailsDraft>({
     resolver: zodResolver(schema),
     shouldFocusError: false,
@@ -96,7 +107,7 @@ export function DetailsForm({
 
   const submit = handleSubmit(async (v) => {
     try {
-      await onSubmit({ id: detail.id, ...v });
+      await onSubmit({ id: detail.id, ...v }, before);
     } catch (raw) {
       applyServerErrors(raw, setError, FIELD_MAP);
       refused();

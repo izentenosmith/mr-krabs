@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { SplitEditor } from "@/features/transactions/SplitEditor";
-import { ruleSplitState, splitText, toSplitInput, wholeSplitMessage } from "@/features/transactions/splitForm";
+import { ruleSplitState, splitText, toSplitInput, wholeSplitMessage, type SplitState } from "@/features/transactions/splitForm";
 import type { LivePreview } from "@/features/transactions/useLivePreview";
 import { useSplitField } from "@/features/transactions/useSplitField";
 import type { CategoryOption, CategoryOptions, HouseholdState } from "@/features/transactions/TxDialog";
@@ -125,6 +125,20 @@ const FIELD_MAP: Partial<Record<string, RuleField>> = {
   "amount.max": "max",
 };
 
+/**
+ * `FIELD_MAP` for the fields on screen: Rust may refuse one the rule has now and this editor
+ * doesn't show, which then reaches the form-level error.
+ */
+function fieldMapFor(v: RuleFormValues): Partial<Record<string, RuleField>> {
+  const hidden = new Set<RuleField>([
+    ...(v.kind === "transfer" ? (["accountId", "categoryId"] as const) : (["fromAccountId", "toAccountId"] as const)),
+    ...(v.freq === "weekly" ? (["monthDay"] as const) : []),
+    ...(v.mode === "range" ? (["amount"] as const) : (["min", "max"] as const)),
+    ...(v.mode === "approximate" ? [] : (["tolerance"] as const)),
+  ]);
+  return Object.fromEntries(Object.entries(FIELD_MAP).map(([path, field]) => [path, field && !hidden.has(field) ? field : undefined]));
+}
+
 /** A rule never previews its weights (pages/recurring.md "Split rules"). */
 const NO_PREVIEW: LivePreview<never> = { status: "empty" };
 /** A whole-split refusal's message: percentages not adding up have the rule's own copy. */
@@ -213,7 +227,7 @@ export function editorDefaults(source: EditorSource): RuleFormValues {
 }
 
 /** Only the shown fields are sent; amounts stay text in the template account's currency. */
-export function toRuleInput(v: RuleFormValues, accounts: AccountDto[], id?: string): RecurringRuleInput {
+export function toRuleInput(v: RuleFormValues, accounts: Pick<AccountDto, "id" | "currency">[], id?: string): RecurringRuleInput {
   const transfer = v.kind === "transfer";
   const currency = accounts.find((a) => a.id === (transfer ? v.fromAccountId : v.accountId))?.currency ?? "";
   const money = (amount: string) => ({ amount, currency });
@@ -242,6 +256,13 @@ export function toRuleInput(v: RuleFormValues, accounts: AccountDto[], id?: stri
     amount,
     description: present(v.description) ? v.description : null,
   };
+}
+
+/** The input an edit of `rule` would save with nothing touched, its split aside, for Rust to tell what was edited (DEC-781). */
+function openedRuleInput(rule: RecurringRuleDto): RecurringRuleInput {
+  const { template } = rule;
+  const id = template.type === "transfer" ? template.fromAccountId : template.accountId;
+  return toRuleInput(editorDefaults({ type: "rule", rule }), [{ id, currency: rule.currency }], rule.id);
 }
 
 function CategorySelectOptions({ options }: { options: CategoryOption[] }) {
@@ -287,8 +308,11 @@ export interface RuleEditorProps {
   accounts: AccountDto[];
   categories: CategoryOptions;
   onCancel: () => void;
-  /** Rejects with the core's error; the form shows it. The caller closes on success. */
-  onSubmit: (input: RecurringRuleInput) => Promise<void>;
+  /**
+   * Rejects with the core's error; the form shows it. The caller closes on success. An edit's
+   * `opened` is the rule as it was when the editor opened.
+   */
+  onSubmit: (input: RecurringRuleInput, opened?: RecurringRuleInput) => Promise<void>;
   /**
    * The household's members and friends, for Compartir (DEC-202 Q8); none hides it. While they
    * are pending or failed, a rule with a stored split cannot be saved: the save would drop it.
@@ -386,12 +410,15 @@ export function RuleEditor({
     splitField.clearRefusal();
     const sent = split;
     try {
-      const input = toRuleInput(v, accounts, rule?.id);
-      await onSubmit(sharing ? { ...input, split: toSplitInput(sent, payerId) } : input);
+      const withSplit = (input: RecurringRuleInput, state: SplitState | false) =>
+        state ? { ...input, split: toSplitInput(state, payerId) } : input;
+      const input = withSplit(toRuleInput(v, accounts, rule?.id), sharing && sent);
+      if (!rule) await onSubmit(input);
+      else await onSubmit(input, withSplit(openedRuleInput(rule), !!rule.split && ruleSplitState(members, rule.split)));
     } catch (raw) {
       // A split refusal shows itself: focus on the part it names, or a form message (transactions.md).
       if (!(sharing && splitField.refused(raw, sent, payerId, { message: ruleSplitMessage }))) {
-        applyServerErrors(raw, setError, FIELD_MAP);
+        applyServerErrors(raw, setError, fieldMapFor(v));
         refused();
       }
     } finally {

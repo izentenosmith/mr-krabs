@@ -327,9 +327,10 @@ export function TransactionsPage({
   };
 
   // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.
-  const save = async (target: OpenDialog, input: NewTxInput) =>
-    afterSave(target, target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input) : await api.tx.create(input));
-  const saveDetails = async (target: OpenDialog, input: TxEditDetailsInput) => afterSave(target, await api.tx.editDetails(input));
+  const save = async (target: OpenDialog, input: NewTxInput, opened?: NewTxInput) =>
+    afterSave(target, target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input, opened) : await api.tx.create(input));
+  const saveDetails = async (target: OpenDialog, input: TxEditDetailsInput, opened: TxEditDetailsInput) =>
+    afterSave(target, await api.tx.editDetails(input, opened));
 
   const afterSave = (target: OpenDialog, saved: TxDetailDto) => {
     close(target.key, true);
@@ -473,8 +474,8 @@ export function TransactionsPage({
           recurringName={rules.data?.find((r) => r.id === paidRuleId)?.name}
           onCloseAutoFocus={focusAfter.onCloseAutoFocus}
           categoryName={(id) => categoryName(trees.expense.data ?? [], id) ?? categoryName(trees.income.data ?? [], id)}
-          onSubmit={(input) => save(dialog, input)}
-          onEditDetails={(input) => saveDetails(dialog, input)}
+          onSubmit={(input, opened) => save(dialog, input, opened)}
+          onEditDetails={(input, opened) => saveDetails(dialog, input, opened)}
           reread={dialog.mode === "edit" && dialog.detail ? () => rereadTx(queryClient, dialog.detail!.id) : undefined}
           onDelete={dialog.mode === "edit" && dialog.detail ? () => remove(dialog.key, dialog.detail!) : undefined}
         />

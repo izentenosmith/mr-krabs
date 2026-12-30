@@ -173,7 +173,7 @@ export interface HouseholdFields {
   split?: SplitInput;
 }
 
-export function toInput(v: TxFormValues, accounts: AccountDto[], household: HouseholdFields = {}): NewTxInput {
+export function toInput(v: TxFormValues, accounts: Pick<AccountDto, "id" | "currency">[], household: HouseholdFields = {}): NewTxInput {
   const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency ?? "";
   const text = { date: v.date, description: optional(v.description), memo: optional(v.memo) };
   if (isRefund(v)) {
@@ -236,6 +236,13 @@ export function toInput(v: TxFormValues, accounts: AccountDto[], household: Hous
       };
   }
 }
+
+/**
+ * The input an edit of `initial` would save with nothing touched, for Rust to tell what was edited
+ * (DEC-781): its own category and currency, also when the pickers no longer offer them.
+ */
+export const openedInput = (initial: TxDetailDto, household: HouseholdFields): NewTxInput =>
+  toInput(editDefaults(initial, true), [{ id: initial.accountId, currency: initial.amount.currency }], household);
 
 /** The account a submit needs to exist in the list (else its currency would be ""). */
 export const sourceAccount = (v: TxFormValues): TxField => (v.type === "installment_purchase" ? "cardId" : "accountId");

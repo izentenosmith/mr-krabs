@@ -53,8 +53,8 @@ export function AccountDialogContainer({
     ]);
   };
 
-  const submit = async (input: AccountInput) => {
-    const saved = editId ? await api.account.update(editId, input) : await api.account.create(input);
+  const submit = async (input: AccountInput, opened?: AccountInput) => {
+    const saved = editId ? await api.account.update(editId, input, opened) : await api.account.create(input);
     await done(saved.id);
   };
 

@@ -27,8 +27,8 @@ export interface RuleDialogProps {
   reviewId?: string;
   /** Opened by a link: focus starts on the title instead of the first condition. */
   focusTitle?: boolean;
-  /** Sends `rule_save`. Resolves once saved; a rejection is shown here. */
-  onSubmit: (input: RuleInput) => Promise<void>;
+  /** Sends `rule_save`. Resolves once saved; a rejection is shown here. An edit's `opened` is the rule as it was when this opened. */
+  onSubmit: (input: RuleInput, opened?: RuleInput) => Promise<void>;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
 }
@@ -130,9 +130,11 @@ export function RuleDialog({
     if (busy) return;
     clearErrors();
     setBusy(true);
-    const input = toRuleInput(getValues(), start, { scope, currency, reviewId, language: i18n.language as Locale });
+    const shown = { scope, currency, reviewId, language: i18n.language as Locale };
+    const input = toRuleInput(getValues(), start, shown);
     try {
-      await onSubmit(input);
+      if (start.type === "new") await onSubmit(input);
+      else await onSubmit(input, toRuleInput(initial, start, { ...shown, scope: start.rule.scope }));
     } catch (raw) {
       const { fields, code } = refusal(raw, input);
       for (const [path, message] of fields) setError(path as Path<RuleForm>, { type: "server", message });

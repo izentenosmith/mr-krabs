@@ -236,8 +236,9 @@ export function createApi(
       list: (query: AccountListQuery) => invoke<AccountSummaryDto[]>("account_list", { query }),
       get: (id: string) => invoke<AccountDetailDto>("account_get", { id }),
       create: (input: AccountInput) => invoke<AccountDto>("account_create", { input }),
-      update: (id: string, input: AccountInput) =>
-        invoke<AccountDto>("account_update", { id, input }),
+      /** `opened`: the same input from the account as the form opened with it; what is equal stays as stored. */
+      update: (id: string, input: AccountInput, opened?: AccountInput) =>
+        invoke<AccountDto>("account_update", { id, input, opened }),
       archive: (id: string) => invoke<AccountDto>("account_archive", { id }),
       unarchive: (id: string) => invoke<AccountDto>("account_unarchive", { id }),
     },
@@ -274,7 +275,9 @@ export function createApi(
     recurring: {
       list: () => invoke<RecurringRuleDto[]>("recurring_list"),
       /** Creates the rule when `input.id` is omitted. */
-      upsert: (input: RecurringRuleInput) => invoke<RecurringRuleDto>("recurring_upsert", { input }),
+      /** An edit's `opened` as in `account.update`. */
+      upsert: (input: RecurringRuleInput, opened?: RecurringRuleInput) =>
+        invoke<RecurringRuleDto>("recurring_upsert", { input, opened }),
       delete: (id: string) => invoke<null>("recurring_delete", { id }),
       post: (input: RecurringPostInput) => invoke<TxDetailDto>("recurring_post", { input }),
       skip: (input: OccurrenceRef) => invoke<RecurringRuleDto>("recurring_skip", { input }),
@@ -295,9 +298,11 @@ export function createApi(
       create: (input: NewTxInput) => invoke<TxDetailDto>("tx_create", { input }),
       get: (id: string) => invoke<TxDetailDto>("tx_get", { id }),
       list: (query: TxQuery) => invoke<Page<TxRowDto>>("tx_list", { query }),
-      update: (id: string, input: NewTxInput) => invoke<TxDetailDto>("tx_update", { id, input }),
+      /** `opened` as in `account.update`. */
+      update: (id: string, input: NewTxInput, opened?: NewTxInput) => invoke<TxDetailDto>("tx_update", { id, input, opened }),
       /** M7 (REQ-705): all that can change of an entry whose account is hidden on this Mac. */
-      editDetails: (input: TxEditDetailsInput) => invoke<TxDetailDto>("tx_edit_details", { input }),
+      editDetails: (input: TxEditDetailsInput, opened?: TxEditDetailsInput) =>
+        invoke<TxDetailDto>("tx_edit_details", { input, opened }),
       delete: (id: string) => invoke<null>("tx_delete", { id }),
       restore: (id: string) => invoke<null>("tx_restore", { id }),
       /** M9 E1 (DEC-902 Q5): the whole list under `input.query`, written to `input.path`. */
@@ -348,7 +353,8 @@ export function createApi(
     rule: {
       list: () => invoke<RuleDto[]>("rule_list"),
       /** Creates the rule when `input.id` is omitted. */
-      save: (input: RuleInput) => invoke<RuleSaveDto>("rule_save", { input }),
+      /** An edit's `opened` as in `account.update`. */
+      save: (input: RuleInput, opened?: RuleInput) => invoke<RuleSaveDto>("rule_save", { input, opened }),
       move: (input: RuleMoveInput) => invoke<RuleDto[]>("rule_move", { input }),
       delete: (id: string) => invoke<null>("rule_delete", { id }),
       applyPreview: (input: RuleApplyPreviewInput) => invoke<RuleApplyPreviewDto>("rule_apply_preview", { input }),

@@ -59,6 +59,22 @@ export const FIELD_MAP = {
   linkedAccountId: "linkedAccountId",
 } as const;
 
+/**
+ * `FIELD_MAP` for the fields on screen: Rust may refuse one the account has now and this form
+ * doesn't show, which then reaches the form-level error.
+ */
+export function fieldMapFor(v: FormValues, shown: { owner: boolean; usdSection: boolean }): Partial<Record<string, keyof FormValues>> {
+  const personal = v.scope === "personal";
+  const card = v.kind === "credit_card";
+  const hidden = new Set<keyof FormValues>([
+    ...(personal ? [] : (["visibility"] as const)),
+    ...(personal && shown.owner ? [] : (["ownerMemberId"] as const)),
+    ...(card ? [] : CARD_FIELDS),
+    ...(shown.usdSection ? [] : (["linkedAccountId"] as const)),
+  ]);
+  return Object.fromEntries(Object.entries(FIELD_MAP).map(([path, field]) => [path, hidden.has(field) ? undefined : field]));
+}
+
 /** The card fields, cleared when the account stops being a credit card (cards.md). */
 export const CARD_FIELDS = ["creditLimit", "statementDay", "dueDay", "linkedAccountId"] as const;
 const NO_CARD = { creditLimit: "", statementDay: "", dueDay: "", linkedAccountId: "" };

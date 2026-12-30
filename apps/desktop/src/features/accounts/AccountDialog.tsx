@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
 import {
   CARD_FIELDS,
   emptyValues,
-  FIELD_MAP,
+  fieldMapFor,
   schema,
   SCOPES,
   toInput,
@@ -47,8 +47,8 @@ export type AccountDialogState =
 export interface AccountDialogProps {
   state: AccountDialogState;
   onOpenChange: (open: boolean) => void;
-  /** Rejects with the core's error; the form shows it. */
-  onSubmit: (input: AccountInput) => Promise<unknown>;
+  /** Rejects with the core's error; the form shows it. An edit's `opened` is the account as it was then (DEC-781). */
+  onSubmit: (input: AccountInput, opened?: AccountInput) => Promise<unknown>;
   onArchive: () => Promise<unknown>;
   /** Offered in place of Archivar while the account is archived (MASTER §5.1, X-118). */
   onUnarchive: () => Promise<unknown>;
@@ -140,7 +140,7 @@ function AccountForm({
   defaults: FormValues;
   card: { baseCurrency?: string; cards: AccountDto[] };
   people?: People;
-  onSubmit: (input: AccountInput) => Promise<unknown>;
+  onSubmit: (input: AccountInput, opened?: AccountInput) => Promise<unknown>;
   onArchive?: () => Promise<unknown>;
   onBusy: (busy: boolean) => void;
   onCancel: () => void;
@@ -155,6 +155,8 @@ function AccountForm({
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({ resolver: zodResolver(schema), shouldFocusError: false, defaultValues: defaults });
   const { form, refused } = useRefusedFocus(isSubmitting);
+  // `detail` follows each new read; what was edited is told against what the form opened with.
+  const [opened] = useState(() => detail && { account: detail.account, values: defaults });
   const [moved, setMoved] = useState(false);
   const save = useRef<HTMLButtonElement>(null);
   const dayHintId = useId();
@@ -167,17 +169,17 @@ function AccountForm({
     if (people === undefined || archiving) return;
     // A CONFLICT is the shared-entries refusal only when this edit moves the account (DEC-203 Q11.4).
     setMoved(
-      detail !== undefined &&
-        (values.scope !== detail.account.scope ||
-          (withOwner && values.scope === "personal" && values.ownerMemberId !== detail.account.ownerMemberId)),
+      opened !== undefined &&
+        (values.scope !== opened.account.scope ||
+          (withOwner && values.scope === "personal" && values.ownerMemberId !== opened.account.ownerMemberId)),
     );
     const input = toInput(values, withOwner);
     // An unchanged Dueño is not sent: Rust reads a sent owner as a move (ledger F25).
-    if (detail && input.ownerMemberId === detail.account.ownerMemberId) delete input.ownerMemberId;
+    if (opened && input.ownerMemberId === opened.account.ownerMemberId) delete input.ownerMemberId;
     try {
-      await onSubmit(input);
+      await (opened ? onSubmit(input, toInput(opened.values, withOwner)) : onSubmit(input));
     } catch (err) {
-      applyServerErrors(err, setError, FIELD_MAP);
+      applyServerErrors(err, setError, fieldMapFor(values, { owner: withOwner, usdSection: values.currency === base }));
       // CONFLICT: focus on Guardar, wherever the submit came from (Enter in a field, ledger F8).
       if (ApiError.from(err).code === "CONFLICT") save.current?.focus();
       else refused();

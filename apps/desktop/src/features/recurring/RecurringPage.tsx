@@ -232,11 +232,11 @@ export function RecurringPage() {
       opener,
     );
   };
-  const saveRule = async (input: RecurringRuleInput) => {
+  const saveRule = async (input: RecurringRuleInput, opened?: RecurringRuleInput) => {
     if (!editor) return;
     const { source, opener } = editor;
     try {
-      const saved = await api.recurring.upsert(input);
+      const saved = await api.recurring.upsert(input, opened);
       setEditor(null);
       // Focus moves once the refetched list shows the result (R6); it rests on the opener meanwhile.
       await refreshRecurring();

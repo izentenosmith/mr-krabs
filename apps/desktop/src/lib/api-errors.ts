@@ -77,10 +77,11 @@ function hasFieldCopy(key: string) {
 
 /**
  * The form field a wire path names: an exact path first; a dotted path (`description.length`)
- * falls back to its first segment, so the message still lands under its field (#31 F48).
+ * falls back to its first segment, so the message still lands under its field (#31 F48). A path
+ * mapped to `undefined` is a field the form isn't showing now: it falls back to none.
  */
 function formFieldOf<F extends string>(path: string, fieldMap: Partial<Record<string, F>>): F | undefined {
-  return fieldMap[path] ?? fieldMap[path.split(".")[0] ?? ""];
+  return Object.hasOwn(fieldMap, path) ? fieldMap[path] : fieldMap[path.split(".")[0] ?? ""];
 }
 
 /**

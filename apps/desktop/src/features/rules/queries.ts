@@ -15,15 +15,15 @@ export const ignoredQuery = { queryKey: ["suggestion", "ignored"] as const, quer
 
 /**
  * `rule_save` replaces the whole rule, so a write of a stored one waits for the one before and
- * is given the rule as Rust has it now, for what the user didn't set.
+ * is given the rule as Rust has it now, for what the user didn't set. A form also gives `opened`.
  */
 export function useRewriteRule() {
   return useMutation({
     scope: { id: "rule_save" },
-    mutationFn: async ({ id, input }: { id: string; input: (now: RuleDto) => RuleInput }) => {
+    mutationFn: async ({ id, input, opened }: { id: string; input: (now: RuleDto) => RuleInput; opened?: (now: RuleDto) => RuleInput }) => {
       const now = (await api.rule.list()).find((r) => r.id === id);
       if (!now) throw new ApiError("NOT_FOUND", "no rule has this id");
-      return api.rule.save(input(now));
+      return opened ? api.rule.save(input(now), opened(now)) : api.rule.save(input(now));
     },
   }).mutateAsync;
 }

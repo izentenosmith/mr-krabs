@@ -32,11 +32,15 @@ export function SaveRuleDialog({ onSaved, ...dialog }: SaveRuleDialogProps) {
   const qc = useQueryClient();
   const rewrite = useRewriteRule();
   const write = useDialogWrite(ruleFieldMessage);
-  const save = async (input: RuleInput) => {
+  const save = async (input: RuleInput, opened?: RuleInput) => {
     if (start.type === "new") return api.rule.save(input);
     try {
       // On or off isn't in the form: it stays as it is now.
-      return await rewrite({ id: start.rule.id, input: ({ isEnabled }) => ({ ...input, isEnabled }) });
+      return await rewrite({
+        id: start.rule.id,
+        input: ({ isEnabled }) => ({ ...input, isEnabled }),
+        opened: opened && (({ isEnabled }) => ({ ...opened, isEnabled })),
+      });
     } catch (raw) {
       if (ApiError.from(raw).code === "NOT_FOUND") void qc.invalidateQueries({ queryKey: rulesQuery.queryKey });
       throw raw;
@@ -57,7 +61,7 @@ export function SaveRuleDialog({ onSaved, ...dialog }: SaveRuleDialogProps) {
       categories={categories}
       names={names}
       baseCurrency={baseCurrency}
-      onSubmit={async (input) => onSaved(await write(() => save(input)))}
+      onSubmit={async (input, opened) => onSaved(await write(() => save(input, opened)))}
     />
   );
 }

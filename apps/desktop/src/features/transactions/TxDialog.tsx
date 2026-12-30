@@ -51,6 +51,7 @@ import {
   editDefaults,
   fieldMapFor,
   isRefund,
+  openedInput,
   schema,
   sourceAccount,
   toInput,
@@ -94,10 +95,13 @@ export interface TxDialogProps {
   /** Tarjeta lists the `credit_card` ones; Cuenta, Desde and Hacia list them all. */
   accounts: AccountDto[];
   categories: CategoryOptions;
-  /** Rejects with the core's error, which the form shows. Resolves to Rust's saved detail. */
-  onSubmit: (input: NewTxInput) => Promise<TxDetailDto | void>;
+  /**
+   * Rejects with the core's error, which the form shows. Resolves to Rust's saved detail. An edit's
+   * `opened` is the entry as it was when the form opened (DEC-781).
+   */
+  onSubmit: (input: NewTxInput, opened?: NewTxInput) => Promise<TxDetailDto | void>;
   /** Edit mode only: saves what can change of an entry whose account is hidden (`tx_edit_details`, REQ-705). */
-  onEditDetails?: (input: TxEditDetailsInput) => Promise<void>;
+  onEditDetails?: (input: TxEditDetailsInput, opened: TxEditDetailsInput) => Promise<void>;
   /** Reads `initial` again after a CONFLICT: its account may have been hidden while the dialog was open. */
   reread?: () => Promise<TxDetailDto>;
   /** Create mode only: a quick-add's day and row, or the card page's purchase preset. */
@@ -226,6 +230,7 @@ export function TxDialog(props: TxDialogProps) {
           <DetailsForm
             detail={initial!}
             draft={turned?.draft}
+            opened={turned?.opened}
             notice={notice}
             accountName={props.accounts.find((a) => a.id === initial!.accountId)?.name}
             members={members}
@@ -242,8 +247,8 @@ export function TxDialog(props: TxDialogProps) {
   );
 }
 
-/** An entry whose account was hidden since it was opened: as it is now, and what was typed. */
-type Turned = { detail: TxDetailDto; draft?: DetailsDraft; by: "save" | "delete" };
+/** An entry whose account was hidden since it was opened: as it is now, what was typed and what that form opened with. */
+type Turned = { detail: TxDetailDto; draft?: DetailsDraft; opened?: TxDetailDto; by: "save" | "delete" };
 
 /** The entry read again, when it has a hidden account now; a failed read leaves the refusal's own copy. */
 async function readHidden({ initial, reread }: Pick<TxDialogProps, "initial" | "reread">) {
@@ -403,6 +408,8 @@ function TxForm({
   onHidden: (turned: Turned) => void;
 }) {
   const { t } = useTranslation();
+  // `initial` may be read again while the form is open.
+  const [opened] = useState(mode === "edit" ? initial : undefined);
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, setFocus, formState } = useForm<TxFormValues>({
     resolver: zodResolver(schema),
     shouldFocusError: false,
@@ -581,7 +588,7 @@ function TxForm({
 
   const turnedHidden = async (by: Turned["by"], draft: DetailsDraft) => {
     const now = await readHidden({ initial, reread });
-    if (now) onHidden({ detail: now, draft, by });
+    if (now) onHidden({ detail: now, draft, opened, by });
     return !!now;
   };
   const { deleting, remove, refusal, button: deleteButton } = useDelete(onDelete, !!initial?.split, () => turnedHidden("delete", getValues()));
@@ -615,7 +622,13 @@ function TxForm({
       return;
     }
     try {
-      await onSubmit(toInput(v, accounts, split.on ? { split: toSplitInput(split, payerId) } : {}));
+      const input = toInput(v, accounts, split.on ? { split: toSplitInput(split, payerId) } : {});
+      if (!opened) await onSubmit(input);
+      else {
+        // In the same order of parts, which follows who pays now.
+        const before = opened.split ? { split: toSplitInput(initialSplit(members, opened), payerId) } : {};
+        await onSubmit(input, openedInput(opened, before));
+      }
     } catch (raw) {
       const error = ApiError.from(raw);
       if (error.code === "CONFLICT" && (await turnedHidden("save", v))) return;
