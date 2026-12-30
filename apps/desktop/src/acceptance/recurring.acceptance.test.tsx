@@ -1983,12 +1983,11 @@ describe("Design P4 — Recurrentes", () => {
       expect(input).toHaveClass("w-16");
       expect(input).not.toHaveClass("w-full");
       expect(input.nextElementSibling).toHaveTextContent(unit);
-      expect(input).toHaveAttribute("aria-description", unit);
+      expect(input).toHaveAccessibleDescription(expect.stringMatching(new RegExp(`^${unit}( |$)`)) as unknown as string);
     }
     fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: "yearly" } });
     expect(d.getByLabelText("Cada").nextElementSibling?.textContent).toBe("año");
-    const described = document.getElementById(d.getByLabelText("Ventana").getAttribute("aria-describedby")!);
-    expect(described).toHaveTextContent(/^Puede llegar hasta/);
+    expect(d.getByLabelText("Ventana")).toHaveAccessibleDescription(/^días Puede llegar hasta/);
   });
 
   it("DS-30: the unit is singular beside 1 and plural beside anything else, on screen and for a screen reader", async () => {
@@ -2000,7 +1999,7 @@ describe("Design P4 — Recurrentes", () => {
       const input = d.getByLabelText(label);
       fireEvent.change(input, { target: { value } });
       expect(input.nextElementSibling?.textContent).toBe(unit);
-      expect(input).toHaveAttribute("aria-description", unit);
+      expect(input).toHaveAccessibleDescription(expect.stringMatching(new RegExp(`^${unit}( |$)`)) as unknown as string);
     };
     for (const [freq, one, other] of [["weekly", "semana", "semanas"], ["monthly", "mes", "meses"], ["yearly", "año", "años"]] as const) {
       fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: freq } });

@@ -15,16 +15,18 @@ export interface FieldProps {
   error?: string;
   /** Already translated help line under the control, read as its description. */
   hint?: string;
+  /** Id of a help line shown elsewhere, read with the control too (one line under two fields). */
+  describedBy?: string;
   /** The control; gets `id`, `aria-invalid` and `aria-describedby`. */
   children: ReactElement;
 }
 
 /** Label above the control, error line under it (MASTER §7.1). */
-export function Field({ label, error, hint, children }: FieldProps) {
+export function Field({ label, error, hint, describedBy: line, children }: FieldProps) {
   const id = useId();
   const errorId = `${id}-error`;
   const hintId = `${id}-hint`;
-  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(" ") || undefined;
+  const describedBy = [hint && hintId, line, error && errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div data-field className="flex flex-col gap-1.5">
       <label id={fieldLabelId(id)} htmlFor={id} className="text-sm font-medium">

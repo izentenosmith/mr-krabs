@@ -651,7 +651,7 @@ describe("U2 budget matrix", () => {
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveFocus();
     expect(input).toHaveValue("abc");
-    expect(input).toHaveAccessibleDescription("Monto no válido");
+    expect(input).toHaveAccessibleDescription("CLP Monto no válido");
     expect(message.closest("[role='alert']")).not.toBeNull();
     expect(input).not.toHaveAttribute("readonly");
 
@@ -672,7 +672,7 @@ describe("U2 budget matrix", () => {
     fireEvent.change(input, { target: { value: "abc" } });
     await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
     expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(input).toHaveAccessibleDescription(/^Monto propio del grupo; .+ \S+/);
+    expect(input).toHaveAccessibleDescription(/^CLP Monto propio del grupo; .+ \S+/);
     await expectNoAxeViolations();
   });
 

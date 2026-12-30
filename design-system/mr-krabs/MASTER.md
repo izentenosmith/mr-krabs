@@ -804,7 +804,9 @@ Lists over 50 rows are virtualized (NFR-05).
   control gets `aria-invalid` and `aria-describedby` to it. Server `ApiError.fields` map to
   the same place.
 - Field hint: the control's `aria-describedby` names it, together with the error when there is one
-  *(approved, Design/DEC-1016)*.
+  *(approved, Design/DEC-1016)*. So it does a line under two fields, for both, and what stands beside
+  the control: `MoneyInput`'s currency, a count's unit. In this order: what stands beside it, the
+  hint, the error *(approved, M9/DEC-967)*.
 - Form-level error (no field): `role="alert"` block above the footer, `CircleAlert` +
   `text-destructive` text from the code → copy map (§9, never the raw code).
   It goes away when the field or line it points to is no longer shown *(approved, Design/DEC-1016)*.

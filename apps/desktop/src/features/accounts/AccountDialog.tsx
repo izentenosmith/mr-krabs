@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -156,6 +156,7 @@ function AccountForm({
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults });
   const [moved, setMoved] = useState(false);
   const save = useRef<HTMLButtonElement>(null);
+  const dayHintId = useId();
   const [archiving, setArchiving] = useState(false);
   // One write at a time: a save or an archive in flight locks the whole footer (R4).
   const busy = isSubmitting || archiving;
@@ -307,14 +308,11 @@ function AccountForm({
       {isCard && (
         <div className="flex flex-col gap-4">
           <p className="text-sm font-medium">{t("accounts.card.section")}</p>
-          <Field label={t("accounts.card.limit")} error={msg(errors.creditLimit?.message)}>
+          <Field label={t("accounts.card.limit")} error={msg(errors.creditLimit?.message)} hint={base !== undefined && currency !== base ? t("accounts.card.limitHint") : undefined}>
             <MoneyInput currency={currency} {...register("creditLimit")} />
           </Field>
-          {base !== undefined && currency !== base && (
-            <p className="text-muted-foreground -mt-2 text-xs">{t("accounts.card.limitHint")}</p>
-          )}
           <div className="grid grid-cols-2 gap-4">
-            <Field label={t("accounts.card.statementDay")} error={msg(errors.statementDay?.message)}>
+            <Field label={t("accounts.card.statementDay")} describedBy={dayHintId} error={msg(errors.statementDay?.message)}>
               <select className={controlClass} {...register("statementDay")}>
                 <option value="">{t("accounts.card.notSet")}</option>
                 {DAYS.map((d) => (
@@ -324,7 +322,7 @@ function AccountForm({
                 ))}
               </select>
             </Field>
-            <Field label={t("accounts.card.dueDay")} error={msg(errors.dueDay?.message)}>
+            <Field label={t("accounts.card.dueDay")} describedBy={dayHintId} error={msg(errors.dueDay?.message)}>
               <select className={controlClass} {...register("dueDay")}>
                 <option value="">{t("accounts.card.notSet")}</option>
                 {DAYS.map((d) => (
@@ -335,7 +333,7 @@ function AccountForm({
               </select>
             </Field>
           </div>
-          <p className="text-muted-foreground -mt-2 text-xs">{t("accounts.card.dayHint")}</p>
+          <p id={dayHintId} className="text-muted-foreground -mt-2 text-xs">{t("accounts.card.dayHint")}</p>
           {base !== undefined && currency === base && (
             <Field label={t("accounts.card.usdSection")} error={msg(errors.linkedAccountId?.message)}>
               <select className={controlClass} {...register("linkedAccountId")}>

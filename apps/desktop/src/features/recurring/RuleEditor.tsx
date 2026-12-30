@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -270,11 +270,12 @@ function CategorySelectOptions({ options }: { options: CategoryOption[] }) {
 }
 
 /** A short whole number with its unit beside it ("Cada [1] meses"). */
-function UnitInput({ unit, ...props }: ComponentProps<"input"> & { unit: string }) {
+function UnitInput({ unit, "aria-describedby": describedBy, ...props }: ComponentProps<"input"> & { unit: string }) {
+  const unitId = useId();
   return (
     <div className="flex items-center gap-2">
-      <input inputMode="numeric" className={cn(controlClass, "w-16")} aria-description={unit} {...props} />
-      <span aria-hidden className="text-muted-foreground text-sm">
+      <input inputMode="numeric" className={cn(controlClass, "w-16")} aria-describedby={[unitId, describedBy].filter(Boolean).join(" ")} {...props} />
+      <span id={unitId} aria-hidden className="text-muted-foreground text-sm">
         {unit}
       </span>
     </div>
@@ -362,6 +363,7 @@ export function RuleEditor({
   }, [currency, setValue]);
 
   const { form, refused } = useRefusedFocus();
+  const freqHintId = useId();
 
   // M3: a Gasto rule paid from a personal account is shared by weights (pages/recurring.md).
   const members = household?.status === "ready" ? household.members : NO_MEMBERS;
@@ -483,7 +485,7 @@ export function RuleEditor({
               <input {...register("description")} className={controlClass} />
             </Field>
             <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4">
-              <Field label={t("recurring.editor.frequency")} error={err("freq")}>
+              <Field label={t("recurring.editor.frequency")} describedBy={freq === "weekly" ? freqHintId : undefined} error={err("freq")}>
                 <select {...register("freq")} className={controlClass}>
                   {FREQS.map((f) => (
                     <option key={f} value={f}>
@@ -496,7 +498,7 @@ export function RuleEditor({
                 <UnitInput {...register("interval")} unit={t(`recurring.editor.unit.${freq}`, { count: countOf(interval) })} />
               </Field>
               {freq !== "weekly" && (
-                <Field label={t("recurring.editor.day")} error={err("monthDay")}>
+                <Field label={t("recurring.editor.day")} describedBy={freqHintId} error={err("monthDay")}>
                   <select {...register("monthDay")} className={controlClass}>
                     {DAYS.map((d) => (
                       <option key={d} value={d}>
@@ -508,7 +510,7 @@ export function RuleEditor({
                 </Field>
               )}
             </div>
-            <p className="text-muted-foreground -mt-2 text-xs">
+            <p id={freqHintId} className="text-muted-foreground -mt-2 text-xs">
               {t(freq === "weekly" ? "recurring.editor.weeklyHint" : "recurring.editor.dayHint")}
             </p>
             <Field label={t("recurring.editor.nextDate")} error={err("startDate")}>

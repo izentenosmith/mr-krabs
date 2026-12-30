@@ -692,8 +692,9 @@ function TxForm({
       </select>
     </Field>
   );
+  const householdNoteShown = partsShown && householdSource;
   const accountField = (label: string) => (
-    <Field key="account" label={label} error={err("accountId")}>
+    <Field key="account" label={label} describedBy={householdNoteShown ? "tx-household-note" : undefined} error={err("accountId")}>
       <select {...register("accountId", { onChange: () => setShareKept(split.on || (refund && shareKept)) })} className={controlClass}>
         <option value="">{t("tx.form.choose")}</option>
         <AccountOptions accounts={accounts} />
@@ -710,8 +711,8 @@ function TxForm({
           {t("tx.split.paidBy", { name: payer.displayName })}
         </p>
       )}
-      {partsShown && householdSource && (
-        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
+      {householdNoteShown && (
+        <p id="tx-household-note" className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
       )}
     </>
   );
@@ -759,13 +760,18 @@ function TxForm({
   const shareFields = shareShown && (
     <>
       <div className="flex items-center gap-2">
-        <Switch id="tx-share" checked={split.on} onCheckedChange={toggleShare} />
+        <Switch
+          id="tx-share"
+          checked={split.on}
+          onCheckedChange={toggleShare}
+          aria-describedby={split.on && attributionCleared ? "tx-share-attribution" : undefined}
+        />
         <label htmlFor="tx-share" className="text-sm font-medium">
           {t("tx.split.share")}
         </label>
       </div>
       {split.on && attributionCleared && (
-        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.clearsAttribution")}</p>
+        <p id="tx-share-attribution" className="text-muted-foreground -mt-2 text-xs">{t("tx.split.clearsAttribution")}</p>
       )}
       {partsShown && (
         <SplitEditor
@@ -855,13 +861,18 @@ function TxForm({
 
         {type === "installment_purchase" ? (
           <>
-            <Field key="card" label={t("tx.form.card")} error={err("cardId")}>
+            <Field
+              key="card"
+              label={t("tx.form.card")}
+              hint={cards.length === 0 ? t("tx.form.noCard") : undefined}
+              describedBy={householdNoteShown ? "tx-household-note" : undefined}
+              error={err("cardId")}
+            >
               <select {...register("cardId")} className={controlClass}>
                 {cards.length > 0 && <option value="">{t("tx.form.choose")}</option>}
                 <AccountOptions accounts={cards} />
               </select>
             </Field>
-            {cards.length === 0 && <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.noCard")}</p>}
             {paymentNotes}
             {categoryField(expenseOptions)}
             <Field label={t("tx.form.price")} error={err("price")}>
@@ -871,11 +882,11 @@ function TxForm({
               <Field label={t("tx.form.count")} error={err("installments")}>
                 <input inputMode="numeric" autoComplete="off" {...register("installments")} className={controlClass} />
               </Field>
-              <Field label={t("tx.form.installmentAmount")} error={err("installmentAmount")}>
+              <Field label={t("tx.form.installmentAmount")} describedBy="tx-installment-hint" error={err("installmentAmount")}>
                 <MoneyInput currency={currencyOf(cardId)} {...register("installmentAmount")} />
               </Field>
             </div>
-            <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
+            <p id="tx-installment-hint" className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
             <Field label={t("tx.form.interestCategory")} error={err("interestCategoryId")}>
               <select
                 {...register("interestCategoryId", { onChange: () => (interestTouched.current = true) })}
@@ -885,7 +896,7 @@ function TxForm({
                 <CategoryOptionList options={expenseOptions ?? []} />
               </select>
             </Field>
-            <Field label={t("tx.form.budgetMode")} error={err("budgetMode")}>
+            <Field label={t("tx.form.budgetMode")} hint={t("tx.form.budgetModeHint")} error={err("budgetMode")}>
               <select
                 {...register("budgetMode", { onChange: () => (budgetTouched.current = true) })}
                 className={controlClass}
@@ -896,7 +907,6 @@ function TxForm({
                 <option value="at_purchase">{t("tx.form.atPurchase")}</option>
               </select>
             </Field>
-            <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.budgetModeHint")}</p>
             {dateField(t("tx.form.purchaseDate"))}
             {descriptionField}
             {memoField}

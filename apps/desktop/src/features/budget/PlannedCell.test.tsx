@@ -162,7 +162,7 @@ describe("PlannedCell + usePlannedEdit", () => {
     expect(input()).toHaveValue("abc");
     expect(input()).toHaveFocus();
     expect(input()).toHaveAttribute("aria-invalid", "true");
-    expect(input()).toHaveAccessibleDescription("Monto no válido");
+    expect(input()).toHaveAccessibleDescription("CLP Monto no válido");
     expect(input()).toHaveClass("border-destructive");
     expect(input()).not.toHaveAttribute("readonly");
     // Enter commit: focus never left, so the popover is announced
@@ -180,10 +180,10 @@ describe("PlannedCell + usePlannedEdit", () => {
   it("a group's hint and its error are both the input's description, the hint first (N-1013)", async () => {
     setup(() => Promise.resolve({ status: "invalid", message: "Monto no válido" }));
     fireEvent.click(cellButton(/Transporte/));
-    expect(input()).toHaveAccessibleDescription("Monto propio del grupo");
+    expect(input()).toHaveAccessibleDescription("CLP Monto propio del grupo");
     fireEvent.change(input(), { target: { value: "abc" } });
     await act(async () => void fireEvent.keyDown(input(), { key: "Enter" }));
-    expect(input()).toHaveAccessibleDescription("Monto propio del grupo Monto no válido");
+    expect(input()).toHaveAccessibleDescription("CLP Monto propio del grupo Monto no válido");
     // Only the error is announced: the hint was already read with the input.
     expect(screen.getByRole("alert")).toHaveTextContent(/^Monto no válido$/);
   });
@@ -244,7 +244,7 @@ describe("PlannedCell + usePlannedEdit", () => {
     screen.getByRole("button", { name: "elsewhere" }).focus();
     await act(async () => void fireEvent.blur(input()));
     expect(input()).toHaveFocus();
-    expect(input()).toHaveAccessibleDescription("Monto no válido");
+    expect(input()).toHaveAccessibleDescription("CLP Monto no válido");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
