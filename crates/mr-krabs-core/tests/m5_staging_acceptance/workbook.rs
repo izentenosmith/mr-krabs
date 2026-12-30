@@ -415,7 +415,7 @@ fn workbook_ac25_the_balances_follow_every_change_and_today_stays() {
     let wallet = env.account(
         "wallet",
         json!({ "kind": "checking",
-            "openingBalance": { "amount": "500.000", "date": "2026-06-15" } }),
+            "openingBalance": { "amount": clp(500_000), "date": "2026-06-15" } }),
     );
     let book = env.stage_workbook(&year);
     let book = env.update(&book, json!({ "labels": all_labels() }));
@@ -492,9 +492,11 @@ fn workbook_ac27_what_a_workbook_can_not_take_is_refused() {
     env.ok("account_archive", json!({ "id": old }));
     let input_usd = json!({ "name": "dollars", "kind": "checking", "currency": "USD" });
     let dollars = text(&env.ok("account_create", json!({ "input": input_usd }))["id"]);
-    let split = json!({ "type": "expense", "accountId": env.accounts["checking"],
+    let mine = env.account("mine", json!({ "kind": "checking", "scope": "personal" }));
+    let me = env.lines("SELECT id FROM member")[0].clone();
+    let split = json!({ "type": "expense", "accountId": mine,
         "categoryId": food(), "amount": clp(1_000), "date": "2025-01-01", "description": "x",
-        "split": { "mode": "equal", "parts": [{ "newParticipantName": "Ana" }] } });
+        "split": { "mode": "equal", "parts": [{ "memberId": me }, { "newParticipantName": "Ana" }] } });
     env.ok("tx_create", json!({ "input": split }));
     let owed = env.lines("SELECT id FROM account WHERE system_role = 'receivable'");
     assert_eq!(owed.len(), 1);
@@ -630,14 +632,21 @@ fn workbook_ac49_the_headings_are_listed_and_nothing_is_kept() {
     let fixed = find(&list["headings"], "name", "GASTOS FIJOS");
     assert_eq!(fixed["proposed"], "expense");
     // Its savings have no amounts this year.
-    let unused = find(&list["unused"], "name", "AHORRO E INVERSIONES");
+    find(&list["unused"], "name", "AHORRO E INVERSIONES");
 
-    // An answer makes one of the others a heading.
-    let answers = json!([{ "key": unused["key"], "answer": "savings" }]);
+    // What is under one that is said to be none goes to the heading before.
+    let of = |list: &Value, name: &str| {
+        let heading = find(&list["headings"], "name", name);
+        heading["amountCount"].as_u64().unwrap()
+    };
+    let food = find(&list["headings"], "name", "COMIDA");
+    let answers = json!([{ "key": food["key"], "answer": "not_heading" }]);
     let more = env.ok("import_workbook_headings", heading_input(&path, &answers));
     assert_eq!(more["fingerprint"], list["fingerprint"]);
-    let listed = array(&more["headings"]);
-    assert!(listed.iter().any(|h| h["key"] == unused["key"]), "{more}");
+    assert_eq!(
+        of(&more, "GASTOS VARIABLES"),
+        of(&list, "GASTOS VARIABLES") + of(&list, "COMIDA")
+    );
 
     // Refusals say nothing of the file, and nothing is ever kept.
     let twice = json!([{ "key": "SECRETO", "answer": null }, { "key": "SECRETO", "answer": null }]);

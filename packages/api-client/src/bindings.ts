@@ -835,6 +835,7 @@ export type ImportAskedAgainDto = {
 	checkCashPrice: boolean,
 };
 
+/**  What the import does to an account that receives rows. */
 export type ImportBalanceDto = {
 	accountId: string,
 	/**  `null` when the account has no opening balance. */
@@ -879,7 +880,7 @@ export type ImportBatchDto = {
 	canCommit: boolean,
 	/**  Transactions Commit creates or changes, merges and conversions included. */
 	transactionCount: number,
-	budgetCount: number,
+	/**  A workbook's; 0 in `import_list`. */
 	openingBalanceCount: number,
 	/**  What a committed import did. */
 	createdCount: number,
@@ -900,31 +901,6 @@ export type ImportBatchDto = {
 	totalsExcludePayments: boolean,
 	/**  Always empty in `import_list`. */
 	warnings: ImportWarningDto[],
-};
-
-/**  A month and category with one budget in the app and another in the file. */
-export type ImportBudgetConflictDto = {
-	/**  Stands for every row added up in `file`. */
-	rowId: string,
-	period: string,
-	categoryId: string,
-	app: MoneyDto,
-	/**  The sum of the labels that go to this category. */
-	file: MoneyDto,
-	useFile: boolean,
-};
-
-export type ImportBudgetInput = {
-	rowId: string,
-	useFile: boolean,
-};
-
-/**  Planned amounts of several labels that go to one category. */
-export type ImportBudgetSumDto = {
-	categoryId: string,
-	labels: ImportLabelRefDto[],
-	monthCount: number,
-	total: MoneyDto,
 };
 
 /**  Something a row may already be. Only its kind's id is set. */
@@ -1002,7 +978,7 @@ export type ImportCommitDto = { type: "committed"; batch: ImportBatchDto } |
 /**  Recorded data changed since the review was prepared: nothing was written. */
 { type: "needs_review"; 
 /**  Rows that went back to unresolved; may be empty. */
-rowIds: string[]; budgetsChanged: boolean };
+rowIds: string[] };
 
 /**  Rows under each filter; one row can be in several. */
 export type ImportCountsDto = {
@@ -1079,6 +1055,35 @@ export type ImportFilter = "unresolved" | "duplicates" | "transfers" | "errors" 
 
 export type ImportFormat = "csv" | "xlsx" | "xls" | "pdf";
 
+/**  What the user says is under a heading. */
+export type ImportHeadingAnswer = "income" | "expense" | "savings" | "not_heading" | 
+/**  Each label under it is asked about. */
+"depends_on_row";
+
+export type ImportHeadingAnswerInput = {
+	/**  The heading's, or the one of a name without amounts. */
+	key: string,
+	/**  `null`: it is a heading, and nobody has said of what yet. */
+	answer: ImportHeadingAnswer | null,
+};
+
+export type ImportHeadingDto = {
+	key: string,
+	/**  `null` for the rows without a heading. */
+	name: string | null,
+	/**  The first names under it. */
+	rows: string[],
+	moreRowCount: number,
+	amountCount: number,
+	monthCount: number,
+	/**  As its cells say, since its direction is what is being asked; `null` when it is too large. */
+	total: MoneyDto | null,
+	/**  `null` when the user must choose. */
+	proposed: ImportHeadingAnswer | null,
+	/**  `depends_on_row` is offered. */
+	mayDepend: boolean,
+};
+
 /**  Why a cell could not be read (DEC-504 Q12). */
 export type ImportIssueCode = "date_unreadable" | "date_missing" | "amount_unreadable" | "amount_missing" | "both_amounts" | "formula_no_result" | "installment_unreadable" | 
 /**  The row comes after other titles than the file's, so its amount isn't read (DEC-541). */
@@ -1106,40 +1111,34 @@ export type ImportKind = "statement" | "workbook";
 
 export type ImportLabelDto = {
 	name: string,
-	part: ImportSheetPart,
-	kind: ImportLabelKind,
+	/**  `null` when it depends on the row (DEC-581). */
+	part: ImportSheetPart | null,
+	/**  `null` until the user says it, when the sheet doesn't (DEC-577). */
+	kind: ImportLabelKind | null,
 	categoryId: string | null,
-	savingsAccountId: string | null,
 	/**  `null` = the default account. */
 	accountId: string | null,
 	rowCount: number,
-	/**  Its planned amounts. */
-	budgetCount: number,
-	/**  It still needs a target: the review waits for it. */
+	/**  It still needs a type or a target, and has rows in a ticked month: the review waits for it. */
 	isMissing: boolean,
-	/**  Its target is remembered with the format, not only for this import. */
+	/**  What it means is remembered with the format, not only for this import. */
 	isRemembered: boolean,
 };
 
 /**  One label as the page now shows it: a target left out is one not chosen yet. */
 export type ImportLabelInput = {
 	name: string,
-	part: ImportSheetPart,
-	kind: ImportLabelKind,
+	/**  With its name, which label it is: `null` for one without a part. */
+	part: ImportSheetPart | null,
+	/**  `null` while nobody has said it. */
+	kind: ImportLabelKind | null,
 	categoryId?: string | null,
-	savingsAccountId?: string | null,
 	accountId?: string | null,
 };
 
-export type ImportLabelKind = "expense" | "income" | "savings" | 
-/**  Not imported, planned amounts included. */
+export type ImportLabelKind = "expense" | "income" | 
+/**  Not imported. */
 "skip";
-
-/**  Names a label of the workbook. */
-export type ImportLabelRefDto = {
-	name: string,
-	part: ImportSheetPart,
-};
 
 /**  What a saved format remembers a name in its files means. */
 export type ImportMappingDto = {
@@ -1162,10 +1161,10 @@ export type ImportMonthDto = {
 	isIncluded: boolean,
 	/**  0 = the file has no movements in it. */
 	rowCount: number,
-	/**  Transactions already recorded in it. */
+	/**  Transactions already recorded in it, in any account. */
 	existingCount: number,
 	rowsTotal: MoneyDto,
-	/**  The total the sheet states; `null` when it has none. */
+	/**  The total the sheet states; `null` when it has none to compare. */
 	sheetTotal: MoneyDto | null,
 	agrees: boolean,
 };
@@ -1186,13 +1185,6 @@ export type ImportPassword = string;
 export type ImportPendingReason = "category_missing" | "choose_match" | "account_missing" | "choose_installment" | "first_due_missing" | 
 /**  A charge on a card that may be its payment. */
 "maybe_payment";
-
-export type ImportPlannedSavingsDto = {
-	name: string,
-	part: ImportSheetPart,
-	monthCount: number,
-	total: MoneyDto,
-};
 
 /**  The first lines of a file, as they come and as they are read. */
 export type ImportPreviewDto = {
@@ -1505,12 +1497,16 @@ export type ImportUndoPreviewDto = {
 	/**  Transactions that stay and go back to how they were. */
 	restoredCount: number,
 	openingBalanceCount: number,
-	budgetCount: number,
 	unpaidRecurring: UnpaidRecurringDto,
 	laterMerges: LaterMergeDto[],
 	/**  A later settlement counted these transactions: who owes whom changes. */
 	changesSettlement: boolean,
 	blockers: UndoBlockerDto[],
+};
+
+export type ImportUnusedNameDto = {
+	key: string,
+	name: string,
 };
 
 export type ImportWarningCode = 
@@ -1540,40 +1536,55 @@ export type ImportWarningDto = {
 /**  Everything the workbook's page shows (`pages/importar-planilla.md`). */
 export type ImportWorkbookDto = {
 	batch: ImportBatchDto,
-	budgetScope: BudgetScope,
-	/**  Labels that still need a target; the review waits for them. */
+	/**  Labels that still need a type or a category; the review waits for them. */
 	missingCount: number,
-	/**  Unmatched ones first, then the file's order. */
+	/**  Rows that only add others up, which were left out (DEC-571). */
+	sumsLeftOutCount: number,
+	/**  Those that are missing first, then the file's order. */
 	labels: ImportLabelDto[],
 	months: ImportMonthDto[],
 	balances: ImportBalanceDto[],
-	/**  Planned amounts that fill empty months. */
-	budgetFillCount: number,
-	/**  Categories that several labels go to: their planned amounts are added up, month by month. */
-	budgetSums: ImportBudgetSumDto[],
-	budgetConflicts: ImportBudgetConflictDto[],
-	/**  Planned savings, listed and never imported. */
-	savings: ImportPlannedSavingsDto[],
+};
+
+export type ImportWorkbookHeadingsDto = {
+	/**  Opaque: which file this list is of; `import_workbook_stage` takes it back. */
+	fingerprint: string,
+	/**  In the file's order. */
+	headings: ImportHeadingDto[],
+	/**  Names without amounts all year, that the user can say are headings. */
+	unused: ImportUnusedNameDto[],
+};
+
+/**
+ *  `import_workbook_headings`: what is under each heading of the year, to be confirmed before anything
+ *  is prepared (DEC-576).
+ */
+export type ImportWorkbookHeadingsInput = {
+	path: string,
+	year: number,
+	/**  Those given so far: they change what is under the others. */
+	answers: ImportHeadingAnswerInput[],
 };
 
 export type ImportWorkbookStageInput = {
 	path: string,
 	year: number,
 	accountId: string,
-	budgetScope: BudgetScope,
+	/**  One for each heading that `import_workbook_headings` lists. */
+	answers: ImportHeadingAnswerInput[],
+	/**  Of the list that was answered. */
+	fingerprint: string,
 	replacesBatchId?: string | null,
 };
 
-/**  Omitted fields, labels, months and budgets are left as they are. */
+/**  Omitted fields, labels and months are left as they are. */
 export type ImportWorkbookUpdateInput = {
 	batchId: string,
 	accountId?: string,
-	budgetScope?: BudgetScope,
 	/**  `true` once the user goes on to the review. */
 	isPrepared?: boolean,
 	labels?: ImportLabelInput[],
 	months?: ImportMonthInput[],
-	budgets?: ImportBudgetInput[],
 };
 
 /**  One installment of a schedule. */

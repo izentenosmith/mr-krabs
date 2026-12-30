@@ -973,10 +973,6 @@ fn m5_wire_types_carry_money_as_money_dto_and_never_a_raw_row() {
             ],
         ),
         (
-            "ImportLabelRefDto",
-            vec!["name: string", "part: ImportSheetPart,"],
-        ),
-        (
             "ImportSheetPart",
             vec!["\"income\"", "\"expense\"", "\"savings\""],
         ),

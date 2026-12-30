@@ -1151,7 +1151,7 @@ pub enum ImportUndoDto {
 
 /// `import_workbook_headings`: what is under each heading of the year, to be confirmed before anything
 /// is prepared (DEC-576).
-#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportWorkbookHeadingsInput {
     pub path: String,
@@ -1172,13 +1172,14 @@ pub enum ImportHeadingAnswer {
     DependsOnRow,
 }
 
-#[derive(Clone, PartialEq, Eq, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportHeadingAnswerInput {
     /// The heading's, or the one of a name without amounts.
     pub key: String,
     /// `null`: it is a heading, and nobody has said of what yet.
     #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<ImportHeadingAnswer>)]
     pub answer: Option<ImportHeadingAnswer>,
 }
 
@@ -1327,9 +1328,11 @@ pub struct ImportLabelInput {
     pub name: String,
     /// With its name, which label it is: `null` for one without a part.
     #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<ImportSheetPart>)]
     pub part: Option<ImportSheetPart>,
     /// `null` while nobody has said it.
     #[serde(deserialize_with = "Option::deserialize")]
+    #[specta(type = Option<ImportLabelKind>)]
     pub kind: Option<ImportLabelKind>,
     #[specta(optional)]
     pub category_id: Option<String>,

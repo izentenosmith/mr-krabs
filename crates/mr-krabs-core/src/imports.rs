@@ -50,7 +50,7 @@ pub(crate) fn last_account_key(profile_id: &str) -> String {
 }
 
 impl App {
-    fn household_currency(&self) -> Result<Currency, ApiError> {
+    pub(crate) fn household_currency(&self) -> Result<Currency, ApiError> {
         built_in(&self.household_row()?.base_currency_code)
     }
 
