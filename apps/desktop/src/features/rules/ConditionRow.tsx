@@ -47,6 +47,8 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
       "aria-describedby": bad.map((p) => `${id}-${p}`).join(" ") || undefined,
     };
   };
+  /** The control that carries a part's message: with "es", both ends are the one value shown. */
+  const controlId = (part: ConditionPart) => `${id}-${part === "to" && c.op === "is" ? "from" : part}-control`;
   const errors = (["op", "text", "texts", "from", "to", "accountId", "accountIds"] as const).filter(
     // With "es" both ends are the one value shown.
     (p) => errorOf(p) && !(p === "to" && c.op === "is" && errorOf("from")),
@@ -65,6 +67,7 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
   const range = (type: "text" | "date") => {
     const input = (end: "from" | "to", label: string, ...parts: ConditionPart[]) => (
       <input
+        id={controlId(end)}
         type={type}
         inputMode={type === "text" ? "decimal" : undefined}
         autoComplete="off"
@@ -92,6 +95,7 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
     const props = value(fieldName, oneOf ? "texts" : "text");
     control = (
       <input
+        id={controlId(oneOf ? "texts" : "text")}
         autoComplete="off"
         value={c.text}
         readOnly={locked}
@@ -127,6 +131,7 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
     const props = value(fieldName, oneOf ? "accountIds" : "accountId");
     control = (
       <select
+        id={controlId(oneOf ? "accountIds" : "accountId")}
         value={oneOf ? "" : c.accountId}
         onChange={(e) => onChange(oneOf ? { accountIds: [...c.accountIds, e.target.value] } : { accountId: e.target.value })}
         className={cn(controlClass, "w-0 min-w-40 flex-1")}
@@ -171,6 +176,7 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
           ))}
         </select>
         <select
+          id={controlId("op")}
           aria-label={t("rules.form.operator")}
           value={c.op}
           aria-invalid={!!errorOf("op") || undefined}
@@ -220,7 +226,7 @@ export function ConditionRow({ condition: c, n, accounts, names, currency, locke
         </ul>
       )}
       {errors.map((p) => (
-        <FieldError key={p} id={`${id}-${p}`}>
+        <FieldError key={p} id={`${id}-${p}`} controlId={controlId(p)}>
           {errorOf(p)!}
         </FieldError>
       ))}

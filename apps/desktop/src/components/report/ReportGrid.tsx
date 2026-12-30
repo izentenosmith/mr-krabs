@@ -2,6 +2,7 @@ import {
   Fragment,
   isValidElement,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -148,7 +149,6 @@ export function ReportGrid<R>({
     return { body, bottom, firstSummary: [...body, ...bottom].find((r) => r.type === "summary")?.key };
   }, [rows, summaryRows, collapsed]);
   const hasHeaderStop = columns.some((c) => c.headerFocusable);
-  const endColumn = columns.find((c) => c.sticky === "end");
 
   const contentOf = (r: ReportGridRow<R>, i: number, focused: boolean): ReactNode | null => {
     const d = dataRow(r);
@@ -319,6 +319,15 @@ export function ReportGrid<R>({
     );
   };
 
+  // The pinned end column grows with its amounts (calendar.md): a focused cell is shown beside it at
+  // the width it has, after every render that can change it.
+  const { scrollRef } = rowsView;
+  useLayoutEffect(() => {
+    const region = scrollRef.current;
+    const end = region?.querySelector("[data-end-column]")?.getBoundingClientRect().width ?? 0;
+    if (region) region.style.scrollPaddingRight = `${Math.ceil(end)}px`;
+  });
+
   // The grid's own scroll region (DEC-48): it fills the rest of a grid page and scrolls inside.
   return (
     <GridRegion
@@ -328,7 +337,6 @@ export function ReportGrid<R>({
       style={{
         ...rowsView.scrollPadding,
         scrollPaddingLeft: firstColumnWidth,
-        scrollPaddingRight: endColumn?.minWidth ?? 0,
       }}
     >
       <table
@@ -352,6 +360,7 @@ export function ReportGrid<R>({
             {columns.map((c, i) => (
               <th
                 key={c.id}
+                data-end-column={c.sticky === "end" ? "" : undefined}
                 role="columnheader"
                 scope="col"
                 {...(c.headerFocusable ? kb.cellProps(HEADER_KEY, i + 1) : {})}

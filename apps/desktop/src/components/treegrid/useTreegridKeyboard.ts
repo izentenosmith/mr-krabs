@@ -176,6 +176,9 @@ export const MENU_TRIGGER_KEYS = ["Enter", " ", "ArrowDown"] as const;
 /** Frames to wait for a virtualized row to render before giving up on focusing it. */
 const MAX_FOCUS_FRAMES = 10;
 
+/** A sticky cell is pinned on the sides whose offset is set. */
+const isSet = (offset: string) => offset !== "" && offset !== "auto";
+
 const elementKey = (rowKey: string, col: number | null) => `${rowKey}\u0000${col ?? "row"}`;
 
 /**
@@ -278,7 +281,18 @@ export function useTreegridKeyboard({
       el.scrollIntoView?.({ block: "nearest" });
       if (scroller && left !== undefined) scroller.scrollLeft = left;
     } else {
-      el.focus();
+      // WebKit's own scroll on focus ignores the region's scroll padding and can leave the cell out of
+      // sight. A pinned cell is always in view: the grid doesn't move on the axis that pins it.
+      const cell = el.closest<HTMLElement>("td, th") ?? el;
+      const scroller = cell.closest<HTMLElement>("[data-treegrid-scroll]");
+      const [left, top] = [scroller?.scrollLeft, scroller?.scrollTop];
+      el.focus({ preventScroll: true });
+      cell.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      if (!scroller || left === undefined || top === undefined) return;
+      const pin = getComputedStyle(cell);
+      if (pin.position !== "sticky") return;
+      if (isSet(pin.left) || isSet(pin.right)) scroller.scrollLeft = left;
+      if (isSet(pin.top) || isSet(pin.bottom)) scroller.scrollTop = top;
     }
   }, []);
 
@@ -329,7 +343,12 @@ export function useTreegridKeyboard({
       return;
     }
     const move = treegridMove(latest.current.rows, at, e);
-    if (move.type === "none") return;
+    if (move.type === "none") {
+      // No cell further on: the browser's own scroll would take the focused one out of view.
+      const isSideways = e.key === "ArrowLeft" || e.key === "ArrowRight";
+      if (at.col !== null && isSideways && !e.altKey && !e.shiftKey) e.preventDefault();
+      return;
+    }
     // ⌘/Ctrl+Enter is not an activation and toggles nothing: neither the page's action, the
     // default nor a widget's own (a menu trigger, a link) runs. It is not stopped, so outer
     // shortcuts still see it (F44, F55, F56).
