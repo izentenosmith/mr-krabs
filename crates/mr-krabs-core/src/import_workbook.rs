@@ -605,30 +605,16 @@ impl App {
         if input.is_prepared == Some(true) && is_missing {
             return Err(not_taken("isPrepared", FieldReason::NotAllowed));
         }
-        let is_prepared = input.is_prepared.unwrap_or(batch.is_prepared) && !is_missing;
+        // Matching closes it when a label is missing.
+        let is_prepared = input.is_prepared.unwrap_or(batch.is_prepared);
 
         let before = Places::of_labels(&old_account, &old.labels).in_months(&old.months);
         let after = Places::of_labels(&account, &new.labels).in_months(&new.months);
-        let kinds =
-            |places: &Places, row: &ImportRowRow| places.label(row).map(|label| label.kind.clone());
-        let targets_of = |places: &Places, row: &ImportRowRow| {
-            places.label(row).map(|label| label.category_id.clone())
-        };
-        let (mut again, mut refreshed, mut has_kept) = (Vec::new(), Vec::new(), false);
-        for row in rows {
-            let (was, is) = (before.has(&row)?, after.has(&row)?);
-            if kinds(&before, &row) != kinds(&after, &row)
-                || before.usual_account(&row) != after.usual_account(&row)
-                || was && !is
-            {
-                again.push(row);
-            } else {
-                has_kept |= was;
-                if targets_of(&before, &row) != targets_of(&after, &row) {
-                    refreshed.push(row);
-                }
-            }
-        }
+        let Touched {
+            mut again,
+            mut refreshed,
+            has_kept,
+        } = touched(rows, &before, &after)?;
         let preparer = self.preparer(after, batch.profile_id.as_deref(), None)?;
         self.store.write(|w| {
             if account != old_account {
@@ -713,6 +699,41 @@ impl App {
         label.account_id.clone_from(&input.account_id);
         Ok(())
     }
+}
+
+/// The rows that a change of the page reaches.
+struct Touched {
+    /// They start again.
+    again: Vec<ImportRowRow>,
+    /// Only their label's category is another.
+    refreshed: Vec<ImportRowRow>,
+    /// The review keeps a row as the user left it.
+    has_kept: bool,
+}
+
+fn touched(rows: Vec<ImportRowRow>, before: &Places, after: &Places) -> Result<Touched, ApiError> {
+    let mut out = Touched {
+        again: Vec::new(),
+        refreshed: Vec::new(),
+        has_kept: false,
+    };
+    for row in rows {
+        let was = before.has(&row)?;
+        let has_left = was && !after.has(&row)?;
+        let (old, new) = (before.label(&row), after.label(&row));
+        let is_other_kind = old.map(|l| &l.kind) != new.map(|l| &l.kind);
+        let is_elsewhere = before.usual_account(&row) != after.usual_account(&row);
+        let is_other_category = old.map(|l| &l.category_id) != new.map(|l| &l.category_id);
+        if has_left || is_other_kind || is_elsewhere {
+            out.again.push(row);
+            continue;
+        }
+        out.has_kept |= was;
+        if is_other_category {
+            out.refreshed.push(row);
+        }
+    }
+    Ok(out)
 }
 
 fn period(year: i16, month: u8) -> String {

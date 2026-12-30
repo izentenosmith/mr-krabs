@@ -90,11 +90,15 @@ const LOOSE: [Heading; 3] = [
     Heading {
         name: "INGRESOS",
         part: Part::Income,
-        labels: &["Sueldo ficticio"],
+        labels: &["Sueldo ficticio", BALANCE, SUM],
     },
     expenses("VARIOS", &["Feria inventada"]),
     expenses("VARIOS", &["Cosas inventadas"]),
 ];
+/// A name that says a balance, so its rows ask.
+const BALANCE: &str = "Saldo";
+/// A name that says a sum, so its rows are not read.
+const SUM: &str = "Total";
 /// The month of the loose year without an amount.
 const EMPTY: i8 = 3;
 /// The month of the mixed year where the first row with amounts says a total of one peso more.
@@ -172,14 +176,17 @@ pub fn household_mixed(seed: u64) -> HouseholdYear {
     }
 }
 
-/// A year with a heading that is twice in each month, and no amounts in March.
+/// A year with a heading that is twice in each month, a row that may be a balance, one of sums
+/// that isn't in `rows`, and no amounts in March.
 pub fn household_loose(seed: u64) -> HouseholdYear {
     let headings = LOOSE.each_ref();
     let mut rows = rows_of(seed, &headings);
     rows.retain(|r| r.month != EMPTY);
+    let bytes = write(&headings, &rows, None);
+    rows.retain(|r| r.label != SUM);
     HouseholdYear {
         year: YEAR,
-        bytes: write(&headings, &rows, None),
+        bytes,
         rows,
     }
 }
