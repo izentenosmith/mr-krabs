@@ -1,14 +1,15 @@
 // Accessibility of the frame and the shared pieces (M9/DEC-967, the audit's F-numbers), through
 // the whole App against a mocked `api`. Synthetic data only.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import postcss from "postcss";
 
 import i18n from "@/i18n";
+import { en } from "@/i18n/en";
 import { launchBanner } from "@/features/recurring/bannerState";
 
-import { renderApp } from "./harness";
+import { noHousehold, renderApp } from "./harness";
 import { api, resetApi } from "./m5-rules-fixtures";
 import { choose, dialogGone, openRules } from "./m5-rules-screen";
 
@@ -29,12 +30,116 @@ const occurrence = { ruleId: "r1", date: "2026-12-01" };
 const text = "Tienes 1 movimiento recurrente pendiente desde la última vez.";
 const spoken = () => [...document.querySelectorAll("[role=status]")].find((e) => e.textContent === text);
 
+const cssFile = join(import.meta.dirname, "../index.css");
+const [light, dark] = (() => {
+  const css = postcss.parse(readFileSync(cssFile, "utf8"));
+  const tokens: Record<string, string>[] = [];
+  css.walkRules(":root", (r) => {
+    const own: Record<string, string> = {};
+    r.walkDecls(/^--/, (d) => void (own[d.prop.slice(2)] = d.value));
+    tokens.push({ ...tokens[0], ...own });
+  });
+  return tokens as [Record<string, string>, Record<string, string>];
+})();
+type Rgb = [number, number, number];
+/** A token as drawn over `under`: a hex, or white at some strength. */
+function drawn(value: string, under: Rgb): Rgb {
+  if (value.startsWith("#")) return [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16)) as Rgb;
+  const strength = Number(/^rgb\(255 255 255 \/ (\d+)%\)$/.exec(value)![1]) / 100;
+  return under.map((c) => c + (255 - c) * strength) as Rgb;
+}
+const luminance = (rgb: Rgb) => {
+  const [r, g, b] = rgb.map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)) as Rgb;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a: Rgb, b: Rgb) => {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y) as [number, number];
+  return (high + 0.05) / (low + 0.05);
+};
+
+describe.each([
+  ["light", light],
+  ["dark", dark],
+])("F3, F4 · seen at 3:1 or more, %s", (_, tokens) => {
+  it.each(["background", "card", "popover", "muted"])("on %s", (surface) => {
+    const under = drawn(tokens[surface]!, [0, 0, 0]);
+    const strength = Number(/^color-mix\(in oklab, var\(--ring\) (\d+)%, transparent\)$/.exec(tokens["focus-ring"]!)![1]) / 100;
+    const full = drawn(tokens.ring!, under);
+    const ring = under.map((c, i) => c + (full[i]! - c) * strength) as Rgb;
+    expect(contrast(ring, under)).toBeGreaterThanOrEqual(3);
+    expect(contrast(drawn(tokens.input!, under), under)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("F3 · one strength for every focus ring", () => {
+  it("no component sets its own", () => {
+    const src = join(import.meta.dirname, "..");
+    const own = readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.(tsx?|css)$/.test(f) && !f.includes(".test."))
+      // A `ring` class, or a mix of the token; `index.css` mixes it once, in `--focus-ring`.
+      .filter((f) => {
+        const text = readFileSync(join(src, f), "utf8").replace(/--focus-ring: .*/, "").replaceAll("-focus-ring", "");
+        return /(ring|outline)-ring\b|var\(--(color-)?ring\) \d+%/.test(text);
+      });
+    expect(own).toEqual([]);
+  });
+});
+
+describe("F6 · Ir al contenido", () => {
+  it("is the first stop of the Tab key and lands on the page's title, without leaving the page", async () => {
+    await openRules();
+    const skip = screen.getByRole("link", { name: "Ir al contenido" });
+    const first = document.querySelector("a[href], button, input, select, textarea, [tabindex='0']");
+    expect(skip).toBe(first);
+    skip.focus();
+    expect(fireEvent.click(skip)).toBe(false); // the address holds the route: the link must not change it
+    expect(screen.getByRole("heading", { level: 1, name: "Reglas de movimientos" })).toHaveFocus();
+  });
+
+  it("is not on the first screen, which has nothing to skip", async () => {
+    api.app.bootstrap.mockResolvedValue(noHousehold);
+    renderApp("/");
+    await screen.findByRole("button", { name: "Comenzar" });
+    expect(screen.queryByRole("link", { name: "Ir al contenido" })).not.toBeInTheDocument();
+  });
+});
+
+describe("F15 · the window's title", () => {
+  it("names the page, follows the language and the page, and is the app's name without one", async () => {
+    const view = await openRules();
+    expect(document.title).toBe("Reglas de movimientos · Mr Krabs");
+    await act(() => i18n.changeLanguage("en"));
+    expect(document.title).toBe(`${screen.getByRole("heading", { level: 1 }).textContent} · Mr Krabs`);
+    expect(document.title).not.toContain("Reglas");
+    await act(() => i18n.changeLanguage("es-CL"));
+    fireEvent.click(screen.getByRole("link", { name: "Ajustes" }));
+    await waitFor(() => expect(document.title).toBe("Ajustes · Mr Krabs"));
+    view.unmount();
+    expect(document.title).toBe("Mr Krabs");
+  });
+
+  it("is the app's name on the first screen", async () => {
+    api.app.bootstrap.mockResolvedValue(noHousehold);
+    renderApp("/");
+    await screen.findByRole("button", { name: "Comenzar" });
+    expect(document.title).toBe("Mr Krabs");
+  });
+});
+
+describe("F2 · Allow again", () => {
+  it("its English name starts with the words on it", () => {
+    const { allow, allowName } = en.rules.ignored;
+    expect(allowName).toBe("Allow again: {{category}} for {{text}}");
+    expect(allowName.startsWith(allow)).toBe(true);
+  });
+});
+
 describe("F16 · a focused native select shows its ring in WebKit, which drops box-shadow from it", () => {
   it("one rule outside every layer, so no class wins over it, draws it as an outline", () => {
-    const css = postcss.parse(readFileSync(join(import.meta.dirname, "../index.css"), "utf8"));
+    const css = postcss.parse(readFileSync(cssFile, "utf8"));
     const rule = css.nodes.find((n) => n.type === "rule" && n.selector === "select:focus-visible");
     const props = Object.fromEntries((rule?.type === "rule" ? rule.nodes : []).flatMap((d) => (d.type === "decl" ? [[d.prop, d.value]] : [])));
-    expect(props.outline).toMatch(/^3px solid .*var\(--ring\) 50%/);
+    expect(props.outline).toBe("3px solid var(--focus-ring)");
     expect(props["box-shadow"]).toBe("none"); // Chromium would draw both, one over the other
   });
 });

@@ -7,7 +7,7 @@ import {
 import { useTranslation } from "react-i18next"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
-const ring = "focus-visible:ring-[3px]! focus-visible:ring-ring/50!"
+const ring = "focus-visible:ring-[3px]! focus-visible:ring-focus-ring!"
 
 // MASTER §7.2: an error has the form errors' icon, a success has none (DEC-1007).
 const Toaster = ({ ...props }: ToasterProps) => {

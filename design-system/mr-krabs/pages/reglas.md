@@ -256,7 +256,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | format this version can't read (DEC-544) | Formato no disponible | Format not available |
 | workbook parts (DEC-544) | Ingresos / Gastos / Ahorro | Income / Expenses / Savings |
 | close | Cerrar | Close |
-| names | Más acciones para {nombre} / Quitar {valor} / Volver a permitir {categoría} para {texto} / Cambiar la categoría de {nombre} | More actions for {name} / Remove {value} / Allow {category} again for {text} / Change the category of {name} |
+| names | Más acciones para {nombre} / Quitar {valor} / Volver a permitir {categoría} para {texto} / Cambiar la categoría de {nombre} | More actions for {name} / Remove {value} / Allow again: {category} for {text} / Change the category of {name} |
 
 ### Copy: singular forms (n = 1)
 

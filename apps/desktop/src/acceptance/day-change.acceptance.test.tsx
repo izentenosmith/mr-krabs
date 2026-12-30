@@ -103,7 +103,7 @@ describe("2 · what the page works out from today", () => {
     vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 50));
     renderApp("/calendar");
     await calendar();
-    const label = () => screen.getByRole("button", { name: /^Ir a/ });
+    const label = () => screen.getByRole("button", { name: /período actual/ });
     expect(label()).toHaveAttribute("aria-disabled", "true");
     await midnight();
     expect(label()).not.toHaveAttribute("aria-disabled", "true");

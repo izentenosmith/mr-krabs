@@ -141,7 +141,7 @@ export function UsdSection({ summary, name, busy }: { summary: CardSummaryDto; n
               {" "}
               <a
                 href="#/rates"
-                className="text-primary focus-visible:ring-ring/50 rounded-sm underline outline-none focus-visible:ring-[3px]"
+                className="text-primary focus-visible:ring-focus-ring rounded-sm underline outline-none focus-visible:ring-[3px]"
               >
                 {t("cards.addRates")}
               </a>
@@ -217,7 +217,7 @@ export function PlansCard({
                         aria-haspopup="dialog"
                         aria-label={t("cards.seePurchase", { description: plan.description, date })}
                         onClick={() => onView(plan)}
-                        className="focus-visible:ring-ring/50 flex max-w-full items-baseline gap-1 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
+                        className="focus-visible:ring-focus-ring flex max-w-full items-baseline gap-1 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
                       >
                         <CutText label={t("cards.colPurchase")}>{plan.description}</CutText>{" "}
                         <span className="text-muted-foreground text-xs">{names.dayOfMonth(plan.purchaseDate)}</span>

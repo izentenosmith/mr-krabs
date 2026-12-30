@@ -33,6 +33,7 @@ export const esCL = {
   },
   shell: {
     brand: "Mr Krabs",
+    skipToContent: "Ir al contenido",
     nav: "Principal",
     /** The toast region's name for a screen reader. */
     notifications: "Notificaciones",
@@ -105,7 +106,9 @@ export const esCL = {
     nextMonth: "Mes siguiente",
     previousYear: "Año anterior",
     nextYear: "Año siguiente",
-    goToCurrent: "Ir al período actual ({{period}})",
+    /** The label button's name: it starts with the period it shows. */
+    current: "{{shown}}, período actual",
+    goToCurrent: "{{shown}}, ir al período actual ({{period}})",
     month: {
       "1": "Enero", "2": "Febrero", "3": "Marzo", "4": "Abril", "5": "Mayo", "6": "Junio",
       "7": "Julio", "8": "Agosto", "9": "Septiembre", "10": "Octubre", "11": "Noviembre", "12": "Diciembre",
@@ -539,6 +542,7 @@ export const esCL = {
     },
     transferTo: "Transferencia con",
     deleted: "Transacción eliminada",
+    restored: "Transacción restaurada",
     undo: "Deshacer",
     nInstallments: "{{n, number}} cuotas",
     fxAmounts: "{{out}} → {{in}}",

@@ -4,7 +4,7 @@ import { Slot } from "@radix-ui/react-slot";
 
 /** Control classes for inputs and native selects (MASTER §7.1). */
 export const controlClass =
-  "border-input h-9 w-full rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive";
+  "border-input h-9 w-full rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-focus-ring aria-invalid:border-destructive";
 
 /** The id of a `Field`'s label, from its control's. */
 export const fieldLabelId = (id: string) => `${id}-label`;

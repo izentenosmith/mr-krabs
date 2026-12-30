@@ -58,8 +58,9 @@ purpose: a warning must not read as good or bad, and series and members must sta
 | `muted` / `secondary` | `#F0F8F8` | `#1D2F32` | Sidebar, group rows, tracks, subtle fills |
 | `accent` | `#ADDFE1` | `#25464A` | Hover, active nav item, selected item, current period |
 | `muted-foreground` | `#475A5D` | `#9DB3B5` | Labels, currency codes, metadata |
-| `border` / `input` | `#D3E4E5` | `white / 10–15%` | Hairlines |
-| `primary` | `#045B5F` | `#ADDFE1` | The single main action, focus ring, links, switches that are on, meters. Selection is `accent` |
+| `border` | `#D3E4E5` | `white / 10%` | Hairlines: cards, tables, separators |
+| `input` | `#7D9092` | `white / 35%` | The border of fields and outlined toggles, and the track of a switch that is off: 3:1 or more on every surface *(approved, Design/DEC-1057)* |
+| `primary` | `#045B5F` | `#ADDFE1` | The single main action, the focus ring at 75% (§5), links, switches that are on, meters. Selection is `accent` |
 | `brand` (Krab rose) | `#C55054` | `#E1AFAD` | Active-nav marker, onboarding art. **Never text, never amounts** |
 | `success` (positive) | `#1B6628` | `#ACE1AF` | Income, under budget, reconciled, synced |
 | `destructive` (negative) | `#A50D1C` | `#FC9490` | Over budget, errors, destructive actions |
@@ -245,9 +246,14 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 | ↑ ↓ / Enter / Esc | Move in tables / open / close |
 | ⌘Z | Undo (Design/DEC-1003): runs the `Deshacer` of the most recent undo toast still showing (a delete, import or archive, FR-TX-08, FR-IM-05); with none showing it does nothing. For an import, that action opens its undo preview and undoes nothing by itself (DEC-502 Q4, §7.2). Actions that show no undo toast (a category delete) are not undoable and leave an earlier toast's undo in place |
 
-Focus ring always visible on controls: `ring-[3px] ring-ring/50` (Tailwind `focus-visible:`).
+Focus ring always visible on controls: `ring-[3px] ring-focus-ring` (Tailwind `focus-visible:`). `focus-ring` is
+`ring` at 75%, 3:1 or more on every surface, and `index.css` is the only place that sets its strength
+*(approved, Design/DEC-1056)*.
 A native `<select>` draws the same ring as an outline, by one rule in `index.css`, because WebKit
 drops its shadow *(approved, M9/DEC-967)*.
+**Skip link:** the first stop of the Tab key is "Ir al contenido", an `outline` button at the top left
+(8px from each edge, above the sidebar), seen only while it has focus. It moves focus to the page's title. The first screen, loading and
+start errors have none *(approved, Design/DEC-1055)*.
 A page title that takes focus programmatically (`h1 tabIndex=-1`) is not a control and shows
 no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outline) (DEC-66).
 
@@ -556,8 +562,9 @@ and Dueño shown (M9/DEC-903 Q8).
   ghost icon button `ChevronLeft` ("Mes anterior" / "Año anterior"), the period label as a
   ghost button (`text-sm font-medium`, min-width 144px, centered; month name and year in
   the UI language, e.g. "Noviembre 2026"), and `ChevronRight` ("Mes siguiente" / "Año
-  siguiente"). The label button's accessible name is "Ir al período actual ({período})"; it
-  is `aria-disabled` (never the native `disabled`, which would drop focus) while the current
+  siguiente"). The label button's accessible name starts with the period it shows: "{período}, período
+  actual" while that is the current one, else "{período}, ir al período actual ({período actual})"
+  *(approved, Design/DEC-1055)*. It is `aria-disabled` (never the native `disabled`, which would drop focus) while the current
   period is shown, dimmed to 50% like any `aria-disabled` control, with no hover fill *(approved, Design/DEC-1016)*. A visually hidden `aria-live="polite"`
   region announces the new period after every step. Month and weekday names come from the
   i18n catalogue (es-CL and en), never from hand-written formatting.
@@ -566,6 +573,9 @@ and Dueño shown (M9/DEC-903 Q8).
   A year view (Presupuesto's "Año") shows that month's year and steps it by a year, keeping
   the month number.
 - **Headings:** a page has one `h1`, its title; its sections, and the sidebar's "Cuentas", are `h2` *(approved, M9/DEC-967)*.
+- **Window title:** the document's title is "{título de la página} · Mr Krabs", in the words and language on
+  screen (a card page gives the card's name). Loading, start errors and the first screen keep "Mr Krabs".
+  `PageTitle` sets it *(approved, Design/DEC-1055)*.
 - **Page header row** (44px): page title (§3) on the left, the page's controls after it,
   the page's single primary button last (if it has one). No page has a second toolbar, stepper or primary above it.
 - **Period helper** (X-17): one tested module, `apps/desktop/src/lib/period.ts`, holds the
@@ -764,8 +774,8 @@ sidebar's adds the Conflictos item and a balance-only row.
 needs them): Button, Card, Chart, Command, Dialog, DropdownMenu, Popover, Sonner (toast), Switch,
 Toggle, ToggleGroup, Tooltip.
 
-An off `Switch` has a visible `muted-foreground` border, because its track alone is under 3:1
-*(approved, Design/DEC-1011)*.
+An off `Switch` has a `muted-foreground` border *(approved, Design/DEC-1011)*, darker than its `input` track, which
+is 3:1 or more by itself since Design/DEC-1057.
 
 **Shared components** (in `src/components/`, unless the row names a feature). Use these before
 writing another:
@@ -782,7 +792,7 @@ writing another:
 | `CutText` | A name that truncates and shows its full text in a tooltip (§5.1). |
 | `MemberDot` | A member's mark (§2); the name goes beside it. |
 | `ScopeLabel` | "Hogar" or "Solo en este Mac" with its icon (§2). In `features/rules/`. |
-| `PageTitle` | The page's `h1`, the last target of R11. |
+| `PageTitle` | The page's `h1`, the last target of R11. It also sets the window title (§5.4). |
 | `LoadError` / `ErrorAlert` | A failed load with "Reintentar" / a form-level error (§7.1). |
 | `NotAvailable` | §7.2's not-yet-available block. |
 | `LockedButton` | A button whose write is in flight (§7.3 R4). It lives in `src/components/`. |
@@ -826,6 +836,7 @@ Lists over 50 rows are virtualized (NFR-05).
 - **Cell error popover** (an in-cell edit answering `VALIDATION`): a popover anchored under the cell (`bg-popover`, border, `shadow-md`, `text-xs`) with `CircleAlert` + the field message in `text-destructive`. It never takes focus (the input keeps it). The input has `aria-invalid` and `aria-describedby` pointing at it (as §7.1), so the message is read whenever focus returns to the input; the popover is `role="alert"` only when focus never left the input (Enter commit), so it is announced once either way. It closes when the edit is committed, cancelled, or its text changes.
 - **Hidden announcements** (a live region's text) follow the language: keep what was announced as data and write the words when drawing. Give the region an `aria-live`, not only `role="status"`: an open dialog hides from screen readers every region without one *(approved, M9/DEC-967)*.
 - **Undo toast:** Sonner default toast. The text says what happened ("Transacción eliminada"), with one `Deshacer` action and an 8 s duration.
+  Undoing a deleted transaction says "Transacción restaurada", as any "It worked" toast *(approved, Design/DEC-1055)*.
   After an import (M5) `Deshacer` opens the undo preview (`pages/importar.md`) instead of undoing at once,
   because undoing one can delete transactions edited since (DEC-502 Q4). The preview stays reachable from
   Importar once the toast is gone.

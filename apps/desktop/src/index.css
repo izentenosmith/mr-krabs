@@ -28,8 +28,10 @@
   --accent: #addfe1;
   --accent-foreground: #142326;
   --border: #d3e4e5;
-  --input: #d3e4e5;
+  --input: #7d9092;
   --ring: #045b5f;
+  /* Every focus ring and outline (MASTER §5): its strength lives here alone. */
+  --focus-ring: color-mix(in oklab, var(--ring) 75%, transparent);
 
   /* Brand mark only (logo, active-nav marker). Never text. */
   --brand: #c55054;
@@ -72,7 +74,7 @@
     --accent: #25464a;
     --accent-foreground: #eef6f6;
     --border: rgb(255 255 255 / 10%);
-    --input: rgb(255 255 255 / 15%);
+    --input: rgb(255 255 255 / 35%);
     --ring: #addfe1;
 
     --brand: #e1afad;
@@ -122,6 +124,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-focus-ring: var(--focus-ring);
   --color-brand: var(--brand);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
@@ -162,7 +165,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-focus-ring;
   }
   body {
     @apply bg-background text-foreground font-sans text-sm antialiased;
@@ -171,7 +174,7 @@
     @apply text-muted-foreground;
   }
   input:is([type="radio"], [type="checkbox"]) {
-    @apply accent-primary focus-visible:ring-ring/50 rounded-sm outline-hidden focus-visible:ring-[3px];
+    @apply accent-primary focus-visible:ring-focus-ring rounded-sm outline-hidden focus-visible:ring-[3px];
   }
   input[type="radio"] {
     @apply rounded-full;
@@ -181,7 +184,7 @@
 /* WebKit drops `box-shadow` from a native select, so its focus ring is an outline (MASTER §5, F16).
    Outside the layers: a class's `outline-none` must not win over it. */
 select:focus-visible {
-  outline: 3px solid color-mix(in oklab, var(--ring) 50%, transparent);
+  outline: 3px solid var(--focus-ring);
   box-shadow: none;
 }
 

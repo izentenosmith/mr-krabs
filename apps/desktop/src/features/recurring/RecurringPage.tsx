@@ -17,6 +17,7 @@ import { LoadError } from "@/components/LoadError";
 import { LockedButton } from "@/components/LockedButton";
 import { NotAvailable } from "@/components/NotAvailable";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
+import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
@@ -382,9 +383,9 @@ export function RecurringPage() {
   return (
     <section className="flex flex-col gap-6" onFocus={focusRest.onFocus}>
       <header className="flex h-11 items-center gap-3">
-        <h1 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+        <PageTitle ref={title}>
           {t("recurring.title")}
-        </h1>
+        </PageTitle>
         <div className="ml-auto flex gap-2">
           <LockedButton
             ref={detectButton}

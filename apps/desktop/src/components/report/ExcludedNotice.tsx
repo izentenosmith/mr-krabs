@@ -74,7 +74,7 @@ function AddRatesLink({ currency }: { currency: string }) {
     };
   }, []);
   return (
-    <Link ref={ref} to="/rates" search={{ currency }} className="text-primary focus-visible:ring-ring/50 rounded-sm underline outline-none focus-visible:ring-[3px]">
+    <Link ref={ref} to="/rates" search={{ currency }} className="text-primary focus-visible:ring-focus-ring rounded-sm underline outline-none focus-visible:ring-[3px]">
       {t("report.addRates")}
     </Link>
   );

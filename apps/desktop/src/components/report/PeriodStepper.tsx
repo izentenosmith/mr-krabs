@@ -60,7 +60,7 @@ export function PeriodStepper({ month, onChange, unit = "month", disabled, label
         ref={labelRef}
         variant="ghost"
         className="min-w-36 justify-center text-sm font-medium"
-        aria-label={t("period.goToCurrent", { period: label(now) })}
+        aria-label={t(isCurrent ? "period.current" : "period.goToCurrent", { shown: label(month), period: label(now) })}
         aria-disabled={isCurrent || disabled || undefined}
         onClick={() => !isCurrent && go(current)}
       >

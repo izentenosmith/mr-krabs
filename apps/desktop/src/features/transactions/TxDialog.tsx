@@ -833,7 +833,7 @@ function TxForm({
           {(mode === "create" ? TX_TYPES : TX_TYPES.slice(0, 3)).map((value) => (
             <label
               key={value}
-              className="has-[:checked]:bg-accent has-[:focus-visible]:ring-ring/50 flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
+              className="has-[:checked]:bg-accent has-[:focus-visible]:ring-focus-ring flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
             >
               <input type="radio" value={value} {...typeField} className="sr-only" />
               {t(`tx.type.${value}`)}

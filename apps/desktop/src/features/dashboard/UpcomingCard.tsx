@@ -149,7 +149,7 @@ export function UpcomingCard() {
                       data-upcoming={key}
                       data-index={index}
                       onClick={(e) => requestTitleFocusOnArrival(e)}
-                      className="block rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      className="block rounded-sm outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-focus-ring"
                     >
                       <CutText className="block">{name}</CutText>
                     </Link>

@@ -267,7 +267,7 @@ function CardLink({ page, own, name }: { page: string; own: boolean; name: strin
     <a
       {...link}
       aria-current={own ? link["aria-current"] : undefined}
-      className="focus-visible:ring-ring/50 min-w-0 rounded-sm outline-none hover:underline focus-visible:underline focus-visible:ring-[3px]"
+      className="focus-visible:ring-focus-ring min-w-0 rounded-sm outline-none hover:underline focus-visible:underline focus-visible:ring-[3px]"
     >
       <CutText className="block">{name}</CutText>
     </a>

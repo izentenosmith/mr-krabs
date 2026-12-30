@@ -9,6 +9,7 @@ import { CUT_ROW, CutText } from "@/components/CutText";
 import { LoadError } from "@/components/LoadError";
 import { MemberDot } from "@/components/MemberDot";
 import { NotAvailable } from "@/components/NotAvailable";
+import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { AccountDialogContainer } from "@/features/accounts/AccountDialogContainer";
 import { accountsKey } from "@/features/accounts/queries";
@@ -171,9 +172,9 @@ export function CardPage({ accountId }: { accountId: string }) {
         {/* Takes the room the controls leave: long names are cut, the owner's first, and never make them wrap. */}
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-baseline gap-2">
-            <h1 ref={title} tabIndex={-1} className={cn("shrink-0 text-xl font-semibold focus-visible:outline-hidden", owner ? "max-w-[calc(100%-4rem)]" : "max-w-full")}>
+            <PageTitle ref={title} className={cn("shrink-0", owner ? "max-w-[calc(100%-4rem)]" : "max-w-full")}>
               <CutText className="block">{account?.name ?? t("accounts.card.section")}</CutText>
-            </h1>
+            </PageTitle>
             {owner && (
               <span className="text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-sm">
                 <MemberDot color={owner.color} />

@@ -63,7 +63,7 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
                     type="button"
                     data-rule-name={rule.id}
                     aria-label={t("recurring.rules.edit", { name: rule.name })}
-                    className="focus-visible:ring-ring/50 block max-w-full rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
+                    className="focus-visible:ring-focus-ring block max-w-full rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
                     onClick={(e) => onEdit(rule, e.currentTarget)}
                   >
                     <CutText className="block">{rule.name}</CutText>

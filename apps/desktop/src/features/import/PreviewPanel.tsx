@@ -106,7 +106,7 @@ function Scroller<T>({ items, children, head }: { items: readonly T[]; children:
     <div
       ref={box}
       {...(overflows && scrollable)}
-      className="focus-visible:ring-ring/50 max-h-[calc(100vh-14rem)] overflow-auto outline-none focus-visible:ring-[3px]"
+      className="focus-visible:ring-focus-ring max-h-[calc(100vh-14rem)] overflow-auto outline-none focus-visible:ring-[3px]"
     >
       <table className="text-sm">
         {head}

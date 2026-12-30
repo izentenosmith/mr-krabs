@@ -227,7 +227,7 @@ export function DashboardPage() {
                 id="spending-member"
                 value={member?.id ?? ""}
                 onChange={(e) => setMemberId(e.target.value || undefined)}
-                className="border-input focus-visible:ring-ring/50 ml-auto h-8 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+                className="border-input focus-visible:ring-focus-ring ml-auto h-8 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
               >
                 <option value="">{t("dashboard.memberAll")}</option>
                 <MemberOptions members={members} />

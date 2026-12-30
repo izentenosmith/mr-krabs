@@ -420,7 +420,7 @@ export function TransactionsTable({
                   GRID,
                   "absolute inset-x-0 h-9 items-center border-b px-3",
                   // Every row can take focus (↑ ↓), so every row shows the ring (MASTER §5, F40).
-                  "focus-visible:ring-ring/50 outline-none focus-visible:ring-[3px]",
+                  "focus-visible:ring-focus-ring outline-none focus-visible:ring-[3px]",
                   editable && "hover:bg-accent cursor-pointer",
                 )}
                 style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
