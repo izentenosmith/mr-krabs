@@ -909,6 +909,7 @@ describe("A1 — axe on Tasas de cambio (REQ-908)", () => {
     await table();
     fireEvent.keyDown(await menuFor("11 nov 2026"), { key: "Enter" });
     const menu = await screen.findByRole("menu");
+    // Alone: the open menu hides the page behind it, and its portal sits outside the landmarks.
     await expectNoAxeViolations(menu);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Eliminar" }));
     await screen.findByRole("dialog", { name: "¿Eliminar la tasa del 11 nov 2026?" });
@@ -923,7 +924,7 @@ describe("A1 — axe on Tasas de cambio (REQ-908)", () => {
     const dialog = await screen.findByRole("dialog");
     await expectNoAxeViolations();
     fireEvent.click(within(dialog).getByRole("button", { name: "Elegir archivo…" }));
-    await within(dialog).findByRole("alert");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/^Línea 4:/);
     await expectNoAxeViolations();
   });
 });

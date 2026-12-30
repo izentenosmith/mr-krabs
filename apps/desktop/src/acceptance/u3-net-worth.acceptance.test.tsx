@@ -316,6 +316,8 @@ describe("A1 — axe on Patrimonio (REQ-908)", () => {
     );
     renderApp("/net-worth");
     const p = await plot();
+    screen.getByText("1 cuenta en EUR sin convertir en algunos meses del período (sin tasa). No se incluyen en esos totales.");
+    screen.getByText("2 cuentas en USD convertidas con la última tasa a cada fecha.");
     await expectNoAxeViolations();
     act(() => p.focus());
     fireEvent.keyDown(p, { key: "ArrowLeft" });

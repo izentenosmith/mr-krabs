@@ -2067,7 +2067,7 @@ describe("A1 — axe on Recurrentes, the launch banner and Próximos (REQ-908)",
   it("the Omitir question", async () => {
     await loaded();
     fireEvent.click(within(sinceCard()).getAllByRole("button", { name: "Omitir" })[0]!);
-    await screen.findByRole("dialog");
+    await screen.findByRole("dialog", { name: "¿Omitir Arriendo del 5 nov?" });
     await expectNoAxeViolations();
   });
 
@@ -2075,6 +2075,7 @@ describe("A1 — axe on Recurrentes, the launch banner and Próximos (REQ-908)",
     await loaded();
     fireEvent.keyDown(within(rulesCard()).getByRole("button", { name: "Más acciones para Arriendo" }), { key: "ArrowDown" });
     const remove = await screen.findByRole("menuitem", { name: "Eliminar…" });
+    // Alone: the open menu hides the page behind it, and its portal sits outside the landmarks.
     await expectNoAxeViolations(screen.getByRole("menu"));
     fireEvent.click(remove);
     await screen.findByRole("dialog", { name: "Eliminar «Arriendo»" });

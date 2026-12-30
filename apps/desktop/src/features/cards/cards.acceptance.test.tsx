@@ -1165,6 +1165,7 @@ describe("A1 — axe on the card page (REQ-908)", () => {
     renderAt("/cards/k1");
     await title();
     await screen.findByRole("button", { name: /Ver compra Refrigerador/ });
+    screen.getByRole("region", { name: /Sección en dólares/ });
     await expectNoAxeViolations();
   });
 
@@ -1188,7 +1189,7 @@ describe("A1 — axe on the card page (REQ-908)", () => {
     renderAt("/cards/k1");
     await title();
     fireEvent.click(await screen.findByRole("button", { name: /Ver compra Refrigerador/ }));
-    await within(await screen.findByRole("dialog")).findByText("Para cambiar este movimiento, elimínalo y regístralo de nuevo.");
+    await within(await screen.findByRole("dialog")).findByRole("table");
     await expectNoAxeViolations();
   });
 
@@ -1196,7 +1197,7 @@ describe("A1 — axe on the card page (REQ-908)", () => {
     renderAt("/cards/k1");
     await title();
     fireEvent.click(await screen.findByRole("button", { name: "Nueva compra en cuotas" }));
-    await screen.findByRole("dialog", { name: "Nueva transacción" });
+    await within(await screen.findByRole("dialog", { name: "Nueva transacción" })).findByLabelText("Precio");
     await expectNoAxeViolations();
   });
 

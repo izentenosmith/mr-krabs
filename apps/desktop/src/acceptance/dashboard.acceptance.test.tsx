@@ -568,7 +568,7 @@ describe("A1 — axe on Resumen (REQ-908)", () => {
     await expectNoAxeViolations();
   });
 
-  it("each card's error and not-available states", async () => {
+  it("the cash flow error, with spending not available", async () => {
     api.report.cashFlow.mockRejectedValue(new ApiError("INTERNAL", "x"));
     api.report.spending.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "x"));
     renderApp("/");
