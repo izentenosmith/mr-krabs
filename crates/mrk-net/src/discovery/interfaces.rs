@@ -29,7 +29,7 @@ pub struct Interface {
 impl Interface {
     /// Whether `other` can be a device of its network: neither the network's own address, the first
     /// one, nor the last, which is everybody's.
-    pub(super) fn reaches(&self, other: Ipv4Addr) -> bool {
+    pub(crate) fn reaches(&self, other: Ipv4Addr) -> bool {
         let mask = self.mask.to_bits();
         let network = |address: Ipv4Addr| address.to_bits() & mask;
         let device = other.to_bits() & !mask;
@@ -40,8 +40,13 @@ impl Interface {
 /// Where the interfaces to use come from: asked every few seconds.
 pub type Interfaces = Arc<dyn Fn() -> Vec<Interface> + Send + Sync>;
 
-/// Those of this Mac. None if the system doesn't say.
-pub(super) fn of_this_mac() -> Vec<Interface> {
+/// Those of this Mac that are the home network, as they are at each call.
+pub(crate) fn home_interfaces() -> Interfaces {
+    Arc::new(of_this_mac)
+}
+
+/// None if the system doesn't say.
+fn of_this_mac() -> Vec<Interface> {
     let all = if_addrs::get_if_addrs().unwrap_or_default();
     choose(all.into_iter().filter_map(from_system).collect())
 }

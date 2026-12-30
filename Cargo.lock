@@ -2651,6 +2651,7 @@ dependencies = [
  "mrk-fixtures",
  "mrk-import",
  "mrk-money",
+ "mrk-net",
  "mrk-store",
  "mrk-sync",
  "pretty_assertions",
@@ -2658,6 +2659,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "specta",
  "specta-serde",
  "specta-typescript",
@@ -2665,6 +2667,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

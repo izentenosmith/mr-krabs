@@ -16,8 +16,10 @@ use specta::Type;
 
 mod field_reason;
 mod import;
+mod sync;
 pub use field_reason::FieldReason;
 pub use import::*;
+pub use sync::*;
 
 // ───────────────────────────── errors ─────────────────────────────
 
