@@ -6,7 +6,7 @@ import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
 import { Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
 import { FormDialogFooter } from "./FormDialogFooter";
@@ -61,23 +61,25 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
           <DialogTitle>{t("categories.deleteDialog.title", { name: node.name })}</DialogTitle>
           <DialogDescription>{t("categories.deleteDialog.body")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="grid gap-4">
-          <Field label={t("categories.deleteDialog.mergeInto")} error={fieldMessage(t, formState.errors.mergeIntoId?.message)}>
-            <SearchSelect
-              value={shownChoice(targets, watch("mergeIntoId"))}
-              onChange={(v) => {
-                setValue("mergeIntoId", v);
-                clearErrors("mergeIntoId");
-              }}
-              options={[
-                { value: "", label: t("categories.deleteDialog.none") },
-                ...targets,
-              ]}
-              placeholder={t("categories.deleteDialog.none")}
-              searchPlaceholder={t("categories.form.search")}
-              emptyText={t("categories.form.noResults")}
-            />
-          </Field>
+        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
+            <Field label={t("categories.deleteDialog.mergeInto")} error={fieldMessage(t, formState.errors.mergeIntoId?.message)}>
+              <SearchSelect
+                value={shownChoice(targets, watch("mergeIntoId"))}
+                onChange={(v) => {
+                  setValue("mergeIntoId", v);
+                  clearErrors("mergeIntoId");
+                }}
+                options={[
+                  { value: "", label: t("categories.deleteDialog.none") },
+                  ...targets,
+                ]}
+                placeholder={t("categories.deleteDialog.none")}
+                searchPlaceholder={t("categories.form.search")}
+                emptyText={t("categories.form.noResults")}
+              />
+            </Field>
+          </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <FormDialogFooter
             submitLabel={t("categories.deleteDialog.submit")}

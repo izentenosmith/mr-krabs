@@ -7,6 +7,7 @@ import { Info } from "lucide-react";
 import { api, ApiError, type BudgetMatrixDto, type View } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { LockedButton } from "@/components/LockedButton";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
@@ -196,19 +197,17 @@ export function BudgetPage() {
         <PeriodStepper month={month} onChange={setMonth} unit={mode} disabled={notAvailable} />
         {mode === "month" && (
           <div className="ml-auto flex items-center gap-2">
-            <Button
+            <LockedButton
               variant="outline"
-              // Looks as Button's own `disabled:` styles do (as LockedButton, ledger F20).
-              className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-              // Todo edits no line: never native `disabled` (R4), the reason line says why.
-              onClick={() => !readOnly && void copy()}
-              disabled={notAvailable || copying}
-              aria-disabled={readOnly || undefined}
+              // Todo edits no line (the reason line says why); while copying it keeps focus (R4).
+              locked={readOnly || copying}
+              onClick={() => void copy()}
+              disabled={notAvailable}
               aria-describedby={readOnly ? copyReasonId : undefined}
               aria-busy={copying || undefined}
             >
               {t("budget.copy")}
-            </Button>
+            </LockedButton>
           </div>
         )}
       </header>
