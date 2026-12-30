@@ -14,8 +14,9 @@ const ROWS: &str = "
     INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
         VALUES ('b','chk','casa.xlsx','00','workbook','staged','2026-12-01',0,''),
                ('n','chk','nov.csv','01','mapping','staged','2026-12-01',0,'');
-    INSERT INTO import_batch_local (batch_id,workbook_year,is_prepared,has_choices)
-        VALUES ('b',2026,1,1), ('n',NULL,0,1);
+    INSERT INTO import_batch_local (batch_id,workbook_year,is_prepared,has_choices,
+            arrived_split_json,checks_json)
+        VALUES ('b',2026,1,1,NULL,NULL), ('n',NULL,0,1,'{\"mode\":\"equal\"}','[]');
     INSERT INTO import_label (batch_id,name_key,sheet_part,name,kind,category_id,savings_account_id,account_id)
         VALUES ('b','feria','expense','Feria','expense','food',NULL,NULL),
                ('b','fondo','savings','Fondo','savings',NULL,'sav',NULL),
@@ -30,6 +31,13 @@ fn lines(s: &Store, sql: &str) -> Vec<String> {
     let mut stmt = s.connection().prepare(sql).unwrap();
     let rows = stmt.query_map([], |r| r.get(0)).unwrap();
     rows.map(Result::unwrap).collect()
+}
+
+/// Every row of a table, in `columns`.
+fn rows_of(s: &Store, table: &str, columns: &[String]) -> Vec<String> {
+    let cells = columns.iter().map(|c| format!("quote({c})"));
+    let cells = cells.collect::<Vec<_>>().join(" || '|' || ");
+    lines(s, &format!("SELECT {cells} FROM {table} ORDER BY 1"))
 }
 
 fn before_the_migration() -> Store {
@@ -53,19 +61,20 @@ fn before_the_migration() -> Store {
 fn workbook_ac51_the_migration_keeps_every_open_review() {
     let mut s = before_the_migration();
     s.connection().execute_batch(ROWS).unwrap();
-    let labels =
-        "SELECT batch_id || '|' || name_key || '|' || sheet_part || '|' || name || '|' || kind
-            || '|' || ifnull(category_id,'-') || '|' || ifnull(savings_account_id,'-')
-            || '|' || ifnull(account_id,'-') FROM import_label ORDER BY 1";
-    let reviews =
-        "SELECT batch_id || '|' || ifnull(workbook_year,'-') || '|' || is_prepared || '|' ||
-            has_choices FROM import_batch_local ORDER BY 1";
-    let rows = "SELECT id || '|' || sheet_part || '|' || decision FROM import_row";
-    let all = [labels, reviews, rows];
-    let before = all.map(|sql| lines(&s, sql));
-    assert_eq!(before[0].len(), 4);
+    // Every column that was there, whatever it is.
+    let tables = ["import_label", "import_batch_local", "import_row"].map(|table| {
+        let columns = format!("SELECT name FROM pragma_table_info('{table}')");
+        (table, lines(&s, &columns))
+    });
+    let all = |s: &Store| {
+        tables
+            .clone()
+            .map(|(table, columns)| rows_of(s, table, &columns))
+    };
+    let before = all(&s);
+    assert_eq!(before.each_ref().map(Vec::len), [4, 2, 1]);
     s.migrate().unwrap();
-    assert_eq!(all.map(|sql| lines(&s, sql)), before);
+    assert_eq!(all(&s), before);
     let uncounted = "SELECT batch_id FROM import_batch_local WHERE sums_left_out IS NOT NULL";
     assert!(lines(&s, uncounted).is_empty());
     assert_eq!(s.foreign_key_violations().unwrap(), 0);
