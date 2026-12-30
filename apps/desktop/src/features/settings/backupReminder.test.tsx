@@ -226,3 +226,57 @@ it.each([
   await settled();
   expect(scrolls.at(-1)).toBe(name);
 });
+
+const failed = () => api.backup.status.mockRejectedValue(new ApiError("INTERNAL", "x"));
+/** Answers after a moment, so the read is seen in progress. */
+const slowly = (answer: () => Promise<unknown>) =>
+  api.backup.status.mockImplementation(() => new Promise((r) => setTimeout(r, 30)).then(answer));
+const works = () => Promise.resolve({ lastBackup: "2026-11-28", reminderDue: false });
+
+it("Reintentar after a failed later read shows that it is loading, as after a failed first one", async () => {
+  renderApp("/settings");
+  await within(await card()).findByText("28 de noviembre de 2026");
+  failed();
+  readAgain();
+  const retry = await within(await card()).findByRole("button", { name: "Reintentar" });
+  api.backup.status.mockImplementation(() => new Promise(() => {}));
+  fireEvent.click(retry);
+  expect(await within(await card()).findByText("Cargando…")).toHaveAttribute("aria-busy", "true");
+  expect(within(await card()).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("focus on Reintentar survives a read the user did not ask for, with the app in front", async () => {
+  failed();
+  renderApp("/settings");
+  const retry = await within(await card()).findByRole("button", { name: "Reintentar" });
+  act(() => retry.focus());
+  slowly(works);
+  readAgain();
+  await waitFor(() => expect(retry).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Crear respaldo…" })).toHaveFocus());
+});
+
+it("Reintentar pressed without taking focus, as WebKit does, still hands it on", async () => {
+  failed();
+  renderApp("/settings");
+  const retry = await within(await card()).findByRole("button", { name: "Reintentar" });
+  act(() => (document.activeElement as HTMLElement).blur());
+  slowly(works);
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Crear respaldo…" })).toHaveFocus());
+});
+
+it("focus the user moved while Reintentar runs stays where it is", async () => {
+  failed();
+  renderApp("/settings");
+  const retry = await within(await card()).findByRole("button", { name: "Reintentar" });
+  act(() => retry.focus());
+  slowly(works);
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry).not.toBeInTheDocument());
+  const restore = screen.getByRole("button", { name: "Restaurar…" });
+  act(() => restore.focus());
+  await within(await card()).findByText("28 de noviembre de 2026");
+  await settled();
+  expect(restore).toHaveFocus();
+});

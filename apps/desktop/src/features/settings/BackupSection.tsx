@@ -53,8 +53,9 @@ function LastBackup({ afterRetry }: { /** Reintentar worked and took itself, and
     // `status`: a quick answer may never be drawn as fetching.
   }, [status.isFetching, status.status, afterRetry]);
 
-  // Before the data: after a failed read the date kept from an earlier one may be old.
-  if (status.isError) {
+  // After a failed read the date kept from an earlier one may be old, so it does not come back
+  // while it is asked again: that shows as loading.
+  if (status.isError && !status.isFetching) {
     return (
       <div
         onFocus={() => (onRetry.current = true)}
@@ -72,7 +73,7 @@ function LastBackup({ afterRetry }: { /** Reintentar worked and took itself, and
       </div>
     );
   }
-  if (status.data) {
+  if (status.data && !status.isError) {
     const { lastBackup } = status.data;
     return (
       <p aria-busy={status.isFetching || undefined} className="flex gap-6 text-sm">
