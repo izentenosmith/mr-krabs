@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -75,7 +76,8 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
         description: v.description.trim() === "" ? null : v.description,
       });
     } catch (raw) {
-      applyServerErrors(raw, setError, FIELD_MAP);
+      // Shown before focus moves, so the field is read with its message and not announced too.
+      flushSync(() => applyServerErrors(raw, setError, FIELD_MAP));
       const first = firstServerField(raw, FIELD_MAP, ORDER);
       if (first === "shareIds") document.getElementById(`${partesId}-0`)?.focus();
       else if (first) setFocus(first);
@@ -103,7 +105,11 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
           <DialogBody>
             {/* min-w-0: a fieldset is min-content wide by default, so a long share would widen the
                 dialog past its edge instead of cutting with its tooltip (DEC-273, U3 F45). */}
-            <fieldset className="flex min-w-0 flex-col gap-1.5" aria-describedby={partesError ? `${partesId}-error` : undefined}>
+            <fieldset
+              id={partesId}
+              className="flex min-w-0 flex-col gap-1.5"
+              aria-describedby={partesError ? `${partesId}-hint ${partesId}-error` : `${partesId}-hint`}
+            >
               <legend className="mb-1.5 text-sm font-medium">{t("settleUp.shares")}</legend>
               <ul className="flex flex-col">
                 {group.shares.map((s, i) => (
@@ -128,8 +134,14 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
                   ? t("settleUp.total", { amount: group.amount.display })
                   : t("settleUp.selected" as "settleUp.selected_other", { count: checked.length })}
               </p>
-              <p className="text-muted-foreground text-xs">{t("settleUp.wholeSharesOnly")}</p>
-              {partesError && <FieldError id={`${partesId}-error`}>{partesError}</FieldError>}
+              <p id={`${partesId}-hint`} className="text-muted-foreground text-xs">
+                {t("settleUp.wholeSharesOnly")}
+              </p>
+              {partesError && (
+                <FieldError id={`${partesId}-error`} controlId={partesId}>
+                  {partesError}
+                </FieldError>
+              )}
             </fieldset>
             <Field label={t("settleUp.to")} error={err("to")}>
               <select className={controlClass} {...register("to")}>

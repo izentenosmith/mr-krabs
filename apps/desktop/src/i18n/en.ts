@@ -3,9 +3,6 @@ import type { esCL } from "./es-CL";
 type Messages<T> = { [K in keyof T]: T[K] extends string ? string : Messages<T[K]> };
 
 export const en: Messages<typeof esCL> = {
-  app: {
-    tagline: "Personal and household finances · local-first",
-  },
   lens: {
     label: "View",
     personal: "Mine",
@@ -128,7 +125,6 @@ export const en: Messages<typeof esCL> = {
     inText: "{{month}} {{year}}",
     shortWithYear: "{{month}} {{year}}",
     range: "{{from}} – {{to}}",
-    rangeInText: "{{from}} to {{to}}",
     dayShort: "{{month}} {{day}}",
     dayOfMonth: "{{month}} {{day}}",
     dayInText: "{{month}} {{day}}, {{year}}",
@@ -834,7 +830,6 @@ export const en: Messages<typeof esCL> = {
       editItem: "Edit…",
       deleteItem: "Delete…",
       empty: "No rules yet. Create one with “New rule” or find patterns in your transactions.",
-      refetchFailed: "We couldn't update the list.",
     },
     editor: {
       // M3 R1: a rule's split is weights (pages/recurring.md "Split rules").

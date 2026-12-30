@@ -1,7 +1,4 @@
 export const esCL = {
-  app: {
-    tagline: "Finanzas personales y del hogar · local-first",
-  },
   lens: {
     label: "Vista",
     personal: "Mío",
@@ -126,7 +123,6 @@ export const esCL = {
     inText: "{{month}} {{year}}",
     shortWithYear: "{{month}} {{year}}",
     range: "{{from}} – {{to}}",
-    rangeInText: "{{from}} a {{to}}",
     /** A short day: "10 oct". */
     dayShort: "{{day}} {{month}}",
     dayOfMonth: "{{day}} de {{month}}",
@@ -841,7 +837,6 @@ export const esCL = {
       editItem: "Editar…",
       deleteItem: "Eliminar…",
       empty: "Aún no hay reglas. Crea una con «Nueva regla» o busca patrones en tus movimientos.",
-      refetchFailed: "No pudimos actualizar la lista.",
     },
     editor: {
       // M3 R1: a rule's split is weights (pages/recurring.md "Split rules").
