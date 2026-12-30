@@ -930,8 +930,10 @@ pub fn run() {
         .expect("error while running Mr Krabs")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                // The other Mac hears that this one goes.
-                app.state::<SyncService>().close();
+                // The other Mac hears that this one goes. There is none if the app couldn't start.
+                if let Some(sync) = app.try_state::<SyncService>() {
+                    sync.close();
+                }
             }
         });
 }
