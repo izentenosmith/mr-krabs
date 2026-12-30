@@ -197,6 +197,7 @@ Wanted, but not in v1 (Design/DEC-1013):
 - Payees and tags on a transaction (FR-TX-13).
 - Spending by payee (FR-RP-09).
 - Adding currencies to the built-in ones (FR-CU-06).
+- Larger text in the app, at 125% and 150%, with layouts that fit it (Design/DEC-1059).
 
 ## Later, not scheduled
 "Should" and "could" requirements that no milestone has:

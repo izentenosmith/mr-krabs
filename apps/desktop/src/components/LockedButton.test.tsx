@@ -30,7 +30,8 @@ it("while locked keeps focus, ignores a press and does not submit (MASTER §7.3 
   expect(button).not.toBeDisabled();
   expect(onClick).not.toHaveBeenCalled();
   expect(onSubmit).not.toHaveBeenCalled();
-  await expectNoAxeViolations();
+  // A component on its own has no page around it.
+  await expectNoAxeViolations(document, { rules: { "page-has-heading-one": { enabled: false }, "landmark-one-main": { enabled: false } } });
 
   rerender(form(false));
   expect(fireEvent.mouseDown(button)).toBe(true);

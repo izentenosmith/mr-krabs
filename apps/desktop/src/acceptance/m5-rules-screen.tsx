@@ -5,7 +5,7 @@ import { renderApp } from "./harness";
 
 export async function openRules(path = "/rules") {
   const view = renderApp(path);
-  await screen.findByRole("heading", { level: 2, name: "Reglas de movimientos" });
+  await screen.findByRole("heading", { level: 1, name: "Reglas de movimientos" });
   return view;
 }
 export const ruleName = (name: string) => screen.findByRole("button", { name });

@@ -53,7 +53,8 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
   const data = useRuleData();
   const actionError = useActionError();
   const rewrite = useRewriteRule();
-  const [announcement, setAnnouncement] = useState("");
+  /** The last move, read out in the language shown. */
+  const [moved, setMoved] = useState<{ name: string; n: number; m: number } | null>(null);
 
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   /** The dialog open now, for answers that arrive later. */
@@ -169,7 +170,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       held.current = active?.closest("li") ? active : null;
       qc.setQueryData(rulesQuery.queryKey, list);
       const at = list.findIndex((r) => r.id === rule.id);
-      setAnnouncement(t("rules.moved", { name: rule.name, n: at + 1, m: list.length }));
+      setMoved({ name: rule.name, n: at + 1, m: list.length });
     } catch (raw) {
       failed(raw);
     } finally {
@@ -203,6 +204,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       if (!isOpen(dialog)) actionError(raw);
       throw raw;
     });
+    toast(t("rules.deleteDialog.done"));
     finishDialog(rule.id);
   };
 
@@ -287,7 +289,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
         </SectionCard>
       )}
       <div aria-live="polite" className="sr-only">
-        {announcement}
+        {moved && t("rules.moved", moved)}
       </div>
 
       {dialog?.type === "rule" && (

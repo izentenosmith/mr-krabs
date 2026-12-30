@@ -50,7 +50,7 @@ async function openFor(replaces: Matching["replaces"], over: Partial<ImportDetec
     </QueryClientProvider>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "otras columnas" }));
-  await screen.findByRole("heading", { level: 2, name: "Asociar columnas" });
+  await screen.findByRole("heading", { level: 1, name: "Asociar columnas" });
   await screen.findByRole("option", { name: "Visa Hogar" });
   return () => history.location.pathname;
 }

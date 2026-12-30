@@ -72,7 +72,7 @@ function RuleRow({
           <button
             type="button"
             data-row-focus={rule.id}
-            className="focus-visible:ring-ring/50 flex min-w-0 rounded-sm text-left text-sm font-medium outline-none hover:underline focus-visible:ring-[3px]"
+            className="focus-visible:ring-focus-ring flex min-w-0 rounded-sm text-left text-sm font-medium outline-none hover:underline focus-visible:ring-[3px]"
             onClick={(e) => onEdit(rule, e.currentTarget)}
             onKeyDown={onKeyDown}
           >

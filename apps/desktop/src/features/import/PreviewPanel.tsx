@@ -47,9 +47,9 @@ export function PreviewPanel({ preview, isBusy, error, onRetry, primary, isReada
       className="sticky top-0 min-w-0 gap-3 self-start rounded-lg p-4 shadow-none"
     >
       <div className="flex items-center justify-between gap-3">
-        <h3 id={id} className="text-base font-semibold">
+        <h2 id={id} className="text-base font-semibold">
           {t("import.columns.preview")}
-        </h3>
+        </h2>
         <ToggleGroup type="single" variant="outline" size="sm" value={view} onValueChange={(v) => v && setView(v as "file")} aria-labelledby={id}>
           <ToggleGroupItem value="file" className="flex-none">
             {t("import.columns.file")}
@@ -106,7 +106,7 @@ function Scroller<T>({ items, children, head }: { items: readonly T[]; children:
     <div
       ref={box}
       {...(overflows && scrollable)}
-      className="focus-visible:ring-ring/50 max-h-[calc(100vh-14rem)] overflow-auto outline-none focus-visible:ring-[3px]"
+      className="focus-visible:ring-focus-ring max-h-[calc(100vh-14rem)] overflow-auto outline-none focus-visible:ring-[3px]"
     >
       <table className="text-sm">
         {head}

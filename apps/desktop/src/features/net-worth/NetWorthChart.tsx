@@ -103,7 +103,7 @@ function Plot({
         aria-roledescription={t("netWorth.roleDescription")}
         aria-label={shown ? t("netWorth.chartLabel", { ...range, month: names.inText(shown.month), ...figures(shown) }) : undefined}
         {...plotProps}
-        className="focus-visible:ring-ring/50 relative rounded-md outline-none focus-visible:ring-[3px]"
+        className="focus-visible:ring-focus-ring relative rounded-md outline-none focus-visible:ring-[3px]"
       >
         <ChartContainer config={config} className="aspect-auto h-64 w-full">
           <LineChart data={data} accessibilityLayer={false} margin={{ top: 8, right: 16, bottom: 0, left: 16 }} {...chartMouseProps}>

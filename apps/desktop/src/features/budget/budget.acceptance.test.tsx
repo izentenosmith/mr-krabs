@@ -179,8 +179,8 @@ const plannedButton = (category: string) =>
 /** The Planificado grid cell (it holds the grid's roving focus; the button is inside it). */
 const plannedCell = (category: string) => plannedButton(category).closest('[role="gridcell"]') as HTMLElement;
 
-/** The stepper's label button (named after the current period, showing the shown one). */
-const stepperLabel = () => screen.getByRole("button", { name: "Ir al período actual (Noviembre 2026)" });
+/** The stepper's label button: named after the shown period, then the current one if it is another. */
+const stepperLabel = () => screen.getByRole("button", { name: /^Noviembre 2026, período actual$|, ir al período actual \(Noviembre 2026\)$/ });
 
 async function openBudget(path = "/budget") {
   renderApp(path);
@@ -362,7 +362,7 @@ describe("U2 budget matrix", () => {
 
   it("AC7 the period stepper steps months, re-queries another year, returns to today, and is shared", async () => {
     await openBudget();
-    const today = screen.getByRole("button", { name: "Ir al período actual (Noviembre 2026)" });
+    const today = screen.getByRole("button", { name: "Noviembre 2026, período actual" });
     expect(today).toHaveAttribute("aria-disabled", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
@@ -380,7 +380,7 @@ describe("U2 budget matrix", () => {
     expect(stepperLabel()).toHaveTextContent("Enero 2027");
 
     fireEvent.click(stepperLabel());
-    expect(screen.getByRole("button", { name: "Ir al período actual (Noviembre 2026)" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Noviembre 2026, período actual" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
@@ -431,7 +431,7 @@ describe("U2 budget matrix", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Año siguiente" }));
     await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2027, view: "household" }));
-    expect(screen.getByRole("button", { name: "Ir al período actual (2026)" })).toHaveTextContent("2027");
+    expect(screen.getByRole("button", { name: "2027, ir al período actual (2026)" })).toHaveTextContent("2027");
     await grid();
     expect(screen.getAllByRole("columnheader")[11]).not.toHaveAttribute("aria-current");
 
@@ -731,7 +731,7 @@ describe("U2 budget matrix", () => {
       "Actual",
       "Difference",
     ]);
-    expect(screen.getByRole("button", { name: "Go to the current period (November 2026)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "November 2026, current period" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy last month" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "$520.000, see transactions in Supermercado, November 2026" })).toBeInTheDocument();
   });

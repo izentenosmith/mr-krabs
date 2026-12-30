@@ -203,7 +203,7 @@ function Row({
         role="rowheader"
         {...kb.cellProps(id, 0)}
         tabIndex={renaming ? undefined : editing ? -1 : kb.cellProps(id, 0).tabIndex}
-        className={cn(surface, ringEdge.first, "focus-visible:ring-ring/50 outline-none focus-visible:ring-[3px] focus-visible:ring-inset")}
+        className={cn(surface, ringEdge.first, "focus-visible:ring-focus-ring outline-none focus-visible:ring-[3px] focus-visible:ring-inset")}
       >
         <div className="relative flex h-9 min-w-0 items-center gap-1" style={{ paddingLeft: 12 + 16 * (level - 1) }}>
         <span
@@ -356,7 +356,7 @@ function RenameInput({
         aria-busy={renaming.pending || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
-        className="border-input focus-visible:ring-ring/50 aria-invalid:border-destructive h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px]"
+        className="border-input focus-visible:ring-focus-ring aria-invalid:border-destructive h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px]"
         onChange={(e) => {
           setValue(e.target.value);
           setEdited(true);

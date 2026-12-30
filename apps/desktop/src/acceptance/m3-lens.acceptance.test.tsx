@@ -39,7 +39,7 @@ const lensItem = async (view: View) => within(await switcher()).getByRole("radio
 const cmd = (key: "1" | "2" | "3", target: Element = document.activeElement ?? document.body) =>
   fireEvent.keyDown(target, { key, metaKey: true });
 const lastView = (fn: { mock: { calls: unknown[][] } }) => (fn.mock.calls.at(-1)?.[0] as { view?: View } | undefined)?.view;
-const pageTitle = (name: string) => screen.findByRole("heading", { level: 2, name });
+const pageTitle = (name: string) => screen.findByRole("heading", { level: 1, name });
 
 /** Accounts per view, each named after its lens so a test can tell which answer rendered. */
 const accountsFor = (view: View): AccountSummaryDto[] =>
@@ -322,7 +322,7 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     const row = screen.getByText("Regla Dos").closest<HTMLElement>("[data-upcoming]")!;
     act(() => row.focus());
     cmd("1", row);
-    const title = screen.getByRole("heading", { level: 2, name: "Resumen" });
+    const title = screen.getByRole("heading", { level: 1, name: "Resumen" });
     await waitFor(() => expect(title).toHaveFocus());
     await act(async () => mine.resolve(answer("Regla Mía Uno", "Regla Mía Dos")));
     expect(await screen.findByText("Regla Mía Dos")).toBeInTheDocument();
@@ -335,7 +335,7 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     act(() => link.focus());
     cmd("1", link);
     expect(await lensItem("personal")).toBeChecked();
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus());
   });
 
   it("L7 edge (F35): ⌘1 with focus on a page-header control (Nuevo) leaves focus there", async () => {
@@ -351,7 +351,7 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
   it("L7 edge (F33): the move to the title from a row (⌘1) and from a dropped sidebar account never scrolls", async () => {
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     const titleCall = () => {
-      const title = screen.getByRole("heading", { level: 2, name: "Transacciones" });
+      const title = screen.getByRole("heading", { level: 1, name: "Transacciones" });
       const i = focus.mock.contexts.lastIndexOf(title);
       return i < 0 ? undefined : focus.mock.calls[i]?.[0];
     };
@@ -445,7 +445,7 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     expect(row).toHaveFocus();
     api.tx.list.mockImplementationOnce(never);
     cmd("1", row);
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Transacciones" })).toHaveFocus());
   });
 
   it("L7 ⌘1 with focus on a sidebar account the new lens drops: focus stays until the answer, then moves to the page title", async () => {
@@ -459,7 +459,7 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     expect(edit).toHaveFocus();
     await act(async () => mineAccounts.resolve(accountsFor("personal")));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Transacciones" })).toHaveFocus());
   });
 
   it("L7 edge (F15): when the new lens's account list fails with focus on a sidebar row, focus moves to the page title", async () => {
@@ -472,7 +472,7 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     await waitFor(() => expect(lastView(api.account.list)).toBe("personal"));
     await act(async () => mineAccounts.reject(new ApiError("INTERNAL", "x")));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Transacciones" })).toHaveFocus());
   });
 
   it("L7 edge (F16): focus that left the sidebar before the answer is not moved to the title", async () => {
@@ -488,7 +488,7 @@ describe("M3 U1 — lens switcher (REQ-211)", () => {
     await act(async () => mineAccounts.resolve(accountsFor("personal")));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Editar Cuenta Hogar" })).not.toBeInTheDocument());
     await new Promise((r) => setTimeout(r, 0));
-    expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).not.toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Transacciones" })).not.toHaveFocus();
   });
 
   it("L7 ⌘1 with focus on a sidebar account the new lens keeps: focus stays on it", async () => {

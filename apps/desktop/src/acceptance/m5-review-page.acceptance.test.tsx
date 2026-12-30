@@ -513,7 +513,7 @@ describe("C9: when there is no review to show", () => {
     await title("Importar");
     expect(at()).toBe("/import");
     expect(await alone("Esa revisión ya no existe.")).toBeInTheDocument();
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Importar" }));
   });
 
   it("never offers to import a workbook's review", async () => {

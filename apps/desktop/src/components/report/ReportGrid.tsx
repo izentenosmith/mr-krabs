@@ -216,7 +216,7 @@ export function ReportGrid<R>({
     if (expanded !== undefined) setExpanded(key, !expanded);
   };
 
-  const ring = "outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50";
+  const ring = "outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-focus-ring";
   const surface = (r: ReportGridRow<R>) =>
     r.type === "category" && r.category.isGroup ? "bg-muted font-medium" : "bg-card";
   const minWidth = (c: ReportGridColumn<R>): CSSProperties => ({ minWidth: c.minWidth });
