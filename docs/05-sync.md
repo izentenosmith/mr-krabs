@@ -166,7 +166,7 @@ sequenceDiagram
 
 **A deleted `hidden` part** goes as its id, its entry and its deletion, without the amount: the other Mac may never have had it. A Mac that has it deletes it, and one that hasn't ignores it. An entry it never had that comes deleted with one is ignored whole. What is restored arrives whole again.
 
-**A friend's share that is reimbursed** goes as still open while its reimbursement is not on the other Mac nor in the same batch, and the next batch closes it.
+**A friend's share that is reimbursed** goes in the same batch as its reimbursement, which may go again with a later expense that it closed too. Only when both don't fit in a batch of their own does the share go as still open, and the next batch closes it. **The opening balance** of an account entered for the other person goes in the same batch as the account.
 
 **Only the owner changes** who sees a personal account, whose it is and its type, once their Mac has joined (DEC-739, DEC-747). `account_update` answers `CONFLICT`. A change that arrives anyway is not taken: the owner's Mac stamps its own values again. An account never becomes a "Por cobrar"; a new one for this Mac's member is taken (N-721).
 
@@ -203,6 +203,7 @@ Each stops that direction until the data changes, and both copies stay as they w
 - A partner added on both Macs before they synced: the household would have three members. Pairing (M8) is to prevent it, and this refusal is the safety net. When the two Macs have different households, the one that joins gets its data replaced, members included (M8/DEC-805, DEC-823). When they have the same one, because a backup from before the partner was added was restored and the partner was added again, pairing is refused and nothing changes on either Mac. **The way out:** restore the backup again, and pair without adding anyone; what was entered since the restore is lost (M8/DEC-825).
 - A change by the Mac that still has the copy of an account or an entry that has stopped being shared (slice 5): an edit, even one that had already arrived and lost to a later one, or an edit or a deletion of what this Mac records there afterwards (the new entry itself arrives); or merging two categories when a hidden entry uses one. A first join also stops when the person who joins makes an account private before its entries have arrived. Deleting the new entry doesn't help. **The way out:** its owner shares it again.
 - A change that rows or columns the other Mac was never sent don't allow, such as an account's type (slices 5 and 6).
+- Over 239 accounts entered for the other person since the last exchange, each with an opening balance (240 when nothing else waits): they go with the categories and the other accounts, which have to fit in one batch of 1,000 rows. The answer is `TooLarge` and nothing is lost. **The way out:** while that Mac has never finished joining, unpair it, remove some of those opening balances and pair again; the other person enters them on their own Mac. Between two Macs that have joined there is none.
 - A budget line deleted, and its category and month given to an older line, when the deletion goes in a later batch than that line. One person alone can cause it, by merging categories with over 1,000 rows waiting (slice 8).
 
 ### Not refused, and not handled either

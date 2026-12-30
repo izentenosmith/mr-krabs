@@ -5,11 +5,12 @@
 use mr_krabs_core::ErrorCode;
 use mrk_money::MAX_AMOUNT_MINOR;
 use mrk_sync::wire::Payload;
-use mrk_sync::{Hlc, SyncEngine, SyncError};
+use mrk_sync::{Hlc, MAX_BATCH_ROWS, SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::mac::{Mac, food, link_partner, pair};
+use super::measure::spend_many;
 use super::seed_id;
 use super::visibility::*;
 
@@ -2464,4 +2465,243 @@ fn what_is_not_merged_yet_a_side_confirmed_before_hearing_that_the_other_account
             assert_eq!(mac.lines(&statuses), ["cleared", "cleared"]);
         }
     }
+}
+
+// ── The last review ──
+
+/// Room for an expense with the reimbursement that closed it, and little more.
+const FEW_ROWS: usize = 12;
+
+/// Ana's Mac, in batches of `rows`, with what she entered for Beto before he joined. His Mac is empty
+/// and paired with it.
+fn about_to_join(test: &str, rows: usize, before: impl FnOnce(&Mac, &str)) -> (Mac, Mac) {
+    let a = Mac::new(test, 1).with_batch_rows(rows);
+    a.ok(
+        "household_create",
+        json!({ "input": { "name": "Casa", "myName": "Ana", "baseCurrency": "CLP" } }),
+    );
+    a.ok(
+        "member_add",
+        json!({ "input": { "displayName": "Beto", "color": "member_b" } }),
+    );
+    before(
+        &a,
+        &a.text("SELECT id FROM member WHERE display_name = 'Beto'"),
+    );
+    let b = Mac::new(test, 2);
+    pair(&a, &b);
+    (a, b)
+}
+
+/// Takes the first batch only, and says whether more were to come.
+fn take_one(from: &Mac, to: &Mac) -> bool {
+    let batch = from.batch_for(to, &to.hello_for(from)).unwrap();
+    to.take(from, &batch).unwrap();
+    batch.remaining > 0
+}
+
+fn with_opening(amount: &str) -> Value {
+    json!({ "openingBalance": { "date": "2026-11-01", "amount": clp(amount) } })
+}
+
+/// Whether this Mac has the account, and how many opening balances.
+fn has_opened(mac: &Mac, account: &str) -> (i64, i64) {
+    (
+        mac.int(&format!(
+            "SELECT count(*) FROM account WHERE id = '{account}'"
+        )),
+        mac.int(&format!(
+            "SELECT count(*) FROM posting p JOIN journal_entry e ON e.id = p.entry_id \
+             WHERE e.kind = 'opening_balance' AND p.account_id = '{account}'"
+        )),
+    )
+}
+
+/// F86. What a friend paid back before he joined is closed on his Mac too, also when the join is
+/// cut and the app closed.
+#[test]
+fn a_reimbursement_from_before_the_partner_joined_closes_the_debt_on_their_mac() {
+    for is_cut in [false, true] {
+        let mut entry = String::new();
+        let (a, mut b) = about_to_join(&format!("f86-{is_cut}"), FEW_ROWS, |a, beto| {
+            let theirs = account_of(a, beto, "De Beto", "shared_full", json!({}));
+            for note in ["pan", "leche", "queso", "fruta"] {
+                a.spend(&theirs, &food(), "1000", note);
+            }
+            entry = split_expense(a, &theirs, "9000", &with_everyone(a, "Caro"));
+            for note in ["arroz", "aceite", "sal", "miel"] {
+                a.spend(&theirs, &food(), "1000", note);
+            }
+            let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+            a.ok(
+                "reimbursement_create",
+                json!({ "input": { "participantId": friend_id(a, "Caro"), "shareIds": [share],
+                    "toAccountId": theirs, "date": "2026-11-25" } }),
+            );
+        });
+        if is_cut {
+            assert!(take_one(&a, &b), "it takes several batches");
+            b = b.reopened(|_| {});
+        }
+        assert_eq!(try_push(&a, &b).err(), None);
+        link_partner(&a, &b);
+        for mac in [&a, &b] {
+            let owed = mac.ok("settle_up_summary", json!({}))["receivables"].clone();
+            assert_eq!(owed, json!([]), "{is_cut}");
+        }
+        assert_eq!(get(&b, &entry)["split"], get(&a, &entry)["split"]);
+    }
+}
+
+/// F87, joining. His account and its opening balance come together, whatever comes before them.
+#[test]
+fn an_opening_balance_entered_for_the_partner_arrives_when_they_join() {
+    for visibility in ["shared_full", "shared_summary", "private"] {
+        let mut theirs = String::new();
+        let (a, b) = about_to_join(&format!("f87-{visibility}"), FEW_ROWS, |a, beto| {
+            let hers = a.account("Corriente", "shared_full");
+            for note in ["pan", "leche", "queso", "fruta", "arroz", "aceite"] {
+                a.spend(&hers, &food(), "1000", note);
+            }
+            theirs = account_of(a, beto, "De Beto", visibility, with_opening("5000"));
+        });
+        assert!(take_one(&a, &b), "it takes several batches");
+        assert_eq!(has_opened(&b, &theirs), (1, 1), "{visibility}");
+        assert_eq!(try_push(&a, &b).err(), None);
+        link_partner(&a, &b);
+        assert_eq!(balance(&b, &theirs), "5000", "{visibility}");
+    }
+}
+
+/// F87 between two Macs already linked, in batches of the size the app uses: after a long time
+/// apart, and after the partner restored a backup from before the account.
+#[test]
+fn an_account_made_for_the_partner_arrives_with_its_opening_balance_after_over_1000_rows() {
+    for is_restored in [false, true] {
+        let (mut a, b) = home(&format!("f87-linked-{is_restored}"));
+        let hers = a.account("Corriente", "shared_full");
+        exchange(&a, &b);
+        let backup = is_restored.then(|| b.backup());
+        a.tick();
+        // Three rows each.
+        spend_many(&a, &hers, 0..350, "", false);
+        let theirs = account_of(
+            &a,
+            &b.me(),
+            "De Beto",
+            "shared_summary",
+            with_opening("5000"),
+        );
+        a.spend(&theirs, &food(), "1000", "pan");
+        if let Some(file) = backup {
+            b.restore(&file);
+            b.pair_again(&a);
+        }
+        assert!(take_one(&a, &b), "it takes several batches");
+        assert_eq!(has_opened(&b, &theirs), (1, 1), "{is_restored}");
+        assert_eq!(try_push(&a, &b).err(), None);
+        assert_eq!(balance(&b, &theirs), "4000", "{is_restored}");
+        assert_eq!(b.broken(), Vec::<String>::new());
+    }
+}
+
+/// One payment that closed more expenses than fit in a batch: it goes again with those of the next
+/// one, and each arrives closed.
+#[test]
+fn a_reimbursement_of_more_expenses_than_a_batch_holds_closes_them_all() {
+    let (a, b) = about_to_join("f86-many", MAX_BATCH_ROWS, |a, beto| {
+        let theirs = account_of(a, beto, "De Beto", "shared_full", json!({}));
+        split_expense(a, &theirs, "9000", &with_everyone(a, "Caro"));
+        let caro = friend_id(a, "Caro");
+        let mut split = a.halves();
+        let parts = split["parts"].as_array_mut().unwrap();
+        parts.push(json!({ "participantId": caro }));
+        // Seven rows each: 1,050 with the first.
+        for _ in 1..150 {
+            split_expense(a, &theirs, "9000", &split);
+        }
+        let shares = a.lines("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+        assert_eq!(shares.len(), 150);
+        a.ok(
+            "reimbursement_create",
+            json!({ "input": { "participantId": caro, "shareIds": shares,
+                "toAccountId": theirs, "date": "2026-11-25" } }),
+        );
+    });
+    let paid =
+        a.text("SELECT DISTINCT settled_entry_id FROM entry_share WHERE settled_entry_id > ''");
+    let open = "SELECT count(*) FROM entry_share WHERE participant_id IS NOT NULL \
+                AND settled_entry_id IS NULL";
+    let mut with_payment = 0;
+    while let Some(batch) = a.batch_for(&b, &b.hello_for(&a)) {
+        let rows: Value = serde_json::from_slice(&batch.bytes).unwrap();
+        let mut groups = rows["groups"].as_array().unwrap().iter();
+        with_payment += i32::from(groups.any(|g| g["rows"][0]["id"] == paid));
+        b.take(&a, &batch).unwrap();
+        assert_eq!(b.int(open), 0, "none arrives open");
+        assert!(with_payment < 10, "the exchange doesn't end");
+    }
+    assert!(with_payment > 1, "it goes with the expenses of each batch");
+    link_partner(&a, &b);
+    for mac in [&a, &b] {
+        let summary = mac.ok("settle_up_summary", json!({}));
+        assert_eq!(summary["receivables"], json!([]));
+    }
+}
+
+/// The ceiling (docs/05): what is never cut, four rows for each of these accounts beside the 39 of a
+/// new household, has to fit in one batch. One more stops the direction, and nothing is lost.
+#[test]
+fn two_hundred_and_forty_accounts_for_the_partner_fit_with_their_opening_balances() {
+    let (a, b) = about_to_join("f87-ceiling", MAX_BATCH_ROWS, |a, beto| {
+        for n in 0..240 {
+            account_of(
+                a,
+                beto,
+                &format!("De Beto {n}"),
+                "private",
+                with_opening("5000"),
+            );
+        }
+    });
+    let beto = a.text("SELECT id FROM member WHERE display_name = 'Beto'");
+    let opened = "SELECT count(*) FROM journal_entry WHERE kind = 'opening_balance'";
+    let hello = b.hello_for(&a);
+    let batch = a.batch_for(&b, &hello).unwrap();
+    assert_eq!(batch.remaining, 0);
+    account_of(&a, &beto, "Una más", "private", with_opening("5000"));
+    let refused = a.engine.next_batch(&b.peer(), &hello).err();
+    assert!(
+        matches!(refused, Some(SyncError::TooLarge { .. })),
+        "{refused:?}"
+    );
+    b.take(&a, &batch).unwrap();
+    assert_eq!(b.int(opened), 240);
+    // What is over goes once the rest is there.
+    assert_eq!(try_push(&a, &b).err(), None);
+    assert_eq!(b.int(opened), 241);
+}
+
+/// Why F86 needs no more between two linked Macs, nor F87 an opening balance of the next day: the
+/// app refuses both on an account of the partner's that isn't "Completa".
+#[test]
+fn whoever_made_the_partners_account_doesnt_open_it_later_nor_collect_on_it() {
+    let (a, b) = home("next-day");
+    exchange(&a, &b);
+    let theirs = account_of(&a, &b.me(), "De Beto", "shared_summary", json!({}));
+    let entry = split_expense(&a, &theirs, "9000", &with_everyone(&a, "Caro"));
+    let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+    let before = a.everything();
+    let opened = change(&a, &theirs, with_opening("5000"));
+    let collected = a.call(
+        "reimbursement_create",
+        json!({ "input": { "participantId": friend_id(&a, "Caro"), "shareIds": [share],
+            "toAccountId": theirs, "date": "2026-11-25" } }),
+    );
+    for answer in [opened, collected] {
+        assert_eq!(code(answer), Some(ErrorCode::Conflict));
+    }
+    assert_eq!(a.everything(), before);
+    exchange(&a, &b);
+    assert_eq!(get(&b, &entry)["split"], get(&a, &entry)["split"]);
 }

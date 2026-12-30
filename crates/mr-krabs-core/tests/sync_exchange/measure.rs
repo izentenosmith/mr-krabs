@@ -18,7 +18,7 @@ use super::visibility::{details, home};
 
 /// An expense of 1.000 on `account` for each of `rows`, logged as the app logs one: an entry and its
 /// two postings, and the two members' shares and who paid when `is_split`. The entry's memo is `note`.
-fn spend_many(mac: &Mac, account: &str, rows: Range<u64>, note: &str, is_split: bool) {
+pub fn spend_many(mac: &Mac, account: &str, rows: Range<u64>, note: &str, is_split: bool) {
     let mut raw = mac.raw();
     raw.ensure_local_device().unwrap();
     raw.set_now_ms(Some(mac.now() + 1_000));

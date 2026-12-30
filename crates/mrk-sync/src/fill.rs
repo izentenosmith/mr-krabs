@@ -9,6 +9,7 @@ use crate::{Batch, Hlc, MAX_BATCH_BYTES, MAX_BATCH_ROWS, Position, Stamp, SyncEr
 
 /// A batch being filled: the catalogue, then the groups from the one with the oldest change the
 /// peer lacks, until one doesn't fit; the rest is only counted.
+#[derive(Clone)]
 pub struct Filling {
     payload: Payload,
     /// Most rows in the groups added. The first one goes in whatever this says.

@@ -297,6 +297,7 @@ impl Store {
         let can_claim = |s: &Stamp| s.device == me || held.holds(s);
         let mut lacks = Vec::new();
         let mut pending = Vec::new();
+        let mut openings = Vec::new();
         let mut changed = changed_since(conn, peer, &payload.from)?;
         if is_joining {
             changed.extend(catalogue(conn)?);
@@ -319,12 +320,35 @@ impl Store {
                 payload.catalogue.extend(rows);
                 lacks.extend(claimed);
             } else if !claimed.is_empty() {
-                pending.push(Pending {
+                let one = Pending {
                     table,
                     id,
                     rows: rows.len(),
                     lacks: claimed,
-                });
+                };
+                if text(&rows[0], "kind") == Some("opening_balance") {
+                    openings.push((one, rows));
+                } else {
+                    pending.push(one);
+                }
+            }
+        }
+        // An account entered for the other member and its opening balance are never cut apart: once
+        // their Mac has the account, and it is theirs alone, it takes no opening balance for it.
+        let mine = self.local_member_id()?;
+        let is_anothers = |r: &&Row| {
+            let account = Account::of_row(r);
+            r.table == "account" && !account.is_household && !account.belongs_to(mine.as_deref())
+        };
+        for (one, rows) in openings {
+            let account = rows.iter().find_map(|r| text(r, "account_id"));
+            let mut sent = payload.catalogue.iter().filter(is_anothers);
+            if sent.any(|r| Some(r.id.as_str()) == account) {
+                let seen = seen(conn, &rows)?;
+                payload.groups.push(Group { seen, rows });
+                lacks.extend(one.lacks);
+            } else {
+                pending.push(one);
             }
         }
         if lacks.is_empty() && pending.is_empty() {
@@ -356,7 +380,9 @@ impl Store {
 }
 
 /// Adds the groups in order until one doesn't fit; the rest is only counted. Each is read again:
-/// only the ones that go are held in memory.
+/// only the ones that go are held in memory. An expense takes with it the reimbursements that closed
+/// its shares: a share that went first, as still open, would stay so on an account of the other
+/// Mac's member, whose entries only that Mac changes.
 fn fill(
     conn: &Connection,
     filling: &mut Filling,
@@ -364,31 +390,75 @@ fn fill(
     viewer: Viewer<'_>,
     has: impl Fn(&Stamp) -> bool,
 ) -> SyncResult<()> {
+    let by_id: HashMap<&str, &Pending> = pending.iter().map(|p| (p.id.as_str(), p)).collect();
     let mut is_open = true;
     let mut added = HashSet::new();
     for p in pending {
-        if is_open {
-            let mut rows = shared_rows(conn, p.table, &p.id, viewer)?.ok_or(SyncError::Storage)?;
-            let seen = seen(conn, &rows)?;
-            let early = hold_back_settlements(conn, &mut rows, &added, &has)?;
-            let lacks: Vec<Stamp> = p
-                .lacks
-                .iter()
-                .filter(|s| !early.contains(s))
-                .cloned()
-                .collect();
-            let names = named_participants(conn, &rows)?;
-            is_open = filling.add(&p.id, Group { seen, rows }, names, &lacks)?;
-            if is_open {
-                filling.leave(early.len(), &early);
-                added.insert(p.id.as_str());
+        if added.contains(p.id.as_str()) {
+            continue;
+        }
+        let paid: Vec<&Pending> = if is_open {
+            let ids = payments_of(conn, &p.id)?;
+            let of = ids.iter().filter_map(|id| by_id.get(id.as_str()).copied());
+            of.filter(|paid| !added.contains(paid.id.as_str()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !paid.is_empty() {
+            let before = (filling.clone(), added.clone());
+            let mut fits = true;
+            for one in paid.into_iter().chain([p]) {
+                fits = fits && add_group(conn, filling, one, viewer, &mut added, &has)?;
             }
+            if fits {
+                continue;
+            }
+            (*filling, added) = before;
+            // By itself in a batch and still too much for it: the share goes as open.
+            is_open = added.is_empty();
+        }
+        if is_open {
+            is_open = add_group(conn, filling, p, viewer, &mut added, &has)?;
         }
         if !is_open {
             filling.leave(p.rows, &p.lacks);
         }
     }
     Ok(())
+}
+
+/// Whether the group fitted.
+fn add_group<'p>(
+    conn: &Connection,
+    filling: &mut Filling,
+    p: &'p Pending,
+    viewer: Viewer<'_>,
+    added: &mut HashSet<&'p str>,
+    has: impl Fn(&Stamp) -> bool,
+) -> SyncResult<bool> {
+    let mut rows = shared_rows(conn, p.table, &p.id, viewer)?.ok_or(SyncError::Storage)?;
+    let seen = seen(conn, &rows)?;
+    let early = hold_back_settlements(conn, &mut rows, added, has)?;
+    let lacks = p.lacks.iter().filter(|s| !early.contains(s));
+    let lacks: Vec<Stamp> = lacks.cloned().collect();
+    let names = named_participants(conn, &rows)?;
+    let fits = filling.add(&p.id, Group { seen, rows }, names, &lacks)?;
+    if fits {
+        filling.leave(early.len(), &early);
+        added.insert(p.id.as_str());
+    }
+    Ok(fits)
+}
+
+/// The reimbursements that closed the shares of an entry.
+fn payments_of(conn: &Connection, entry: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT settled_entry_id FROM entry_share \
+         WHERE entry_id = ?1 AND settled_entry_id IS NOT NULL ORDER BY settled_entry_id",
+    )?;
+    let ids = stmt.query_map([entry], |r| r.get(0))?;
+    Ok(ids.collect::<std::result::Result<_, _>>()?)
 }
 
 /// A friend's share names the reimbursement that closed it, which must be there first. When it is
