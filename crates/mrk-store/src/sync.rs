@@ -585,7 +585,7 @@ fn shared_rows(
     for part in &mut parts {
         let is_seen = match text(part, "account_id") {
             Some(id) => account(conn, id)?.is_some_and(|a| a.is_whole_for(viewer)),
-            None => text(part, "leg") != Some("hidden"),
+            None => !is_hidden(part),
         };
         if !is_seen {
             hide_account(part);
@@ -622,7 +622,7 @@ fn is_entry_shared(
     let has_category = legs().any(|p| text(p, "leg") == Some("category"));
     for leg in legs() {
         // It came from the member who has the account.
-        if text(leg, "leg") == Some("hidden") {
+        if is_hidden(leg) {
             return Ok(true);
         }
         let Some(account) = text(leg, "account_id")
@@ -759,8 +759,13 @@ fn leave_only_deletion(part: &mut Row) {
     }
 }
 
+/// A posting whose account the Mac it is for doesn't have.
+fn is_hidden(row: &Row) -> bool {
+    text(row, "leg") == Some("hidden")
+}
+
 fn is_deleted_hidden(row: &Row) -> bool {
-    row.table == "posting" && text(row, "leg") == Some("hidden") && is_dead(row)
+    is_hidden(row) && is_dead(row)
 }
 
 /// What a hidden part doesn't say. They carry no stamp, so they never win over the real ones, and
@@ -1210,7 +1215,7 @@ fn check_shape(conn: &Connection, payload: &Payload) -> SyncResult<()> {
         let is_other_household = table.name == "household" && row.id != payload.household;
         // What a hidden part doesn't say, it doesn't claim to know either.
         let is_told = |f: &&str| row.fields.get(*f).is_some_and(|f| f.stamp.is_some());
-        let is_bare = text(row, "leg") != Some("hidden") || !HIDDEN.iter().any(is_told);
+        let is_bare = !is_hidden(row) || !HIDDEN.iter().any(is_told);
         let says_more = is_deletion && {
             let mut bare = row.clone();
             leave_only_deletion(&mut bare);
@@ -1368,7 +1373,7 @@ fn is_lost_here(conn: &Connection, rows: &[Row], member: Viewer<'_>) -> Result<b
     };
     let is_payment = text(entry, "kind") == Some("settlement");
     let table = Table::named("posting");
-    let is_live_hidden = |r: &&Row| text(r, "leg") == Some("hidden") && !is_dead(r);
+    let is_live_hidden = |r: &&Row| is_hidden(r) && !is_dead(r);
     for part in rows.iter().filter(is_live_hidden) {
         let is_paid_from = matches!(part.fields["amount_minor"].value, Value::Int(i) if i < 0);
         let is_own = if is_paid_from {
