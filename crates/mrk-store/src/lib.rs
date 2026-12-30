@@ -104,8 +104,8 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0011_hidden_leg.sql"),
     ),
     (
-        "0012_import_label_asks",
-        include_str!("../migrations/0012_import_label_asks.sql"),
+        "0013_import_label_asks",
+        include_str!("../migrations/0013_import_label_asks.sql"),
     ),
 ];
 
