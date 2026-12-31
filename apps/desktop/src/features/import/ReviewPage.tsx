@@ -1,68 +1,30 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Info, MoreHorizontal } from "lucide-react";
-import { toast } from "sonner";
-import { api, ApiError, type ImportFilter } from "@mr-krabs/api-client";
+import type { ImportFilter } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
 import { GridPage } from "@/components/treegrid/GridRegion";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
 import { isNotImplemented } from "@/lib/api-errors";
 
-import { useLockedWhileRunning, useRunningImport } from "./ImportProvider";
-import { importQuery, refreshImports } from "./queries";
 import { ReadAgainDialog } from "./ReadAgainDialog";
 import { RetryArea } from "./RetryArea";
 import { Review } from "./review/Review";
+import { AlreadyOpenNote, DiscardReview, LockedItem, ReviewMenu } from "./ReviewParts";
+import { useOpenReview } from "./useOpenReview";
 
 /** `/import/{batchId}`: every row of a file, decided before it is recorded (pages/importar.md "Revisar importación"). */
 export function ReviewPage({ batchId, filter }: { batchId: string; filter?: ImportFilter }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
-  const navigate = useNavigate();
   const loadingId = useId();
-  const { alreadyOpen, watch, committed, batchId: runs } = useRunningImport();
-  const lock = useLockedWhileRunning();
-  const review = useQuery(importQuery(batchId));
-  const batch = review.data;
+  const { review, batch, isGone, discard, hasEnded } = useOpenReview(batchId);
   const [isDiscarding, setDiscarding] = useState(false);
   const [primarySlot, setPrimarySlot] = useState<HTMLElement | null>(null);
   const [isReadingAgain, setReadingAgain] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
-  /** This page ended it, and knows. */
-  const hasEnded = useRef(false);
-  useEffect(watch, [watch]);
-
-  /** Already recorded as the page opened: the user came back to it. */
-  const [wasRecorded] = useState(committed === batchId);
-  const isOurs = committed === batchId && !wasRecorded;
-  // Discarded, committed or undone, here or in another window, or an address no review can have. The last copy stays after a
-  // refused refetch. While this window records it, the end is for Commit to tell.
-  const isRefused = review.isError && (ApiError.from(review.error).code === "NOT_FOUND" || (!batch && ApiError.from(review.error).code === "VALIDATION"));
-  const isGone = runs !== batchId && ((batch && batch.status !== "staged") || isRefused);
-  useEffect(() => {
-    if (!isGone || isOurs || hasEnded.current) return;
-    toast.error(t("import.gone"), { id: `import-gone-${batchId}` });
-    void navigate({ to: "/import", replace: true });
-  }, [isGone, isOurs, batchId, navigate, t]);
-
-  const discard = async () => {
-    try {
-      await api.import.discard(batchId);
-    } catch (raw) {
-      if (ApiError.from(raw).code !== "NOT_FOUND") throw raw;
-    }
-    hasEnded.current = true;
-    setDiscarding(false);
-    void refreshImports(qc);
-    void navigate({ to: "/import", replace: true });
-  };
+  const isOpen = batch !== undefined && !isGone;
 
   // It opens on what is left to do, and stays there until the user chooses another.
   const [opensOn, setOpensOn] = useState<ImportFilter>();
@@ -71,41 +33,18 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
 
   // Only a PDF has sums of its own, or none found.
   const hasColumns = batch?.kind === "statement" && batch.checks?.length === 0;
-  const isOpen = batch !== undefined && !isGone;
   return (
     <GridPage className="gap-3">
       <header className="flex min-h-11 shrink-0 items-center gap-2">
         <PageTitle takeLostFocus>{t("import.reviewTitle")}</PageTitle>
         <div className="ml-auto flex min-w-0 items-center gap-2">
           {isOpen && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button ref={menu} variant="ghost" size="icon" aria-label={t("import.review.more")}>
-                  <MoreHorizontal aria-hidden />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {hasColumns && (
-                  <DropdownMenuItem
-                    aria-disabled={lock.locked || undefined}
-                    aria-describedby={lock["aria-describedby"]}
-                    className="aria-disabled:opacity-50"
-                    onSelect={(e) => (lock.locked ? e.preventDefault() : setReadingAgain(true))}
-                  >
-                    {t("import.review.otherColumns")}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  variant="destructive"
-                  aria-disabled={lock.locked || undefined}
-                  aria-describedby={lock["aria-describedby"]}
-                  className="aria-disabled:opacity-50"
-                  onSelect={(e) => (lock.locked ? e.preventDefault() : setDiscarding(true))}
-                >
-                  {t("import.discard.menu")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <ReviewMenu button={menu}>
+              {hasColumns && <LockedItem onSelect={() => setReadingAgain(true)}>{t("import.review.otherColumns")}</LockedItem>}
+              <LockedItem destructive onSelect={() => setDiscarding(true)}>
+                {t("import.discard.menu")}
+              </LockedItem>
+            </ReviewMenu>
           )}
           {!batch && (
             <Button aria-disabled aria-describedby={loadingId} className="aria-disabled:opacity-50">
@@ -115,14 +54,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
           <div ref={setPrimarySlot} className="contents" />
         </div>
       </header>
-      {alreadyOpen?.batchId === batchId && (
-        <div role="status" className="text-muted-foreground flex items-start gap-2 text-sm">
-          <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <p>
-            <span>{t("import.alreadyOpen")}</span> {alreadyOpen.hasSheets && <span>{t("import.alreadyOpenSheets")}</span>}
-          </p>
-        </div>
-      )}
+      <AlreadyOpenNote batchId={batchId} />
       {isOpen && batch.kind === "statement" ? (
         primarySlot && shown && <Review batch={batch} review={review} filter={shown} primarySlot={primarySlot} isCovered={isReadingAgain || isDiscarding} />
       ) : (
@@ -146,21 +78,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
         </>
       )}
       {isReadingAgain && batch && <ReadAgainDialog batch={batch} filter={shown} onClose={() => setReadingAgain(false)} focusOpener={() => menu.current?.focus()} />}
-      {isDiscarding && (
-        <ConfirmDialog
-          title={t("import.discard.title")}
-          body={t("import.discard.body")}
-          cancelLabel={t("import.cancel")}
-          submitLabel={t("import.discard.submit")}
-          destructive
-          onCancel={() => setDiscarding(false)}
-          onConfirm={discard}
-          onCloseAutoFocus={(e) => {
-            e.preventDefault();
-            if (!hasEnded.current) menu.current?.focus();
-          }}
-        />
-      )}
+      {isDiscarding && <DiscardReview discard={discard} hasEnded={hasEnded} menu={menu} onClose={() => setDiscarding(false)} />}
     </GridPage>
   );
 }

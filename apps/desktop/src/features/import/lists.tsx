@@ -14,6 +14,7 @@ import { ScopeLabel } from "@/features/rules/ScopeLabel";
 import { today } from "@/lib/period";
 
 import { useLockedWhileRunning } from "./ImportProvider";
+import { LockedItem } from "./ReviewParts";
 import { useCount } from "./useCount";
 
 interface BatchListProps {
@@ -55,7 +56,7 @@ export function UnfinishedList({
             {t("import.continue")}
           </LockedButton>
           <RowMenu name={batch.fileName}>
-            {(menu) => <LockedItem onSelect={() => onDiscard(batch, menu())}>{t("import.discard.menu")}</LockedItem>}
+            {(menu) => <LockedItem destructive onSelect={() => onDiscard(batch, menu())}>{t("import.discard.menu")}</LockedItem>}
           </RowMenu>
         </BatchRow>
       )}
@@ -215,21 +216,5 @@ function RowMenu({ name, focusId, children }: { name: string; focusId?: string; 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">{children(() => button.current!)}</DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** Reachable while an import runs, so its reason can be read (MASTER "Disabled with a reason"). */
-function LockedItem({ onSelect, children }: { onSelect: () => void; children: ReactNode }) {
-  const lock = useLockedWhileRunning();
-  return (
-    <DropdownMenuItem
-      variant="destructive"
-      aria-disabled={lock.locked || undefined}
-      aria-describedby={lock["aria-describedby"]}
-      className="aria-disabled:opacity-50"
-      onSelect={(e) => (lock.locked ? e.preventDefault() : onSelect())}
-    >
-      {children}
-    </DropdownMenuItem>
   );
 }
