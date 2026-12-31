@@ -2651,7 +2651,7 @@ const FEW_ROWS: usize = 12;
 
 /// Ana's Mac, in batches of `rows`, with what she entered for Beto before he joined. His Mac is empty
 /// and paired with it; hers knows whose it is before the first batch (docs/05).
-fn about_to_join(test: &str, rows: usize, before: impl FnOnce(&Mac, &str)) -> (Mac, Mac) {
+pub fn about_to_join(test: &str, rows: usize, before: impl FnOnce(&Mac, &str)) -> (Mac, Mac) {
     let a = Mac::new(test, 1).with_batch_rows(rows);
     a.ok(
         "household_create",
@@ -2751,6 +2751,22 @@ fn an_opening_balance_entered_for_the_partner_arrives_when_they_join() {
         link_partner(&a, &b);
         assert_eq!(balance(&b, &theirs), "5000", "{visibility}");
     }
+}
+
+/// F126. Only on the other person's account does it go beside the catalogue, which is never cut.
+#[test]
+fn the_opening_balances_of_ones_own_accounts_are_cut_like_any_entry() {
+    let (a, b) = about_to_join("f126-own", FEW_ROWS, |a, _| {
+        for n in 0..6 {
+            let name = format!("Corriente {n}");
+            account_of(a, &a.me(), &name, "shared_full", with_opening("5000"));
+        }
+    });
+    let opened = "SELECT count(*) FROM journal_entry WHERE kind = 'opening_balance'";
+    assert!(take_one(&a, &b), "it takes several batches");
+    assert_eq!(b.int(opened), 4);
+    assert_eq!(try_push(&a, &b).err(), None);
+    assert_eq!(b.int(opened), 6);
 }
 
 /// F87 between two Macs already linked, in batches of the size the app uses: after a long time
@@ -3031,10 +3047,17 @@ fn a_link_in_the_bytes_doesnt_tell_whether_a_card_has_a_hidden_one() {
         let card = account_of(&a, &a.me(), &format!("Tarjeta {n}"), "shared_full", card);
         exchange(&a, &b);
         change(&b, &card, json!({ "kind": "savings" })).unwrap();
-        let answer = craft(&b, &a.twin(&format!("f94-{n}")), |batch, _| {
-            row(batch, &card)["fields"]["linked_account_id"] = json!([card]);
-        });
-        assert_eq!(answer, Err(SyncError::Malformed), "{n}");
+        for (field, value) in [
+            ("linked_account_id", json!(card)),
+            ("credit_limit_minor", json!(1000)),
+            ("statement_day", json!(20)),
+            ("due_day", json!(5)),
+        ] {
+            let answer = craft(&b, &a.twin(&format!("f94-{n}-{field}")), |batch, _| {
+                row(batch, &card)["fields"][field] = json!([value]);
+            });
+            assert_eq!(answer, Err(SyncError::Malformed), "{n} {field}");
+        }
         exchange(&a, &b);
     }
 }
@@ -3091,6 +3114,21 @@ fn a_budget_or_a_card_limit_over_the_limit_is_malformed() {
             );
         }
     }
+}
+
+/// F126. As with an entry: deleted, it adds nothing.
+#[test]
+fn a_deleted_budget_over_the_limit_is_taken() {
+    let (a, b) = home("f126-budget");
+    b.budget("2026-11", &food(), "household", "50000");
+    let line = b.text("SELECT id FROM budget_line");
+    let answer = craft(&b, &a, |batch, late| {
+        let fields = &mut row(batch, &line)["fields"];
+        fields["amount_minor"][0] = json!(MAX_AMOUNT_MINOR + 1);
+        fields["deleted"] = json!([1, late, b.device]);
+    });
+    assert_eq!(answer.err(), None);
+    assert_eq!(a.int("SELECT deleted FROM budget_line"), 1);
 }
 
 /// The account of a part decides for its leg and status: here a hidden part comes back with the

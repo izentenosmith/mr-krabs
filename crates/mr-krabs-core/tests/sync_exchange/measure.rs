@@ -10,11 +10,12 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use mrk_store::Visibility;
-use mrk_sync::SyncEngine;
+use mrk_sync::{MAX_BATCH_ROWS, SyncEngine};
 use serde_json::json;
 
+use super::guards::about_to_join;
 use super::mac::{Mac, couple, food};
-use super::visibility::{details, home};
+use super::visibility::{account_of, clp, details, home, split_expense, with_everyone};
 
 /// An expense of 1.000 on `account` for each of `rows`, logged as the app logs one: an entry and its
 /// two postings, and the two members' shares and who paid when `is_split`. The entry's memo is `note`.
@@ -190,4 +191,44 @@ fn time_of_sending_2_000_hidden_parts_among_20_000_transactions() {
     }
     send_all("300 changed by the other", &b, &a);
     assert_eq!(a.shared(), b.shared());
+}
+
+/// F125. Expenses that a friend paid back one by one, which go with what closed them; and opening
+/// balances that are never cut. In normal use on one's own account, and joining, on the partner's.
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+fn time_of_sending_2_000_expenses_each_with_its_reimbursement() {
+    let fill = |mac: &Mac, account: &str| {
+        split_expense(mac, account, "9000", &with_everyone(mac, "Caro"));
+        let caro = mac.text("SELECT id FROM external_participant");
+        let mut split = mac.halves();
+        let parts = split["parts"].as_array_mut().unwrap();
+        parts.push(json!({ "participantId": caro }));
+        for _ in 1..2_000 {
+            split_expense(mac, account, "9000", &split);
+        }
+        for share in mac.lines("SELECT id FROM entry_share WHERE participant_id IS NOT NULL") {
+            mac.ok(
+                "reimbursement_create",
+                json!({ "input": { "participantId": caro, "shareIds": [share],
+                    "toAccountId": account, "date": "2026-11-25" } }),
+            );
+        }
+    };
+    let (a, b) = home("time-paid");
+    let account = a.account("Corriente", "shared_full");
+    fill(&a, &account);
+    send_all("2,000 expenses, each paid back", &a, &b);
+    assert_eq!(a.shared(), b.shared());
+
+    let (a, b) = about_to_join("time-paid-joining", MAX_BATCH_ROWS, |a, beto| {
+        let opening = json!({ "openingBalance": { "date": "2026-11-01", "amount": clp("5000") } });
+        let mut account = String::new();
+        for n in 0..150 {
+            let name = format!("De Beto {n}");
+            account = account_of(a, beto, &name, "shared_full", opening.clone());
+        }
+        fill(a, &account);
+    });
+    send_all("joining, the same and 150 opening balances", &a, &b);
 }

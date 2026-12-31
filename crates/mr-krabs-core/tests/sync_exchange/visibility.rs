@@ -699,17 +699,30 @@ fn a_hidden_part_never_replaces_the_owners_account_or_status() {
         .iter_mut()
         .find(|r| r["fields"]["leg"][0] == "hidden")
         .unwrap();
-    for field in ["leg", "status"] {
-        hidden["fields"][field] = since(&hidden["fields"][field]);
+    let good_part = hidden["fields"].clone();
+    let mut bad_shapes = Vec::new();
+    for fields in [&["leg"][..], &["status"], &["leg", "status"]] {
+        let rows = batch["groups"][0]["rows"].as_array_mut().unwrap();
+        let mut hidden = rows
+            .iter_mut()
+            .filter(|r| r["fields"]["leg"][0] == "hidden");
+        let hidden = &mut hidden.next().unwrap()["fields"];
+        *hidden = good_part.clone();
+        for field in fields {
+            hidden[*field] = since(&good_part[*field]);
+        }
+        bad_shapes.push((
+            serde_json::to_vec(&batch).unwrap(),
+            Err(SyncError::Malformed),
+        ));
     }
-    let bad_shape = serde_json::to_vec(&batch).unwrap();
     let side = format!(
         "SELECT leg, account_id, status, amount_minor FROM posting \
          WHERE entry_id = '{entry}' AND amount_minor < 0"
     );
     let before = a.lines(&side);
     // Only the account may say since when. Said of the owner's own, it moves nothing.
-    for (bytes, wanted) in [(bad_shape, Err(SyncError::Malformed)), (good_shape, Ok(1))] {
+    for (bytes, wanted) in bad_shapes.into_iter().chain([(good_shape, Ok(1))]) {
         let answer = a.engine.apply(&b.peer(), &bytes).map(|a| a.changed);
         assert_eq!(answer, wanted);
         assert_eq!(a.lines(&side), before);
