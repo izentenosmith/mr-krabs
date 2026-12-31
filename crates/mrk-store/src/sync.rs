@@ -72,7 +72,9 @@ static TABLES: [Table; 12] = [
             "import_batch_id",
             "fingerprint",
         ],
-        fixed: &["installment_plan_id"],
+        // Nothing changes them. Other rules read the kind from the bytes, so one that lost to the
+        // one here would get past them.
+        fixed: &["kind", "installment_plan_id"],
         descriptive: &["entry_date", "description", "memo"],
         ..table("journal_entry", Place::Entry)
     },

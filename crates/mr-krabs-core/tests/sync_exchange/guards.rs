@@ -2609,6 +2609,34 @@ fn an_opening_balance_moved_to_a_hidden_account_gets_one_answer() {
     }
 }
 
+/// F110. The same with bytes that call it an ordinary entry, beside another opening balance.
+#[test]
+fn an_entry_never_changes_its_kind() {
+    let (a, mut b) = home("f110");
+    let open = a.account("Corriente", "shared_full");
+    let (joint, other) = (household(&b, "Casa"), b.account("De Beto", "shared_full"));
+    change(&b, &joint, with_opening("700")).unwrap();
+    exchange(&a, &b);
+    change(&a, &open, json!({ "visibility": "private" })).unwrap();
+    let (none, some) = (a.twin("f110-none"), a.twin("f110-some"));
+    change(&some, &open, with_opening("5000")).unwrap();
+    let entry = b.text("SELECT id FROM journal_entry WHERE kind = 'opening_balance'");
+    let leg = part(&b, &entry, "account");
+    b.tick();
+    change(&b, &other, with_opening("300")).unwrap();
+    let sql = format!("UPDATE posting SET account_id = '{open}' WHERE id = '{leg}'");
+    b.forge("posting", &leg, &sql);
+    let (mut batch, late) = next(&b, &none);
+    for kind in [json!(["regular"]), json!(["regular", late, b.device])] {
+        row(&mut batch, &entry)["fields"]["kind"] = kind;
+        for mac in [&none, &some] {
+            let before = mac.everything();
+            assert_eq!(heard(mac, &b, &batch), Err("refused".to_owned()));
+            assert_eq!(mac.everything(), before);
+        }
+    }
+}
+
 /// Room for an expense with the reimbursement that closed it, and little more.
 const FEW_ROWS: usize = 12;
 
