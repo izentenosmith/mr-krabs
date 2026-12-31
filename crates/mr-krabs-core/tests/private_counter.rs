@@ -3,7 +3,7 @@
 //! test per criterion of the build plan, through the engine's contract and the app's commands, on
 //! real database files. Names and amounts are synthetic.
 //!
-//! Every batch is read to check that its stamps are in their sent form (ADR-0025): the time rounded
+//! Every batch is read to check that its stamps are in their sent form (ADR-0027): the time rounded
 //! down to 64 ms, and the same 16 bits for all the rows of one entry.
 
 use std::collections::BTreeSet;
