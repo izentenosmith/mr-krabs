@@ -21,10 +21,10 @@
 //! - the currency of an account: once two copies are paired nothing changes it (DEC-767), so with
 //!   two the runs ask for it and are refused, and with three they don't ask.
 //!
-//! Not compared, by the rule of docs/05 for what comes deleted (N-718), also with two copies: an
-//! entry with a hidden or a friend's part, deleted, which one of the copies never had. It is alive
-//! on none. One that every copy had is compared whole, but for its hidden parts: they say only that
-//! they are deleted, and when, and a copy that never had one ignores it too.
+//! Not compared, also with two copies, by the owner's ruling (DEC-785): what comes deleted to a copy
+//! that never had it, which ignores it (docs/05, N-718). That is an entry with a hidden or a friend's
+//! part, which is alive on none, and a hidden part of an entry that every copy had. The rest of such
+//! an entry is compared whole; its hidden parts say only that they are deleted, and when.
 //!
 //! It also can't produce these, so its passing says nothing about them:
 //! - with three copies, before a third Mac is allowed (DEC-730): one in the middle that keeps back
@@ -40,8 +40,8 @@
 //!   one (6);
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
 //!   that another copy made (5, 6, 8);
-//! - with three copies, anything shared from a private account, purchases in cuotas, payments and
-//!   reimbursements: only two copies make those;
+//! - with three copies, by the owner's ruling and until all six are tested, before a third Mac is
+//!   allowed (DEC-785): `SpendHidden`, `MoveHidden`, `Buy`, `Reimburse`, `Pay`, `DeletePayment`;
 //! - imports and recurring items (5, 10);
 //! - accounts of the household, and one of them made somebody's; an account entered for the other
 //!   person; a friend renamed; the usual split of an account; a split between more than two; a
@@ -101,10 +101,11 @@ enum Edit {
     Transfer {
         amount: u32,
     },
-    /// The next ones use this copy's private account or card when `hidden`. With two copies only.
+    /// From this copy's private account.
     TransferHidden {
         amount: u32,
     },
+    /// The next ones use this copy's private account or card when `hidden`. With two copies only.
     SpendHidden {
         amount: u32,
         friend: bool,
@@ -427,8 +428,7 @@ impl World {
     fn is_left_out(&self, on: usize, edit: &Edit) -> bool {
         let of_two = matches!(
             edit,
-            Edit::TransferHidden { .. }
-                | Edit::SpendHidden { .. }
+            Edit::SpendHidden { .. }
                 | Edit::MoveHidden(_)
                 | Edit::Pay { .. }
                 | Edit::DeletePayment(_)
