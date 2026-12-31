@@ -55,6 +55,28 @@ fn a_recorded_workbook_keeps_which_months_came_in_and_none_of_its_labels_or_tota
     assert_eq!(lines(&s, rows), ["r1"]);
 }
 
+/// A review that is closed keeps what its rows were shown, but not the rows left out (F257).
+#[test]
+fn a_row_left_out_goes_from_the_matches_of_another_review() {
+    let s = store();
+    let other = r#"
+        INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
+            VALUES ('c','chk','otra.xlsx','02','workbook','staged','2026-12-02',0,'');
+        INSERT INTO import_batch_local (batch_id,workbook_year,is_prepared) VALUES ('c',2025,0);
+        INSERT INTO import_row (id,batch_id,row_no,description,amount_minor,currency_code,decision)
+            VALUES ('x','c',1,'Otros',5000,'CLP','create');
+        INSERT INTO journal_entry (id,kind,entry_date,hlc,hlc_device) VALUES ('e','regular','2026-01-05',1,'a');
+        INSERT INTO import_row_candidate (row_id,position,kind,entry_id,staged_row_id,taken_by_row_id)
+            VALUES ('x',0,'staged_row',NULL,'r2',NULL), ('x',1,'duplicate','e',NULL,'r2'),
+                   ('x',2,'staged_row',NULL,'r1',NULL);
+    "#;
+    s.connection().execute_batch(other).unwrap();
+    s.write(|w| w.delete_import_rows(&["r2".into()])).unwrap();
+    let left = "SELECT position || ' ' || kind || ' ' || ifnull(taken_by_row_id, '-')
+                FROM import_row_candidate WHERE row_id = 'x' ORDER BY position";
+    assert_eq!(lines(&s, left), ["1 duplicate -", "2 staged_row -"]);
+}
+
 /// One name under income and under expenses is two (DEC-511), and neither is a bank's.
 #[test]
 fn a_name_is_remembered_once_for_each_part() {

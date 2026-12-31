@@ -160,7 +160,7 @@ impl App {
             let entry = shown.row.outcome.matched_entry_id.as_ref();
             if let Some(recorded) = entry.and_then(|id| converted.get(id)) {
                 // It keeps the day it was recorded with.
-                date = date.min(*recorded);
+                date = *recorded;
             }
             if let Some(account) = context.places.account_of(shown.row) {
                 movements.entry(account).or_default().push((date, amount));

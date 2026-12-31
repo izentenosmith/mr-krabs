@@ -531,8 +531,19 @@ fn workbook_ac40_the_export_has_each_of_its_transactions() {
     env.ok("tx_export_csv", json!({ "input": input }));
     let csv = std::fs::read_to_string(path).unwrap();
     let names = [SALARY, MARKET, OTHERS];
-    let lines = csv.lines().filter(|l| names.iter().any(|n| l.contains(n)));
-    assert_eq!(lines.count(), coming(&year).len());
+    let lines = csv.lines().map(|l| l.split(';').collect::<Vec<_>>());
+    let lines = lines.filter(|l| names.contains(&l[2]));
+    // Its day, its name and its amount.
+    let mut lines: Vec<String> = lines.map(|l| [l[0], l[2], l[6]].join(";")).collect();
+    let rows = coming(&year).into_iter();
+    let row = |r: &HouseholdRow| {
+        let day = format!("2026-{:02}-{:02}", r.month, r.day);
+        format!("{day};{};{}", r.label, signed(r))
+    };
+    let mut expected: Vec<String> = rows.map(row).collect();
+    lines.sort();
+    expected.sort();
+    assert_eq!(lines, expected);
 }
 
 /// Two workbooks that bring the two sides of one transfer (N-565): whichever is recorded second
@@ -722,12 +733,14 @@ fn workbook_ac35_an_archived_category_is_not_remembered() {
 /// It keeps the day it was recorded with, so the opening balance is no later than that.
 #[test]
 fn workbook_ac32_a_converted_transaction_counts_on_its_own_day() {
-    let mut env = Env::new("wb-32g");
-    let (book, _) = env.converting("2026-01-04", "2026-01-05");
-    env.record(&book["batch"]);
-    let (today, opening) = env.held("savings");
-    assert_eq!(today, 0);
-    assert_eq!(opening.unwrap().1, "2026-01-04");
+    for (recorded, date) in [("2026-01-04", "2026-01-05"), ("2026-01-05", "2026-01-04")] {
+        let mut env = Env::new(&format!("wb-32g-{recorded}"));
+        let (book, _) = env.converting(recorded, date);
+        env.record(&book["batch"]);
+        let (today, opening) = env.held("savings");
+        assert_eq!(today, 0);
+        assert_eq!(opening.unwrap().1, recorded);
+    }
 }
 
 /// Its account can be archived after the row went there: nothing is written, and no row changes.
@@ -741,6 +754,20 @@ fn workbook_ac33_an_account_of_a_row_archived_since_stops_it() {
     assert_eq!(env.sent_back(&book["batch"]), Vec::<Value>::new());
     assert_eq!(env.rows(&book["batch"]), rows);
     env.ok("account_unarchive", savings);
+    env.record(&book["batch"]);
+}
+
+/// Of any row that is recorded, and not of one that the user omits.
+#[test]
+fn workbook_ac33_only_the_account_of_a_row_that_is_recorded_stops_it() {
+    let mut env = Env::new("wb-33c");
+    let book = env.opened(&household_mixed(3));
+    let row = env.first_of(&book, MARKET);
+    let savings = json!({ "id": env.accounts["savings"] });
+    env.patch(&book, &row, json!({ "accountId": savings["id"] }));
+    env.ok("account_archive", savings);
+    assert_eq!(env.sent_back(&book["batch"]), Vec::<Value>::new());
+    env.patch(&book, &row, json!({ "choice": { "type": "skip" } }));
     env.record(&book["batch"]);
 }
 
@@ -804,6 +831,35 @@ fn workbook_ac35_a_label_with_a_row_in_a_private_account_is_not_remembered() {
     let kept = remembered(&env);
     assert_eq!(kept.len(), 3, "{kept:?}");
     assert!(kept.iter().all(|k| !k.starts_with(MARKET)), "{kept:?}");
+}
+
+/// Nor does it when the private account is the other one of its transfer, chosen or converted.
+#[test]
+fn workbook_ac35_a_label_in_a_transaction_with_a_private_account_is_not_remembered() {
+    for is_recorded in [false, true] {
+        let mut env = Env::new(&format!("wb-35e-{is_recorded}"));
+        env.own("hidden", "checking", "private");
+        let year = household_mixed(3);
+        let first = year.rows.iter().find(|r| r.label == SALARY).unwrap();
+        let date = format!("2026-{:02}-{:02}", first.month, first.day);
+        let choice = match is_recorded {
+            true => {
+                let entry = env.spend("hidden", &date, "A la casa", first.amount_minor);
+                json!({ "type": "convert", "entryId": entry })
+            }
+            false => json!({ "type": "transfer", "accountId": env.accounts["hidden"] }),
+        };
+        let book = env.opened_whole(&year, all_labels());
+        let row = env.first_of(&book, SALARY);
+        env.patch(&book, &row, json!({ "choice": choice }));
+        let page = env.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }));
+        assert_eq!(label_of(&page, SALARY, "income")["isRemembered"], false);
+        assert_eq!(label_of(&page, MARKET, "expense")["isRemembered"], true);
+        env.record(&book["batch"]);
+        let kept = remembered(&env);
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        assert!(kept.iter().all(|k| !k.starts_with(SALARY)), "{kept:?}");
+    }
 }
 
 /// The statement is recorded first: the workbook finds the transfer there, and keeps each balance

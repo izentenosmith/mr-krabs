@@ -15,7 +15,7 @@ use crate::import_edit::{OpenReview, refused};
 use crate::import_places::key_of;
 use crate::import_prepare::side_of;
 use crate::import_review_read::show_all;
-use crate::import_workbook::{is_remembered, is_shared, labels_out_of_sight};
+use crate::import_workbook::{is_remembered, is_shared};
 use crate::seed::seed_id;
 use crate::support::{from_wire, wire};
 use crate::{ApiError, App};
@@ -91,7 +91,7 @@ impl App {
             }
         };
         let categories = self.categories()?;
-        let hidden = labels_out_of_sight(&review.rows, |id| review.accounts.get(id));
+        let hidden = self.labels_out_of_sight(&review.rows)?;
         for label in self.store.import_labels(&review.batch.id)? {
             let account = label
                 .account_id

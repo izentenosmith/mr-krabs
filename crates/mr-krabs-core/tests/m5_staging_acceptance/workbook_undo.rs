@@ -267,3 +267,33 @@ fn workbook_ac37_a_conversion_that_stays_leaves_what_the_later_statement_says() 
         format!("SELECT leg FROM posting WHERE entry_id = '{entry}' AND deleted = 0 ORDER BY leg");
     assert_eq!(env.lines(&legs), ["account", "account"]);
 }
+
+/// A backup brings the import back with its opening balance, and it can still be undone.
+#[test]
+fn workbook_ac40_a_backup_brings_it_back_and_it_can_be_undone() {
+    let mut env = Env::new("wb-40c");
+    let before = env.held("checking");
+    let book = env.opened(&household_mixed(3));
+    env.record(&book["batch"]);
+    let entries = format!(
+        "SELECT id || '|' || deleted FROM journal_entry WHERE import_batch_id = '{}' ORDER BY id",
+        text(&book["batch"]["id"])
+    );
+    let (held, written) = (env.held("checking"), env.lines(&entries));
+    assert!(held.1.is_some() && !written.is_empty());
+    let folder = env.dir.join("copias");
+    std::fs::create_dir_all(&folder).unwrap();
+    let pass = "frase de prueba 1";
+    let input = json!({ "folder": folder.display().to_string(), "passphrase": pass });
+    let made = env.ok("backup_create", json!({ "input": input }));
+    env.undo_workbook(&book);
+    assert_ne!(env.lines(&entries), written);
+
+    let path = folder.join(text(&made["fileName"]));
+    let input = json!({ "path": path.display().to_string(), "passphrase": pass });
+    env.ok("backup_restore", json!({ "input": input }));
+    assert_eq!(env.lines(&entries), written);
+    assert_eq!(env.held("checking"), held);
+    env.undo_workbook(&book);
+    assert_eq!(env.held("checking"), before);
+}

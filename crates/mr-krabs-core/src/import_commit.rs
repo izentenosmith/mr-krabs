@@ -95,7 +95,8 @@ impl App {
         }
         let rows = show_all(&review.rows, &review.context)?;
         let lost = lost_since(&rows)?;
-        // Of any account that receives rows: the review says which, and its rows stay as they are.
+        // Of any account that a row is of: the review says which, and its rows stay as they are. The
+        // other one of a transfer sends its row back.
         let mut is_archived = review.default_account.is_archived;
         for shown in rows.iter().filter(|s| s.is_written()) {
             is_archived |= review.account_of(shown.row)?.is_archived;

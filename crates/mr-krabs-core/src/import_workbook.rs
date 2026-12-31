@@ -82,21 +82,9 @@ pub(crate) fn is_shared(account: Option<&AccountRow>) -> bool {
     account.is_some_and(|a| a.visibility == wire(Visibility::SharedFull))
 }
 
-/// The labels with a row that the user sent, by itself, to an account that isn't shared.
-pub(crate) fn labels_out_of_sight<'a>(
-    rows: &[ImportRowRow],
-    account: impl Fn(&str) -> Option<&'a AccountRow>,
-) -> HashSet<LabelKey> {
-    let is_hidden = |row: &&ImportRowRow| {
-        let own = row.account_id.as_deref();
-        own.is_some_and(|id| !is_shared(account(id)))
-    };
-    rows.iter().filter(is_hidden).map(key_of_row).collect()
-}
-
 /// Whether a format with this scope keeps what a label means: not "No importar", nor without its
-/// part of the sheet, nor, for the household, when any of its rows goes to an account that the
-/// household doesn't see whole (DEC-509).
+/// part of the sheet, nor, for the household, when any of its rows is in a transaction with an
+/// account that the household doesn't see whole (DEC-509).
 pub(crate) fn is_remembered(
     label: &ImportLabelRow,
     scope: &str,
@@ -533,6 +521,31 @@ impl App {
         })
     }
 
+    /// The labels with a row whose transaction has an account that isn't shared: its own, the other
+    /// one of its transfer, or one of what it joins.
+    pub(crate) fn labels_out_of_sight(
+        &self,
+        rows: &[ImportRowRow],
+    ) -> Result<HashSet<LabelKey>, ApiError> {
+        let accounts = self.accounts_by_id()?;
+        let is_hidden = |id: &String| !is_shared(accounts.get(id));
+        let joined = |row: &ImportRowRow| row.outcome.matched_entry_id.clone();
+        let joined: Vec<String> = rows.iter().filter_map(joined).collect();
+        let legs = self.store.postings_of(&joined)?.into_iter();
+        let legs = legs.filter(|p| !p.deleted && p.account_id.as_ref().is_some_and(is_hidden));
+        let private: HashSet<String> = legs.map(|p| p.entry_id).collect();
+        let is_private = |row: &&ImportRowRow| {
+            let outcome = &row.outcome;
+            row.account_id.as_ref().is_some_and(is_hidden)
+                || outcome.transfer_account_id.as_ref().is_some_and(is_hidden)
+                || outcome
+                    .matched_entry_id
+                    .as_ref()
+                    .is_some_and(|id| private.contains(id))
+        };
+        Ok(rows.iter().filter(is_private).map(key_of_row).collect())
+    }
+
     fn label_dtos(
         &self,
         batch: &ImportBatchRow,
@@ -552,7 +565,7 @@ impl App {
             Some(profile) => profile.scope,
             None => starting_scope(default),
         };
-        let hidden = labels_out_of_sight(rows, |id| targets.accounts.get(id));
+        let hidden = self.labels_out_of_sight(rows)?;
         let mut out = Vec::new();
         for label in &prepared.labels {
             let goes_to = account(label.account_id.as_ref()).or(default);
