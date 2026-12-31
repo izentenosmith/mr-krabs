@@ -1,6 +1,15 @@
 //! Tauri shell: windowing, OS paths and command wiring only (ADR-0002).
 //! Every command deserializes its input, delegates to `mr_krabs_core`, and returns.
 
+#[cfg(target_os = "macos")]
+mod this_mac;
+#[cfg(not(target_os = "macos"))]
+mod this_mac {
+    pub fn computer_name() -> String {
+        String::new()
+    }
+}
+
 use std::sync::{Arc, Mutex};
 
 use mr_krabs_core::api::{AccountChangeDto, JoinCodeInput, PairingDto, SyncStatusDto};
@@ -818,7 +827,7 @@ fn manage_core(app: &tauri::App, core: App) {
     let core: Core = Arc::new(Mutex::new(core));
     let machine = Machine {
         keys: Arc::new(NoKeyStore),
-        computer_name: String::new(),
+        computer_name: this_mac::computer_name(),
     };
     app.manage(SyncService::new(core.clone(), machine, SyncNetwork::home()));
     app.manage(core);
