@@ -97,6 +97,21 @@ describe("C29: nothing was recorded", () => {
     absent(/Tus elecciones siguen aquí/);
   });
 
+  it("the same after preparing it on its page, when Rust takes long enough to show its progress", async () => {
+    loadBook({ labels: [label("Bencina"), label("Feria")] }, {}, [row(9, "Feria"), row(10, "Bencina")]);
+    const { at } = await openBook();
+    await press("Revisar movimientos");
+    await rowOf("Feria");
+    const answer = deferred<unknown>();
+    api.import.commit.mockReturnValueOnce(answer.promise);
+    await press("Importar 2 movimientos");
+    await act(() => new Promise<void>((r) => setTimeout(r, 350)));
+    await act(async () => answer.reject(loses()));
+    await title(TITLE);
+    expect(at()).toBe(BOOK);
+    await focused(() => combo(screen, "Cuenta de Feria"));
+  });
+
   it("and if the user is elsewhere, only the toast says it", async () => {
     const { at } = await openReview();
     const answer = deferred<unknown>();
@@ -132,11 +147,8 @@ describe("C30: the opening balances in the undo's preview", () => {
   });
 
   it("in English", async () => {
-    await i18n.changeLanguage("en");
-    db.batches = [committed("b-2", FILE, { kind: "workbook", year: 2026 })];
-    api.import.undoPreview.mockResolvedValue(undoPreview({ openingBalanceCount: 1 }));
-    open("/import");
-    fireEvent.click(await screen.findByRole("button", { name: new RegExp(FILE) }));
+    await preview({ openingBalanceCount: 1 });
+    await act(async () => void (await i18n.changeLanguage("en")));
     await text("1 opening balance gets back what this import moved.");
   });
 

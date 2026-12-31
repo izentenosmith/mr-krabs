@@ -29,7 +29,7 @@ export function useRewriteRule() {
 }
 
 /** Every account this Mac knows, archived ones included: a rule may still name one. */
-const allAccountsQuery = {
+export const allAccountsQuery = {
   queryKey: [...accountsKey, "list", { includeArchived: true, view: "combined" }] as const,
   queryFn: () => api.account.list({ view: "combined", includeArchived: true }),
 };

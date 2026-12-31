@@ -75,12 +75,13 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const ready = queries.every((q) => q.data !== undefined) ? shown : undefined;
   const stale = queries.filter((q) => q.isError && q.data !== undefined);
 
+  const isOwn = running.batchId === batchId && running.shown !== null;
   // From the review, straight to what was archived since; from anywhere else the title keeps focus.
   const [isFromReview] = useState(useLocation({ select: (l) => l.state.isFromReview === true }));
   const hasArrived = useRef(false);
   const [isArchivedFirst, setArchivedFirst] = useState(isFromReview);
   useEffect(() => {
-    if (!ready || hasArrived.current) return;
+    if (!ready || isOwn || hasArrived.current) return; // its rows are not on screen while it runs
     hasArrived.current = true;
     // Coming back to this entry later isn't arriving from the review.
     if (isFromReview) void navigate({ to: ".", replace: true, resetScroll: false, state: (state) => ({ ...state, isFromReview: undefined }) });
@@ -88,7 +89,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
     if (!isFromReview || (active !== document.body && !active?.hasAttribute("data-page-title"))) return;
     const archived = ready.labels.find((l) => archivedOf(l, names) !== null);
     if (archived) focusRow(labelKey(archived));
-  }, [ready, isFromReview, names, focusRow, navigate]);
+  }, [ready, isOwn, isFromReview, names, focusRow, navigate]);
 
   const isChoosing = useIsMutating({ mutationKey: rowChangesKey(batchId) }) > 0;
   // At once here, and from what is being saved for who comes back.
@@ -134,7 +135,6 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
     }
   };
 
-  const isOwn = running.batchId === batchId && running.shown !== null;
   const account = accounts.find((a) => a.id === batch?.accountId);
   const offered = rowAccounts(accounts, account?.currency);
   const reasons = [lock["aria-describedby"], missing > 0 && `${id}-missing`, !ready && `${id}-waits`];

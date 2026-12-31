@@ -20,6 +20,8 @@ import {
 
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
+import { categoryTreeQuery } from "@/features/categories/queries";
+import { allAccountsQuery } from "@/features/rules/queries";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { undoToast } from "@/lib/undoToast";
 
@@ -32,6 +34,7 @@ import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
 import { useAfterRunning } from "./useAfterRunning";
 import { type BookForm, type BookStep, finalAnswers, hasChanged, newForm } from "./workbook/bookStep";
+import { isUnprepared } from "./workbook/labels";
 
 const IMPORT = "/import";
 const COLUMNS = "/import/columns";
@@ -360,8 +363,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  /** Why it recorded nothing; `null` when it recorded it, or the review is gone. */
-  const refusalOfCommit = async (raw: unknown, id: string): Promise<CommitRefusal | null> => {
+  /** Why it recorded nothing: `reopened`, its workbook's page needs the user again. `null` when it recorded it, or the review is gone. */
+  const refusalOfCommit = async (raw: unknown, { id, kind }: ImportBatchDto): Promise<CommitRefusal | "reopened" | null> => {
     if (ApiError.from(raw).code === "IMPORT_CANCELLED") {
       toast(t("import.cancelled"));
       return null;
@@ -371,8 +374,14 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       return null;
     }
     try {
+      // First what its page shows: the review gives way to it as soon as it is read.
+      if (kind === "workbook") await Promise.all([workbookQuery(id), allAccountsQuery, categoryTreeQuery].map((q) => qc.fetchQuery<unknown>({ ...q, staleTime: 0, retry: false }).catch(() => {})));
       // Only its answer may have failed: the review says whether it was recorded.
       const now = await readAgain(qc, id);
+      if (isUnprepared(now)) {
+        void refreshImports(qc);
+        return "reopened";
+      }
       if (now.status === "staged") return { type: "failed", messageKey: "import.review.failed" };
     } catch (again) {
       // Nobody knows whether it was: say only that something failed.
@@ -395,11 +404,12 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         await readAgain(qc, batch.id).catch(() => {}); // its page says so
         return answer;
       } catch (raw) {
-        return refusalOfCommit(raw, batch.id);
+        return refusalOfCommit(raw, batch);
       }
     });
     const answer = done?.result;
     if (!answer) return;
+    if (answer === "reopened") return void toast.error(t("import.review.nothingImported"));
     if (answer.type === "committed") {
       const n = answer.batch.transactionCount;
       if (isOnIt()) void navigate({ to: IMPORT });
