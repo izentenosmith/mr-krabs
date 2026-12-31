@@ -1869,28 +1869,37 @@ fn a_search_for_the_balance_of_a_private_account_hears_one_answer() {
     let entry = id(&b.ok("tx_create", income(&theirs, "5")));
     let (paid, category) = (part(&b, &entry, "account"), part(&b, &entry, "category"));
     for is_kept in [true, false] {
-        // The balance is 1.000. The largest amount fits, and what could overflow is over the limit.
-        let largest = MAX_AMOUNT_MINOR;
-        for (n, amount) in [largest, largest + 1, i64::MAX - 1000, i64::MAX - 999]
-            .into_iter()
-            .enumerate()
-        {
-            let to = a.twin(&format!("r49-{is_kept}-{n}"));
-            let (mut batch, late) = next(&b, &to);
-            let fields = &mut row(&mut batch, &paid)["fields"];
-            fields["account_id"][0] = json!(secret);
-            fields["amount_minor"][0] = json!(amount);
-            row(&mut batch, &category)["fields"]["amount_minor"][0] = json!(-amount);
-            if !is_kept {
-                let nobody = json!(["0190d000-0000-7000-8000-00000000dead", late, b.device]);
-                row(&mut batch, &entry)["fields"]["attributed_member_id"] = nobody;
-            }
-            let is_taken = is_kept && amount == largest;
-            assert_eq!(
-                heard(&to, &b, &batch).is_ok(),
-                is_taken,
-                "{is_kept} {amount}"
-            );
+        // What each amount hears where the balance is 1.000, and where it is 5.000.
+        let ask = |amount: i64| {
+            let answers = [None, Some("4000")].map(|more| {
+                let to = a.twin(&format!("r49-{is_kept}-{amount}-{}", more.is_some()));
+                if let Some(more) = more {
+                    to.ok("tx_create", income(&secret, more));
+                }
+                let (mut batch, late) = next(&b, &to);
+                let fields = &mut row(&mut batch, &paid)["fields"];
+                fields["account_id"][0] = json!(secret);
+                fields["amount_minor"][0] = json!(amount);
+                row(&mut batch, &category)["fields"]["amount_minor"][0] = json!(-amount);
+                if !is_kept {
+                    let nobody = json!(["0190d000-0000-7000-8000-00000000dead", late, b.device]);
+                    row(&mut batch, &entry)["fields"]["attributed_member_id"] = nobody;
+                }
+                heard(&to, &b, &batch)
+            });
+            assert_eq!(answers[0], answers[1], "{is_kept} {amount}");
+            answers[0].clone()
+        };
+        assert_eq!(ask(MAX_AMOUNT_MINOR).is_ok(), is_kept);
+        // 1.000 fits what is left by the third and not by the fourth; 5.000 by neither.
+        for amount in [
+            MAX_AMOUNT_MINOR + 1,
+            i64::MAX / 2,
+            i64::MAX - 1000,
+            i64::MAX - 999,
+            i64::MAX,
+        ] {
+            assert_eq!(ask(amount), Err("refused".to_owned()), "{is_kept} {amount}");
         }
     }
 }
