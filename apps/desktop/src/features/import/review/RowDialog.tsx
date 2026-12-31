@@ -209,6 +209,7 @@ function RowFields({
                   isChosen={form.entryId === c.entryId}
                   reason={takenBy(c)}
                   extra={score(c)}
+                  amount={c.amount?.display}
                   onChoose={() => set({ entryId: c.entryId })}
                 >
                   {describe(c)}
@@ -344,7 +345,14 @@ function RowFields({
               </div>
             ))}
             {takenOf(row).map((c) => (
-              <Option key={c.entryId ?? c.installmentId} group={`${id}-answer`} isChosen={false} reason={takenBy(c)} onChoose={() => {}}>
+              <Option
+                key={c.entryId ?? c.installmentId}
+                group={`${id}-answer`}
+                isChosen={false}
+                reason={takenBy(c)}
+                amount={c.kind === "installment" ? undefined : c.amount?.display}
+                onChoose={() => {}}
+              >
                 {takenName(c)}
               </Option>
             ))}
@@ -354,6 +362,7 @@ function RowFields({
                 group={`${id}-answer`}
                 isChosen={false}
                 reason={t("import.review.row.cantConvert", { reason: c.notConvertibleReason ? t(`import.review.row.cantConvertReason.${c.notConvertibleReason}`) : "" })}
+                amount={c.amount?.display}
                 onChoose={() => {}}
               >
                 {describe(c)}
