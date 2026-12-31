@@ -20,8 +20,6 @@ import {
 
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
-import { categoryTreeQuery } from "@/features/categories/queries";
-import { allAccountsQuery } from "@/features/rules/queries";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { undoToast } from "@/lib/undoToast";
 
@@ -29,7 +27,7 @@ import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { inLine } from "./inLine";
 import { useKeptStep } from "./keptStep";
-import { importQuery, keepBatch, readAgain, refreshImports, refreshReviews, workbookQuery } from "./queries";
+import { importQuery, keepBatch, readAgain, readBookAgain, refreshImports, refreshReviews, workbookQuery } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
 import { useAfterRunning } from "./useAfterRunning";
@@ -375,14 +373,14 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
     try {
       // First what its page shows: the review gives way to it as soon as it is read.
-      if (kind === "workbook") await Promise.all([workbookQuery(id), allAccountsQuery, categoryTreeQuery].map((q) => qc.fetchQuery<unknown>({ ...q, staleTime: 0, retry: false }).catch(() => {})));
+      if (kind === "workbook") await readBookAgain(qc, id);
       // Only its answer may have failed: the review says whether it was recorded.
       const now = await readAgain(qc, id);
-      if (isUnprepared(now)) {
+      if (now.status === "staged") {
+        if (!isUnprepared(now)) return { type: "failed", messageKey: "import.review.failed" };
         void refreshImports(qc);
         return "reopened";
       }
-      if (now.status === "staged") return { type: "failed", messageKey: "import.review.failed" };
     } catch (again) {
       // Nobody knows whether it was: say only that something failed.
       if (ApiError.from(again).code !== "NOT_FOUND") return { type: "failed", messageKey: answerCopyKey(raw) };

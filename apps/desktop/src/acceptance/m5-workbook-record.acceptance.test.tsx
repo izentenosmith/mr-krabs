@@ -112,6 +112,18 @@ describe("C29: nothing was recorded", () => {
     await focused(() => combo(screen, "Cuenta de Feria"));
   });
 
+  it("recorded, though its answer was lost: never says that nothing was", async () => {
+    const { at } = await openReview();
+    api.import.commit.mockImplementationOnce(() => {
+      record({ kind: "workbook", year: 2026, isPrepared: false });
+      return Promise.reject(reject("INTERNAL"));
+    });
+    await press("Importar 2 movimientos");
+    await title("Importar");
+    expect(at()).toBe("/import");
+    absent(NOTHING);
+  });
+
   it("and if the user is elsewhere, only the toast says it", async () => {
     const { at } = await openReview();
     const answer = deferred<unknown>();
