@@ -64,7 +64,7 @@ pub enum SyncProblem {
     TooLarge,
     /// What the other Mac sent, or its answers didn't move.
     Unreadable,
-    /// It couldn't be read or saved.
+    /// It couldn't be read or saved, or the two Macs' changes can't be merged yet.
     ThisMacsData,
     /// On the other Mac, which knows why.
     StoppedThere,

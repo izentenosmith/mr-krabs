@@ -258,7 +258,7 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 | `clocksApart` | The other Mac's changes are dated over a day ahead |
 | `tooLarge` | Something doesn't fit in a batch. When it is a transaction of this Mac, `tooLarge { description, date }` says which, with its category's name if it has no description |
 | `unreadable` | What the other Mac sent can't be read or breaks the rules, or its answers don't move |
-| `thisMacsData` | This Mac couldn't read or save its own data |
+| `thisMacsData` | This Mac couldn't read or save its own data, or can't merge the two Macs' changes yet ([05](05-sync.md)). It doesn't mean that anything is damaged |
 | `stoppedThere` | The other Mac stopped, and only it knows why |
 | `keyRefused` | The key store didn't give the key |
 | `keyMissing` | No key, or an entry that isn't one; or the other Mac's saved key can't be read |

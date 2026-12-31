@@ -144,7 +144,7 @@ Kinds 5 to 7 are pairing's and never come here.
 - **Up to date** is both having said "nothing more to send", with no batch in hand. A later batch takes it back, and so do "I can't go on sending" and "I'm not joining".
 - **A change that the other Mac may not see sends nothing at all**, so it can't tell that there was one.
 - **"Stopped" is for one direction** and lasts until the next connection, whatever changes meanwhile. The other direction goes on. It never says why, and its two values are as long as any other one-byte message.
-- **A connection that isn't up to date for 15 minutes is closed**, to try again: something stopped, the other Mac doesn't answer, or a word came and couldn't be stored. A first sync that takes longer goes on where it was.
+- **A connection that isn't up to date for 15 minutes is closed**, to try again: something stopped, the other Mac doesn't answer, or a word came and couldn't be stored. A first sync that takes longer is closed too, and the next connection goes on from there.
 - **After "I'm not joining"** its sender says nothing but "heard" and "closing".
 - **What breaks the rules ends the connection**, with no word: a message over its limit, by the length it claims; an unknown kind or byte; one out of turn. So this Mac never keeps two equal ones waiting, whatever the other sends, nor more than one batch besides the one it is reading. Which Mac greets first is not judged: nothing depends on it.
 - **What this Mac may not say** isn't sent, and ends the connection too: it would be a fault here.
