@@ -108,7 +108,7 @@ export function ImportPage() {
     setDialog(next);
   };
   const close = () => {
-    if (dialog) focusOf(dialog).closed();
+    if (dialog) focusOf(dialog).closed({ target: dialog.type === "discard" ? dialog.batch.id : dialog.format.id, fallback: focusChoose });
     setDialog(null);
   };
   /** After a write: focus rests on the opener until the list shows the result (R6). */

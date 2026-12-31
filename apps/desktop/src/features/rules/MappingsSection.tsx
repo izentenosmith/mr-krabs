@@ -67,8 +67,8 @@ export function MappingsSection() {
   const refresh = () => qc.invalidateQueries({ queryKey: mappingsQuery.queryKey });
 
   const close = () => {
+    if (changing) focusAfter.closed({ target: changing.mapping.id, fallback: focusPageTitle });
     setChanging(null);
-    focusAfter.closed();
   };
   const save = async (id: string, target: ImportTarget) => {
     try {

@@ -21,7 +21,7 @@ import { focusPressed } from "@/lib/focusPressed";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
-import { bookChangesKey, workbookQuery } from "../queries";
+import { bookChangesKey, bookRereadKey, workbookQuery } from "../queries";
 import { QueryNote } from "../QueryNote";
 import { RetryArea } from "../RetryArea";
 import { AccountDialog } from "./AccountDialog";
@@ -131,7 +131,9 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     setSelection((s) => without(s, before.ids.filter((row) => !now.has(row))));
   }, [rows, filter]);
 
-  const isBookChanging = useIsMutating({ mutationKey: bookChangesKey(batchId) }) > 0;
+  const bookChanges = useIsMutating({ mutationKey: bookChangesKey(batchId) });
+  const bookRereads = useIsMutating({ mutationKey: bookRereadKey(batchId) });
+  const isBookChanging = bookChanges + bookRereads > 0;
   // A change that leaves the filter empty takes the row, and the table, that had focus: also one made on the workbook's page.
   useEffect(() => {
     if (isBookChanging) hasChanged.current = true;

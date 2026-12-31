@@ -1486,6 +1486,7 @@ export const en: Messages<typeof esCL> = {
       cantShare: "Only new expenses from a personal account can be shared.",
       stopSharing: "Stop sharing",
       usualSplit: "Always use for {{account}}",
+      usualNotFixed: "Not with fixed amounts: they change with each transaction.",
       payerByRow: "By each row's account",
       sharedCount_one: "{{count, number}} shared.",
       sharedCount_other: "{{count, number}} shared.",

@@ -18,6 +18,15 @@ export function useRowGone(ids: readonly string[], focusRow: (id: string) => boo
     const near = [...order.slice(at), ...order.slice(0, at).reverse()].find((id) => ids.includes(id));
     if (near === undefined || !focusRow(near)) fallback();
   }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps -- runs when the rows change
+  // React tells of no blur when the list itself goes: focus somewhere else does.
+  useEffect(() => {
+    const onFocusIn = (e: globalThis.FocusEvent) => {
+      const row = (e.target as Element).closest("li")?.querySelector<HTMLElement>("[data-row-focus]")?.dataset.rowFocus;
+      if (row !== held.current && !(e.target as Element).closest("[role=menu]")) held.current = null;
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, []);
   return {
     onFocus: (e: FocusEvent) => {
       const row = e.target.closest("li")?.querySelector<HTMLElement>("[data-row-focus]");

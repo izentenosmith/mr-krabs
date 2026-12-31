@@ -593,6 +593,7 @@ movimiento nuevo"; they are drawn here to place them.
   Saved with it on (`isUsual: true`), the account's next imports arrive shared like this; turned off (`false`), they arrive as
   before. It is sent only when the user changed the tick, or changed the split with it on. It can't be on with "Montos fijos",
   with somebody typed by name, or for "Dejar de compartir": Rust refuses it on `isUsual`. No other open review changes.
+  With "Montos fijos" a line under it says why, and is its description too *(DEC-593)*.
 - When the batch has an `arrivedSplit`, the review says "Las compras de {cuenta} llegan compartidas. Revisa las que no lo son."
   (`Info`, `muted-foreground`, DEC-559)
   Each row is changed like any other.
@@ -927,6 +928,7 @@ Strings already given in both languages above are not repeated.
 | interest category | Categoría de intereses | Interest category |
 | stop sharing | Dejar de compartir | Stop sharing |
 | usual split | Usar siempre para {cuenta} | Always use for {account} |
+| usual split, fixed | No se puede con montos fijos: cambian en cada movimiento. | Not with fixed amounts: they change with each transaction. |
 | arrived shared | Las compras de {cuenta} llegan compartidas. Revisa las que no lo son. | Purchases on {account} arrive shared. Check the ones that aren't. |
 | fixed disabled | Para varias filas usa partes iguales o porcentaje. | For several rows use equal parts or a percentage. |
 | split each | Cada movimiento se reparte por separado. | Each transaction is split on its own. |

@@ -262,6 +262,33 @@ describe("C38: one request, with the last saved state", () => {
     await button("Importar 2 movimientos");
   });
 
+  it.each(["rows", "get"] as const)("C66: one that failed with nothing answering is told at once, and the button waits for import.%s", async (held) => {
+    const app = await changing();
+    const answer = deferred<never>();
+    api.importWorkbook.update.mockReturnValueOnce(answer.promise);
+    await pickTarget("Va a de Bencina", "Salud");
+    app.back();
+    await rowOf("Feria");
+    await settle30();
+    review.rows = [...review.rows, row(10, "Bencina")];
+    settle();
+    api.importWorkbook.get.mockRejectedValueOnce(reject("TRANSPORT"));
+    const late = deferred<void>();
+    const call = api.import[held] as unknown as ReturnType<typeof vi.fn>;
+    const read = call.getMockImplementation()!;
+    call.mockImplementation(async (input: unknown) => (await late.promise, read(input) as unknown));
+    await act(async () => answer.reject(reject("TRANSPORT")));
+    await waitFor(() => expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("No pudimos conectar con el núcleo. Intenta de nuevo."));
+    expect(await button(/^Importar \d movimiento/)).toHaveAttribute("aria-disabled", "true");
+    await settle30();
+    expect(await button(/^Importar \d movimiento/)).toHaveAttribute("aria-busy", "true");
+    await act(async () => late.resolve());
+    await rowOf("Bencina");
+    const primary = await button("Importar 2 movimientos");
+    await waitFor(() => expect(primary).not.toHaveAttribute("aria-busy"));
+    expect(primary).not.toHaveAttribute("aria-disabled");
+  });
+
   it("with no row left, the one that had focus gives it to the button", async () => {
     loadBook({ isPrepared: true, labels: [label("Feria"), label("Bencina")] }, {}, [row(9, "Feria", { decision: "pending" }), row(10, "Bencina")]);
     const app = open(`/import/${ID}?filter=unresolved`);
