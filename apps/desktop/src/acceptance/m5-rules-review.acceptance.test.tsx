@@ -241,6 +241,7 @@ describe("the offer in Transacciones", () => {
   // sonner keeps a dismissed toast 200 ms, and a stalled worker loses the 1 s of `waitFor` with the
   // app right (X-577). A turn takes 1 ms or more, so these are enough for any timer of the app.
   const inTurns = <T,>(query: () => T) => afterTurns(query, 300);
+  const closed = () => inTurns(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const change = async (categoryId: string) => {
     fireEvent.click(await inTurns(() => screen.getByRole("row", { name: /COMPRA 1234 LIDER/ })));
     const d = within(await inTurns(() => screen.getByRole("dialog")));
@@ -280,8 +281,8 @@ describe("the offer in Transacciones", () => {
   it("F10: the next change takes the earlier offer away", async () => {
     renderApp("/transactions");
     await change("c-food");
-    await screen.findByRole("button", { name: "Crear regla" });
-    await dialogGone();
+    await inTurns(() => screen.getByRole("button", { name: "Crear regla" }));
+    await closed();
     api.rule.propose.mockResolvedValueOnce({ texts: ["LIDER"], categoryId: "c-pharma", scope: "household", isCovered: true });
     await change("c-pharma");
     await inTurns(() => expect(offer()).not.toBeInTheDocument());
@@ -310,7 +311,7 @@ describe("the offer in Transacciones", () => {
     renderApp("/transactions");
     await change("c-food");
     await inTurns(() => screen.getByRole("button", { name: "Crear regla" }));
-    await dialogGone();
+    await closed();
     api.tx.get.mockResolvedValue({ ...txDetail, categoryId: "c-food" });
     fireEvent.click(await inTurns(() => screen.getByRole("row", { name: /COMPRA 1234 LIDER/ })));
     fireEvent.click(within(await inTurns(() => screen.getByRole("dialog"))).getByRole("button", { name: button }));
