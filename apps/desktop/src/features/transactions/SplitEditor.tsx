@@ -106,6 +106,7 @@ export function SplitEditor(props: SplitEditorProps) {
       .map((selector) => el?.querySelector<HTMLElement>(selector))
       .find(Boolean);
     target?.focus();
+    el?.scrollIntoView?.({ block: "nearest" }); // the row's message too (MASTER §7.1)
     // Only a new refusal moves focus, not a row or value change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusError]);
@@ -387,6 +388,10 @@ function ParticipantName({
   const typed = fold(row.name.trim());
   const matches = typed === "" || row.participantId ? [] : options.filter((p) => fold(p.name).includes(typed));
   const expanded = open && matches.length > 0;
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (expanded) list.current?.scrollIntoView?.({ block: "nearest" });
+  }, [expanded, matches.length]);
   const pick = (p: ParticipantDto) => {
     setOpen(false);
     setActive(-1);
@@ -430,6 +435,7 @@ function ParticipantName({
         className={controlClass}
       />
       <ul
+        ref={list}
         id={listId}
         role="listbox"
         aria-label={t("tx.split.name")}

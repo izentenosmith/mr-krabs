@@ -5,6 +5,7 @@ import { z } from "zod";
 import { useTranslation } from "react-i18next";
 import type { AccountDto, SettleBalanceDto, SettlementInput } from "@mr-krabs/api-client";
 
+import { DateInput } from "@/components/form/DateInput";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { MoneyInput } from "@/components/form/MoneyInput";
@@ -161,7 +162,7 @@ export function PaymentDialog({ people, accounts, prefill, watched, today, onOpe
               )}
             </div>
             <Field label={t("settleUp.date")} error={err("date")}>
-              <input type="date" className={controlClass} {...register("date")} />
+              <DateInput {...register("date")} />
             </Field>
             <Field label={t("settleUp.description")} error={err("description")}>
               <input type="text" autoComplete="off" placeholder={t("settleUp.paymentDefault")} className={controlClass} {...register("description")} />

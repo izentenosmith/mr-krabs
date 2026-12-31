@@ -253,6 +253,7 @@ Focus ring always visible on controls: `ring-[3px] ring-focus-ring` (Tailwind `f
 A native `<select>` draws the same ring as an outline, by one rule in `index.css`, because WebKit
 drops its shadow *(approved, M9/DEC-967)*. So does a date field, while its day, month or year has focus: WebKit
 puts the focus on that part, not on the field *(approved, Design/DEC-1064)*.
+A checkbox and a radio button draw it as an outline too *(approved, Design/DEC-1070)*.
 **Skip link:** the first stop of the Tab key is "Ir al contenido", an `outline` button at the top left
 (8px from each edge, above the sidebar), seen only while it has focus. It moves focus to the page's title. The first screen, loading and
 start errors have none *(approved, Design/DEC-1055)*.
@@ -296,6 +297,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   ghost button in the default text colour (it is not destructive). It brings back that account
   only, without confirmation. An archived card takes no payment until then.
 - Empty: "Crea tu primera cuenta" text and an outline small button "Nueva cuenta".
+- Editar cuenta opens on Nombre, once the account arrives, unless the user moved focus meanwhile
+  *(approved, Design/DEC-1071)*.
 - **Focus after the account dialog** *(X-109; approved, Design/DEC-1004)*: a cancel returns to the button that
   opened it (§7.3 R11 b). After a save, once the list shows the result, focus goes to that
   account's edit button (R6); after an archive that hides the row, to the next row's, else the
@@ -812,6 +815,8 @@ Lists over 50 rows are virtualized (NFR-05).
 ### 7.1 Form fields
 - Label above the control (`text-sm font-medium`); control `h-9 rounded-md border
   border-input bg-transparent px-3 text-sm`, focus ring per §5.
+- An empty date field shows its text in `muted-foreground` until a date is chosen, because WebKit writes today's
+  date there *(approved, Design/DEC-1071)*.
 - Short fixed lists (currency, account kind) use a native `<select>` with the same styling:
   the macOS popup menu is the native feel (§1.4). Searchable or
   long lists use `SearchSelect` (a `Popover` with a `Command` inside). Its popover is named by the
@@ -1014,7 +1019,8 @@ One style for every dialog, the backup dialogs included *(approved, Design/DEC-1
   chart's band centre: (index + 0.5) ÷ count). So it always covers its point and never leaves the
   plot: left-aligned on the first point, centred in the middle, right-aligned on the last. Never
   `-translate-x-1/2` centring, which overflows at the edges. p is a layout fraction, not a money
-  value (§8's coordinates rule is untouched).
+  value (§8's coordinates rule is untouched). It stays at least 8px from the window's edge
+  *(approved, Design/DEC-1071)*.
 - **No dual axes.** Two measures of different scale are two charts.
 
 ### 8.1 Chart palette

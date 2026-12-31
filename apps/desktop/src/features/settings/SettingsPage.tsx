@@ -90,7 +90,7 @@ export function SettingsPage({
     ) : state === "notAvailable" ? (
       <NotAvailable />
     ) : state === "error" ? (
-      <LoadError error={settings.error} onRetry={() => void settings.refetch()} />
+      <LoadError focusTitle error={settings.error} onRetry={() => void settings.refetch()} />
     ) : (
       <p aria-busy className="text-muted-foreground text-sm">
         {t("shell.loading")}

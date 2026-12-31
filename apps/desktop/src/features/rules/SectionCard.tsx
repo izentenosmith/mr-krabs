@@ -18,7 +18,7 @@ export function SectionCard({ queries, children }: { queries: UseQueryResult[]; 
         <NotAvailable className="justify-center p-8" />
       ) : failed[0] ? (
         <div className="p-3">
-          <LoadError error={failed[0].error} onRetry={() => failed.forEach((q) => void q.refetch())} />
+          <LoadError focusTitle error={failed[0].error} onRetry={() => failed.forEach((q) => void q.refetch())} />
         </div>
       ) : pending ? (
         <p className="text-muted-foreground p-3 text-sm">{t("shell.loading")}</p>

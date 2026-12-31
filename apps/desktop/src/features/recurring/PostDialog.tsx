@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, type MemberDto, type OccurrenceDto, type RuleSplitDto, type TxRowDto } from "@mr-krabs/api-client";
 
-import { Field, controlClass } from "@/components/form/Field";
+import { DateInput } from "@/components/form/DateInput";
+import { Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
@@ -171,7 +172,7 @@ export function PostDialog({
                     <MoneyInput currency={occurrence.currency} value={amount} onChange={(e) => setAmount(e.target.value)} />
                   </Field>
                   <Field label={t("recurring.postDialog.date")} error={fieldMessage(t, fieldErrors.date)}>
-                    <input type="date" className={controlClass} value={date} onChange={(e) => setDate(e.target.value)} />
+                    <DateInput value={date} onChange={(e) => setDate(e.target.value)} />
                   </Field>
                 </div>
                 {accountsText && (

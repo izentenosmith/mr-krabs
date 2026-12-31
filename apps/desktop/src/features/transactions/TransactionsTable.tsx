@@ -7,6 +7,7 @@ import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-clien
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
+import { focusByKey } from "@/lib/focusByKey";
 import { cn } from "@/lib/utils";
 
 import { HiddenAccount } from "./HiddenAccount";
@@ -348,7 +349,7 @@ export function TransactionsTable({
     const attempt = (left: number) =>
       requestAnimationFrame(() => {
         const el = bodyRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
-        if (el) el.focus();
+        if (el) focusByKey(el);
         else if (left > 0) attempt(left - 1);
       });
     attempt(10);

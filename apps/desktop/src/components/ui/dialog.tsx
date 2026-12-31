@@ -60,6 +60,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   saving = false,
+  onKeyDown,
   ...props
 }: Omit<React.ComponentProps<typeof DialogPrimitive.Content>, "ref"> & {
   showCloseButton?: boolean
@@ -78,6 +79,10 @@ function DialogContent({
           className
         )}
         {...props}
+        onKeyDown={(e) => {
+          onKeyDown?.(e)
+          if (e.key === "Tab") requestAnimationFrame(revealFocus)
+        }}
         {...lock.handlers}
       >
         {children}
@@ -93,6 +98,12 @@ function DialogContent({
       </DialogPrimitive.Content>
     </DialogPortal>
   )
+}
+
+/** From the last control to the first, or back, Radix moves focus without scrolling (Design/DEC-1070). */
+function revealFocus() {
+  const el = document.activeElement
+  if (el?.closest("[data-slot=dialog-body]")) el.scrollIntoView?.({ block: "nearest" })
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {

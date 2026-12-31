@@ -18,6 +18,7 @@ import type {
 } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { DateInput } from "@/components/form/DateInput";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { useRefusedFocus } from "@/components/form/useRefusedFocus";
@@ -515,7 +516,7 @@ export function RuleEditor({
               {t(freq === "weekly" ? "recurring.editor.weeklyHint" : "recurring.editor.dayHint")}
             </p>
             <Field label={t("recurring.editor.nextDate")} error={err("startDate")}>
-              <input type="date" {...register("startDate")} className={controlClass} />
+              <DateInput {...register("startDate")} />
             </Field>
             <Field
               label={t("recurring.editor.window")}
