@@ -163,6 +163,8 @@ pub enum SyncError {
     Storage,
 }
 
+// Proposed, for M8 and the owner to approve with slice 5's other changes of this contract, before
+// their PR: "remembers two things", which was "one thing", the latest change ever sent.
 /// What the network needs from the engine of one Mac.
 ///
 /// Except for [`position`](Self::position), calls block, and each is one database transaction.

@@ -802,6 +802,59 @@ fn a_hidden_part_that_goes_as_a_deletion_only_was_not_sent() {
     assert_eq!(may_have(&a, &b, &rows), [true, true, false]);
 }
 
+/// The contract: the same `peer_state` gives the same bytes. The first call writes the record that
+/// the second one reads, whether the deleted rows had been sent before or not.
+#[test]
+fn a_batch_with_deletions_is_the_same_once_the_record_is_written() {
+    let (a, b) = pair();
+    let share = |id: &str, entry: &str| {
+        a.write(
+            "entry_share",
+            id,
+            &format!(
+                "INSERT INTO entry_share (id,entry_id,member_id,amount_minor,currency_code,hlc,\
+                 hlc_device) VALUES ('{id}','{entry}','m1',1000,'CLP',0,'')"
+            ),
+        );
+    };
+    let count = || a.int("SELECT count(*) FROM sync_sent");
+    let delete = |entry: &str| a.set("journal_entry", entry, "deleted = 1");
+
+    a.expense("seen", "open");
+    a.expense("never", "open");
+    delete("never");
+    a.expense("hidden", "closed");
+    share("s1", "hidden");
+    a.leg("gone", "hidden", Some("closed"), -500);
+    a.set("posting", "gone", "deleted = 1");
+    assert_eq!(count(), 0);
+    let first = join(&a, &b, MAX_BATCH_ROWS).unwrap();
+    assert!(count() > 0, "the first call writes it");
+    assert_eq!(join(&a, &b, MAX_BATCH_ROWS).unwrap(), first);
+    let version = a.store.schema_version().unwrap();
+    b.merge(&Payload::decode(&first.bytes, version).unwrap())
+        .unwrap();
+
+    // Later, one that was sent and one that never was.
+    delete("seen");
+    a.expense("new", "closed");
+    share("s2", "new");
+    delete("new");
+    a.expense("alive", "open");
+    let before = count();
+    let next = a.batch(&b).unwrap();
+    assert!(count() > before, "and so does this one");
+    assert_eq!(a.batch(&b).unwrap(), next);
+    let sent = Payload::decode(&next.bytes, version).unwrap();
+    let entries: Vec<&str> = sent.groups.iter().map(|g| g.rows[0].id.as_str()).collect();
+    for entry in ["seen", "new", "alive"] {
+        assert!(
+            entries.contains(&entry),
+            "{entry} is in the batch: {entries:?}"
+        );
+    }
+}
+
 #[test]
 fn what_was_sent_is_forgotten_with_the_mac_or_with_every_pairing() {
     let (a, b) = pair();
