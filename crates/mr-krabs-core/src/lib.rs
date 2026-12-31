@@ -22,6 +22,8 @@ pub mod import_enrich;
 mod import_mappings;
 pub mod import_match;
 mod import_names;
+mod import_opening;
+mod import_places;
 mod import_prepare;
 mod import_read;
 mod import_review;

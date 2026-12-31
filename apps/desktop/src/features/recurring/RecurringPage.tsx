@@ -418,7 +418,7 @@ export function RecurringPage() {
         ) : sinceNotAvailable ? (
           <NotAvailable />
         ) : since.isError ? (
-          <LoadError error={since.error} onRetry={() => void since.refetch()} />
+          <LoadError focusTitle error={since.error} onRetry={() => void since.refetch()} />
         ) : (
           <Loading />
         )}
@@ -442,7 +442,7 @@ export function RecurringPage() {
         ) : rulesNotAvailable ? (
           <NotAvailable />
         ) : rules.isError ? (
-          <LoadError error={rules.error} onRetry={() => void rules.refetch()} />
+          <LoadError focusTitle error={rules.error} onRetry={() => void rules.refetch()} />
         ) : (
           <Loading />
         )}

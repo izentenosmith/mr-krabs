@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use mrk_domain::card;
 use mrk_domain::{
-    AccountInfo, BalanceRow, DomainError, LedgerContext, LegStatus, NewTx, Posting, StoredLeg,
-    account_balances, ensure_unlocked, plan_update, validate_civil_date,
+    AccountInfo, BalanceRow, DomainError, LedgerContext, LegStatus, NewTx, OpeningBalance, Posting,
+    StoredLeg, account_balances, ensure_unlocked, plan_update, validate_civil_date,
 };
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, PostingRow, Write};
@@ -178,7 +178,12 @@ impl App {
     }
 
     pub fn account_archive(&mut self, id: String) -> Result<AccountDto, ApiError> {
-        command("account_archive", || self.set_archived(&id, true))
+        command("account_archive", || {
+            let account = self.set_archived(&id, true)?;
+            // A workbook's label that goes there needs another one.
+            self.close_workbooks();
+            Ok(account)
+        })
     }
 
     /// Brings back this account only: a linked USD section archived on its own stays archived.
@@ -358,6 +363,18 @@ impl App {
         };
         let postings = self.store.entry_postings(&entry.id)?;
         Ok(Some(StoredOpening { entry, postings }))
+    }
+
+    /// The account's live opening balance.
+    pub(crate) fn opening_of(&self, id: &str) -> Result<Option<OpeningBalance>, ApiError> {
+        let opening = self.stored_opening(id)?.and_then(|s| s.live());
+        let opening = opening.map(|o| {
+            Ok(OpeningBalance {
+                amount: o.amount,
+                date: o.date.parse().map_err(ApiError::internal)?,
+            })
+        });
+        opening.transpose()
     }
 
     /// Balance of every account with a counted leg (no SQL aggregation, rule 3).

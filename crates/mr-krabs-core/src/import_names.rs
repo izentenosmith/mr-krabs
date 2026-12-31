@@ -23,6 +23,10 @@ impl App {
     pub(crate) fn unknown_categories(&self, id: &str) -> Result<Vec<UnknownCategoryDto>, ApiError> {
         use ImportDecision as D;
         let review = self.review_to_change(id)?;
+        // A workbook's labels are matched on its page.
+        if review.batch.workbook_year.is_some() {
+            return Ok(Vec::new());
+        }
         let profile = self.format_of(&review)?;
         let is_remembered = profile.is_some_and(|p| remembers(&p, &review));
         let mut names: Vec<UnknownCategoryDto> = Vec::new();
@@ -151,6 +155,9 @@ impl App {
         input: &ImportCategoryResolveInput,
     ) -> Result<ImportRowsChangeDto, ApiError> {
         let review = self.review_to_change(&input.batch_id)?;
+        if review.batch.workbook_year.is_some() {
+            return Err(refused("batchId", FieldReason::NotAllowed));
+        }
         let key = normalize_name(&input.name);
         let has_name = |r: &&mrk_store::ImportRowRow| {
             let name = r.source_category.as_ref();
@@ -199,7 +206,7 @@ impl App {
         self.store.write(|w| {
             w.set_import_name(&batch.id, &key, &meanings)?;
             let profile_id = batch.profile_id.as_deref();
-            let preparer = self.preparer(&review.account.id, profile_id, Some(&batch.id))?;
+            let preparer = self.preparer(self.places(batch)?, profile_id, Some(&batch.id))?;
             for old in &on_sides {
                 let mut row = (*old).clone();
                 row.category_source = None;
@@ -216,7 +223,7 @@ impl App {
 
 /// Whether the format keeps the names of this review (DEC-509).
 fn remembers(profile: &ImportProfileRow, review: &OpenReview) -> bool {
-    profile.scope != "household" || review.account.visibility == "shared_full"
+    profile.scope != "household" || review.default_account.visibility == "shared_full"
 }
 
 /// The same on every Mac (ADR-0008), so that a name remembered on two of them is one.

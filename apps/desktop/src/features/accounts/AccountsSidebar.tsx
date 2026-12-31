@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useLinkProps } from "@tanstack/react-router";
 import type { AccountSummaryDto, MemberDto, View } from "@mr-krabs/api-client";
 
+import { RetryButton } from "@/components/RetryButton";
 import { Button } from "@/components/ui/button";
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
@@ -70,6 +71,14 @@ export function AccountsSidebar({
     return member && initials ? { member, initial: initials.get(id)! } : undefined;
   };
 
+  // The rows it shows push it down, and Chromium alone follows it: it stays in view while it has focus.
+  const archivedButton = useRef<HTMLButtonElement>(null);
+  const count = state.status === "ready" ? state.accounts.length : 0;
+  useLayoutEffect(() => {
+    const button = archivedButton.current;
+    if (button && button === document.activeElement) button.scrollIntoView?.({ block: "nearest" });
+  }, [count, showArchived]);
+
   return (
     <section
       ref={section}
@@ -106,9 +115,7 @@ export function AccountsSidebar({
           <ErrorAlert>
             <p>{t(errorCopyKey(state.code))}</p>
           </ErrorAlert>
-          <Button variant="outline" size="sm" onClick={onRetry}>
-            {t("shell.retry")}
-          </Button>
+          <RetryButton size="sm" focusTitle onClick={onRetry} />
         </div>
       )}
       {state.status === "ready" && state.accounts.length === 0 && (
@@ -137,6 +144,7 @@ export function AccountsSidebar({
       <Button
         variant="ghost"
         size="sm"
+        ref={archivedButton}
         className="text-muted-foreground self-start"
         onClick={onToggleArchived}
       >

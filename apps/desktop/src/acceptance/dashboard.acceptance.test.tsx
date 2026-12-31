@@ -560,6 +560,8 @@ describe("X-214: a cut group name in Gastos por grupo shows a tooltip (DEC-247, 
     const link = await screen.findByRole("link", { name: `${long}, ver gastos de noviembre 2026` });
     const row = link.closest("tr")!;
     expect(row.querySelector("[title]")).toBeNull();
+    // The name cuts itself: a cell that clips too would cut the link's focus ring (MASTER §5, X-1049).
+    expect(link.closest("th")).not.toHaveClass("overflow-hidden");
     fireEvent.mouseOver(leafWith(long, row));
     expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
     fireEvent.mouseLeave(row);

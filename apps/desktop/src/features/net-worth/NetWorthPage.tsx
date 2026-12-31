@@ -119,7 +119,7 @@ export function NetWorthPage() {
   );
   const alert =
     netWorth.isError && !notAvailable ? (
-      <LoadError error={netWorth.error} onRetry={() => void netWorth.refetch()} retryRef={retry} />
+      <LoadError focusTitle error={netWorth.error} onRetry={() => void netWorth.refetch()} retryRef={retry} />
     ) : null;
 
   const createAccount = async (input: AccountInput) => {

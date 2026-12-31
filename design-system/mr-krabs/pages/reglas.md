@@ -158,7 +158,8 @@ one "Descripción contiene «{texto}»" condition for each text and the category
   quedan las categorías que asocies al importar."; Sugerencias ignoradas: "No has ignorado ninguna sugerencia." The first with
   `Inbox`, the other two as one `text-sm text-muted-foreground` line.
 - **Not yet available:** the Hourglass block in the card; "Nueva regla" disabled.
-- **Load error:** `ErrorAlert` with an outline "Reintentar" in the card.
+- **Load error:** `ErrorAlert` with an outline "Reintentar" in the card; "Nueva regla" is disabled, as while it
+  loads *(approved, Design/DEC-1071)*.
 - **A rule whose category or account was archived:** the sentence adds "Archivada" (`Archive`) after its name and
   "No se aplica hasta que la edites." in `text-xs text-muted-foreground`.
 - **`?rule=` that no longer exists:** the page shows with `toast.error` "Esa regla ya no existe."
@@ -248,7 +249,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | archived | Archivada | Archived |
 | archived rule | No se aplica hasta que la edites. | It isn't applied until you edit it. |
 | rule gone | Esa regla ya no existe. | That rule no longer exists. |
-| archived value | Está archivada; elige otra opción | It is archived; choose another option |
+| archived value | Está archivada; elige otra opción | It's archived; choose another option |
 | status values | Liquidado / Pendiente | Cleared / Pending |
 | apply installments | {n} compras en cuotas no se pueden cambiar. | {n} purchases in installments can't be changed. |
 | apply note / status | Nota: {antes} → {después} / Estado: {antes} → {después} | Note: {before} → {after} / Status: {before} → {after} |

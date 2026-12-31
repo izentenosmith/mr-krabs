@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 import type { MemberDto, TxDetailDto, TxEditDetailsInput } from "@mr-krabs/api-client";
 
+import { DateInput } from "@/components/form/DateInput";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { useRefusedFocus } from "@/components/form/useRefusedFocus";
@@ -94,7 +95,7 @@ export function DetailsForm({
   const { form, refused } = useRefusedFocus(formState.isSubmitting);
   const err = (field: keyof DetailsDraft) => fieldMessage(t, formState.errors[field]?.message);
   const saving = formState.isSubmitting;
-  useEffect(() => onBusy(saving), [saving, onBusy]);
+  useLayoutEffect(() => onBusy(saving), [saving, onBusy]);
   useEffect(() => {
     if (!start.categoryId) setError("categoryId", { type: "server", message: "errors.field.archived" });
     // It replaced the form that had focus.
@@ -136,7 +137,7 @@ export function DetailsForm({
             <span className="tabular-nums">{detail.amount.display}</span>
           </Fixed>
           <Field label={t("tx.form.date")} error={err("date")}>
-            <input type="date" {...register("date")} className={controlClass} />
+            <DateInput {...register("date")} />
           </Field>
         </div>
         <Field label={t("tx.form.description")} error={err("description")}>

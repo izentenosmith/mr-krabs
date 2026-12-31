@@ -21,7 +21,8 @@ pub(super) fn as_answers(given: Given) -> HeadingAnswers {
 pub(super) fn list_of(bytes: &[u8], year: i16, answers: &HeadingAnswers) -> WorkbookHeadings {
     let mut spent = Spent::default();
     let file = open_bytes(bytes, "xlsx", &mut spent).expect("it opens");
-    let list = file.workbook_headings(year, Currency::CLP, answers, &mut spent);
+    let go_on = &mut |_| ControlFlow::Continue(());
+    let list = file.workbook_headings(year, Currency::CLP, answers, &mut spent, go_on);
     list.expect("its headings")
 }
 
@@ -453,6 +454,36 @@ fn workbook_ac43_nothing_is_read_without_an_answer_for_each_heading() {
     let answers = as_answers(&[(NONE, NOT), ("planta", OUT)]);
     let read = read_exactly(&bytes(&own), YEAR, &answers);
     assert_eq!(read.err(), changed);
+}
+
+/// F202, F212: the list can be stopped before each sheet, like a reading.
+#[test]
+fn workbook_ac49_listing_the_headings_can_be_stopped() {
+    let file = open_bytes(&bytes(&all_year(&[light()])), "xlsx", &mut Spent::default()).unwrap();
+    for last in 1..=12 {
+        let mut seen = 0;
+        let stop = &mut |_| {
+            seen += 1;
+            match seen == last {
+                true => ControlFlow::Break(()),
+                false => ControlFlow::Continue(()),
+            }
+        };
+        let none = HeadingAnswers::new();
+        let list = file.workbook_headings(YEAR, Currency::CLP, &none, &mut Spent::default(), stop);
+        assert_eq!((list.err(), seen), (Some(ReadError::Stopped), last));
+    }
+}
+
+/// Two names that only differ past the longest description are one label.
+#[test]
+fn workbook_ac09_a_label_is_no_longer_than_a_description() {
+    let long = |end: &str| &*Box::leak(format!("{}{end}", "ñ".repeat(500)).into_boxed_str());
+    let on = |name, day| line(name, &[(day, "10")]);
+    let sheets = all_year(&[heading("GASTOS"), on(long("a"), 1), on(long("b"), 2)]);
+    let read = read(&sheets, &[("gastos", OUT)]);
+    assert_eq!(labels(&read), [known(long(""), SheetPart::Expense)]);
+    assert_eq!(read.rows.len(), 24);
 }
 
 #[test]
@@ -911,7 +942,6 @@ fn workbook_ac48_nothing_is_lost_without_a_word() {
 /// A formula is kept once for each cell that copies it, and a name is looked at word by word.
 #[test]
 fn workbook_ac15_long_formulas_and_long_names_are_no_work() {
-    let start = std::time::Instant::now();
     let long = "$C$1*".repeat(9_000)
         + &(1..3_000)
             .map(|n| format!("B{}*", n * 2))
@@ -930,14 +960,15 @@ fn workbook_ac15_long_formulas_and_long_names_are_no_work() {
     parts.insert(april.into(), xml);
     let bytes = zipped(&parts);
     let answers = as_answers(&[("gastos", OUT), (NONE, OUT)]);
-    let read = read_exactly(&bytes, YEAR, &answers).expect("a workbook").0;
-    assert_eq!(read.rows.len(), 18_002);
-
     let words = "GASTOS ".repeat(14_000);
     let many = year(|_| vec![heading(&words), light()]);
-    let list = list_of(&super::bytes(&many), YEAR, &HeadingAnswers::new());
+    let many = super::bytes(&many);
+    let (read, list) = within(30, || {
+        let read = read_exactly(&bytes, YEAR, &answers);
+        (read, list_of(&many, YEAR, &HeadingAnswers::new()))
+    });
+    assert_eq!(read.expect("a workbook").0.rows.len(), 18_002);
     assert_eq!(list.headings[0].proposed, Some(OUT));
-    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }
 
 // ─── the probe ───

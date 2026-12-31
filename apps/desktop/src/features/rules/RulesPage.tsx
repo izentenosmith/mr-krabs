@@ -263,7 +263,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       ) : section === "ignored" ? (
         <IgnoredSection />
       ) : (
-        <SectionCard queries={[rules, ...data.queries]}>
+        <SectionCard focusTitle queries={[rules, ...data.queries]}>
           {() =>
             !rules.data?.length ? (
               <div className="text-muted-foreground flex flex-col items-center gap-2 p-8 text-center">

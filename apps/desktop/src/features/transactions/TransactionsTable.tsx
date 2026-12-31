@@ -7,6 +7,7 @@ import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-clien
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
+import { focusByKey } from "@/lib/focusByKey";
 import { cn } from "@/lib/utils";
 
 import { HiddenAccount } from "./HiddenAccount";
@@ -348,7 +349,7 @@ export function TransactionsTable({
     const attempt = (left: number) =>
       requestAnimationFrame(() => {
         const el = bodyRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
-        if (el) el.focus();
+        if (el) focusByKey(el);
         else if (left > 0) attempt(left - 1);
       });
     attempt(10);
@@ -428,7 +429,8 @@ export function TransactionsTable({
                   GRID,
                   "absolute inset-x-0 h-9 items-center border-b px-3",
                   // Every row can take focus (↑ ↓), so every row shows the ring (MASTER §5, F40).
-                  "focus-visible:ring-focus-ring outline-none focus-visible:ring-[3px]",
+                  // Reached with Tab, it stops below the sticky header, ring included.
+                  "focus-visible:ring-focus-ring scroll-mt-10 outline-none focus-visible:ring-[3px]",
                   editable && "hover:bg-accent cursor-pointer",
                 )}
                 style={{ transform: `translateY(${item.start - scrollMargin}px)` }}

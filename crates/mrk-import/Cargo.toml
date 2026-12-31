@@ -30,6 +30,7 @@ log.workspace = true
 mrk-fixtures.workspace = true
 pretty_assertions.workspace = true
 proptest.workspace = true
+rustix.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]
