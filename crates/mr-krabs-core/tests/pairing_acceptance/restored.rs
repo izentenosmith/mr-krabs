@@ -21,6 +21,32 @@ fn is_shut(mac: &Mac, door: &Door, key: &mrk_net::StaticKey, air: &Air) {
     assert_eq!(air.said_in(ms(800)), Vec::<Vec<u8>>::new());
 }
 
+/// M7's slice 11, criterion 2. The id that a restore retires stays in the list of Macs, and isn't one
+/// this Mac was paired with. The second restore finds it in the replaced database.
+#[test]
+fn restore_join_ac02_only_a_mac_that_was_paired_is_asked_to_pair_again() {
+    let air = Air::new();
+    for is_paired in [false, true] {
+        let (first, new) = two(&format!("rj-ac02-{is_paired}"), &air);
+        if is_paired {
+            pair(&first, &new);
+        }
+        let backup = first.backup();
+        new.service.close();
+        for time in ["first", "second"] {
+            let old = first.device();
+            first.restore(&backup);
+            assert!(first.device() != old, "{is_paired}, {time}: the same id");
+            assert_eq!(
+                first.raw().must_pair_again().unwrap(),
+                is_paired,
+                "{time} restore"
+            );
+            first.has_status(if is_paired { pair_again() } else { alone() });
+        }
+    }
+}
+
 #[test]
 fn ac07_a_restored_mac_says_pair_again_and_keeps_its_ledger() {
     let air = Air::new();
