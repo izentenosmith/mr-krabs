@@ -9,7 +9,7 @@ import App from "@/App";
 import { rulesQuery } from "@/features/rules/queries";
 import i18n from "@/i18n";
 
-import { renderApp, testQueryClient } from "./harness";
+import { afterTurns, renderApp, testQueryClient } from "./harness";
 import { api, applyRow, db, deferred, mapping, money, preview, resetApi, rule, stored, txDetail } from "./m5-rules-fixtures";
 import { choose, condition, dialogGone, menuItem, names, newRule, openRules, pick, pickCategory, rowOf, ruleName, save, type } from "./m5-rules-screen";
 
@@ -240,9 +240,13 @@ describe("F5, F18: the focused row over 50 rules", () => {
 });
 
 describe("the offer in Transacciones", () => {
+  // sonner keeps a dismissed toast 200 ms, and a stalled worker loses the 1 s of `waitFor` with the
+  // app right (X-577). A turn takes 1 ms or more, so these are enough for sonner's.
+  const inTurns = <T,>(query: () => T) => afterTurns(query, 300);
+  const closed = () => inTurns(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const change = async (categoryId: string) => {
-    fireEvent.click(await screen.findByRole("row", { name: /COMPRA 1234 LIDER/ }));
-    const d = within(await screen.findByRole("dialog"));
+    fireEvent.click(await inTurns(() => screen.getByRole("row", { name: /COMPRA 1234 LIDER/ })));
+    const d = within(await inTurns(() => screen.getByRole("dialog")));
     type(d.getByLabelText("Categoría"), categoryId);
     save(d);
   };
@@ -279,11 +283,11 @@ describe("the offer in Transacciones", () => {
   it("F10: the next change takes the earlier offer away", async () => {
     renderApp("/transactions");
     await change("c-food");
-    await screen.findByRole("button", { name: "Crear regla" });
-    await dialogGone();
+    await inTurns(() => screen.getByRole("button", { name: "Crear regla" }));
+    await closed();
     api.rule.propose.mockResolvedValueOnce({ texts: ["LIDER"], categoryId: "c-pharma", scope: "household", isCovered: true });
     await change("c-pharma");
-    await waitFor(() => expect(offer()).not.toBeInTheDocument());
+    await inTurns(() => expect(offer()).not.toBeInTheDocument());
   });
 
   // sonner drops a dismissed toast some frames later, and with it one shown meanwhile under its id.
@@ -308,12 +312,12 @@ describe("the offer in Transacciones", () => {
     api.tx.delete.mockResolvedValue(null);
     renderApp("/transactions");
     await change("c-food");
-    await screen.findByRole("button", { name: "Crear regla" });
-    await dialogGone();
+    await inTurns(() => screen.getByRole("button", { name: "Crear regla" }));
+    await closed();
     api.tx.get.mockResolvedValue({ ...txDetail, categoryId: "c-food" });
-    fireEvent.click(await screen.findByRole("row", { name: /COMPRA 1234 LIDER/ }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: button }));
-    await waitFor(() => expect(offer()).not.toBeInTheDocument());
+    fireEvent.click(await inTurns(() => screen.getByRole("row", { name: /COMPRA 1234 LIDER/ })));
+    fireEvent.click(within(await inTurns(() => screen.getByRole("dialog"))).getByRole("button", { name: button }));
+    await inTurns(() => expect(offer()).not.toBeInTheDocument());
     expect(api.rule.propose).toHaveBeenCalledTimes(1);
   });
 

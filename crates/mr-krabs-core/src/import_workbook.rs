@@ -325,7 +325,7 @@ impl App {
             run.advance(done)?;
             preparer.prepare(row)?;
         }
-        self.keep_new_review(&run, input.replaces_batch_id.as_deref(), |w| {
+        self.keep_new_review(&run, &batch.id, input.replaces_batch_id.as_deref(), |w| {
             w.insert_import_batch(&batch)?;
             w.insert_import_rows(&rows)?;
             w.insert_import_labels(&batch.id, &prepared.labels)?;

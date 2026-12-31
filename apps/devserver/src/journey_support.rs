@@ -1,6 +1,6 @@
-//! What the journeys (JRN-1, JRN-2, JRN-3, JRN-200) share: a database file in a temp directory,
-//! the devserver as `main` builds it on that file, and `POST /api/invoke/<command>` over the
-//! router.
+//! What the journeys (JRN-1, JRN-2, JRN-3, JRN-200, JRN-500, JRN-502) share: a database file in a
+//! temp directory, the devserver as `main` builds it on that file, and `POST /api/invoke/<command>`
+//! over the router.
 
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -91,4 +91,32 @@ pub fn minor(m: &Value) -> i64 {
     str_of(m, "minor")
         .parse()
         .unwrap_or_else(|_| panic!("minor is not an integer in {m}"))
+}
+
+pub fn list(v: &Value) -> &Vec<Value> {
+    v.as_array().unwrap_or_else(|| panic!("no list: {v}"))
+}
+
+pub async fn input(app: &Router, command: &str, input: Value) -> Value {
+    post(app, command, json!({ "input": input })).await
+}
+
+pub async fn query(app: &Router, command: &str, query: Value) -> Value {
+    post(app, command, json!({ "query": query })).await
+}
+
+/// Creates what `command` creates, and gives its id.
+pub async fn create(app: &Router, command: &str, fields: Value) -> String {
+    str_of(&input(app, command, fields).await, "id").to_owned()
+}
+
+pub async fn onboard(app: &Router) {
+    let home = json!({ "name": "Casa", "myName": "Yo", "baseCurrency": "CLP" });
+    input(app, "household_create", home).await;
+}
+
+pub fn write(dir: &TempDir, name: &str, bytes: &[u8]) -> String {
+    let path = dir.0.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path.to_str().unwrap().to_owned()
 }

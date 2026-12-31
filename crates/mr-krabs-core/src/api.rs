@@ -1333,8 +1333,8 @@ pub struct CardSummaryDto {
     pub linked: Option<CardSectionDto>,
     pub excluded: Vec<ExcludedDto>,
     pub converted: Vec<ConvertedDto>,
-    /// Installment plans with installments due after `asOf`'s month, the linked section's
-    /// included (X-102), next due first.
+    /// Installment plans with installments still to pay on `asOf` (one is until its due day has
+    /// passed), the linked section's included (X-102), next due first.
     pub plans: Vec<CardPlanDto>,
 }
 
