@@ -1744,7 +1744,8 @@ fn opens_hidden_account(conn: &Connection, rows: &[Row], sender: Viewer<'_>) -> 
 /// This Mac's row as it is compared with `theirs`. What the other Mac isn't told never loses to it,
 /// and never answers for the date it came with: two answers would tell when it changed. A value
 /// they were told, such as no link, loses as they were told it. So does a card's link that they
-/// aren't told of, to one they give it: it is replaced, as if there had been none (DEC-793).
+/// aren't told of, to one they give it: it is replaced, as if there had been none (DEC-793,
+/// DEC-1700).
 fn only_told(mine: &Row, shown: &Row, theirs: &Row, me: &str) -> Row {
     let mut told = mine.clone();
     for (name, field) in &mut told.fields {
