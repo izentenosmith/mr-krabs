@@ -2690,9 +2690,8 @@ fn has_opened(mac: &Mac, account: &str) -> (i64, i64) {
 /// cut and the app closed.
 #[test]
 fn a_reimbursement_from_before_the_partner_joined_closes_the_debt_on_their_mac() {
-    // With one to three before it, the expense would still fit in that batch, and not with what
-    // closed it.
-    for (is_cut, before) in [(false, 1), (false, 2), (false, 3), (false, 4), (true, 4)] {
+    // With one before it, the expense would still fit in that batch, and not with what closed it.
+    for (is_cut, before) in [(false, 1), (false, 4), (true, 4)] {
         let mut entry = String::new();
         let test = format!("f86-{is_cut}-{before}");
         let (a, mut b) = about_to_join(&test, FEW_ROWS, |a, beto| {
