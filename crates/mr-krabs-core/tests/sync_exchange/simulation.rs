@@ -562,8 +562,16 @@ impl World {
                     "SELECT id FROM journal_entry WHERE kind = 'settlement' AND deleted = 0 \
                      ORDER BY id",
                 );
-                if let Some(id) = pick(paid, at) {
-                    mac.delete(&id);
+                // Without one it makes one, for a later step to delete.
+                match pick(paid, at) {
+                    Some(id) => mac.delete(&id),
+                    None => self.edit(
+                        on,
+                        &Edit::Pay {
+                            amount: 900,
+                            hidden: true,
+                        },
+                    ),
                 }
             }
             Edit::Buy { hidden } => {
