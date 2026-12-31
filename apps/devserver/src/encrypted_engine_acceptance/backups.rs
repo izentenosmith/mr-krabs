@@ -406,6 +406,73 @@ async fn a_restore_ends_the_pairing_in_the_encrypted_file_that_goes_live() {
     assert_eq!(status, json!({ "pairedMac": null, "problem": "pairAgain" }));
 }
 
+/// Criterion 23 (X-932). The engine can give a page that fails its check as zeros, with no error.
+/// Where that is a page of a table, SQLite sees that it is damaged. The last page of a long text
+/// has nothing that SQLite checks, so there the zeros would go into the backup as if they were data.
+#[tokio::test]
+async fn a_damaged_page_makes_the_backup_fail_and_leaves_no_file() {
+    let long = "texto-largo-sintetico ".repeat(500);
+    let f = fixture_with("e1-damaged", Some(KEY)).await;
+    let (dir, db) = (f.dir, f.db);
+    drop((f.app, f.core));
+    let store = open(&db, Some(KEY)).unwrap();
+    let sql = "INSERT INTO local_setting (key, value) VALUES ('e1-largo', ?1)";
+    store.connection().execute(sql, [&long]).unwrap();
+    let last_page = |table: &str, kind: &str| {
+        let sql = format!(
+            "SELECT pageno FROM dbstat WHERE name = '{table}' AND pagetype = '{kind}'
+             ORDER BY path DESC LIMIT 1"
+        );
+        text(&store, &sql).parse::<usize>().unwrap()
+    };
+    let of_a_table = last_page("journal_entry", "leaf");
+    let of_a_text = last_page("local_setting", "overflow");
+    store.close().unwrap();
+    let whole = std::fs::read(&db).unwrap();
+
+    for (what, page) in [
+        ("whole", None),
+        ("table", Some(of_a_table)),
+        ("text", Some(of_a_text)),
+    ] {
+        let mut bytes = whole.clone();
+        if let Some(page) = page {
+            bytes[(page - 1) * 4096 + 100] ^= 1;
+        }
+        let place = dir.0.join(what);
+        let folder = place.join("copies");
+        std::fs::create_dir_all(&folder).unwrap();
+        let data = place.join("data");
+        std::fs::create_dir(&data).unwrap();
+        let live = data.join("mrkrabs.sqlite");
+        std::fs::write(&live, bytes).unwrap();
+
+        let app = serve(&live, Some(KEY));
+        let input = json!({ "folder": folder.display().to_string(), "passphrase": PASS });
+        let (status, answer) = call(&app, "backup_create", json!({ "input": input })).await;
+        let last = post(&app, "backup_status", json!({})).await["lastBackup"].clone();
+        assert_eq!(strays(&data), Vec::<String>::new(), "{what}");
+        if page.is_some() {
+            assert_eq!(
+                status,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{what}: {answer}"
+            );
+            assert_eq!(answer["code"], "INTERNAL", "{what}");
+            assert_eq!(files(&folder).len(), 0, "{what}: a file was left");
+            assert_eq!(last, Value::Null, "{what}: it counts as a backup");
+            continue;
+        }
+        // The contrast: undamaged, it has the whole text.
+        assert_eq!(status, StatusCode::OK, "{what}: {answer}");
+        let (_, plain) = payload(&folder.join(str_of(&answer, "fileName")));
+        let path = place.join("decrypted.sqlite");
+        std::fs::write(&path, plain).unwrap();
+        let sql = "SELECT value FROM local_setting WHERE key = 'e1-largo'";
+        assert!(text(&open(&path, None).unwrap(), sql) == long, "{what}");
+    }
+}
+
 /// Set in the child process that [`no_log_error_or_panic_holds_the_key`] starts.
 const LOG_CHILD: &str = "MRK_E1_LOG_CAPTURE";
 
