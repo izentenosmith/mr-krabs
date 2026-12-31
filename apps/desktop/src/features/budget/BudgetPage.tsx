@@ -4,9 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Info } from "lucide-react";
-import { api, ApiError, type BudgetMatrixDto, type View } from "@mr-krabs/api-client";
+import { api, type BudgetMatrixDto, type View } from "@mr-krabs/api-client";
 
-import { ErrorAlert } from "@/components/ErrorAlert";
+import { LoadError } from "@/components/LoadError";
 import { LockedButton } from "@/components/LockedButton";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
@@ -17,12 +17,11 @@ import { PeriodStepper } from "@/components/report/PeriodStepper";
 import { GridPage } from "@/components/treegrid/GridRegion";
 import { ReportGrid, type ReportGridColumn, type ReportGridHandle } from "@/components/report/ReportGrid";
 import type { ReportGridInputRow, ReportGridSummaryRow } from "@/components/report/reportGridRows";
-import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useLens } from "@/features/lens/lens";
 import { useShownMonth } from "@/features/period/usePeriod";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { errorCopyKey, failureState } from "@/lib/api-errors";
+import { failureState } from "@/lib/api-errors";
 import { useToday } from "@/lib/civilDay";
 import { addMonths, monthOf, monthParts } from "@/lib/period";
 
@@ -34,7 +33,7 @@ import {
   type MatrixRowData,
 } from "./matrixColumns";
 import { usePlannedEdit, type CloseReason, type CommitResult } from "./usePlannedEdit";
-import { copiedMessage, writeFailure } from "./writeOutcome";
+import { copiedMessage, planFailure, writeFailure } from "./writeOutcome";
 
 const DIGIT = /^[0-9]$/;
 
@@ -98,7 +97,7 @@ export function BudgetPage() {
       try {
         await api.budget.set({ period: month, categoryId, scope: scopeOf(sentIn), amount });
       } catch (raw) {
-        const f = writeFailure(raw, t);
+        const f = planFailure(raw, t);
         // Its matrix is gone (another lens): the message is a toast, no input reopens (R7).
         if (f.kind === "invalid" && sentIn === lensNow.current) return { status: "invalid", message: f.message };
         if (f.kind === "notAvailable") notAvailableToast(t);
@@ -233,14 +232,7 @@ export function BudgetPage() {
       )}
       {failure && !notAvailable && (
         // A failed load, or a failed refetch above the matrix it leaves in place (F3).
-        <div className="flex flex-col items-start gap-3">
-          <ErrorAlert>
-            <p>{t(errorCopyKey(ApiError.from(matrix.error).code))}</p>
-          </ErrorAlert>
-          <Button variant="outline" onClick={() => void matrix.refetch()}>
-            {t("shell.retry")}
-          </Button>
-        </div>
+        <LoadError focusTitle error={matrix.error} onRetry={() => void matrix.refetch()} />
       )}
       {notAvailable ? (
         <NotAvailable className="justify-center rounded-lg border p-8" />

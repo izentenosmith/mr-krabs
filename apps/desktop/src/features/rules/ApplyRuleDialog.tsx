@@ -132,6 +132,7 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
   return (
     <Dialog open onOpenChange={(open) => open || busy || onClose()}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         className="sm:max-w-2xl"

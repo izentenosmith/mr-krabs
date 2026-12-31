@@ -5,6 +5,7 @@ import { z } from "zod";
 import { useTranslation } from "react-i18next";
 import type { FxRateInput } from "@mr-krabs/api-client";
 
+import { DateInput } from "@/components/form/DateInput";
 import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { useRefusedFocus } from "@/components/form/useRefusedFocus";
@@ -81,7 +82,7 @@ export function RateDialog({
   return (
     // A write in flight cannot be closed (MASTER §7.3 R4).
     <Dialog open onOpenChange={(open) => busy || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={busy} showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>
             {edit
@@ -98,7 +99,7 @@ export function RateDialog({
               </div>
             ) : (
               <Field label={t("rates.fieldDate")} error={err("date")}>
-                <input type="date" className={controlClass} {...register("date")} />
+                <DateInput {...register("date")} />
               </Field>
             )}
             <div data-field className="flex flex-col gap-1.5">

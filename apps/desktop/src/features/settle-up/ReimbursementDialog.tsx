@@ -8,6 +8,7 @@ import type { AccountDto, ReceivableDto, ReimbursementInput } from "@mr-krabs/ap
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { DateInput } from "@/components/form/DateInput";
 import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
@@ -89,6 +90,7 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
   return (
     <Dialog open onOpenChange={(open) => busy || onOpenChange(open)}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         onCloseAutoFocus={onCloseAutoFocus}
@@ -153,7 +155,7 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
               </select>
             </Field>
             <Field label={t("settleUp.date")} error={err("date")}>
-              <input type="date" className={controlClass} {...register("date")} />
+              <DateInput {...register("date")} />
             </Field>
             <Field label={t("settleUp.description")} error={err("description")}>
               <input

@@ -158,7 +158,8 @@ one "Descripción contiene «{texto}»" condition for each text and the category
   quedan las categorías que asocies al importar."; Sugerencias ignoradas: "No has ignorado ninguna sugerencia." The first with
   `Inbox`, the other two as one `text-sm text-muted-foreground` line.
 - **Not yet available:** the Hourglass block in the card; "Nueva regla" disabled.
-- **Load error:** `ErrorAlert` with an outline "Reintentar" in the card.
+- **Load error:** `ErrorAlert` with an outline "Reintentar" in the card; "Nueva regla" is disabled, as while it
+  loads *(approved, Design/DEC-1071)*.
 - **A rule whose category or account was archived:** the sentence adds "Archivada" (`Archive`) after its name and
   "No se aplica hasta que la edites." in `text-xs text-muted-foreground`.
 - **`?rule=` that no longer exists:** the page shows with `toast.error` "Esa regla ya no existe."

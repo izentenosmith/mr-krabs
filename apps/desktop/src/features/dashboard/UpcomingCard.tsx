@@ -100,8 +100,8 @@ export function UpcomingCard() {
       className="bg-card flex flex-col gap-3 rounded-lg border p-4"
     >
       <h2 className="text-base font-semibold">
-        {t("upcoming.title")}
-        <span className="text-muted-foreground ml-2 text-sm font-normal">{t("upcoming.days", { n: UPCOMING_DAYS })}</span>
+        {t("upcoming.title")}{" "}
+        <span className="text-muted-foreground text-sm font-normal">{t("upcoming.days", { n: UPCOMING_DAYS })}</span>
       </h2>
       {failed && <LoadError error={upcoming.error} retryRef={retry} onRetry={() => void upcoming.refetch()} />}
       {swapped ? null : notAvailable ? (

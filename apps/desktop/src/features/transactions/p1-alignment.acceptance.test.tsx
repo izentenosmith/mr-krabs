@@ -94,6 +94,7 @@ function renderPage(props: Partial<TransactionsPageProps> = {}) {
       <Toaster />
     </QueryClientProvider>,
   );
+  return client;
 }
 type Scope = ReturnType<typeof within>;
 const button = (name: string, d: Scope = screen as unknown as Scope) => d.getByRole("button", { name });
@@ -291,11 +292,19 @@ describe("5 · the total line's message goes with the line (Design/DEC-1016 rule
   it("a refusal that arrives once the line is gone still says the save failed", async () => {
     const answer = deferred<never>();
     api.tx.create.mockReturnValue(answer.promise);
-    renderPage();
+    const client = renderPage();
     const d = await shared();
     fireEvent.click(button("Guardar", d));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalled());
+    // The form is locked while it saves (MASTER §7.3 R4), so the line goes by the account: it became the household's.
     fireEvent.click(d.getByRole("radio", { name: "Transferencia" }));
+    // Still a Gasto. Not read from the radio: jsdom unchecks the whole group on a cancelled press, browsers don't.
+    expect(d.queryByLabelText("Desde")).toBeNull();
+    expect(d.getByLabelText("Categoría")).toBeInTheDocument();
+    expect(line(d)).toBeInTheDocument();
+    api.account.list.mockResolvedValue([account("a1", "Corriente Prueba", "checking", "$1"), home, card]);
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(within(d.getByRole("group", { name: "Partes" })).queryByRole("status")).toBeNull());
     await act(async () => answer.reject(new ApiError("VALIDATION", "x", { split: "errors.field.missing" })));
     expect(await d.findByText("Revisa los datos ingresados.")).toBeInTheDocument();
     expect(d.queryByText(mismatch)).toBeNull();
