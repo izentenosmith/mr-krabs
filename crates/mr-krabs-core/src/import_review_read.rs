@@ -282,7 +282,7 @@ impl App {
             dto.checks = self.checks(batch)?;
             dto.totals_exclude_payments =
                 self.totals_exclude_payments(batch, context, dto.checks.as_deref())?;
-            dto.warnings = self.warnings(batch, context, shown, openings)?;
+            dto.warnings = self.warnings(batch, shown, openings)?;
             let blocked = self.blocked_accounts(batch, context, shown)?;
             dto.can_commit &= blocked.is_empty();
             dto.warnings.extend(blocked);
@@ -406,7 +406,6 @@ impl App {
     fn warnings(
         &self,
         batch: &ImportBatchRow,
-        context: &Context,
         rows: &[Shown<'_>],
         openings: &[OpeningChange],
     ) -> Result<Vec<ImportWarningDto>, ApiError> {

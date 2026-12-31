@@ -44,6 +44,12 @@ export type AccountDto = {
 	 *  (DEC-201 Q5); `null` on every account the user creates.
 	 */
 	systemRole: AccountSystemRole | null,
+	/**
+	 *  Only its owner corrects what is on it (DEC-759): new transactions still go in, and a
+	 *  workbook doesn't take it (DEC-589).
+	 *  Always sent; optional in TS only so accounts built by hand need not spell it.
+	 */
+	ownerOnly?: boolean,
 };
 
 /**
@@ -1539,6 +1545,12 @@ export type ImportWarningCode =
  *  `rowIds` are the transfers that go there, none for the review's own.
  */
 "account_archived" | 
+/**
+ *  The same for an account that a workbook doesn't take any more, because only its owner
+ *  corrects it (DEC-593). `accountIds` is empty when this Mac doesn't have it now: one
+ *  warning for all of those, so that it doesn't say how many they are.
+ */
+"account_owner_only" | 
 /**  A workbook moves the opening balances of `accountIds`. */
 "opening_balance_changes";
 
@@ -2784,7 +2796,12 @@ export type UndoBlockReason = "reconciled" |
 /**  `participantName` already paid back their share. */
 "reimbursed" | 
 /**  It uses an account this Mac doesn't have now (REQ-705). */
-"account_hidden";
+"account_hidden" | 
+/**
+ *  Only its owner corrects what is on its account, `accountId` (DEC-759). Not said beside
+ *  `account_hidden`.
+ */
+"owner_only";
 
 /**  A transaction that keeps the import from being undone (DEC-502 Q4). */
 export type UndoBlockerDto = {
@@ -2793,6 +2810,11 @@ export type UndoBlockerDto = {
 	description: string,
 	reason: UndoBlockReason,
 	participantName: string | null,
+	/**
+	 *  Of `owner_only`, while this Mac has the account; else `null`.
+	 *  Always sent; optional in TS only so rows built by hand need not spell it.
+	 */
+	accountId?: string | null,
 };
 
 /**
