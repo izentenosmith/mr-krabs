@@ -71,6 +71,8 @@ pub async fn stage(app: &Router, mut confirmed: Value, account: &str) -> Value {
 pub async fn open(app: &Router, book: &Value, wallet: &str) -> Value {
     let labels: Vec<Value> = list(&book["labels"])
         .iter()
+        // The savings have no amounts this year.
+        .filter(|l| l["rowCount"] != 0)
         .map(|l| {
             let category = category_of(str_of(l, "name"));
             let is_food = category.starts_with("expense.food");
@@ -163,7 +165,8 @@ fn check_months(now: &BTreeMap<String, Value>) {
     }
 }
 
-/// Each row of the file is one transaction, and each note is its transaction's.
+/// Each row of the file is one transaction, with nothing else but an opening balance, and each note
+/// is its transaction's.
 async fn check_rows(app: &Router, batch: &Value, year: &HouseholdYear, new: Vec<Value>) {
     let day = |month: i8, day: i8| format!("2026-{month:02}-{day:02}");
     let by_text = |mut rows: Vec<Value>| {
@@ -175,7 +178,9 @@ async fn check_rows(app: &Router, batch: &Value, year: &HouseholdYear, new: Vec<
         let date = day(r.month, r.day);
         json!([date, r.label, "expense", category, -r.amount_minor])
     });
-    assert_eq!(by_text(new), by_text(wanted.collect()));
+    // And the opening balance of the account that had none, as the review said.
+    let opening = json!(["2026-01-01", "", "opening_balance", null, 27_607_038]);
+    assert_eq!(by_text(new), by_text(wanted.chain([opening]).collect()));
 
     let mut notes = Vec::new();
     for row in rows(app, batch).await {
