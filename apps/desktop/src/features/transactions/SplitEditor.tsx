@@ -181,8 +181,8 @@ export function SplitEditor(props: SplitEditorProps) {
         </p>
       )}
 
-      {/* 256px of rows; the padding, given back by the margin, keeps their focus rings whole. */}
-      <div className={cn("grid gap-2", rows.length > ROWS_BEFORE_SCROLL && "-m-1 max-h-66 scroll-py-3 overflow-y-auto p-1")}>
+      {/* The padding, outside the height and given back by the margin, keeps their focus rings whole. */}
+      <div className={cn("grid gap-2", rows.length > ROWS_BEFORE_SCROLL && "-m-1 box-content max-h-64 scroll-py-3 overflow-y-auto p-1")}>
         {rows.map((r) => (
           <div
             key={r.key}

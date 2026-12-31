@@ -70,7 +70,7 @@ it("Partes: past six people the list that scrolls leaves room on its four sides"
       preview={{ status: "empty" }}
     />,
   );
-  // The margin gives the padding back and the height counts it: the rows stay where they were.
+  // The margin gives the padding back and the height leaves it out: the rows stay where they were.
   const list = screen.getByRole("group", { name: "Persona 0" }).parentElement;
-  expect(list).toHaveClass("overflow-y-auto", "-m-1", "p-1", "max-h-66", "scroll-py-3");
+  expect(list).toHaveClass("overflow-y-auto", "-m-1", "p-1", "box-content", "max-h-64", "scroll-py-3");
 });
