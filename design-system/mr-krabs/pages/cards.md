@@ -105,7 +105,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
   Q4's today's rate is the latest rate on or before today, DEC-100 Q3); **no rate** "Sin tasa
   hasta hoy: no está incluida en el cupo utilizado." + "Agregar tasas" link (budget.md
   notes). The UI never infers the state from amounts.
-- **Cuotas pendientes:** a `Card` with a table (`text-[13px]`, rows 36px, amounts right-aligned
+- **Cuotas pendientes:** a `Card` with a table (`text-table`, rows 36px, amounts right-aligned
   `tabular-nums`) of the card's installment plans with installments still due, **including
   those of its linked USD section** (their amounts in USD, as received), in Rust's order (next
   due first). *(approved, M4/DEC-115; a requirement on K1's plan list)* Columns: **Compra** (description, then the purchase date `text-xs

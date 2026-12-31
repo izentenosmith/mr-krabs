@@ -35,9 +35,7 @@ export function AccountDialog({
   const [accountId, setAccountId] = useState(startsOn);
   const [isMissing, setMissing] = useState(false);
   const [refused, setRefused] = useState(refusal);
-  const all = useFileAccounts(accountId);
-  const offered = current ? all.offered.filter((a) => a.account.currency === current.currency) : all.offered;
-  const accounts = { ...all, offered, account: offered.find((a) => a.account.id === accountId)?.account, hasNone: offered.length === 0 };
+  const accounts = useFileAccounts(accountId, current?.currency);
   const field = refused?.fields?.accountId;
   const error = isMissing
     ? t("import.columns.pickAccount")

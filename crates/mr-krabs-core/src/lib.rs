@@ -38,6 +38,7 @@ mod import_workbook;
 mod imports;
 mod key_store;
 mod members;
+mod one_copy;
 mod peers;
 mod recurring;
 mod reports;
@@ -55,6 +56,7 @@ mod sync_service;
 mod transactions;
 mod upcoming;
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -68,6 +70,7 @@ pub use fake_chip::FakeChip;
 pub use import_control::{ImportControl, ImportRun};
 pub use import_read::IMPORT_REFUSAL_KEYS;
 pub use key_store::{ChipKeyStore, KeyStore, KeyStoreError, StoredKey};
+pub use one_copy::{AlreadyOpenMessage, OpenAloneError, already_open_message};
 pub use sealed_file::{Backups, FileError, SealedFile};
 pub use sync_service::{Machine, SyncNetwork, SyncService};
 
@@ -80,6 +83,8 @@ pub struct App {
     today: Option<mrk_domain::recurring::Date>,
     imports: ImportControl,
     peers: Arc<peers::Peers>,
+    /// Keeps other copies out ([`App::open_alone`]). After `store`, so that it is released last.
+    lock: Option<File>,
 }
 
 impl App {
@@ -103,6 +108,7 @@ impl App {
             today: None,
             imports: ImportControl::default(),
             peers: Arc::default(),
+            lock: None,
         };
         app.reload_peers();
         Ok(app)

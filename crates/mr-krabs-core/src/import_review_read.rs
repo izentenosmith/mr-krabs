@@ -244,19 +244,37 @@ fn warning(code: ImportWarningCode) -> ImportWarningDto {
     }
 }
 
+/// The accounts whose opening balance a workbook changes.
+fn opening_balance_changes(openings: &[OpeningChange]) -> Option<ImportWarningDto> {
+    let changed = openings.iter().filter(|c| c.is_one());
+    let account_ids: Vec<String> = changed.map(|c| c.account_id.clone()).collect();
+    (!account_ids.is_empty()).then(|| ImportWarningDto {
+        account_ids,
+        ..warning(ImportWarningCode::OpeningBalanceChanges)
+    })
+}
+
 impl App {
     pub(crate) fn import_batch_dto(&self, id: &str) -> Result<ImportBatchDto, ApiError> {
         let batch = self.batch(id)?;
         let (rows, context) = self.rows_in_context(&batch)?;
-        self.shown_batch_dto(&batch, &context, &show_all(&rows, &context)?)
+        let shown = show_all(&rows, &context)?;
+        let is_open = batch.workbook_year.is_some() && batch.status == wire(ImportStatus::Staged);
+        let openings = match is_open {
+            true => self.opening_changes(&context, &shown)?,
+            false => Vec::new(),
+        };
+        self.shown_batch_dto(&batch, &context, &shown, &openings)
     }
 
-    /// The same, for who already has the rows that the review shows.
+    /// The same, for who already has the rows that the review shows, and what they do to the
+    /// opening balances: nothing, but for an open workbook's.
     pub(crate) fn shown_batch_dto(
         &self,
         batch: &ImportBatchRow,
         context: &Context,
         shown: &[Shown<'_>],
+        openings: &[OpeningChange],
     ) -> Result<ImportBatchDto, ApiError> {
         let mut dto = batch_dto(batch, context, shown)?;
         if dto.status == ImportStatus::Staged {
@@ -264,7 +282,7 @@ impl App {
             dto.checks = self.checks(batch)?;
             dto.totals_exclude_payments =
                 self.totals_exclude_payments(batch, context, dto.checks.as_deref())?;
-            dto.warnings = self.warnings(batch, context, shown)?;
+            dto.warnings = self.warnings(batch, context, shown, openings)?;
             let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
             dto.can_commit &= !dto.warnings.iter().any(is_archived);
             let changes =
@@ -389,10 +407,11 @@ impl App {
         batch: &ImportBatchRow,
         context: &Context,
         rows: &[Shown<'_>],
+        openings: &[OpeningChange],
     ) -> Result<Vec<ImportWarningDto>, ApiError> {
         let mut warnings = Vec::new();
         if batch.workbook_year.is_some() {
-            warnings.extend(self.opening_balance_changes(context, rows)?);
+            warnings.extend(opening_balance_changes(openings));
         } else {
             warnings.extend(self.workbook_months(rows)?);
             if let Some(account_id) = &batch.account_id {
@@ -401,21 +420,6 @@ impl App {
         }
         warnings.extend(self.archived_accounts(context, rows)?);
         Ok(warnings)
-    }
-
-    /// The accounts whose opening balance a workbook changes.
-    fn opening_balance_changes(
-        &self,
-        context: &Context,
-        rows: &[Shown<'_>],
-    ) -> Result<Option<ImportWarningDto>, ApiError> {
-        let changes = self.opening_changes(context, rows)?;
-        let changed = changes.into_iter().filter(OpeningChange::is_one);
-        let account_ids: Vec<String> = changed.map(|c| c.account_id).collect();
-        Ok((!account_ids.is_empty()).then(|| ImportWarningDto {
-            account_ids,
-            ..warning(ImportWarningCode::OpeningBalanceChanges)
-        }))
     }
 
     /// Months of the file that a workbook already brought.
