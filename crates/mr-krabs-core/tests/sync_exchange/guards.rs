@@ -2311,9 +2311,8 @@ fn an_amount_that_was_over_the_limit_here_doesnt_stop_the_partners_words() {
     set_amount(&a, &entry, MAX_AMOUNT_MINOR + 1);
     let over = MAX_AMOUNT_MINOR + 1;
     a.exec(&format!("UPDATE budget_line SET amount_minor = {over}"));
-    let words = json!({ "description": "feria" });
     b.tick();
-    b.ok("tx_edit_details", details(&b, &entry, words));
+    b.edit(&entry, json!({ "description": "feria" }));
     let into = json!({ "id": food(), "mergeIntoId": super::mac::delivery() });
     b.ok("category_delete", json!({ "input": into }));
     assert_eq!(try_push(&b, &a).err(), None);
@@ -2915,6 +2914,10 @@ fn two_hundred_and_forty_accounts_for_the_partner_fit_with_their_opening_balance
     let to = b.twin("f87-way-out-to");
     to.take(&without, &batch_without).unwrap();
     assert_eq!((to.int(opened), has_opened(&to, &more)), (240, (1, 0)));
+    // Then that it was removed goes too, as it does when a cut batch had brought it (F129).
+    assert_eq!(try_push(&without, &to).err(), None);
+    let live = format!("{opened} AND deleted = 0");
+    assert_eq!((to.int(opened), to.int(&live)), (241, 240));
     assert!(without.batch_for(&to, &to.hello_for(&without)).is_none());
     b.take(&a, &batch).unwrap();
     assert_eq!(b.int(opened), 240);
