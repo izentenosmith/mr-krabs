@@ -9,7 +9,7 @@ import { CutText } from "@/components/CutText";
 import { FormError } from "@/components/form/FormError";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { LockedButton } from "@/components/LockedButton";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
@@ -132,9 +132,10 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
   return (
     <Dialog open onOpenChange={(open) => open || busy || onClose()}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
-        className="flex max-h-[calc(100vh-2rem)] flex-col sm:max-w-2xl"
+        className="sm:max-w-2xl"
         onCloseAutoFocus={onCloseAutoFocus}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
@@ -142,11 +143,11 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
         }}
       >
         <DialogHeader>
-          <DialogTitle ref={title} tabIndex={-1} className="leading-tight break-words outline-none">
+          <DialogTitle ref={title} tabIndex={-1} className="break-words outline-none">
             {t("rules.apply.title", { name })}
           </DialogTitle>
         </DialogHeader>
-        <div ref={body} aria-busy={preview.isPending || undefined} className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1 text-sm">
+        <DialogBody ref={body} aria-busy={preview.isPending || undefined} className="gap-3 text-sm">
           {asked > 0 && (
             // A new one each time, so it is announced again.
             <ErrorAlert key={asked}>
@@ -178,7 +179,7 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
           ) : (
             <p className="text-muted-foreground">{t("shell.loading")}</p>
           )}
-        </div>
+        </DialogBody>
         <FormError code={failure?.code} messageKey={failure?.messageKey} />
         <DialogFooter className="sm:items-center">
           {data && !nothing && (
@@ -215,7 +216,7 @@ function ApplyRow({ row, names, checked, onToggle }: { row: RuleApplyRowDto; nam
   const noMemo = t("rules.apply.noMemo");
   return (
     <label className="grid grid-cols-[1rem_6rem_minmax(0,1fr)_auto] items-start gap-x-3 p-2">
-      <input type="checkbox" checked={checked} onChange={onToggle} className="accent-primary mt-0.5 size-4" />
+      <input type="checkbox" checked={checked} onChange={onToggle} className="mt-0.5 size-4" />
       <span className="whitespace-nowrap tabular-nums">{dayShortYear(row.date)}</span> <CutText>{row.description}</CutText>{" "}
       <span className="text-right whitespace-nowrap tabular-nums">{row.amount.display}</span>{" "}
       <span className="text-muted-foreground col-span-2 col-start-3 text-xs break-words">

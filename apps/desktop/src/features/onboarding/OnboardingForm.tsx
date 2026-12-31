@@ -8,6 +8,7 @@ import type { HouseholdInput } from "@mr-krabs/api-client";
 import { LockedButton } from "@/components/LockedButton";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { requiredText } from "@/components/form/required";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
@@ -37,8 +38,10 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: { name: "", myName: "", baseCurrency: "CLP" },
   });
+  const { form, refused } = useRefusedFocus(isSubmitting);
 
   const submit = handleSubmit(async (values) => {
     try {
@@ -49,8 +52,9 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
       });
     } catch (err) {
       applyServerErrors(err, setError, { name: "name", myName: "myName", baseCurrency: "baseCurrency" });
+      refused();
     }
-  });
+  }, refused);
 
   // Once the household exists the app takes this screen's place, and Comenzar goes with its focus:
   // the page's title takes it (MASTER §7.3 R11 d).
@@ -68,7 +72,7 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
         <img src="/favicon.png" alt="" className="mb-4 size-10" />
         <h1 className="text-xl font-semibold">{t("onboarding.title")}</h1>
         <p className="text-muted-foreground mt-1 text-sm">{t("onboarding.description")}</p>
-        <form onSubmit={submit} noValidate className="mt-6 flex flex-col gap-4">
+        <form ref={form} onSubmit={submit} noValidate className="mt-6 flex flex-col gap-4">
           <Field label={t("onboarding.householdName")} error={fieldMessage(t, errors.name?.message)}>
             <input className={controlClass} autoComplete="off" {...register("name")} />
           </Field>
@@ -88,20 +92,9 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
             </select>
           </Field>
           <FormError code={errors.root?.server?.type?.toString()} />
-          {/* The locked button takes no pointer events, so a second press lands here: it must not
-              take focus away (R4). */}
-          <div onMouseDown={(e) => isSubmitting && e.preventDefault()}>
-            <LockedButton
-              type="submit"
-              className="w-full"
-              locked={isSubmitting}
-              aria-busy={isSubmitting || undefined}
-              // WebKit gives a pressed button no focus. `detail` is 0 for Enter in a field, which keeps it.
-              onClick={(e) => e.detail > 0 && e.currentTarget.focus()}
-            >
-              {t("onboarding.submit")}
-            </LockedButton>
-          </div>
+          <LockedButton type="submit" className="w-full" locked={isSubmitting} aria-busy={isSubmitting || undefined}>
+            {t("onboarding.submit")}
+          </LockedButton>
         </form>
       </div>
     </main>

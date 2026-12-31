@@ -135,14 +135,13 @@ export function DashboardPage() {
   // Data first: a failed refetch keeps what is on screen (F4) and says so above it (F49).
   const cashFlowAlert =
     cashFlow.isError && !cashFlowNotAvailable ? (
-      <LoadError error={cashFlow.error} onRetry={() => void cashFlow.refetch()} retryRef={retry} />
+      <LoadError focusTitle error={cashFlow.error} onRetry={() => void cashFlow.refetch()} retryRef={retry} />
     ) : null;
   const spendingNotAvailable = spending.isError && isNotImplemented(spending.error);
   const cashFlowHeading = (
-    <h3 className="text-base font-semibold">
-      {t("dashboard.cashFlow")}
-      <span className="text-muted-foreground ml-2 text-sm font-normal">{windowText}</span>
-    </h3>
+    <h2 className="text-base font-semibold">
+      {t("dashboard.cashFlow")} <span className="text-muted-foreground text-sm font-normal">· {windowText}</span>
+    </h2>
   );
 
   return (
@@ -209,10 +208,10 @@ export function DashboardPage() {
 
       <Section busy={spending.isFetching && !spending.isPending}>
         <div className="flex items-center gap-3">
-          <h3 className="text-base font-semibold">
-            {t("dashboard.spending")}
-            <span className="text-muted-foreground ml-2 text-sm font-normal">{names.inText(month)}</span>
-          </h3>
+          <h2 className="text-base font-semibold">
+            {t("dashboard.spending")}{" "}
+            <span className="text-muted-foreground text-sm font-normal">· {names.inText(month)}</span>
+          </h2>
           {members.length > 1 && (
             <>
               <label htmlFor="spending-member" className="sr-only">
@@ -222,7 +221,7 @@ export function DashboardPage() {
                 id="spending-member"
                 value={member?.id ?? ""}
                 onChange={(e) => setMemberId(e.target.value || undefined)}
-                className="border-input focus-visible:ring-ring/50 ml-auto h-8 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
+                className="border-input focus-visible:ring-focus-ring ml-auto h-8 rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px]"
               >
                 <option value="">{t("dashboard.memberAll")}</option>
                 <MemberOptions members={members} />
@@ -231,7 +230,7 @@ export function DashboardPage() {
           )}
         </div>
         {spending.isError && !spendingNotAvailable && (
-          <LoadError error={spending.error} onRetry={() => void spending.refetch()} />
+          <LoadError focusTitle error={spending.error} onRetry={() => void spending.refetch()} />
         )}
         {spending.data ? (
           <>

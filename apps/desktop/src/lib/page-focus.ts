@@ -1,9 +1,9 @@
 /**
- * MASTER §7.3 R11 d / R13: the page title (`main h2`) takes focus without a ring when the
+ * MASTER §7.3 R11 d / R13: the page title (`main h1`) takes focus without a ring when the
  * element that had focus disappears or content navigates. Never the body.
  */
 export function focusPageTitle(options?: FocusOptions) {
-  const title = document.querySelector<HTMLElement>("main h2");
+  const title = document.querySelector<HTMLElement>("main h1");
   if (!title) return;
   if (!title.hasAttribute("tabindex")) title.setAttribute("tabindex", "-1");
   title.classList.add("focus-visible:outline-hidden", "outline-hidden");

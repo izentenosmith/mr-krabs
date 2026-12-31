@@ -4,6 +4,7 @@
 //! transactions and derived balances. The full model described in `docs/03-data-model.md`
 //! grows here milestone by milestone.
 
+mod backup;
 pub mod balance;
 pub mod budget;
 pub mod card;
@@ -14,6 +15,7 @@ pub mod fx;
 mod fx_exchange;
 pub mod import_match;
 pub mod ledger;
+mod opening;
 pub mod recurring;
 pub mod report;
 pub mod rules;
@@ -22,6 +24,7 @@ pub mod suggest;
 pub mod upcoming;
 pub mod words;
 
+pub use backup::backup_reminder_due;
 pub use balance::{BalanceRow, account_balances};
 pub use budget::{
     BudgetChange, BudgetError, parse_budget_amount, plan_copy, plan_set, validate_period,
@@ -42,6 +45,7 @@ pub use entry::{
 };
 pub use fx_exchange::{FxExchange, fx_exchange_legs};
 pub use ledger::{DomainError, EntryKind, Leg, Posting, classify, validate_balanced};
+pub use opening::{OpeningBalance, OpeningMove, opening_after, opening_without};
 pub use report::{
     AccountKind, BudgetMatrix, BudgetMode, CalendarRow, CashFlow, CashFlowLine, CashFlowMonth,
     CategoryTree, Cell, Excluded, MatrixMonth, MatrixRow, MatrixTotal, MonthCalendar, NetWorth,

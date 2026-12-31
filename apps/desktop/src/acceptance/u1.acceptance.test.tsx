@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { toast } from "sonner";
 import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
 
+import i18n from "@/i18n";
 import { afterTurns, renderApp, testQueryClient, withHousehold } from "./harness";
 
 const api = vi.hoisted(() => ({
@@ -231,7 +232,10 @@ describe("U1 Categories page", () => {
     // Comida passes Transporte (Ocio, archived, is counted but not visible): index 2.
     fireEvent.keyDown(comida, { key: "ArrowDown", altKey: true });
     await waitFor(() => expect(api.category.move).toHaveBeenCalledWith({ id: "c", parentId: null, index: 2 }));
-    expect(await screen.findByText("Comida: posición 2 de 2")).toBeInTheDocument();
+    const heard = await screen.findByText("Comida: posición 2 de 2");
+    await act(() => i18n.changeLanguage("en")); // F8: it follows the language
+    expect(heard).toHaveTextContent("Comida: position 2 of 2");
+    await act(() => i18n.changeLanguage("es-CL"));
 
     // Transporte passes Comida upwards: index 0.
     const transporte = rowOf("Transporte");
@@ -306,7 +310,7 @@ describe("U1 Categories page", () => {
     expect(g.queryByRole("rowheader", { name: /^Ocio/ })).not.toBeInTheDocument();
 
     await showArchived();
-    expect(page().getByRole("button", { name: "Ocultar archivadas" })).toHaveAttribute("aria-pressed", "true");
+    expect(page().getByRole("button", { name: "Ocultar archivadas" })).not.toHaveAttribute("aria-pressed");
     expect(screen.getByRole("rowheader", { name: "Ocio Archivada" })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "Cine Archivada" })).toBeInTheDocument();
     // No Plus or Pencil on archived rows; Enter on the name does nothing.
@@ -1303,7 +1307,11 @@ describe("U1 Categories page — iteration 2 remediation", () => {
     fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Frutas" } });
     fireEvent.click(d.getByRole("button", { name: "Crear" }));
     await waitFor(() => expect(api.category.create).toHaveBeenCalled());
-    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    const cancel = d.getByRole("button", { name: "Cancelar" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true"); // R4, DEC-1005: it keeps focus, so never native `disabled`
+    act(() => cancel.focus());
+    fireEvent.click(cancel);
+    expect(cancel).toHaveFocus();
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.getByRole("dialog", { name: "Nueva categoría" })).toBeInTheDocument();
     await act(async () => c.reject(new ApiError("CONFLICT", "x")));
@@ -1644,7 +1652,11 @@ describe("U1 Categories page — rename results and pickers (DEC-57, DEC-58, X-2
     if (command === "create") fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Frutas" } });
     fireEvent.click(d.getByRole("button", { name: submit }));
     await waitFor(() => expect(api.category[command]).toHaveBeenCalled());
-    expect(d.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    const cancel = d.getByRole("button", { name: "Cancelar" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true"); // R4, DEC-1005: it keeps focus, so never native `disabled`
+    act(() => cancel.focus());
+    fireEvent.click(cancel);
+    expect(cancel).toHaveFocus();
     fireEvent.keyDown(dialog, { key: "Escape" });
     fireEvent.pointerDown(document.body);
     expect(screen.getByRole("dialog", { name: title })).toBe(dialog);

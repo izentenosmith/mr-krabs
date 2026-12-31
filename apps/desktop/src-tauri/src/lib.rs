@@ -1,8 +1,9 @@
 //! Tauri shell: windowing, OS paths and command wiring only (ADR-0002).
 //! Every command deserializes its input, delegates to `mr_krabs_core`, and returns.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use mr_krabs_core::api::{AccountChangeDto, JoinCodeInput, PairingDto, SyncStatusDto};
 use mr_krabs_core::api::{
     AccountDetailDto, AccountDto, AccountInput, AccountListQuery, AccountSummaryDto, BootstrapDto,
     BreakdownDto, BudgetCellDto, BudgetCopyInput, BudgetMatrixDto, BudgetMatrixQuery,
@@ -11,7 +12,9 @@ use mr_krabs_core::api::{
     CategoryTreeQuery, CategoryUpdateInput, HouseholdDto, HouseholdInput, MonthCalendarQuery,
     NewTxInput, Page, SettingsDto, SpendingQuery, TxDetailDto, TxQuery, TxRowDto,
 };
-use mr_krabs_core::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
+use mr_krabs_core::api::{
+    BackupCreateInput, BackupDto, BackupRestoreInput, BackupStatusDto, RestoreDto,
+};
 use mr_krabs_core::api::{
     CardSummaryDto, CardSummaryQuery, FxImportInput, FxImportResultDto, FxRateDto, FxRateInput,
     FxRateQuery, InstallmentPreviewDto, InstallmentPreviewInput, NetWorthDto, NetWorthQuery,
@@ -25,20 +28,24 @@ use mr_krabs_core::api::{
     ImportMappingUpdateInput, ImportPreviewDto, ImportPreviewInput, ImportProfileDto,
     ImportProfileSaveInput, ImportProgressDto, ImportRowDto, ImportRowsChangeDto, ImportRowsQuery,
     ImportRowsShareInput, ImportRowsUpdateInput, ImportStageInput, ImportUndoDto, ImportUndoInput,
-    ImportUndoPreviewDto, ImportWorkbookDto, ImportWorkbookStageInput, ImportWorkbookUpdateInput,
-    RuleApplyDto, RuleApplyInput, RuleApplyPreviewDto, RuleApplyPreviewInput, RuleDto, RuleInput,
-    RuleMoveInput, RuleProposalDto, RuleProposeInput, RuleSaveDto, SuggestionIgnoreInput,
-    UnknownCategoryDto,
+    ImportUndoPreviewDto, ImportWorkbookDto, ImportWorkbookHeadingsDto,
+    ImportWorkbookHeadingsInput, ImportWorkbookStageInput, ImportWorkbookUpdateInput, RuleApplyDto,
+    RuleApplyInput, RuleApplyPreviewDto, RuleApplyPreviewInput, RuleDto, RuleInput, RuleMoveInput,
+    RuleProposalDto, RuleProposeInput, RuleSaveDto, SuggestionIgnoreInput, UnknownCategoryDto,
 };
 use mr_krabs_core::api::{
     MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
     ReimbursementInput, SettleUpDto, SettlementInput, SplitPreviewDto, SplitPreviewInput,
 };
 use mr_krabs_core::api::{TxEditDetailsInput, TxExportCsvDto, TxExportCsvInput};
-use mr_krabs_core::{ApiError, App, HealthDto, ImportControl, MoneyDto, MoneyInput};
-use tauri::{Emitter, Manager, State};
+use mr_krabs_core::{
+    ApiError, App, HealthDto, ImportControl, KeyStore, KeyStoreError, Machine, MoneyDto,
+    MoneyInput, OpenAloneError, StoredKey, SyncNetwork, SyncService, already_open_message,
+};
+use tauri::{Emitter, Manager, RunEvent, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-type Core = Mutex<App>;
+type Core = Arc<Mutex<App>>;
 
 fn with_core<T>(
     core: &State<'_, Core>,
@@ -453,6 +460,11 @@ fn backup_restore(
     with_core_mut(&core, |app| app.backup_restore(input))
 }
 
+#[tauri::command]
+fn backup_status(core: State<'_, Core>) -> Result<BackupStatusDto, ApiError> {
+    with_core(&core, App::backup_status)
+}
+
 // M5 (REQ-500): off the main thread, since reading or writing a large file takes seconds.
 
 #[tauri::command(async)]
@@ -495,6 +507,14 @@ fn import_stage(
     input: ImportStageInput,
 ) -> Result<ImportBatchDto, ApiError> {
     with_core_mut(&core, |app| app.import_stage(input))
+}
+
+#[tauri::command(async)]
+fn import_workbook_headings(
+    core: State<'_, Core>,
+    input: ImportWorkbookHeadingsInput,
+) -> Result<ImportWorkbookHeadingsDto, ApiError> {
+    with_core(&core, |app| app.import_workbook_headings(input))
 }
 
 #[tauri::command(async)]
@@ -685,6 +705,72 @@ fn import_cancel(imports: State<'_, ImportControl>) -> bool {
     imports.cancel()
 }
 
+#[tauri::command(async)]
+fn sync_pair_changes(core: State<'_, Core>) -> Result<Vec<AccountChangeDto>, ApiError> {
+    with_core(&core, App::sync_pair_changes)
+}
+
+#[tauri::command(async)]
+fn sync_pair_start(sync: State<'_, SyncService>) -> Result<PairingDto, ApiError> {
+    sync.pair_start()
+}
+
+#[tauri::command(async)]
+fn sync_join_start(sync: State<'_, SyncService>) -> Result<PairingDto, ApiError> {
+    sync.join_start()
+}
+
+#[tauri::command(async)]
+fn sync_unpair(sync: State<'_, SyncService>) -> Result<SyncStatusDto, ApiError> {
+    sync.unpair()
+}
+
+// The rest of pairing never waits for the app, the network or the key store.
+
+#[tauri::command]
+fn sync_status(sync: State<'_, SyncService>) -> SyncStatusDto {
+    sync.status()
+}
+
+#[tauri::command]
+fn sync_join_code(
+    sync: State<'_, SyncService>,
+    input: JoinCodeInput,
+) -> Result<PairingDto, ApiError> {
+    sync.join_code(input)
+}
+
+#[tauri::command]
+fn sync_join_confirm(sync: State<'_, SyncService>) -> Result<PairingDto, ApiError> {
+    sync.join_confirm()
+}
+
+#[tauri::command]
+fn sync_pairing(sync: State<'_, SyncService>) -> Option<PairingDto> {
+    sync.pairing()
+}
+
+#[tauri::command]
+fn sync_pair_cancel(sync: State<'_, SyncService>) -> Option<PairingDto> {
+    sync.pair_cancel()
+}
+
+/// No place for this Mac's key yet (REQ-804): a pairing ends before it begins.
+struct NoKeyStore;
+
+impl KeyStore for NoKeyStore {
+    fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
+        Err(KeyStoreError::Unavailable)
+    }
+    fn save(&self, _: &StoredKey) -> Result<(), KeyStoreError> {
+        Err(KeyStoreError::Unavailable)
+    }
+    /// It never has one.
+    fn delete(&self) -> Result<(), KeyStoreError> {
+        Ok(())
+    }
+}
+
 /// Daily-rotated local log file; no remote sink (docs/02-architecture.md). `RUST_LOG`
 /// overrides the default level. Never log amounts or descriptions at `info`.
 /// A logging failure must not stop the app from opening, so it is reported and skipped.
@@ -713,27 +799,60 @@ fn init_logging(dir: &std::path::Path) {
         .try_init();
 }
 
+/// Starts the log and opens the core on this Mac's data.
+fn open_core(app: &tauri::App) -> Result<App, OpenAloneError> {
+    init_logging(&app.path().app_log_dir().map_err(ApiError::internal)?);
+    let data_dir = app.path().app_data_dir().map_err(ApiError::internal)?;
+    App::open_alone(&mr_krabs_core::default_db_file(&data_dir))
+}
+
+/// Gives the open core to the commands.
+fn manage_core(app: &tauri::App, core: App) {
+    let imports = core.import_control();
+    let handle = app.handle().clone();
+    imports.on_progress(move |progress| {
+        // A missed step doesn't matter: the next one, or `import_progress`, tells.
+        let _ = handle.emit("import:progress", progress);
+    });
+    app.manage(imports);
+    let core: Core = Arc::new(Mutex::new(core));
+    let machine = Machine {
+        keys: Arc::new(NoKeyStore),
+        computer_name: String::new(),
+    };
+    app.manage(SyncService::new(core.clone(), machine, SyncNetwork::home()));
+    app.manage(core);
+}
+
+/// The system's message of a second copy; returns when it is closed. The plugin rules out the
+/// blocking call on the main thread because of the event loop, which isn't running yet.
+fn say_already_open(app: &tauri::App) {
+    let said = already_open_message(mac_language().as_deref());
+    app.dialog()
+        .message(said.message)
+        .title(said.title)
+        .buttons(MessageDialogButtons::OkCustom(said.button.into()))
+        .blocking_show();
+}
+
+/// The first of the languages chosen in the Mac's settings, such as `es-CL`.
+#[cfg(target_os = "macos")]
+fn mac_language() -> Option<String> {
+    let languages = objc2_foundation::NSLocale::preferredLanguages();
+    languages.iter().next().map(|tag| tag.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mac_language() -> Option<String> {
+    None
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         // `dialog_open_file` (docs/04 "Shell-only"): the file picker the rate CSV import uses
         // (Q-ui-fx-networth-2). The capability allows `open` only.
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            init_logging(&app.path().app_log_dir()?);
-            let data_dir = app.path().app_data_dir()?;
-            let core = App::open(&mr_krabs_core::default_db_file(&data_dir))?;
-            tracing::info!(version = env!("CARGO_PKG_VERSION"), "mr krabs started");
-            let imports = core.import_control();
-            let handle = app.handle().clone();
-            imports.on_progress(move |progress| {
-                // A missed step doesn't matter: the next one, or `import_progress`, tells.
-                let _ = handle.emit("import:progress", progress);
-            });
-            app.manage(imports);
-            app.manage(Mutex::new(core));
-            Ok(())
-        })
         // Keep in step with mr_krabs_core::commands::COMMANDS.
         .invoke_handler(tauri::generate_handler![
             app_health,
@@ -796,12 +915,14 @@ pub fn run() {
             tx_export_csv,
             backup_create,
             backup_restore,
+            backup_status,
             import_detect,
             import_preview,
             import_profile_list,
             import_profile_save,
             import_profile_delete,
             import_stage,
+            import_workbook_headings,
             import_workbook_stage,
             import_list,
             import_get,
@@ -832,7 +953,39 @@ pub fn run() {
             suggestion_restore,
             import_progress,
             import_cancel,
+            sync_status,
+            sync_pair_changes,
+            sync_pair_start,
+            sync_join_start,
+            sync_join_code,
+            sync_join_confirm,
+            sync_pairing,
+            sync_pair_cancel,
+            sync_unpair,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running Mr Krabs");
+    // Before `run`, which creates the window: a second copy never has one.
+    match open_core(&app) {
+        Ok(core) => manage_core(&app, core),
+        Err(OpenAloneError::AlreadyOpen) => {
+            tracing::info!("mr krabs is already open: this copy closes");
+            say_already_open(&app);
+            return;
+        }
+        Err(e) => panic!("error while opening Mr Krabs: {e}"),
+    }
+    app.run(|app, event| match event {
+        // The window is built by now, which the release's launch check takes this line to prove.
+        RunEvent::Ready => {
+            tracing::info!(version = env!("CARGO_PKG_VERSION"), "mr krabs started");
+        }
+        RunEvent::Exit => {
+            // The other Mac hears that this one goes. There is none if the app couldn't start.
+            if let Some(sync) = app.try_state::<SyncService>() {
+                sync.close();
+            }
+        }
+        _ => {}
+    });
 }

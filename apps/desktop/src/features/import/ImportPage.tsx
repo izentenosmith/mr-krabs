@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -25,6 +25,8 @@ import { ProgressBlock, StepAnnouncer } from "./ProgressBlock";
 import { importsQuery, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
 import { RetryArea } from "./RetryArea";
+import { useRowGone } from "./useRowGone";
+import { WorkbookDialog } from "./workbook/WorkbookDialog";
 
 type OpenDialog = { type: "discard"; batch: ImportBatchDto } | { type: "edit" | "delete"; format: ImportProfileDto };
 
@@ -58,12 +60,18 @@ export function ImportPage() {
 
   const choose = useRef<HTMLButtonElement>(null);
   const focusChoose = () => choose.current?.focus();
-  const { lists, focusRow } = useRowFocus();
-  const unfinishedFocus = useFocusAfterRefetch(useIds(unfinished), imports.dataUpdatedAt, focusRow);
-  const formatFocus = useFocusAfterRefetch(useIds(formats.data ?? NONE), formats.dataUpdatedAt, focusRow);
+  const { lists, focusRow } = useRowFocus(focusChoose);
+  const unfinishedIds = useIds(unfinished);
+  const formatIds = useIds(formats.data ?? NONE);
+  const unfinishedFocus = useFocusAfterRefetch(unfinishedIds, imports.dataUpdatedAt, focusRow);
+  const formatFocus = useFocusAfterRefetch(formatIds, formats.dataUpdatedAt, focusRow);
   // Only a committed row has a control: an undone one can't take focus.
   const undoable = useIds(useMemo(() => history.filter((b) => b.status === "committed"), [history]));
   const undoFocus = useFocusAfterRefetch(undoable, imports.dataUpdatedAt, (id) => undoable.includes(id) && focusRow(id));
+
+  const unfinishedGone = useRowGone(unfinishedIds, focusRow, focusChoose);
+  const undoableGone = useRowGone(undoable, focusRow, focusChoose);
+  const formatGone = useRowGone(formatIds, focusRow, focusChoose);
 
   // The import just recorded is the result of what the user pressed, so its button takes focus (R6).
   const landed = useRef<string | null>(null);
@@ -167,7 +175,7 @@ export function ImportPage() {
         <RetryArea isBusy={imports.isFetching || formats.isFetching} primary={choose}>
           {isEmpty && <StateBlock icon={Inbox} title={t("import.empty")} />}
           {unfinished.length > 0 && (
-            <ListSection title={t("import.unfinished")} query={imports}>
+            <ListSection title={t("import.unfinished")} query={imports} {...unfinishedGone}>
               <UnfinishedList
                 batches={unfinished}
                 lists={lists}
@@ -177,12 +185,12 @@ export function ImportPage() {
             </ListSection>
           )}
           {(imports.data === undefined || history.length > 0) && (
-            <ListSection title={t("import.history")} query={imports}>
+            <ListSection title={t("import.history")} query={imports} {...undoableGone}>
               <HistoryList batches={history} lists={lists} accountOf={accountOf} onUndo={(batch, opener) => running.openUndo(batch, undoSteps(batch, opener))} />
             </ListSection>
           )}
           {isFormatShown && (
-            <ListSection title={t("import.formats.title")} query={formats}>
+            <ListSection title={t("import.formats.title")} query={formats} {...formatGone}>
               <FormatList
                 formats={formats.data ?? NONE}
                 lists={lists}
@@ -194,6 +202,7 @@ export function ImportPage() {
         </RetryArea>
       )}
       <PdfDialogs onCancelled={focusChoose} />
+      <WorkbookDialog home="/import" onCancelled={focusChoose} />
       {dialog?.type === "discard" && (
         <ConfirmDialog
           title={t("import.discard.title")}
@@ -201,6 +210,7 @@ export function ImportPage() {
           cancelLabel={t("import.cancel")}
           submitLabel={t("import.discard.submit")}
           destructive
+          lock={lock}
           onCancel={close}
           onCloseAutoFocus={unfinishedFocus.onCloseAutoFocus}
           onConfirm={() => write(dialog.batch.id, () => api.import.discard(dialog.batch.id), t("import.gone"))}
@@ -235,10 +245,10 @@ export function ImportPage() {
 /** Ids that keep their identity while the list does. */
 const useIds = (items: readonly { id: string }[]) => useMemo(() => items.map((i) => i.id), [items]);
 
-function ListSection({ title, query, children }: { title: string; query: UseQueryResult; children: ReactNode }) {
+function ListSection({ title, query, children, ...focus }: { title: string; query: UseQueryResult; children: ReactNode } & Pick<HTMLAttributes<HTMLElement>, "onFocus" | "onBlur">) {
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-base font-semibold">{title}</h3>
+    <section {...focus} className="flex flex-col gap-2">
+      <h2 className="text-base font-semibold">{title}</h2>
       <SectionCard queries={[query]}>{() => children}</SectionCard>
     </section>
   );

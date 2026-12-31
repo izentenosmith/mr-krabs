@@ -424,10 +424,20 @@ impl Write<'_> {
         }
         for a in accounts {
             report.accounts_inserted += tx.execute(
-                "INSERT INTO account (id, name, kind, currency_code, scope, visibility, sort_order, hlc, hlc_device)
-                 VALUES (?1, ?2, ?3, ?4, 'household', 'shared_full', ?5, ?6, ?7)
+                "INSERT INTO account (id, name, kind, currency_code, scope, visibility, sort_order,
+                                      created_by_member_id, hlc, hlc_device)
+                 VALUES (?1, ?2, ?3, ?4, 'household', 'shared_full', ?5,
+                         (SELECT member_id FROM device WHERE is_local = 1), ?6, ?7)
                  ON CONFLICT (id) DO NOTHING",
-                params![a.id, a.name, a.kind, a.currency_code, a.sort_order, seed.hlc, seed.device],
+                params![
+                    a.id,
+                    a.name,
+                    a.kind,
+                    a.currency_code,
+                    a.sort_order,
+                    seed.hlc,
+                    seed.device
+                ],
             )?;
         }
         Ok(report)

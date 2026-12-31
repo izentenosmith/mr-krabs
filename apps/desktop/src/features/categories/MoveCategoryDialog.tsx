@@ -6,7 +6,7 @@ import type { CategoryKind, CategoryMoveInput, CategoryNodeDto } from "@mr-krabs
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { applyServerErrors } from "@/lib/api-errors";
 
 import { FormDialogFooter } from "./FormDialogFooter";
@@ -55,38 +55,40 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
   });
   return (
     <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
+      <DialogContent saving={formState.isSubmitting} showCloseButton={false} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t("categories.moveDialog.title", { name: node.name })}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="grid gap-4">
-          <Field label={t("categories.form.parent")}>
-            <SearchSelect
-              value={parent}
-              onChange={(v) => {
-                setPicked(v);
-                // "Al final" of the new parent's children.
-                setPosition("end");
-              }}
-              options={[
-                { value: "", label: t("categories.form.topLevel") },
-                ...parents,
-              ]}
-              placeholder={t("categories.form.topLevel")}
-              searchPlaceholder={t("categories.form.search")}
-              emptyText={t("categories.form.noResults")}
-            />
-          </Field>
-          <Field label={t("categories.moveDialog.position")} error={chosen ? undefined : t("errors.field.notFound")}>
-            <select className={controlClass} value={position} onChange={(e) => setPosition(e.target.value)}>
-              {!chosen && <option value={position} disabled hidden />}
-              {positions.map((p) => (
-                <option key={keyOf(p)} value={keyOf(p)}>
-                  {label(p)}
-                </option>
-              ))}
-            </select>
-          </Field>
+        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
+            <Field label={t("categories.form.parent")}>
+              <SearchSelect
+                value={parent}
+                onChange={(v) => {
+                  setPicked(v);
+                  // "Al final" of the new parent's children.
+                  setPosition("end");
+                }}
+                options={[
+                  { value: "", label: t("categories.form.topLevel") },
+                  ...parents,
+                ]}
+                placeholder={t("categories.form.topLevel")}
+                searchPlaceholder={t("categories.form.search")}
+                emptyText={t("categories.form.noResults")}
+              />
+            </Field>
+            <Field label={t("categories.moveDialog.position")} error={chosen ? undefined : t("errors.field.notFound")}>
+              <select className={controlClass} value={position} onChange={(e) => setPosition(e.target.value)}>
+                {!chosen && <option value={position} disabled hidden />}
+                {positions.map((p) => (
+                  <option key={keyOf(p)} value={keyOf(p)}>
+                    {label(p)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <FormDialogFooter
             submitLabel={t("categories.moveDialog.submit")}

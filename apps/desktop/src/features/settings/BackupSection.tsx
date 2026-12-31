@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { LoadError } from "@/components/LoadError";
 import { Field, controlClass } from "@/components/form/Field";
 import { requiredText } from "@/components/form/required";
 import { Button } from "@/components/ui/button";
@@ -21,10 +22,72 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { applyServerErrors, errorCopyKey, fieldMessage } from "@/lib/api-errors";
+
+import { backupStatusQuery } from "./backupStatus";
 
 /** The last segment of a picked path, for display only (the full path is never shown). */
 const lastSegment = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** The last backup's date (settings.md "M9: Respaldo", REQ-910). Its failure never blocks the buttons. */
+function LastBackup({ afterRetry }: { /** Reintentar worked and took itself, and focus, away. */ afterRetry: () => void }) {
+  const { t } = useTranslation();
+  const names = usePeriodNames();
+  const status = useQuery(backupStatusQuery);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  /** The last element to take focus was Reintentar, or it was pressed (WebKit focuses no pressed button). */
+  const onRetry = useRef(false);
+  // Reintentar goes away while the date is read again, whoever asked: focus never stays on the
+  // body (MASTER §7.3 R11), and never moves if the user moved it meanwhile (R10).
+  useEffect(() => {
+    if (status.isFetching || !onRetry.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) {
+      onRetry.current = active === retryRef.current;
+      return;
+    }
+    if (retryRef.current) return retryRef.current.focus();
+    onRetry.current = false;
+    afterRetry();
+    // `status`: a quick answer may never be drawn as fetching.
+  }, [status.isFetching, status.status, afterRetry]);
+
+  // After a failed read the date kept from an earlier one may be old, so it does not come back
+  // while it is asked again: that shows as loading.
+  if (status.isError && !status.isFetching) {
+    return (
+      <div
+        onFocus={() => (onRetry.current = true)}
+        // Switching to another app also blurs, but the button stays the focused element (R10).
+        onBlur={(e) => (onRetry.current = document.activeElement === e.target)}
+      >
+        <LoadError
+          error={status.error}
+          retryRef={retryRef}
+          onRetry={() => {
+            onRetry.current = true;
+            void status.refetch();
+          }}
+        />
+      </div>
+    );
+  }
+  if (status.data && !status.isError) {
+    const { lastBackup } = status.data;
+    return (
+      <p aria-busy={status.isFetching || undefined} className="flex gap-6 text-sm">
+        <span className="text-muted-foreground">{t("backup.last")}</span>
+        <span>{lastBackup ? names.dayInText(lastBackup) : t("backup.lastNone")}</span>
+      </p>
+    );
+  }
+  return (
+    <p aria-busy className="text-muted-foreground text-sm">
+      {t("shell.loading")}
+    </p>
+  );
+}
 
 /**
  * Ajustes → Respaldo (settings.md "M9: Respaldo", DEC-908). The passphrase lives only in the
@@ -60,6 +123,7 @@ export function BackupSection() {
     <div className="flex flex-col gap-3">
       <p className="text-muted-foreground text-sm">{t("backup.desc")}</p>
       <p className="text-muted-foreground text-xs">{t("backup.reviewText")}</p>
+      <LastBackup afterRetry={() => createRef.current?.focus()} />
       <div className="flex gap-2">
         <Button
           ref={createRef}
@@ -98,6 +162,7 @@ export function BackupSection() {
           onDone={(fileName) => {
             setSavedFile(fileName);
             setFolder(null);
+            void qc.invalidateQueries({ queryKey: backupStatusQuery.queryKey });
           }}
           onCancel={() => setFolder(null)}
           returnFocus={() => createRef.current?.focus()}
@@ -355,6 +420,7 @@ function PassphraseDialog({
     // While a write runs the dialog cannot be closed: Esc, the overlay and Cancelar do nothing (R4).
     <Dialog open onOpenChange={(open) => busy || open || onCancel()}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         role={alert ? "alertdialog" : "dialog"}
         {...(description ? {} : { "aria-describedby": undefined })}

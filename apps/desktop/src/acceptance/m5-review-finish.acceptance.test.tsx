@@ -76,7 +76,7 @@ describe("C23: while it is saved, and how it ends", () => {
     await openTable();
     api.import.commit.mockImplementationOnce(() => {
       change("r-10", { decision: "pending", pendingReason: "choose_match" });
-      return Promise.resolve({ type: "needs_review", rowIds: ["r-10"], budgetsChanged: false });
+      return Promise.resolve({ type: "needs_review", rowIds: ["r-10"] });
     });
     await press("Importar 2 en Visa Hogar");
     await alerted("Tus datos cambiaron mientras revisabas. 1 fila necesita que elijas de nuevo; no se importó nada.");
@@ -91,7 +91,7 @@ describe("C23: while it is saved, and how it ends", () => {
     await openTable();
     api.import.commit.mockImplementationOnce(() => {
       load(review.rows, { accountId: "a-old", warnings: [warning("account_archived", { accountIds: ["a-old"] })] });
-      return Promise.resolve({ type: "needs_review", rowIds: [], budgetsChanged: false });
+      return Promise.resolve({ type: "needs_review", rowIds: [] });
     });
     await press("Importar 2 en Visa Hogar");
     await alerted("No se importó nada.");
@@ -125,7 +125,7 @@ describe("C23: while it is saved, and how it ends", () => {
     const { late, at } = await saving();
     go("Categorías");
     await title("Categorías");
-    await act(async () => late.resolve({ type: "needs_review", rowIds: ["r-10"], budgetsChanged: false }));
+    await act(async () => late.resolve({ type: "needs_review", rowIds: ["r-10"] }));
     expect(await alone("Tus datos cambiaron mientras revisabas. 1 fila necesita que elijas de nuevo; no se importó nada.")).toBeInTheDocument();
     expect(at()).toBe("/categories");
   });
@@ -178,7 +178,7 @@ describe("C24: another account, and discarding", () => {
     await dialogGone();
     expect(api.import.setAccount).toHaveBeenCalledExactlyOnceWith({ batchId: ID, accountId: "a-save" });
     expect(await button("Importar en Ahorro casa")).toBeInTheDocument();
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Revisar importación" }));
   });
 
   it("sends nothing for the same account, and cancelled returns to its button", async () => {
@@ -225,7 +225,7 @@ describe("C24: another account, and discarding", () => {
     expect(at()).toBe("/import");
     expect(api.import.discard).toHaveBeenCalledExactlyOnceWith(ID);
     expect(screen.queryByText(FILE)).not.toBeInTheDocument();
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Importar" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Importar" }));
   });
 
   it("a refused discard stays and says so, and one already gone ends the same way", async () => {

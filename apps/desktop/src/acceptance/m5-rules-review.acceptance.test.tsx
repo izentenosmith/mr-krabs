@@ -51,7 +51,7 @@ describe("links and Back", () => {
     save(await editing());
     await waitFor(() => expect(api.rule.save).toHaveBeenCalled());
     await back(history);
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await screen.findByRole("heading", { level: 1, name: "Categorías" });
     await act(async () => late.resolve({ rule: db.rules[1], reviewRowsChanged: null }));
     await settle();
     expect(history.location.pathname).toBe("/categories");
@@ -120,7 +120,7 @@ describe("links and Back", () => {
     const history = at("/rules");
     await ruleName("Arriendo");
     await act(async () => history.push("/categories"));
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await screen.findByRole("heading", { level: 1, name: "Categorías" });
     api.rule.list.mockRejectedValueOnce(new ApiError("INTERNAL", "boom"));
     await act(async () => history.push("/rules?rule=r-2"));
     expect((await editing()).getByLabelText("Nombre")).toHaveValue("Arriendo");
@@ -165,7 +165,9 @@ describe("links and Back", () => {
     api.importMapping.update.mockReturnValueOnce(late.promise);
     const history = at("/rules", "/rules?section=mappings");
     fireEvent.click(await screen.findByRole("button", { name: "Cambiar la categoría de Tiendas" }));
-    save(within(await screen.findByRole("dialog")));
+    const d = within(await screen.findByRole("dialog"));
+    await pickCategory(d, "Salud"); // unchanged, it would send nothing
+    save(d);
     await back(history);
     await dialogGone();
     await act(async () => late.reject(invalid({ "target.categoryId": "errors.field.archived" })));
@@ -257,7 +259,7 @@ describe("the offer in Transacciones", () => {
     await change("c-food");
     await waitFor(() => expect(api.tx.update).toHaveBeenCalled());
     await back(history);
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await screen.findByRole("heading", { level: 1, name: "Categorías" });
     await act(async () => update.resolve({ ...txDetail, categoryId: "c-food" }));
     await settle();
     expect(offer()).not.toBeInTheDocument();
@@ -268,7 +270,7 @@ describe("the offer in Transacciones", () => {
     await change("c-food");
     await waitFor(() => expect(api.rule.propose).toHaveBeenCalled());
     await back(history);
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    await screen.findByRole("heading", { level: 1, name: "Categorías" });
     await act(async () => proposal.resolve({ texts: ["LIDER"], categoryId: "c-food", scope: "household", isCovered: false }));
     await settle();
     expect(offer()).not.toBeInTheDocument();
@@ -383,7 +385,9 @@ describe("F12: what was deleted elsewhere leaves the list", () => {
     });
     await openRules("/rules?section=mappings");
     fireEvent.click(await screen.findByRole("button", { name: "Cambiar la categoría de Tiendas" }));
-    save(within(await screen.findByRole("dialog")));
+    const d = within(await screen.findByRole("dialog"));
+    await pickCategory(d, "Salud"); // unchanged, it would send nothing
+    save(d);
     expect(await screen.findByText("Aquí quedan las categorías que asocies al importar.")).toBeInTheDocument();
   });
 
@@ -633,6 +637,8 @@ describe("F20: what the first tests let through", () => {
     await openRules("/rules?section=mappings");
     fireEvent.click(await screen.findByRole("button", { name: "Cambiar la categoría de Vacaciones (Ahorro)" }));
     const d = within(await screen.findByRole("dialog"));
+    fireEvent.click(d.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: "Fondo casa" })); // unchanged, it would send nothing
     save(d);
     expect(await d.findByText("Está archivada; elige otra opción")).toBeInTheDocument();
     expect(d.getByRole("combobox")).toHaveFocus();

@@ -1,7 +1,6 @@
 //! Small files that cost the library, or the reader, far more than their size.
 
 use std::io::{Cursor, Write};
-use std::time::Instant;
 
 use mrk_import::statement::*;
 use mrk_money::Currency;
@@ -11,9 +10,9 @@ use crate::styles::{moved_beside, open_xlsx, with_parts};
 use crate::support::*;
 use crate::xls;
 
-const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+pub const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+pub const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const SHEET: &str = "xl/worksheets/sheet1.xml";
 
 pub fn sheet(rows: &str) -> String {
@@ -158,10 +157,8 @@ fn ac20_a_long_shared_formula_costs_nothing_in_an_xlsx_either() {
     };
     assert_eq!(with_formula(1), (None, 2_000, 2_000));
     // Written out for each cell it would be 20 GB: the clock only tells that it wasn't.
-    let start = Instant::now();
-    assert_eq!(with_formula(5_000_000), (None, 2_000, 2_000));
-    let took = start.elapsed();
-    assert!(took.as_secs() < 20, "{took:?}");
+    let read = within(20, || with_formula(5_000_000));
+    assert_eq!(read, (None, 2_000, 2_000));
 }
 
 #[test]
@@ -559,12 +556,13 @@ fn ac20_a_long_text_in_many_cells_is_not_split_into_titles() {
         .collect();
     let file = with_parts(&[(SHEET, &sheet(&rows)), ("xl/sharedStrings.xml", &texts)]);
     let mut spent = Spent::default();
-    let start = std::time::Instant::now();
-    let source = open_bytes(&file, "xlsx", &mut spent).unwrap();
-    assert_eq!(source.suggest().unwrap().amount, None);
+    // It takes 8 seconds, and 50 with titles of any length.
+    let amount = within(30, || {
+        let source = open_bytes(&file, "xlsx", &mut spent).unwrap();
+        source.suggest().unwrap().amount
+    });
+    assert_eq!(amount, None);
     // Each use of the text counts, and all that is done with it grows with that.
     assert_eq!(spent.text_bytes, 100 * (9 * 100_000 + 5));
     assert!(spent.text_bytes < MAX_UNPACKED_BYTES);
-    // Only against hanging: it takes seconds, and took minutes.
-    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }

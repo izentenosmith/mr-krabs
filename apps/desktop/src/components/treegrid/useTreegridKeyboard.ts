@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { focusByKey } from "@/lib/focusByKey";
+
 /**
  * One visible row of a treegrid, in order (budget.md "Keyboard", WAI-ARIA APG treegrid with
  * row and cell focus). Used by `ReportGrid` and the Categories tree (X-23).
@@ -176,6 +178,9 @@ export const MENU_TRIGGER_KEYS = ["Enter", " ", "ArrowDown"] as const;
 /** Frames to wait for a virtualized row to render before giving up on focusing it. */
 const MAX_FOCUS_FRAMES = 10;
 
+/** A sticky cell is pinned on the sides whose offset is set. */
+const isSet = (offset: string) => offset !== "" && offset !== "auto";
+
 const elementKey = (rowKey: string, col: number | null) => `${rowKey}\u0000${col ?? "row"}`;
 
 /**
@@ -255,7 +260,8 @@ export function useTreegridKeyboard({
   const stop =
     focus && rows.some((r) => r.key === focus.rowKey) ? focus : firstBody ? entry(firstBody) : null;
 
-  const focusDom = useCallback((at: TreegridFocus, attempt = 0) => {
+  const focusDom = useCallback((at: TreegridFocus, byKey = false, attempt = 0) => {
+    const focusEl = byKey ? focusByKey : (e: HTMLElement, o: FocusOptions) => e.focus(o);
     const el = elements.current.get(elementKey(at.rowKey, at.col));
     if (!el) {
       const index = latest.current.rows.findIndex((r) => r.key === at.rowKey);
@@ -266,7 +272,7 @@ export function useTreegridKeyboard({
       if (attempt === 0) latest.current.scrollToRow?.(index);
       requestAnimationFrame(() => {
         const now = latest.current.focus;
-        if (now && now.rowKey === at.rowKey && now.col === at.col) focusDom(at, attempt + 1);
+        if (now && now.rowKey === at.rowKey && now.col === at.col) focusDom(at, byKey, attempt + 1);
       });
       return;
     }
@@ -274,19 +280,30 @@ export function useTreegridKeyboard({
       // A row scrolls only on the block axis: the horizontal position never jumps.
       const scroller = el.closest<HTMLElement>("[data-treegrid-scroll]");
       const left = scroller?.scrollLeft;
-      el.focus({ preventScroll: true });
+      focusEl(el, { preventScroll: true });
       el.scrollIntoView?.({ block: "nearest" });
       if (scroller && left !== undefined) scroller.scrollLeft = left;
     } else {
-      el.focus();
+      // WebKit's own scroll on focus ignores the region's scroll padding and can leave the cell out of
+      // sight. A pinned cell is always in view: the grid doesn't move on the axis that pins it.
+      const cell = el.closest<HTMLElement>("td, th") ?? el;
+      const scroller = cell.closest<HTMLElement>("[data-treegrid-scroll]");
+      const [left, top] = [scroller?.scrollLeft, scroller?.scrollTop];
+      focusEl(el, { preventScroll: true });
+      cell.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      if (!scroller || left === undefined || top === undefined) return;
+      const pin = getComputedStyle(cell);
+      if (pin.position !== "sticky") return;
+      if (isSet(pin.left) || isSet(pin.right)) scroller.scrollLeft = left;
+      if (isSet(pin.top) || isSet(pin.bottom)) scroller.scrollTop = top;
     }
   }, []);
 
   const setFocus = useCallback(
-    (at: TreegridFocus, opts?: { dom?: boolean }) => {
+    (at: TreegridFocus, opts?: { dom?: boolean; /** A key moved it. */ byKey?: boolean }) => {
       setFocusState(at);
       lastIndex.current = latest.current.rows.findIndex((r) => r.key === at.rowKey);
-      if (opts?.dom) focusDom(at);
+      if (opts?.dom) focusDom(at, opts.byKey);
     },
     [focusDom],
   );
@@ -329,7 +346,12 @@ export function useTreegridKeyboard({
       return;
     }
     const move = treegridMove(latest.current.rows, at, e);
-    if (move.type === "none") return;
+    if (move.type === "none") {
+      // No cell further on: the browser's own scroll would take the focused one out of view. WebKit's is
+      // smooth, and still running at the next key it undoes that move's scroll (Design/DEC-1070, FF-11).
+      if (at.col !== null && /^Arrow/.test(e.key) && !e.altKey && !e.shiftKey) e.preventDefault();
+      return;
+    }
     // ⌘/Ctrl+Enter is not an activation and toggles nothing: neither the page's action, the
     // default nor a widget's own (a menu trigger, a link) runs. It is not stopped, so outer
     // shortcuts still see it (F44, F55, F56).
@@ -341,7 +363,7 @@ export function useTreegridKeyboard({
     e.stopPropagation();
     if (move.type === "toggle") onToggle(move.rowKey, move.expanded);
     else if (move.type === "focus") {
-      if (!onMove?.(move.at)) setFocus(move.at, { dom: true });
+      if (!onMove?.(move.at)) setFocus(move.at, { dom: true, byKey: true });
     } else if (!onActivate?.(move.at)) {
       const el = elements.current.get(elementKey(move.at.rowKey, move.at.col));
       // An aria-disabled link or button is never pressed (F35, F45).

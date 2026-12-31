@@ -16,6 +16,7 @@ mod accounts;
 mod budgets;
 mod categories;
 mod change_log;
+mod devices;
 mod entries;
 mod fx_rates;
 mod households;
@@ -24,6 +25,7 @@ mod import_match;
 mod import_profiles;
 mod import_review;
 mod import_undo;
+mod import_workbook;
 mod installments;
 mod recurring;
 mod reports;
@@ -33,6 +35,7 @@ mod sync;
 mod write;
 
 pub use accounts::{AccountLegRow, AccountRow};
+pub use devices::DeviceRow;
 pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use fx_rates::{FxRateFilter, FxRateRow};
 pub use households::{HouseholdRow, MemberRow};
@@ -43,7 +46,8 @@ pub use import_review::{
     ImportBatchRow, ImportCandidateRow, ImportNameRow, ImportOutcome, ImportRowRow,
     ImportRowShareRow,
 };
-pub use import_undo::{EntryStampRow, ImportPayment, LaterJoinRow};
+pub use import_undo::{EntryStampRow, ImportPayment, LaterJoinRow, OpeningChangeRow};
+pub use import_workbook::{ImportLabelRow, ImportMonthRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};
 pub use reports::{DatedPosting, EntryShareRow};
@@ -101,8 +105,16 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0011_hidden_leg.sql"),
     ),
     (
-        "pending_entry-merge__entry_conflicts",
-        include_str!("../migrations/pending_entry-merge__entry_conflicts.sql"),
+        "0012_import_label_asks",
+        include_str!("../migrations/0012_import_label_asks.sql"),
+    ),
+    (
+        "0013_account_creator",
+        include_str!("../migrations/0013_account_creator.sql"),
+    ),
+    (
+        "0014_entry_conflicts",
+        include_str!("../migrations/0014_entry_conflicts.sql"),
     ),
 ];
 
@@ -213,8 +225,11 @@ impl Store {
 
     fn configure(conn: Connection, path: Option<PathBuf>) -> Result<Self> {
         conn.busy_timeout(Duration::from_secs(5))?;
-        // Deleted text is written over with zeros (DEC-549).
-        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
+        // Deleted text is written over with zeros (DEC-549). What `write_to_disk` left on the disk
+        // is still there after a checkpoint moves it and starts the log again (DEC-772).
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; PRAGMA checkpoint_fullfsync = ON;",
+        )?;
         Ok(Self {
             conn,
             path,

@@ -15,6 +15,7 @@ import {
 import { renderApp, withHousehold } from "@/acceptance/harness";
 import i18n from "@/i18n";
 import { setShownMonth } from "@/features/period/usePeriod";
+import { expectNoAxeViolations } from "@/test/axe";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -178,8 +179,8 @@ const plannedButton = (category: string) =>
 /** The Planificado grid cell (it holds the grid's roving focus; the button is inside it). */
 const plannedCell = (category: string) => plannedButton(category).closest('[role="gridcell"]') as HTMLElement;
 
-/** The stepper's label button (named after the current period, showing the shown one). */
-const stepperLabel = () => screen.getByRole("button", { name: "Ir al período actual (Noviembre 2026)" });
+/** The stepper's label button: named after the shown period, then the current one if it is another. */
+const stepperLabel = () => screen.getByRole("button", { name: /^Noviembre 2026, período actual$|, ir al período actual \(Noviembre 2026\)$/ });
 
 async function openBudget(path = "/budget") {
   renderApp(path);
@@ -317,7 +318,17 @@ describe("U2 budget matrix", () => {
     const actual = cell("Delivery", 1);
     expect(actual).toHaveTextContent("-$12.000");
     expect(within(actual).getByText("crédito")).not.toHaveClass("sr-only");
-    expect(within(actual).getByTitle("Las devoluciones superaron los gastos")).toBeInTheDocument();
+    // Its hint is the app's tooltip, on hover and on the cell's keyboard focus; no tab stop of its own (DS-16).
+    expect(actual.querySelector("[title]")).toBeNull();
+    expect(actual.querySelector("[tabindex='0']")).toBeNull();
+    fireEvent.mouseOver(within(actual).getByText("crédito"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Las devoluciones superaron los gastos");
+    fireEvent.mouseLeave(actual.closest("tr")!);
+    await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => actual.focus());
+    expect(await screen.findAllByRole("tooltip")).toHaveLength(1);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Las devoluciones superaron los gastos");
     // Total gastos actual is negative too
     expect(within(cell("Total gastos", 1)).getByText("crédito")).toBeInTheDocument();
     // Supermercado's negative diff and Bono's negative diff never say crédito
@@ -351,7 +362,7 @@ describe("U2 budget matrix", () => {
 
   it("AC7 the period stepper steps months, re-queries another year, returns to today, and is shared", async () => {
     await openBudget();
-    const today = screen.getByRole("button", { name: "Ir al período actual (Noviembre 2026)" });
+    const today = screen.getByRole("button", { name: "Noviembre 2026, período actual" });
     expect(today).toHaveAttribute("aria-disabled", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
@@ -369,12 +380,22 @@ describe("U2 budget matrix", () => {
     expect(stepperLabel()).toHaveTextContent("Enero 2027");
 
     fireEvent.click(stepperLabel());
-    expect(screen.getByRole("button", { name: "Ir al período actual (Noviembre 2026)" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Noviembre 2026, período actual" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
     fireEvent.click(screen.getByRole("button", { name: "Mes anterior" }));
     expect(stepperLabel()).toHaveTextContent("Octubre 2026");
+  });
+
+  it("year mode marks the new month when the app is still open at its midnight (Design/DEC-1047)", async () => {
+    await openBudget();
+    fireEvent.click(screen.getByRole("radio", { name: "Año" }));
+    expect(screen.getAllByRole("columnheader")[11]).toHaveAttribute("aria-current", "date");
+    vi.setSystemTime(new Date(2026, 11, 1, 0, 0, 1));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(screen.getAllByRole("columnheader")[12]).toHaveAttribute("aria-current", "date");
+    expect(screen.getAllByRole("columnheader")[11]).not.toHaveAttribute("aria-current");
   });
 
   it("AC8 year mode: actuals per month plus the year total, year stepping, current month marked", async () => {
@@ -410,7 +431,7 @@ describe("U2 budget matrix", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Año siguiente" }));
     await waitFor(() => expect(api.budget.matrix).toHaveBeenCalledWith({ year: 2027, view: "household" }));
-    expect(screen.getByRole("button", { name: "Ir al período actual (2026)" })).toHaveTextContent("2027");
+    expect(screen.getByRole("button", { name: "2027, ir al período actual (2026)" })).toHaveTextContent("2027");
     await grid();
     expect(screen.getAllByRole("columnheader")[11]).not.toHaveAttribute("aria-current");
 
@@ -511,7 +532,7 @@ describe("U2 budget matrix", () => {
     expect(input).toHaveAttribute("readonly");
     expect(input).toHaveAttribute("aria-busy", "true");
     // no other edit can start while saving
-    fireEvent.doubleClick(plannedButton("Hogar"));
+    fireEvent.click(plannedButton("Hogar"));
     expect(screen.getAllByRole("textbox")).toHaveLength(1);
 
     await act(async () => answer.resolve(null));
@@ -524,7 +545,7 @@ describe("U2 budget matrix", () => {
     await openBudget();
     const group = plannedButton("Ingresos fijos");
     expect(group).toHaveAccessibleName("$3.200.000, editar monto propio de Ingresos fijos, noviembre 2026");
-    fireEvent.doubleClick(group);
+    fireEvent.click(group);
     const input = screen.getByRole("textbox", { name: /Ingresos fijos/ });
     expect(input).toHaveValue("$200.000");
     expect(screen.getByText("Monto propio del grupo; el total suma sus subcategorías.")).toBeInTheDocument();
@@ -560,15 +581,23 @@ describe("U2 budget matrix", () => {
     const answer = deferred<number>();
     api.budget.copyMonth.mockReturnValueOnce(answer.promise);
     const copy = screen.getByRole("button", { name: "Copiar mes anterior" });
+    act(() => copy.focus());
     fireEvent.click(copy);
     expect(api.budget.copyMonth).toHaveBeenCalledWith({ from: "2026-10", to: "2026-11", overwrite: false, view: "household" });
-    expect(copy).toBeDisabled();
+    // Design/DEC-1005: locked, never native `disabled`, which drops focus.
+    expect(copy).toHaveAttribute("aria-disabled", "true");
+    expect(copy).not.toBeDisabled();
     expect(copy).toHaveAttribute("aria-busy", "true");
+    expect(copy).toHaveFocus();
+    fireEvent.click(copy);
+    expect(api.budget.copyMonth).toHaveBeenCalledTimes(1);
     const before = api.budget.matrix.mock.calls.length;
     await act(async () => answer.resolve(4));
     expect(await screen.findByText("Se copiaron 4 montos de octubre 2026")).toBeInTheDocument();
     await waitFor(() => expect(api.budget.matrix.mock.calls.length).toBeGreaterThan(before));
     expect(copy).toBeEnabled();
+    expect(copy).not.toHaveAttribute("aria-disabled");
+    expect(copy).toHaveFocus();
 
     api.budget.copyMonth.mockResolvedValueOnce(1);
     fireEvent.click(copy);
@@ -622,7 +651,7 @@ describe("U2 budget matrix", () => {
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveFocus();
     expect(input).toHaveValue("abc");
-    expect(input).toHaveAccessibleDescription("Monto no válido");
+    expect(input).toHaveAccessibleDescription("CLP Monto no válido");
     expect(message.closest("[role='alert']")).not.toBeNull();
     expect(input).not.toHaveAttribute("readonly");
 
@@ -633,6 +662,18 @@ describe("U2 budget matrix", () => {
     fireEvent.change(input, { target: { value: "abcd" } });
     expect(screen.queryByText("Monto no válido")).not.toBeInTheDocument();
     expect(input).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("a group's open edit, with its hint and an error, has no axe violations", async () => {
+    await openBudget();
+    api.budget.set.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { amount: "errors.field.invalidAmount" }));
+    fireEvent.click(plannedButton("Comida"));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "abc" } });
+    await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(/^CLP Monto propio del grupo; .+ \S+/);
+    await expectNoAxeViolations();
   });
 
   it("AC17 edge: NOT_IMPLEMENTED from an edit or a copy is the not-available toast, never an error", async () => {
@@ -656,6 +697,16 @@ describe("U2 budget matrix", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Copiar mes anterior" })).toBeEnabled());
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+
+  it("a plan refused because its category is archived says what to do (Design/DEC-1071)", async () => {
+    await openBudget();
+    api.budget.set.mockRejectedValue(new ApiError("VALIDATION", "x", { categoryId: "errors.field.archived" }));
+    fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
+    const input = screen.getByRole("textbox", { name: /Supermercado/ });
+    fireEvent.change(input, { target: { value: "1" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Está archivada; reactívala para subir su plan.")).toBeInTheDocument();
   });
 
   it("AC17 edge: any other error from an edit or a copy restores the cell and shows toast.error", async () => {
@@ -690,7 +741,7 @@ describe("U2 budget matrix", () => {
       "Actual",
       "Difference",
     ]);
-    expect(screen.getByRole("button", { name: "Go to the current period (November 2026)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "November 2026, current period" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy last month" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "$520.000, see transactions in Supermercado, November 2026" })).toBeInTheDocument();
   });
@@ -755,7 +806,7 @@ describe("U2 remediation (ledger iteration 1)", () => {
     fireEvent.click(within(rowOf("Comida")).getByRole("rowheader")); // and open it again
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     // Another cell can start an edit: nothing is left open.
-    fireEvent.doubleClick(plannedButton("Hogar"));
+    fireEvent.click(plannedButton("Hogar"));
     expect(screen.getByRole("textbox", { name: /Hogar/ })).toBeInTheDocument();
   });
 

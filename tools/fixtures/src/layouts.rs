@@ -1,7 +1,7 @@
 //! The invented layouts. A new one is a new value in one of these lists.
 
 use crate::layout::*;
-use crate::{Currency, StatementLayout, WorkbookLayout};
+use crate::{Currency, StatementLayout};
 
 pub static STATEMENTS: &[(&str, &StatementLayout)] = &[
     ("account-csv", &ACCOUNT),
@@ -25,10 +25,6 @@ pub static STATEMENTS: &[(&str, &StatementLayout)] = &[
     ("card-xls", &CARD_XLS),
     ("card-dollars-xls", &CARD_DOLLARS_XLS),
     ("card-sections-xls", &CARD_SECTIONS_XLS),
-];
-pub static WORKBOOKS: &[(&str, &WorkbookLayout)] = &[
-    ("workbook-sheet-per-month-xlsx", &SHEET_PER_MONTH),
-    ("workbook-months-in-columns-xlsx", &MONTHS_IN_COLUMNS),
 ];
 
 const fn column(title: &'static str, holds: Holds) -> Column {
@@ -278,57 +274,6 @@ pub(crate) static CARD_SECTIONS_XLS: StatementLayout = StatementLayout {
     below: &[],
 };
 
-/// "Otros" is under income and under expenses on purpose (DEC-511).
-const PARTS: &[PartLayout] = &[
-    PartLayout {
-        part: Part::Income,
-        title: "Ingresos",
-        labels: &["Sueldo", "Otros"],
-        total: "Total ingresos",
-    },
-    PartLayout {
-        part: Part::Expense,
-        title: "Gastos",
-        labels: &["Arriendo", "Supermercado", "Cuentas", "Educación", "Otros"],
-        total: "Total gastos",
-    },
-    PartLayout {
-        part: Part::Savings,
-        title: "Ahorros",
-        labels: &["Fondo de emergencia", "Vacaciones"],
-        total: "Total ahorros",
-    },
-];
-
-/// The shape FR-IM-06 describes. The household's own arrives later, in words.
-pub(crate) static SHEET_PER_MONTH: WorkbookLayout = WorkbookLayout {
-    year: 2026,
-    months: Months::SheetEach {
-        sheets: [
-            "Enero",
-            "Febrero",
-            "Marzo",
-            "Abril",
-            "Mayo",
-            "Junio",
-            "Julio",
-            "Agosto",
-            "Septiembre",
-            "Octubre",
-            "Noviembre",
-            "Diciembre",
-        ],
-        summary: "Resumen",
-    },
-    parts: PARTS,
-};
-
-pub(crate) static MONTHS_IN_COLUMNS: WorkbookLayout = WorkbookLayout {
-    year: 2026,
-    months: Months::Columns { sheet: "2026" },
-    parts: PARTS,
-};
-
 pub(crate) fn purpose(name: &str) -> &'static str {
     match name {
         "account-csv" => "Account: one signed amount, `;`, UTF-8, lines above the titles",
@@ -356,14 +301,6 @@ pub(crate) fn purpose(name: &str) -> &'static str {
         "card-sections-xls" => {
             "Card in .xls made to be printed: empty first column and sheets, titles on line 18, \
              merged descriptions, a section named as if it were a category, 21 charges in no order"
-        }
-        "workbook-sheet-per-month-xlsx" => {
-            "Household workbook: a sheet per month with a column per day, planned amounts in a \
-             summary, one label in two parts, one total that doesn't match"
-        }
-        "workbook-months-in-columns-xlsx" => {
-            "Household workbook: one sheet, planned and actual columns per month, one label in \
-             two parts, one total that doesn't match"
         }
         _ => panic!("say what {name} is for"),
     }

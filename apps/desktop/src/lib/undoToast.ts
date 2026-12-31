@@ -6,11 +6,15 @@ export const UNDO_MS = 8000; // MASTER §7.2 undo toast
 /** What "Deshacer" does in each undo toast, oldest first. */
 const undos = new Map<string | number, () => void>();
 
+/** Sonner gives focus back when it leaves the toast: now, not from under what its button opens. */
+export function leaveToast() {
+  if (document.activeElement?.closest("[data-sonner-toaster]")) (document.activeElement as HTMLElement).blur();
+}
+
 /** A toast that offers to undo what it says; ⌘Z runs the latest one still showing. */
 export function undoToast(text: string, label: string, undo: () => void) {
   const run = () => {
-    // Sonner gives focus back when it leaves the toast: now, not from under a dialog this opens.
-    if (document.activeElement?.closest("[data-sonner-toaster]")) (document.activeElement as HTMLElement).blur();
+    leaveToast();
     undos.delete(id);
     undo();
   };
@@ -31,13 +35,16 @@ function undoLatest() {
 }
 
 /** A field with an undo of its own. */
-const TEXT = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, [contenteditable="true"]';
+export const TEXT = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, [contenteditable="true"]';
+
+export const isUndoKey = (e: Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "altKey" | "ctrlKey">) =>
+  e.key.toLowerCase() === "z" && e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey;
 
 /** ⌘Z, anywhere in the app but in a text field or over a dialog. */
 export function useUndoKey() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "z" || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.repeat || e.defaultPrevented) return;
+      if (!isUndoKey(e) || e.repeat || e.defaultPrevented) return;
       if (e.target instanceof Element && e.target.closest(TEXT)) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (undoLatest()) e.preventDefault();

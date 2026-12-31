@@ -20,6 +20,7 @@ import {
   type SaveFile,
 } from "./transport";
 import type {
+  AccountChangeDto,
   AccountDetailDto,
   AccountDto,
   AccountInput,
@@ -28,6 +29,7 @@ import type {
   BackupCreateInput,
   BackupDto,
   BackupRestoreInput,
+  BackupStatusDto,
   BootstrapDto,
   BreakdownDto,
   BudgetCellDto,
@@ -120,6 +122,8 @@ import type {
   ImportUndoInput,
   ImportUndoPreviewDto,
   ImportWorkbookDto,
+  ImportWorkbookHeadingsDto,
+  ImportWorkbookHeadingsInput,
   ImportWorkbookStageInput,
   ImportWorkbookUpdateInput,
   RuleApplyDto,
@@ -134,6 +138,9 @@ import type {
   RuleSaveDto,
   SuggestionIgnoreInput,
   UnknownCategoryDto,
+  JoinCodeInput,
+  PairingDto,
+  SyncStatusDto,
 } from "./types";
 
 export * from "./types";
@@ -187,6 +194,8 @@ export function createApi(
       create: (input: BackupCreateInput) => invoke<BackupDto>("backup_create", { input }),
       /** Replaces all data; afterwards every query must be refetched. */
       restore: (input: BackupRestoreInput) => invoke<RestoreDto>("backup_restore", { input }),
+      /** The last recorded backup's day and whether a reminder is due (REQ-910). */
+      status: () => invoke<BackupStatusDto>("backup_status"),
     },
     app: {
       health: () => invoke<HealthDto>("app_health"),
@@ -329,6 +338,9 @@ export function createApi(
       delete: (id: string) => invoke<null>("import_profile_delete", { id }),
     },
     importWorkbook: {
+      /** What is under each heading; it keeps nothing. */
+      headings: (input: ImportWorkbookHeadingsInput) =>
+        invoke<ImportWorkbookHeadingsDto>("import_workbook_headings", { input }),
       stage: (input: ImportWorkbookStageInput) => invoke<ImportWorkbookDto>("import_workbook_stage", { input }),
       get: (id: string) => invoke<ImportWorkbookDto>("import_workbook_get", { id }),
       update: (input: ImportWorkbookUpdateInput) => invoke<ImportWorkbookDto>("import_workbook_update", { input }),
@@ -352,6 +364,19 @@ export function createApi(
       ignore: (input: SuggestionIgnoreInput) => invoke<null>("suggestion_ignore", { input }),
       ignoredList: () => invoke<IgnoredSuggestionDto[]>("suggestion_ignored_list"),
       restore: (id: string) => invoke<null>("suggestion_restore", { id }),
+    },
+    /** Pairing with the household's other Mac. `status` and `pairing` answer at once, so ask often. */
+    sync: {
+      status: () => invoke<SyncStatusDto>("sync_status"),
+      pairChanges: () => invoke<AccountChangeDto[]>("sync_pair_changes"),
+      pairStart: () => invoke<PairingDto>("sync_pair_start"),
+      joinStart: () => invoke<PairingDto>("sync_join_start"),
+      joinCode: (input: JoinCodeInput) => invoke<PairingDto>("sync_join_code", { input }),
+      joinConfirm: () => invoke<PairingDto>("sync_join_confirm"),
+      /** `null` before the first window. */
+      pairing: () => invoke<PairingDto | null>("sync_pairing"),
+      pairCancel: () => invoke<PairingDto | null>("sync_pair_cancel"),
+      unpair: () => invoke<SyncStatusDto>("sync_unpair"),
     },
   };
 }

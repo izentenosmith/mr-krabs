@@ -90,6 +90,17 @@ impl LocalClock {
 }
 
 impl Store {
+    pub(crate) fn last_tick(&self) -> Option<Hlc> {
+        self.local.as_ref().map(|l| l.last.get())
+    }
+
+    /// Takes the clock back to what [`Self::last_tick`] said. Only for stamps that nothing kept.
+    pub(crate) fn set_last_tick(&self, last: Option<Hlc>) {
+        if let (Some(local), Some(last)) = (&self.local, last) {
+            local.last.set(last);
+        }
+    }
+
     /// Creates the local device (UUIDv7, no key, no member yet) unless one exists, and
     /// restores the clock from the log. Returns the local device id.
     ///
@@ -162,11 +173,23 @@ impl Store {
         self.local.as_ref().map(|l| l.device.as_str())
     }
 
+    /// When this device logged its first change, in milliseconds since 1970; `None` before one.
+    pub fn first_own_change_ms(&self) -> Result<Option<u64>> {
+        let first: Option<i64> = self.conn.query_row(
+            "SELECT min(hlc) FROM change_log WHERE device_id = ?1",
+            [self.local_device_id()],
+            |r| r.get(0),
+        )?;
+        Ok(first
+            .and_then(|hlc| u64::try_from(hlc).ok())
+            .map(|hlc| Hlc::from_u64(hlc).millis()))
+    }
+
     /// Reads one row of a replicated table by id.
     pub fn row(tx: &Transaction<'_>, entity: &str, id: &str) -> Result<Option<Row>> {
         check_entity(entity, id)?;
         let mut stmt = tx.prepare(&format!("SELECT * FROM {entity} WHERE id = ?1"))?;
-        let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+        let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
         Ok(stmt
             .query_row([id], |r| {
                 names
@@ -244,35 +267,35 @@ impl Store {
         Ok(Some(stamp))
     }
 
-    /// Logs one field of a row as changed to the value it has.
+    /// Logs these fields of a row as changed now to the values they have, so that they win over a
+    /// change that another Mac made of them at `after` or before.
     pub(crate) fn restamp(
         &self,
         tx: &Transaction<'_>,
         entity: &str,
         id: &str,
-        visibility: Visibility,
-        field: &str,
+        fields: &[&str],
+        after: Hlc,
     ) -> Result<()> {
-        let not_tracked = || StoreError::NotTracked {
-            entity: entity.into(),
-            id: id.into(),
-        };
         let local = self.local.as_ref().ok_or(StoreError::NoLocalDevice)?;
-        let row = Self::row(tx, entity, id)?.ok_or_else(not_tracked)?;
-        let value = to_json(row.get(field).ok_or_else(not_tracked)?, entity, field)?;
+        local.last.set(local.last.get().max(after));
+        let row = Self::row(tx, entity, id)?.unwrap_or_default();
+        let mut kept = Map::new();
+        for (field, value) in row.iter().filter(|(f, _)| fields.contains(&f.as_str())) {
+            let value = to_json(value, entity, field)?;
+            kept.insert(field.clone(), json!({ "old": value.clone(), "new": value }));
+        }
         let stamp = local.tick(tx, self.now_ms())?;
         tx.execute(
             &format!("UPDATE {entity} SET hlc = ?1, hlc_device = ?2 WHERE id = ?3"),
             params![stamp.hlc, stamp.device, id],
         )?;
-        let mut fields = Map::new();
-        fields.insert(field.to_owned(), json!({"old": value, "new": value}));
         let change = LoggedChange {
             entity,
             id,
             is_delete: false,
-            fields,
-            visibility,
+            fields: kept,
+            visibility: Visibility::Household,
         };
         self.log(tx, &stamp, change)
     }

@@ -41,11 +41,12 @@ mrk-store = { path = "crates/mrk-store" }
 mrk-import = { path = "crates/mrk-import" }
 mrk-ai = { path = "crates/mrk-ai" }
 mrk-sync = { path = "crates/mrk-sync" }
+mrk-net = { path = "crates/mrk-net" }
 mr-krabs-core = { path = "crates/mr-krabs-core" }
 # Synthetic files, for [dev-dependencies] only.
 mrk-fixtures = { path = "tools/fixtures" }
 
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net"] }
@@ -96,6 +97,7 @@ specta-typescript = "=0.0.15"
 
 # Test-only
 proptest = "1"
+rustix = { version = "1", default-features = false, features = ["std", "time"] }
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
 log = "0.4"

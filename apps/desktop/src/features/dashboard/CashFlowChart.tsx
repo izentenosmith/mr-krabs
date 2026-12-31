@@ -164,7 +164,7 @@ function Plot({
             : undefined
         }
         {...plotProps}
-        className="focus-visible:ring-ring/50 relative rounded-md outline-none focus-visible:ring-[3px]"
+        className="focus-visible:ring-focus-ring relative rounded-md outline-none focus-visible:ring-[3px]"
       >
         <ChartContainer config={config} className="aspect-auto h-64 w-full">
           <ComposedChart
@@ -291,7 +291,7 @@ export function CashFlowTable({ months, range }: { months: CashFlowMonthDto[]; r
             </th>
             <td className="px-3 text-right tabular-nums">{m.income.display}</td>
             <td className="px-3 text-right">
-              <ReportAmount money={m.expense} expense />
+              <ReportAmount money={m.expense} expense tabStop />
             </td>
             <td className="px-3 text-right tabular-nums">{m.saved.display}</td>
             <td className="px-3 text-right tabular-nums">{m.freeCashFlow.display}</td>

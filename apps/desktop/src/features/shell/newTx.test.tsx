@@ -39,7 +39,7 @@ afterEach(() => vi.resetAllMocks());
 
 const cmdN = (target: Element = document.activeElement ?? document.body, init = {}) =>
   fireEvent.keyDown(target, { key: "n", metaKey: true, ...init });
-const title = (name: string) => screen.findByRole("heading", { level: 2, name });
+const title = (name: string) => screen.findByRole("heading", { level: 1, name });
 const nuevo = () => screen.getByRole("button", { name: "Nuevo" });
 const newTx = () => screen.findByRole("dialog", { name: "Nueva transacción" });
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

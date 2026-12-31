@@ -333,11 +333,7 @@ pub(super) fn replicated(env: &Env) -> BTreeMap<String, String> {
     for table in raw.table_names().unwrap() {
         let sql = format!("SELECT * FROM {table}");
         let mut stmt = raw.connection().prepare(&sql).unwrap();
-        let names: Vec<String> = stmt
-            .column_names()
-            .iter()
-            .map(|n| (*n).to_owned())
-            .collect();
+        let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
         let of = |name: &str| names.iter().position(|n| n == name);
         let (Some(id), Some(hlc)) = (of("id"), of("hlc")) else {
             continue;

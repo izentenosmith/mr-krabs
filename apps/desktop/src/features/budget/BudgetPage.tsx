@@ -4,9 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Info } from "lucide-react";
-import { api, ApiError, type BudgetMatrixDto, type View } from "@mr-krabs/api-client";
+import { api, type BudgetMatrixDto, type View } from "@mr-krabs/api-client";
 
-import { ErrorAlert } from "@/components/ErrorAlert";
+import { LoadError } from "@/components/LoadError";
+import { LockedButton } from "@/components/LockedButton";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
 import { ExcludedNotice } from "@/components/report/ExcludedNotice";
@@ -16,13 +17,13 @@ import { PeriodStepper } from "@/components/report/PeriodStepper";
 import { GridPage } from "@/components/treegrid/GridRegion";
 import { ReportGrid, type ReportGridColumn, type ReportGridHandle } from "@/components/report/ReportGrid";
 import type { ReportGridInputRow, ReportGridSummaryRow } from "@/components/report/reportGridRows";
-import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useLens } from "@/features/lens/lens";
 import { useShownMonth } from "@/features/period/usePeriod";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { errorCopyKey, failureState } from "@/lib/api-errors";
-import { addMonths, currentMonth, monthParts } from "@/lib/period";
+import { failureState } from "@/lib/api-errors";
+import { useToday } from "@/lib/civilDay";
+import { addMonths, monthOf, monthParts } from "@/lib/period";
 
 import {
   monthColumns,
@@ -32,7 +33,7 @@ import {
   type MatrixRowData,
 } from "./matrixColumns";
 import { usePlannedEdit, type CloseReason, type CommitResult } from "./usePlannedEdit";
-import { copiedMessage, writeFailure } from "./writeOutcome";
+import { copiedMessage, planFailure, writeFailure } from "./writeOutcome";
 
 const DIGIT = /^[0-9]$/;
 
@@ -96,7 +97,7 @@ export function BudgetPage() {
       try {
         await api.budget.set({ period: month, categoryId, scope: scopeOf(sentIn), amount });
       } catch (raw) {
-        const f = writeFailure(raw, t);
+        const f = planFailure(raw, t);
         // Its matrix is gone (another lens): the message is a toast, no input reopens (R7).
         if (f.kind === "invalid" && sentIn === lensNow.current) return { status: "invalid", message: f.message };
         if (f.kind === "notAvailable") notAvailableToast(t);
@@ -196,19 +197,17 @@ export function BudgetPage() {
         <PeriodStepper month={month} onChange={setMonth} unit={mode} disabled={notAvailable} />
         {mode === "month" && (
           <div className="ml-auto flex items-center gap-2">
-            <Button
+            <LockedButton
               variant="outline"
-              // Looks as Button's own `disabled:` styles do (as LockedButton, ledger F20).
-              className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-              // Todo edits no line: never native `disabled` (R4), the reason line says why.
-              onClick={() => !readOnly && void copy()}
-              disabled={notAvailable || copying}
-              aria-disabled={readOnly || undefined}
+              // Todo edits no line (the reason line says why); while copying it keeps focus (R4).
+              locked={readOnly || copying}
+              onClick={() => void copy()}
+              disabled={notAvailable}
               aria-describedby={readOnly ? copyReasonId : undefined}
               aria-busy={copying || undefined}
             >
               {t("budget.copy")}
-            </Button>
+            </LockedButton>
           </div>
         )}
       </header>
@@ -233,14 +232,7 @@ export function BudgetPage() {
       )}
       {failure && !notAvailable && (
         // A failed load, or a failed refetch above the matrix it leaves in place (F3).
-        <div className="flex flex-col items-start gap-3">
-          <ErrorAlert>
-            <p>{t(errorCopyKey(ApiError.from(matrix.error).code))}</p>
-          </ErrorAlert>
-          <Button variant="outline" onClick={() => void matrix.refetch()}>
-            {t("shell.retry")}
-          </Button>
-        </div>
+        <LoadError focusTitle error={matrix.error} onRetry={() => void matrix.refetch()} />
       )}
       {notAvailable ? (
         <NotAvailable className="justify-center rounded-lg border p-8" />
@@ -293,10 +285,10 @@ function useMatrixColumns(
   const names = usePeriodNames();
   const currency = dto?.baseCurrency ?? "";
   const { editFor, start, change, commit, cancel, discard } = editor;
+  const now = monthOf(useToday()); // the year's columns mark it
   // `names` is rebuilt every render from `t`, so `t` stands for it in the dependencies.
   return useMemo(() => {
     const year = monthParts(month).year;
-    const now = currentMonth();
     if (mode === "month") {
       const editing = {
         editFor: (categoryId: string) => editFor(editKey(view, categoryId)),
@@ -318,5 +310,5 @@ function useMatrixColumns(
       monthInText: (i) => names.inText(addMonths(`${year}-01`, i)),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, month, view, currency, t, editFor, start, change, commit, cancel, discard]);
+  }, [mode, month, now, view, currency, t, editFor, start, change, commit, cancel, discard]);
 }

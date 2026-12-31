@@ -89,6 +89,7 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(group).toHaveAccessibleName(/solo lectura en Todo$/);
     act(() => cell.focus());
     fireEvent.keyDown(cell, { key: "Enter" });
+    fireEvent.click(cell);
     fireEvent.doubleClick(cell);
     fireEvent.keyDown(cell, { key: "5" });
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -125,7 +126,14 @@ describe("M3 U1 — Presupuesto per lens (REQ-212)", () => {
     expect(copy).toHaveAttribute("aria-disabled", "true");
     expect(copy).not.toBeDisabled(); // R4: never native disabled
     // F20: it looks disabled as a locked button does (Button's disabled styles, on aria-disabled).
-    expect(copy).toHaveClass("aria-disabled:pointer-events-none", "aria-disabled:opacity-50");
+    expect(copy).toHaveClass("aria-disabled:opacity-50");
+    // A mouse press lands on it, keeps focus and does nothing (DEC-1005, N-1015).
+    act(() => copy.focus());
+    expect(copy).not.toHaveClass("aria-disabled:pointer-events-none");
+    expect(fireEvent.mouseDown(copy)).toBe(false);
+    fireEvent.click(copy);
+    expect(copy).toHaveFocus();
+    expect(api.budget.copyMonth).not.toHaveBeenCalled();
     const reason = screen.getByText("Cambia a Mío u Hogar para copiar.");
     // pages/budget.md (DEC-223): its own row under the header, end-aligned, on one line.
     expect(reason.closest("header")).toBeNull();
@@ -312,6 +320,6 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     const cell = plannedButton("Supermercado");
     act(() => cell.focus());
     fireEvent.keyDown(cell, { key: "1", metaKey: true });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Presupuesto" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Presupuesto" })).toHaveFocus());
   });
 });

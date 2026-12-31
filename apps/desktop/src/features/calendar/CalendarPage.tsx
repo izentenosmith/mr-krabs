@@ -18,7 +18,7 @@ import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { TxDialog } from "@/features/transactions/TxDialog";
 import { useTxDialogData } from "@/features/transactions/useTxDialogData";
 import { isNotImplemented } from "@/lib/api-errors";
-import { today } from "@/lib/period";
+import { useToday } from "@/lib/civilDay";
 
 import { CalendarGrid, hasNoAmounts, type QuickAddTarget } from "./CalendarGrid";
 
@@ -35,6 +35,7 @@ export function CalendarPage() {
     queryKey: calendarKey(month, view),
     queryFn: () => api.report.monthCalendar({ month, view }),
   });
+  const today = useToday();
   const dialogData = useTxDialogData(view);
   const grid = useRef<ReportGridHandle>(null);
   // One quick-add at a time; `key` identifies the opening.
@@ -74,14 +75,14 @@ export function CalendarPage() {
       </header>
       {/* The transaction dialog's accounts and category trees: one alert and retry when they fail (F2). */}
       {dialogData.supportFailure && (
-        <LoadError
+        <LoadError focusTitle
           error={dialogData.supportFailure.error}
           onRetry={() => dialogData.support.forEach((q) => q.isError && void q.refetch())}
         />
       )}
       {/* A failed refetch keeps the month on screen (F4) and says so, with Reintentar (F49). */}
       {calendar.isError && !notAvailable && (
-        <LoadError error={calendar.error} onRetry={() => void calendar.refetch()} />
+        <LoadError focusTitle error={calendar.error} onRetry={() => void calendar.refetch()} />
       )}
       {calendar.data ? (
         <>
@@ -91,7 +92,7 @@ export function CalendarPage() {
           )}
           <CalendarGrid
             calendar={calendar.data}
-            today={today()}
+            today={today}
             onQuickAdd={openQuickAdd}
             handleRef={grid}
             busy={calendar.isFetching}

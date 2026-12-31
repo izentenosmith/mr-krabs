@@ -8,11 +8,12 @@ import { controlClass, Field, FieldError } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 
 import { ConditionRow, type ConditionPart } from "./ConditionRow";
 import { categoryChoices, withCurrent, type RuleNames } from "./names";
+import { ScopeLabel } from "./ScopeLabel";
 import { formOf, namedAccounts, newCondition, refusal, ruleFieldMessage, toRuleInput, type ConditionForm, type RuleForm, type RuleStart } from "./ruleForm";
 
 export interface RuleDialogProps {
@@ -153,9 +154,10 @@ export function RuleDialog({
   return (
     <Dialog open onOpenChange={(open) => open || busy || onClose()}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
-        className="flex max-h-[calc(100vh-2rem)] flex-col sm:max-w-2xl"
+        className="sm:max-w-2xl"
         onCloseAutoFocus={onCloseAutoFocus}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
@@ -169,7 +171,7 @@ export function RuleDialog({
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
-          <div ref={body} className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1 pb-1">
+          <DialogBody ref={body}>
             <Field label={t("rules.form.name")} error={messageAt("name")}>
               <input autoComplete="off" value={v.name} readOnly={busy} onChange={(e) => set("name", e.target.value)} className={controlClass} />
             </Field>
@@ -246,9 +248,8 @@ export function RuleDialog({
                       value={value}
                       checked={scope === value}
                       onChange={() => set("scope", value)}
-                      className="accent-primary"
                     />
-                    {t(`rules.${value}`)}
+                    <ScopeLabel scope={value} className="text-sm" />
                   </label>
                 ))}
               </div>
@@ -264,7 +265,7 @@ export function RuleDialog({
                 )}
               </div>
             </div>
-          </div>
+          </DialogBody>
           <FormError code={code} messageKey={code === "NOT_FOUND" && start.type === "edit" ? "rules.gone" : undefined} />
           <DialogFooter className="sm:items-center">
             {start.type === "new" && <p className="text-muted-foreground text-xs sm:mr-auto">{t("rules.form.goesFirst")}</p>}

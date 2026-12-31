@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
-import { StateBlock } from "@/features/transactions/StateBlock";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
 import { ApplyRuleDialog } from "./ApplyRuleDialog";
@@ -54,7 +53,8 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
   const data = useRuleData();
   const actionError = useActionError();
   const rewrite = useRewriteRule();
-  const [announcement, setAnnouncement] = useState("");
+  /** The last move, read out in the language shown. */
+  const [moved, setMoved] = useState<{ name: string; n: number; m: number } | null>(null);
 
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   /** The dialog open now, for answers that arrive later. */
@@ -70,9 +70,9 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
 
   const newButton = useRef<HTMLButtonElement>(null);
   const ids = useMemo(() => rules.data?.map((r) => r.id) ?? [], [rules.data]);
-  const { lists, focusRow } = useRowFocus();
-  const focusAfter = useFocusAfterRefetch(ids, rules.dataUpdatedAt, focusRow);
   const focusNew = () => (newButton.current && !newButton.current.disabled ? newButton.current.focus() : focusPageTitle());
+  const { lists, focusRow } = useRowFocus(focusNew);
+  const focusAfter = useFocusAfterRefetch(ids, rules.dataUpdatedAt, focusRow);
   const refresh = () => qc.invalidateQueries({ queryKey: rulesQuery.queryKey });
 
   const openDialog = (next: DialogToOpen, opener: HTMLElement) => {
@@ -170,7 +170,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       held.current = active?.closest("li") ? active : null;
       qc.setQueryData(rulesQuery.queryKey, list);
       const at = list.findIndex((r) => r.id === rule.id);
-      setAnnouncement(t("rules.moved", { name: rule.name, n: at + 1, m: list.length }));
+      setMoved({ name: rule.name, n: at + 1, m: list.length });
     } catch (raw) {
       failed(raw);
     } finally {
@@ -204,6 +204,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       if (!isOpen(dialog)) actionError(raw);
       throw raw;
     });
+    toast(t("rules.deleteDialog.done"));
     finishDialog(rule.id);
   };
 
@@ -262,10 +263,13 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
       ) : section === "ignored" ? (
         <IgnoredSection />
       ) : (
-        <SectionCard queries={[rules, ...data.queries]}>
+        <SectionCard focusTitle queries={[rules, ...data.queries]}>
           {() =>
             !rules.data?.length ? (
-              <StateBlock icon={Inbox} title={t("rules.empty")} />
+              <div className="text-muted-foreground flex flex-col items-center gap-2 p-8 text-center">
+                <Inbox aria-hidden className="size-6" />
+                <p className="text-base font-semibold">{t("rules.empty")}</p>
+              </div>
             ) : (
               <>
                 <p className="text-muted-foreground p-2 text-xs">{t("rules.orderHint")}</p>
@@ -285,7 +289,7 @@ export function RulesPage({ section: asked, onSectionChange, ruleId, onRuleDone 
         </SectionCard>
       )}
       <div aria-live="polite" className="sr-only">
-        {announcement}
+        {moved && t("rules.moved", moved)}
       </div>
 
       {dialog?.type === "rule" && (

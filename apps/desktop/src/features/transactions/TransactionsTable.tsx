@@ -7,6 +7,7 @@ import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-clien
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
+import { focusByKey } from "@/lib/focusByKey";
 import { cn } from "@/lib/utils";
 
 import { HiddenAccount } from "./HiddenAccount";
@@ -35,6 +36,11 @@ const ShowMyShare = createContext(false);
 /** Names a friend by id, for a reimbursement Rust sent without a description (DEC-242). */
 const ParticipantName = createContext<(id: string) => string | undefined>(() => undefined);
 
+/** The list is narrow: a shared row's mark leaves its word to the tooltip (Design/DEC-1040). */
+const NarrowRows = createContext(false);
+/** Below this width the description column (its padding included) has no room for the word beside a name. */
+const NARROW_DESCRIPTION = 256;
+
 const ROW_HEIGHT = 36; // MASTER §4: table rows 36px.
 
 const features = tableFeatures({});
@@ -62,7 +68,7 @@ function CategoryCell({ row }: { row: TxRowDto }) {
     return (
       // A flex box that can shrink below its content, so a long counterpart ends in "…" (X-213).
       <span className="text-muted-foreground flex min-w-0 items-center gap-1">
-        <Icon aria-hidden className="size-3.5" />
+        <Icon aria-hidden className="size-3.5 shrink-0" />
         <span className="sr-only">{t("tx.transferTo")}</span>
         {row.isCounterAccountHidden ? (
           <HiddenAccount name={memberName(members, row.hiddenCounterAccountMemberId)} label={t("tx.col.category")} />
@@ -102,7 +108,7 @@ function StatusCell({ status }: { status: LegStatus }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 text-xs",
+        "flex items-center gap-1 text-xs",
         status === "reconciled" ? "text-success" : "text-muted-foreground",
       )}
     >
@@ -148,9 +154,45 @@ function AmountCell({ row }: { row: TxRowDto }) {
 }
 
 /**
+ * After a shared row's description: who paid (read as "Pagó {nombre}") and "Compartido". In a narrow
+ * list the word is only read, and shows in the row's tooltip (Design/DEC-1040).
+ */
+function SharedMark({ payer }: { payer: MemberDto | undefined }) {
+  const { t } = useTranslation();
+  const members = useContext(MembersContext);
+  const isNarrow = useContext(NarrowRows);
+  const word = t("tx.split.shared");
+  const className = "text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs";
+  const mark = (
+    <>
+      {payer && (
+        <>
+          <MemberDot color={payer.color} />
+          <span aria-hidden className="font-medium">
+            {memberInitials(members).get(payer.id)}
+          </span>
+          <span className="sr-only">{t("tx.split.paidBy", { name: payer.displayName })}</span>
+        </>
+      )}
+      <Users aria-hidden className="size-3" />
+      {isNarrow ? <span className="sr-only">{word}</span> : word}
+    </>
+  );
+  return isNarrow ? (
+    <CutText data-shared-mark explanation={word} className={className}>
+      {mark}
+    </CutText>
+  ) : (
+    <span data-shared-mark className={className}>
+      {mark}
+    </span>
+  );
+}
+
+/**
  * The description; an installment purchase adds its number of installments. M3 (transactions.md
- * "List rows"): a shared row adds who paid (read as "Pagó {nombre}") and "Compartido"; an
- * attributed row adds its member's name. Identity is always text, never colour alone (MASTER §2).
+ * "List rows"): a shared row adds its mark; an attributed row adds its member's name. Identity is
+ * always text, never colour alone (MASTER §2).
  */
 function DescriptionCell({ row }: { row: TxRowDto }) {
   const { t } = useTranslation();
@@ -176,21 +218,7 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
       {row.installments != null && (
         <span className="text-muted-foreground ml-2 shrink-0 text-xs">{t("tx.nInstallments", { n: row.installments })}</span>
       )}
-      {row.isShared && (
-        <span className="text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs">
-          {payer && (
-            <>
-              <MemberDot color={payer.color} />
-              <span aria-hidden className="font-medium">
-                {memberInitials(members).get(payer.id)}
-              </span>
-              <span className="sr-only">{t("tx.split.paidBy", { name: payer.displayName })}</span>
-            </>
-          )}
-          <Users aria-hidden className="size-3" />
-          {t("tx.split.shared")}
-        </span>
-      )}
+      {row.isShared && <SharedMark payer={payer} />}
       {attributed && (
         <span className="text-muted-foreground ml-2 inline-flex shrink-0 items-center gap-1 text-xs">
           <MemberDot color={attributed.color} />
@@ -237,6 +265,10 @@ const GRID =
 /** The amount cell's horizontal padding (`px-2`), in px. */
 const AMOUNT_CELL_PADDING = 16;
 
+/** The cells that name their row, in reading order; its status stays in its cell. */
+const NAMED_BY = ["date", "description", "category", "account", "amount"];
+const cellId = (row: string, column: string) => `tx-${row}-${column}`;
+
 const noName = () => undefined;
 
 /** Virtualized transactions table (Q8, NFR-05). Presentational: rows in, events out. */
@@ -250,6 +282,7 @@ export function TransactionsTable({
   showMyShare = false,
   participantName = noName,
 }: TransactionsTableProps) {
+  const { t } = useTranslation();
   const table = useTable({ features, columns, data: rows, getRowId: (r) => r.id });
   const modelRows = table.getRowModel().rows;
   // The app shell scrolls the window (MASTER §5 layout, `min-h-screen`), so rows are
@@ -291,6 +324,23 @@ export function TransactionsTable({
     // count), and a share line appears with `showMyShare`.
   }, [items, rows, amountCol, showMyShare]);
 
+  // Every row has the header's columns, so its description cell tells how much room a row has. The
+  // cell's own width decides, not the window's: a wide amount column narrows it too.
+  const headRef = useRef<HTMLTableSectionElement>(null);
+  const [isNarrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const cell = headRef.current?.querySelector("[data-col=description]");
+    if (!cell) return;
+    const measure = () => {
+      const { width } = cell.getBoundingClientRect();
+      setNarrow(width > 0 && width < NARROW_DESCRIPTION);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(cell);
+    return () => observer.disconnect();
+  }, []);
+
   // ↑ / ↓ (MASTER §5): scroll the target row into the window, then focus it once rendered.
   const focusRow = (index: number) => {
     if (index < 0 || index >= modelRows.length) return;
@@ -299,7 +349,7 @@ export function TransactionsTable({
     const attempt = (left: number) =>
       requestAnimationFrame(() => {
         const el = bodyRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
-        if (el) el.focus();
+        if (el) focusByKey(el);
         else if (left > 0) attempt(left - 1);
       });
     attempt(10);
@@ -315,20 +365,24 @@ export function TransactionsTable({
     <MembersContext.Provider value={members}>
     <ShowMyShare.Provider value={showMyShare}>
     <ParticipantName.Provider value={participantName}>
+    <NarrowRows.Provider value={isNarrow}>
     <div className="bg-card rounded-lg border">
       <table
         role="table"
         className="w-full text-[13px]"
-        aria-rowcount={modelRows.length + 1}
+        aria-label={t("tx.title")}
+        // Rows still to load are not counted: -1 says there is no total yet.
+        aria-rowcount={hasMore ? -1 : modelRows.length + 1}
         style={amountCol ? ({ "--amount-col": `${amountCol}px` } as CSSProperties) : undefined}
       >
-        <thead role="rowgroup" className="bg-card sticky top-0 z-10 block border-b">
+        <thead ref={headRef} role="rowgroup" className="bg-card sticky top-0 z-10 block rounded-t-lg border-b">
           {table.getHeaderGroups().map((group) => (
             <tr key={group.id} role="row" className={cn(GRID, "h-9 items-center px-3")}>
               {group.headers.map((header) => (
                 <th
                   key={header.id}
                   role="columnheader"
+                  data-col={header.column.id}
                   className={cn(
                     "text-muted-foreground truncate px-2 text-left text-xs font-medium",
                     header.column.id === "amount" && "text-right",
@@ -356,6 +410,7 @@ export function TransactionsTable({
                 key={row.id}
                 role="row"
                 aria-rowindex={item.index + 2}
+                aria-labelledby={NAMED_BY.map((column) => cellId(row.id, column)).join(" ")}
                 data-index={item.index}
                 data-row-id={row.original.id}
                 // Every row takes arrow-key focus; only editable ones are Tab stops.
@@ -374,7 +429,8 @@ export function TransactionsTable({
                   GRID,
                   "absolute inset-x-0 h-9 items-center border-b px-3",
                   // Every row can take focus (↑ ↓), so every row shows the ring (MASTER §5, F40).
-                  "focus-visible:ring-ring/50 outline-none focus-visible:ring-[3px]",
+                  // Reached with Tab, it stops below the sticky header, ring included.
+                  "focus-visible:ring-focus-ring scroll-mt-10 outline-none focus-visible:ring-[3px]",
                   editable && "hover:bg-accent cursor-pointer",
                 )}
                 style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
@@ -382,6 +438,7 @@ export function TransactionsTable({
                 {row.getAllCells().map((cell) => (
                   <td
                     key={cell.id}
+                    id={cellId(row.id, cell.column.id)}
                     role="cell"
                     // A name truncates; an amount never does (DEC-247).
                     className={cn("px-2", cell.column.id === "amount" ? "text-right whitespace-nowrap" : "truncate")}
@@ -395,6 +452,7 @@ export function TransactionsTable({
         </tbody>
       </table>
     </div>
+    </NarrowRows.Provider>
     </ParticipantName.Provider>
     </ShowMyShare.Provider>
     </MembersContext.Provider>

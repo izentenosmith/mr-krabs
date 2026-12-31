@@ -131,6 +131,21 @@ export function UnknownPanel({
   const [creating, setCreating] = useState<UnknownCategoryDto | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const { list, box, control, focusName, drawn, padBottom } = useNamesInView(names, isOpen);
+  // A late notice shrinks the panel, which scrolls by itself: the control in use stays in sight.
+  const isShown = isOpen && names.length > 0;
+  useEffect(() => {
+    const el = box.current;
+    if (!isShown || !el) return;
+    let height = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const isShorter = el.clientHeight < height;
+      height = el.clientHeight;
+      const active = document.activeElement;
+      if (isShorter && active && el.contains(active)) active.scrollIntoView({ block: "nearest" });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isShown, box]);
   // The name just resolved goes with its row: the next one takes focus, else the one before.
   const resolved = useRef<{ name: string; order: string[] } | null>(null);
   const [isDone, setDone] = useState(false);
@@ -179,13 +194,13 @@ export function UnknownPanel({
             type="button"
             aria-expanded={isOpen}
             onClick={() => setOpen(!isOpen)}
-            className="focus-visible:ring-ring/50 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
+            className="focus-visible:ring-focus-ring flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-inset"
           >
             <Chevron aria-hidden className="size-4 shrink-0" />
             {t("import.review.unknown.title", { n: names.length })}
           </button>
           {isOpen && (
-            <div ref={box} className="min-h-0 overflow-y-auto px-3 pb-2">
+            <div ref={box} className="-mt-0.5 min-h-0 scroll-py-1 overflow-y-auto px-3 pt-0.5 pb-2">
               {names.some((u) => !u.isRemembered) && <p className="text-muted-foreground pb-2 text-xs">{t(hasFormat ? "import.review.unknown.notRemembered" : "import.review.unknown.onlyHere")}</p>}
               <ul ref={list} className="flex flex-col gap-1" style={{ paddingBottom: padBottom }}>
                 {drawn.map(({ unknown: u, index, padBefore }) => (
@@ -213,7 +228,7 @@ export function UnknownPanel({
                         placeholder={t("import.review.unknown.choose")}
                         searchPlaceholder={t("rules.form.searchCategory")}
                         emptyText={t("rules.form.noResults")}
-                        className="h-8 aria-disabled:pointer-events-none aria-disabled:opacity-50"
+                        className="h-8"
                       />
                     </div>
                     <LockedButton

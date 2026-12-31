@@ -36,11 +36,14 @@ function SettingsCard({
 }) {
   return (
     <section ref={ref} aria-busy={busy || undefined} className="bg-card flex max-w-[720px] flex-col gap-3 rounded-lg border p-4">
-      <h3 className="text-base font-semibold">{title}</h3>
+      <h2 className="text-base font-semibold">{title}</h2>
       {children}
     </section>
   );
 }
+
+/** A card the page can arrive at (`?section=`). */
+export type SettingsSection = "hogar" | "respaldo";
 
 /** settings.md: Ajustes — the default budget mode for new installment plans and the base currency. */
 export function SettingsPage({
@@ -48,21 +51,12 @@ export function SettingsPage({
   onSectionShown,
 }: {
   /** Arrive at this card: the title takes focus, the card is scrolled into view. */
-  section?: "hogar";
+  section?: SettingsSection;
   onSectionShown?: () => void;
 } = {}) {
   const { t } = useTranslation();
   const hogar = useRef<HTMLElement>(null);
-  // R13 then the card (settings.md Focus): the title takes focus without scrolling, then the
-  // Hogar card's top comes into view; the param is dropped so it happens once.
-  useEffect(() => {
-    if (section !== "hogar") return;
-    focusPageTitle({ preventScroll: true });
-    hogar.current?.scrollIntoView({ block: "start" });
-    onSectionShown?.();
-    // Once per arrival.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section]);
+  const respaldo = useRef<HTMLElement>(null);
   const settings = useSettings();
   const state = settings.data
     ? null
@@ -71,6 +65,24 @@ export function SettingsPage({
         ? "notAvailable"
         : "error"
       : "loading";
+  const isLoading = state === "loading";
+  // R13 then the card (settings.md Focus): the title takes focus without scrolling, then the
+  // card's top comes into view; the param is dropped so it happens once.
+  useEffect(() => {
+    if (section) focusPageTitle({ preventScroll: true });
+  }, [section]);
+  useEffect(() => {
+    // Not while the cards above are loading: they grow, and would push it out of view.
+    if (!section || isLoading) return;
+    // Nor once the user has gone to another control: the page would move under them (R10).
+    const active = document.activeElement;
+    if (!active || active === document.body || active.matches("main h1")) {
+      ({ hogar, respaldo })[section].current?.scrollIntoView({ block: "start" });
+    }
+    onSectionShown?.();
+    // Once per arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, isLoading]);
 
   const body = (content: (s: SettingsDto) => ReactNode) =>
     settings.data ? (
@@ -78,7 +90,7 @@ export function SettingsPage({
     ) : state === "notAvailable" ? (
       <NotAvailable />
     ) : state === "error" ? (
-      <LoadError error={settings.error} onRetry={() => void settings.refetch()} />
+      <LoadError focusTitle error={settings.error} onRetry={() => void settings.refetch()} />
     ) : (
       <p aria-busy className="text-muted-foreground text-sm">
         {t("shell.loading")}
@@ -90,12 +102,12 @@ export function SettingsPage({
       <header className="flex h-11 items-center gap-3">
         <PageTitle takeLostFocus>{t("settings.title")}</PageTitle>
       </header>
-      <SettingsCard title={t("settings.budgetCard")} busy={state === "loading"}>
+      <SettingsCard title={t("settings.budgetCard")} busy={isLoading}>
         {body((s) => (
           <BudgetModeGroup saved={s.budgetMode} />
         ))}
       </SettingsCard>
-      <SettingsCard ref={hogar} title={t("settings.householdCard")} busy={state === "loading"}>
+      <SettingsCard ref={hogar} title={t("settings.householdCard")} busy={isLoading}>
         {body((s) => (
           <p className="flex gap-6 text-sm">
             <span className="text-muted-foreground">{t("settings.baseCurrency")}</span>
@@ -104,7 +116,7 @@ export function SettingsPage({
         ))}
         <MembersSection />
       </SettingsCard>
-      <SettingsCard title={t("backup.card")}>
+      <SettingsCard ref={respaldo} title={t("backup.card")}>
         <BackupSection />
       </SettingsCard>
     </section>

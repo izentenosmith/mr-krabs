@@ -158,7 +158,7 @@ form-level message (MASTER §7.1). Focus after a close follows "Focus" below.
 
 ## Reglas
 
-- Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-[13px]`,
+- Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-table`,
   two-line rows (52px), amounts right-aligned `tabular-nums`. Columns: **Nombre** (line 1: a
   button "Editar {nombre}" whose text is the name, opening the editor; line 2: `text-xs
   text-muted-foreground` "{tipo} · {cuenta} · {categoría}", truncating with DEC-247's tooltip, the kind's
@@ -249,7 +249,8 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 - Each suggestion (a list, rows 56px): the normalized description (`text-sm font-medium`),
   "{cuenta} · {categoría}" (`text-xs text-muted-foreground`), the suggested frequency text (as
   Reglas, day "−1" = "último día"), the amount text (exact or range), "{n} movimientos"; then
-  outline small "Crear regla" and ghost small "Descartar".
+  outline small "Crear regla" and ghost small "Descartar". The description keeps MASTER §5.1's 9rem: the
+  frequency gives way, on two lines, then cut with its tooltip.
 - **Crear regla** opens the editor in create mode prefilled from the suggestion (name =
   description, kind Gasto fijo for an expense category or Ingreso for income, account, category,
   frequency, day, window, amount mode and amounts, Próxima fecha = Rust's next expected date).
@@ -272,7 +273,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   (singular "Tienes 1 movimiento recurrente pendiente desde la última vez.", DEC-108: transfers
   count too), a link-styled ghost small "Revisar" (a
   TanStack `Link` to Recurrentes), and a ghost icon `X` "Ocultar aviso".
-- Its text sits in a visually hidden `role="status"` region that is filled once, when the banner
+- Its text sits in a visually hidden `role="status"` region (with `aria-live="polite"`, so it is heard under an open dialog too: MASTER §7.2) that is filled once, when the banner
   first appears in a launch, so it is announced once; later count changes update the visible text
   only. Information, never `warning`.
 - "Ocultar aviso" hides it for the rest of this launch (kept in memory, never stored or synced).
@@ -292,8 +293,8 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   disabled; `recurring_since_last_run` → Desde la última vez; `recurring_detect` → the
   not-available toast and no Sugerencias card). In a dialog, the dialog's message. The banner
   never shows for `NOT_IMPLEMENTED`.
-- **Load error:** per card, `ErrorAlert` + outline "Reintentar". The banner never shows an error;
-  it just doesn't appear.
+- **Load error:** per card, `ErrorAlert` + outline "Reintentar"; when Reglas fails, "Nueva regla" is disabled, as
+  while it loads *(approved, Design/DEC-1071)*. The banner never shows an error; it just doesn't appear.
 - **Errors outside a form:** Descartar → `toast.error`, or for `NOT_IMPLEMENTED` the not-available
   toast, and the suggestion stays. Buscar patrones → `toast.error` (or the not-available toast);
   an existing Sugerencias card stays as it was. (MASTER §7.2.)
@@ -313,6 +314,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | overdue | Atrasado | Overdue |
 | post | Registrar | Record |
 | skip | Omitir | Skip |
+| post / skip, accessible name *(approved, Design/DEC-1060)* | Registrar {nombre}, {fecha} / Omitir {nombre}, {fecha} | Record {name}, {date} / Skip {name}, {date} |
 | act on oldest first | Primero registra u omite el {fecha}. | First record or skip {date}. |
 | all clear | Todo al día: no hay movimientos recurrentes pendientes. | All caught up: no recurring transactions pending. |
 | post title | Registrar {nombre} · {fecha} | Record {name} · {date} |
@@ -325,7 +327,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | skip title | ¿Omitir {nombre} del {fecha}? | Skip {name} on {date}? |
 | skip body | No se registrará nada para esta fecha; la regla sigue con la próxima. | Nothing will be recorded for this date; the rule continues with the next one. |
 | rules | Reglas | Rules |
-| col name / kind / freq / next / expected / account / last | Nombre / Tipo / Frecuencia / Próxima / Monto esperado / Cuenta · Categoría / Último | Name / Type / Frequency / Next / Expected amount / Account · Category / Last |
+| col name / freq / next / expected / last | Nombre / Frecuencia / Próxima / Monto esperado / Último | Name / Frequency / Next / Expected amount / Last |
 | kind bill / subscription / income / transfer | Gasto fijo / Suscripción / Ingreso / Transferencia | Bill / Subscription / Income / Transfer |
 | transfer accounts | {desde} → {hacia} | {from} → {to} |
 | transfer fields | Desde / Hacia | From / To |
@@ -368,6 +370,7 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
 | candidate gone | Ese movimiento ya no está disponible. | That transaction is no longer available. |
 | edit rule name | Editar {nombre} | Edit {name} |
 | create rule / dismiss | Crear regla / Descartar | Create rule / Dismiss |
+| create rule / dismiss, accessible name *(approved, Design/DEC-1060)* | Crear regla para {descripción} / Descartar {descripción} | Create rule for {description} / Dismiss {description} |
 | no suggestions | No encontramos patrones nuevos en los últimos 12 meses. | No new patterns in the last 12 months. |
 | banner | Tienes {n} movimientos recurrentes pendientes desde la última vez. | You have {n} recurring transactions pending since last time. |
 | banner (1) | Tienes 1 movimiento recurrente pendiente desde la última vez. | You have 1 recurring transaction pending since last time. |
@@ -436,7 +439,7 @@ became actionable is reached the same way, by position, never by jumping to it.)
   primary).
 - **A banner appearing or disappearing** never moves focus; if it pushes the focused element out
   of view (a grid cell near the region's bottom), that element is scrolled back into view on the
-  block axis only (budget.md's rule).
+  block axis only (budget.md's rule). Under a dialog or menu, that is the element focus returns to when it closes.
 
 ## Scrolling
 
@@ -445,8 +448,8 @@ became actionable is reached the same way, by position, never by jumping to it.)
 - Dialogs are bounded to the window and scroll between header and footer; at 1024×700 the editor
   scrolls with "Guardar" visible.
 - When the editor's Guardar is refused, the first field with an error scrolls into view with its
-  message (MASTER §7.1). For a Rust `VALIDATION`, focus stays on Guardar. *(X-113; approved,
-  Design/DEC-1004)*
+  message *(X-113; approved, Design/DEC-1004)* and takes focus, whether the form or Rust refused it
+  (MASTER §7.1) *(approved, M9/DEC-967)*.
 - The banner is in flow above the header row and scrolls away with the page; on grid pages it
   stays put above the header row and the grid region shrinks to fit (R1).
 

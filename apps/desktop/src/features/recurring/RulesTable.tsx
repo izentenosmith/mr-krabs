@@ -32,10 +32,11 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
   const rows = useWindowRows<HTMLTableSectionElement>(rules.length, ROW_HEIGHT);
   useImperativeHandle(reveal, () => rows.scrollToIndex, [rows.scrollToIndex]);
   return (
-    // A long amount scrolls the table inside its card, never the window.
-    <div className="overflow-x-auto">
+    // A long amount scrolls the table inside its card, never the window. The padding, given back by the
+    // margin, keeps the focus rings at its sides whole.
+    <div className="-mx-1 scroll-px-1 overflow-x-auto px-1">
       {/* Past 50 rows only some render: the table states its full size and each row its place. */}
-      <table aria-rowcount={rules.length + 1} className="w-full text-[13px]">
+      <table aria-label={t("recurring.rules.title")} aria-rowcount={rules.length + 1} className="w-full text-[13px]">
         <thead className="text-muted-foreground text-xs">
           <tr aria-rowindex={1} className="border-b text-left">
             <th className="w-[34%] py-2 pr-3 font-medium">{t("recurring.rules.name")}</th>
@@ -63,22 +64,22 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
                     type="button"
                     data-rule-name={rule.id}
                     aria-label={t("recurring.rules.edit", { name: rule.name })}
-                    className="focus-visible:ring-ring/50 block max-w-full rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
+                    className="focus-visible:ring-focus-ring block max-w-full rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px]"
                     onClick={(e) => onEdit(rule, e.currentTarget)}
                   >
-                    <CutText className="block">{rule.name}</CutText>
+                    <CutText side="bottom" className="block">{rule.name}</CutText>
                   </button>
                   <p className="text-muted-foreground flex items-center gap-1 text-xs">
                     <Icon aria-hidden className="size-3 shrink-0" />
-                    <CutText>{sub}</CutText>
+                    <CutText side="bottom">{sub}</CutText>
                   </p>
                 </td>
                 <td className="py-1.5 pr-3 whitespace-nowrap">
                   {text.frequency(rule.recurrence, rule.nextDate)}
                   {rule.windowDays > 0 && (
-                    <span title={t("recurring.freq.windowTitle", { count: rule.windowDays })}>
+                    <CutText side="bottom" explanation={t("recurring.freq.windowTitle", { count: rule.windowDays })}>
                       {t("recurring.freq.window", { n: rule.windowDays })}
-                    </span>
+                    </CutText>
                   )}
                 </td>
                 <td className="py-1.5 pr-3 whitespace-nowrap">{names.dayShort(rule.nextDate)}</td>
@@ -86,13 +87,13 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
                 <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
                   {rule.lastPaid ? (
                     out ? (
-                      <span className="text-warning" title={t("recurring.rules.expectedTitle", { amount: expected })}>
+                      <CutText side="bottom" className="text-warning block" explanation={t("recurring.rules.expectedTitle", { amount: expected })}>
                         <span className="inline-flex items-center gap-1">
                           <TriangleAlert aria-hidden className="size-3" />
                           {rule.lastPaid.amount.display}
                         </span>
                         <span className="block text-xs">{t("recurring.rules.outOfRange")}</span>
-                      </span>
+                      </CutText>
                     ) : (
                       rule.lastPaid.amount.display
                     )

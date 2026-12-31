@@ -7,6 +7,7 @@ import { ApiError, type CalendarDto, type MoneyDto, type ReportCategoryDto } fro
 
 import { setShownMonth } from "@/features/period/usePeriod";
 import { currentMonth, monthBounds, today } from "@/lib/period";
+import { expectNoAxeViolations } from "@/test/axe";
 
 import { account, renderApp, withHousehold } from "./harness";
 
@@ -100,6 +101,16 @@ describe("Calendario (REQ-29)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agregar movimiento el 12 de noviembre" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Fecha")).toHaveValue("2026-11-12");
+  });
+
+  it("a day header shows the cells' plus, hidden until hover or focus (DEC-1011), and the page has no axe violations", async () => {
+    renderApp("/calendar");
+    await grid();
+    const plus = (name: string) => screen.getByRole("button", { name }).querySelector("svg.lucide-plus");
+    const header = plus("Agregar movimiento el 12 de noviembre");
+    expect(header).toHaveAttribute("aria-hidden", "true");
+    expect(header).toHaveClass("opacity-0", "group-hover:opacity-100", "[th:focus-visible_&]:opacity-100");
+    await expectNoAxeViolations();
   });
 
   it("day headers name the date and show the weekday initial; amounts read as received; zero days are blank", async () => {
@@ -491,6 +502,6 @@ describe("M3 F9 — ⌘1–3 from the page's content", () => {
     const cell = within(screen.getByRole("row", { name: /^Supermercado/ })).getAllByRole("gridcell")[6]!;
     act(() => cell.focus());
     fireEvent.keyDown(cell, { key: "1", metaKey: true });
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Calendario" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Calendario" })).toHaveFocus());
   });
 });

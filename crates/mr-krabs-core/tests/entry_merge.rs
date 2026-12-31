@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use mr_krabs_core::ErrorCode;
 use mr_krabs_core::conflicts::{CannotUse, ConflictAnswer, ConflictKind, EntryConflict};
 use mr_krabs_core::seed::seed_id;
+use mrk_money::MAX_AMOUNT_MINOR;
 use mrk_sync::entry::EntryVersion;
 use mrk_sync::{SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
@@ -942,6 +943,15 @@ fn a_conflict_that_no_app_writes_is_malformed() {
             with_lost(&|l| part(l, "category_id", json!(nobody))),
         ),
         ("another entry", with(&|f| f["entry_id"][0] = json!(other))),
+        (
+            "over the limit",
+            with_lost(&|l| {
+                for p in l["parts"].as_array_mut().unwrap() {
+                    let sign = p["amount_minor"].as_i64().unwrap().signum();
+                    p["amount_minor"] = json!(sign * (MAX_AMOUNT_MINOR + 1));
+                }
+            }),
+        ),
     ] {
         let before = a.everything();
         let answer = a.engine.apply(&b.peer(), &bytes).map(|x| x.changed);
@@ -949,6 +959,32 @@ fn a_conflict_that_no_app_writes_is_malformed() {
         assert_eq!(a.everything(), before, "{what}");
     }
     assert!(a.engine.apply(&b.peer(), &good).unwrap().changed > 0);
+}
+
+/// DEC-771. It would wait in a conflict that the other Mac then refuses for good.
+#[test]
+fn an_amount_over_the_limit_is_refused_also_when_it_would_wait() {
+    let (a, mut b, entry) = at_home("limit-waits");
+    share_with_a_friend(&a, &entry);
+    b.tick();
+    b.edit(&entry, clp("8000"));
+    let good = b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes;
+    let mut batch: Value = serde_json::from_slice(&good).unwrap();
+    for group in batch["groups"].as_array_mut().unwrap() {
+        for row in group["rows"].as_array_mut().unwrap() {
+            let amount = row["fields"]["amount_minor"][0].as_i64();
+            if let Some(amount) = amount.filter(|_| row["table"] == "posting") {
+                let over = json!(amount.signum() * (MAX_AMOUNT_MINOR + 1));
+                row["fields"]["amount_minor"][0] = over;
+            }
+        }
+    }
+    let before = a.everything();
+    let bytes = serde_json::to_vec(&batch).unwrap();
+    let answer = a.engine.apply(&b.peer(), &bytes).map(|x| x.changed);
+    assert_eq!(answer, Err(SyncError::Malformed));
+    assert_eq!(a.everything(), before);
+    assert_eq!(a.engine.apply(&b.peer(), &good).unwrap().conflicts, 1);
 }
 
 /// The third copy has this Mac's edit, which lost here meanwhile, and edits on top of it.
@@ -1784,7 +1820,14 @@ fn a_forged_hidden_part_changes_nothing_and_cannot_be_used() {
         if is_dropped {
             rows.remove(at);
         } else {
-            rows[at]["fields"]["deleted"] = of_b(json!(1));
+            // As a deleted hidden part goes: it says nothing else (N-718).
+            for (name, field) in rows[at]["fields"].as_object_mut().unwrap() {
+                *field = match name.as_str() {
+                    "deleted" => of_b(json!(1)),
+                    "entry_id" | "leg" => json!([field[0]]),
+                    _ => json!([null]),
+                };
+            }
         }
         rows.push(own);
         let before = (tx(&a, &entry)["split"].clone(), balance(&a, &account));

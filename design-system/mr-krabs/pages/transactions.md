@@ -1,7 +1,7 @@
 # Page: Transacciones — drill-down filter line (DEC-61); category picker (DEC-55); M4 dialog types
 
 > **Status:** the filter line is approved (DEC-61, X-22) and built; the category picker is
-> approved (DEC-55). The M4 sections ("En cuotas", "Cambio de moneda", their list rows) are
+> approved (DEC-55; the owner, 2026-12-31). The M4 sections ("En cuotas", "Cambio de moneda", their list rows) are
 > approved (M4/DEC-115; DEC-104 Q11); their single builder is U1
 > `feat/ui-cards-dialog` (DEC-105).
 > The M3 section (split editor, attribution, members) is *(approved, M3/DEC-219)*; its builder is
@@ -40,7 +40,7 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
   URL and keeps `accountId`, so the account filter the user chose survives. It replaces the
   current history entry instead of adding one, so Back skips the cleared list: straight from a
   drill-down, Back goes to the page the user came from (DEC-65); an account chosen on the
-  drill-down was its own entry, so Back returns there. Focus moves to the page title (`h2`,
+  drill-down was its own entry, so Back returns there. Focus moves to the page title (`h1`,
   `tabIndex=-1`) so it isn't lost when the line disappears; the title shows no focus ring
   (`focus-visible:outline-hidden`; forced-colors mode still draws its outline), as MASTER §5 says
   (DEC-66).
@@ -61,12 +61,18 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
 | category unreadable (Q-u3-filterline-1) | una categoría | a category |
 | clear | Quitar filtro | Clear filter |
 
-## Category picker (DEC-55, approved)
+## Category picker
 
-- In the transaction dialog's "Categoría" select, each live root group with live children is
-  an `<optgroup>` whose **first option is the group itself**, named after it, then its
-  descendants; any category takes transactions (FR-BU-01), so a group is pickable and a
-  transaction stored on one opens with it selected.
+*(approved by the owner, 2026-12-31; not built. It replaces the native list of DEC-55, which also ruled that a
+group can be chosen and comes first.)*
+
+- "Categoría" is a `SearchSelect`. Each root group with live children is a heading, and its **first option is
+  the group itself**, then its descendants. Any category takes transactions (FR-BU-01), so a group can be
+  chosen, and a transaction stored on one opens with it selected.
+- Typing filters by name, without accents. The first match is highlighted and Enter chooses it.
+- **Focus:** choosing, or Esc, returns to the field; Esc closes the list and not the dialog. **Scrolling:** the
+  list scrolls inside its popover, which never leaves the window (§4). **Late results:** as today, until the
+  list answers the field shows the category it has.
 
 ---
 
@@ -173,6 +179,17 @@ again (DEC-109: there is no update path for these kinds in M4).
 
 ## List rows
 
+- **For a screen reader** *(approved, M9/DEC-967)*: the table is named "Transacciones", and says no
+  total while there are rows left to load. A row is named by its own cells, in this order: date,
+  description with its marks, category, account, amount; a status that shows is read with the description's marks.
+- **Status** *(approved by the owner, 2026-12-31; not built)*:
+  - The list has no Estado column. **Liquidado** is the usual state and isn't shown.
+  - **Pendiente** and **Conciliado** are a mark after the description, with §2's icon, word and colour, before the shared and
+    attributed marks. Like those it never truncates.
+  - In a narrow list only its icon shows. The word moves to the row's tooltip and is still read by screen readers
+    (as "Compartido", Design/DEC-1040).
+  - The freed width goes to the description, category and account columns, in their present proportions.
+- **Fecha** follows MASTER §9's date rule (not built).
 - **Installment purchase:** as an expense row (MASTER §2) on the card, category = the purchase
   category, amount = the card leg's `display` (what the card owes for it: price + interest; a
   drill-down row shows the matched leg instead, budget.md Drill-down); after the description a
@@ -213,6 +230,7 @@ again (DEC-109: there is no update path for these kinds in M4).
 | preview n/a | Vista previa aún no disponible. | Preview not available yet. |
 | preview error | No se pudo calcular el calendario. | The schedule could not be calculated. |
 | preview total | Total {total} · Intereses {interés} | Total {total} · Interest {interest} |
+| preview columns, heard only *(approved, Design/DEC-1060)* | Cuota / Mes / Monto | Installment / Month / Amount |
 | from | Desde | From |
 | out amount | Monto que sale | Amount out |
 | to | Hacia | To |
@@ -247,8 +265,8 @@ again (DEC-109: there is no update path for these kinds in M4).
   field, the user's value stays (R9).
 - A preview answer never moves focus and never announces (it is read when the user reaches it).
 - Guardar with a required field empty: the first such field takes focus (the form's shape
-  check, as M1). Rust's `VALIDATION`: the fields it names show their errors (MASTER §7.1) and
-  focus stays on Guardar, as M1.
+  check, as M1). Rust's `VALIDATION`: the fields it names show their errors and the first of them
+  takes focus (MASTER §7.1) *(approved, M9/DEC-967)*.
 - Read-only summary: focus starts on "Cerrar"; after Eliminar the dialog closes and, once the
   refetch shows the row gone (R6, DEC-112), focus goes to the next row of the list it was opened
   from, else the previous, else that page's primary
@@ -483,7 +501,10 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
     "{nombre}" after the description.
   - **Narrow rows:** only the description gives way: it truncates with "…" and its full text as
     a tooltip (DEC-247); the shared and attributed marks after it never truncate, so a payer is
-    never told by colour alone *(approved, DEC-248)*.
+    never told by colour alone *(approved, DEC-248)*. In a narrow list, whose description column is
+    under 256px, the shared mark is the payer's mark and the icon alone; "Compartido" moves to the
+    row's tooltip, by hover on the mark and by keyboard focus after the row's cut names, and a screen
+    reader still hears it. In a wide list the word stays *(approved, Design/DEC-1040)*.
   - **Blank shared description:** a shared row saved with no description reads "Gasto compartido"
     ("Shared expense"), the settle-up page's copy, before its marks *(approved, DEC-261, DEC-273)*.
   - **Settlement or reimbursement** (`isSettlement`): rendered as a transfer between own
@@ -543,6 +564,7 @@ Porcentaje:   ● Ana (pagó)   [ 50   ] %   $15.000      Montos fijos:  ● Ana
 |---|---|---|
 | share switch | Compartir | Share |
 | parts group | Partes | Shares |
+| mode group (accessible name) *(approved, Design/DEC-1060)* | Forma de dividir | How to split |
 | mode equal | Partes iguales | Equal parts |
 | mode percent | Porcentaje | Percentage |
 | mode fixed | Montos fijos | Fixed amounts |

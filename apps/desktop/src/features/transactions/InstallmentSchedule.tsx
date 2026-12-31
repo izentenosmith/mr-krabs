@@ -1,8 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlertIcon, HourglassIcon } from "lucide-react";
 import { api, type InstallmentDto, type InstallmentPreviewDto, type InstallmentPreviewInput, type MoneyDto } from "@mr-krabs/api-client";
-
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 
@@ -23,6 +22,9 @@ export function useInstallmentPreview(
   return useLivePreview(input, preview);
 }
 
+/** The schedule's columns, in order (`tx.form.preview.*`). */
+const COLUMNS = ["colNumber", "colMonth", "colAmount"] as const;
+
 /** The schedule's rows and the total line, all from Rust's `display` strings. */
 export function InstallmentSchedule({
   schedule,
@@ -41,6 +43,16 @@ export function InstallmentSchedule({
     <>
       <ScheduleRegion busy={busy}>
         <table className="w-full text-sm">
+          {/* Read, not seen: the text is hidden and not the row, which would stop being one in WebKit. */}
+          <thead>
+            <tr>
+              {COLUMNS.map((col) => (
+                <th key={col} scope="col" className="relative p-0">
+                  <span className="sr-only">{t(`tx.form.preview.${col}`)}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
           <tbody>
             {schedule.map((i) => (
               <tr key={i.number} className="h-7">
@@ -58,11 +70,12 @@ export function InstallmentSchedule({
 }
 
 /**
- * The bordered "Cuotas" region (`max-h-36`, scrolls inside). It takes a tab stop only when
+ * The bordered "Cuotas" region (`max-h-36`, scrolls inside, under its title). It takes a tab stop only when
  * its content overflows, so a keyboard user can scroll it (pages/transactions.md Keyboard).
  */
 export function ScheduleRegion({ children, busy = false }: { children: React.ReactNode; busy?: boolean }) {
   const { t } = useTranslation();
+  const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
   useLayoutEffect(() => {
@@ -73,11 +86,14 @@ export function ScheduleRegion({ children, busy = false }: { children: React.Rea
     <div
       ref={ref}
       role="region"
-      aria-label={t("tx.form.preview.title")}
+      aria-labelledby={titleId}
       aria-busy={busy || undefined}
       tabIndex={overflows ? 0 : undefined}
-      className="focus-visible:ring-ring/50 max-h-36 overflow-y-auto rounded-md border px-3 py-1 outline-none focus-visible:ring-[3px]"
+      className="focus-visible:ring-focus-ring max-h-36 overflow-y-auto rounded-md border px-3 py-1 outline-none focus-visible:ring-[3px]"
     >
+      <p id={titleId} className="bg-popover sticky top-0 py-1 text-sm font-medium">
+        {t("tx.form.preview.title")}
+      </p>
       {children}
     </div>
   );
@@ -109,5 +125,10 @@ export function InstallmentPreview({ state }: { state: PreviewState }) {
         {t("tx.form.preview.error")}
       </p>
     );
-  return <ScheduleRegion busy={state.status !== "empty" && state.busy}>{line}</ScheduleRegion>;
+  // In a box of its own, as above: a region that scrolls would shrink to nothing in the form's grid.
+  return (
+    <div>
+      <ScheduleRegion busy={state.status !== "empty" && state.busy}>{line}</ScheduleRegion>
+    </div>
+  );
 }

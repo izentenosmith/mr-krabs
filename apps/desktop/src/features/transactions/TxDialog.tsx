@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
@@ -21,16 +21,19 @@ import {
 } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { RetryButton } from "@/components/RetryButton";
 import { MemberDot } from "@/components/MemberDot";
-import { Field, controlClass } from "@/components/form/Field";
+import { DateInput } from "@/components/form/DateInput";
+import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
+import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberOptions } from "@/components/form/MemberOptions";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, errorCopyKey, fieldMessage } from "@/lib/api-errors";
+import { focusByKey } from "@/lib/focusByKey";
 import { cn } from "@/lib/utils";
 
 import { CategoryOptionList } from "./CategoryOptionList";
@@ -39,7 +42,7 @@ import { DetailsForm, type DetailsDraft } from "./DetailsForm";
 import { hasHiddenAccount, hiddenOwnerId, isDetailsOnly, isHalfHiddenPayment, nameOf } from "./hiddenEntry";
 import { askPreview, InstallmentPreview, useInstallmentPreview } from "./InstallmentSchedule";
 import { SplitEditor } from "./SplitEditor";
-import { initialSplit, splitText, toSplitInput } from "./splitForm";
+import { initialSplit, splitText, toSplitInput, TOTAL_LINE_MESSAGE, wholeSplitMessage } from "./splitForm";
 import { useSplitField } from "./useSplitField";
 import { useLivePreview } from "./useLivePreview";
 import { TxSummary, isReadOnly } from "./TxSummary";
@@ -180,11 +183,11 @@ export function TxDialog(props: TxDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(next) => (next || !busy) && onOpenChange(next)}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
-        // Bounded to the window: the fields scroll between header and footer (transactions.md
-        // Scrolling); wide enough for the five type labels at 1024×700 (#30, DEC-115).
-        className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-xl"
+        // Wide enough for the five type labels at 1024×700 (#30, DEC-115).
+        className="sm:max-w-xl"
         aria-busy={busy || undefined}
         onCloseAutoFocus={props.onCloseAutoFocus}
         // Esc closes an open name list first, the dialog only on a second Esc (transactions.md Keyboard).
@@ -358,23 +361,23 @@ function ReadOnlyBody({
     setTimeout(() => closeRef.current?.focus(), 0);
     return true;
   });
-  useEffect(() => onBusy(deleting), [deleting, onBusy]);
+  useLayoutEffect(() => onBusy(deleting), [deleting, onBusy]);
   // An entry with a hidden account is deleted on its member's Mac, but a payment from any that has a side of it.
   const canDelete = !!onDelete && (!hasHiddenAccount(detail) || isHalfHiddenPayment(detail));
   return (
     <>
-      <div className="min-h-0 overflow-y-auto">
+      <DialogBody>
         <TxSummary detail={detail} accounts={accounts} members={members} categories={categories} categoryName={categoryName} />
-      </div>
+      </DialogBody>
       {notice}
       <DeleteRefusal error={refusal} />
       <DialogFooter>
         {canDelete && (
           <DeleteButton buttonRef={button} disabled={deleting} deleting={deleting} onClick={() => void remove()} />
         )}
-        <Button ref={closeRef} type="button" variant="outline" disabled={deleting} onClick={() => onOpenChange(false)}>
+        <LockedButton ref={closeRef} type="button" variant="outline" locked={deleting} onClick={() => onOpenChange(false)}>
           {t("tx.form.close")}
-        </Button>
+        </LockedButton>
       </DialogFooter>
     </>
   );
@@ -405,6 +408,7 @@ function TxForm({
   const { t } = useTranslation();
   const { register, handleSubmit, watch, setError, clearErrors, setValue, getValues, setFocus, formState } = useForm<TxFormValues>({
     resolver: zodResolver(schema),
+    shouldFocusError: false,
     defaultValues: initial
       ? editDefaults(initial, keepsCategory(categories, initial))
       : createDefaults(
@@ -413,8 +417,10 @@ function TxForm({
           !!listFor(categories, preset?.type ?? preset?.kind ?? "expense")?.some((c) => c.id === preset?.categoryId),
         ),
   });
+  const { form, refused } = useRefusedFocus(formState.isSubmitting);
   // Messages are i18n keys (ours or the server's); `Field` wires id and aria (MASTER §7.1).
   const err = (field: TxField) => fieldMessage(t, formState.errors[field]?.message);
+  const countError = err("installments");
   const type = watch("type");
   const refund = isRefund({ type, refund: watch("refund") });
   useEffect(() => {
@@ -516,7 +522,19 @@ function TxForm({
   // Guardar was pressed on a refund with Compartir on.
   const [refundUnshareable, setRefundUnshareable] = useState(false);
   const refundSwitch = useRef<HTMLButtonElement>(null);
+  // Where focus goes when the members' "Reintentar" leaves (transactions.md States, R11 a).
+  const saveButton = useRef<HTMLButtonElement>(null);
   const typeGroup = useRef<HTMLFieldSetElement>(null);
+  // The arrows as the browser's own, but with the ring: after a press WebKit moves them without it.
+  const onTypeKeyDown = (e: KeyboardEvent<HTMLFieldSetElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    const radios = [...e.currentTarget.querySelectorAll<HTMLInputElement>("input")];
+    const next = radios.at((radios.indexOf(e.target as HTMLInputElement) + step) % radios.length)!;
+    focusByKey(next);
+    next.click();
+  };
   const focusType = () => typeGroup.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
 
   const sourceId = type === "installment_purchase" ? cardId : accountId;
@@ -542,6 +560,17 @@ function TxForm({
     };
   }, [partsShown, shareable, personal, splitAmount, sourceId, source, split, payerId]);
   const splitPreview = useLivePreview(splitInput, previewSplit);
+  // A household account or a type that can't share (transactions.md "Type changes").
+  const noPreview = householdSource || !shareable;
+  // "Revisa la línea de total" goes with that line (MASTER §7.1, Design/DEC-1016).
+  const totalLineShown = partsShown && !noPreview;
+  const isTotalLineShown = useRef(totalLineShown); // when a refusal arrives, not when the save was sent
+  isTotalLineShown.current = totalLineShown;
+  const { messages: splitMessages, setMessages: setSplitMessages } = splitField;
+  useEffect(() => {
+    if (!totalLineShown && splitMessages.includes(TOTAL_LINE_MESSAGE))
+      setSplitMessages((keys) => keys.filter((key) => key !== TOTAL_LINE_MESSAGE));
+  }, [totalLineShown, splitMessages, setSplitMessages]);
   // The preview's per-part refusal shows while it answers the split on screen.
   const rowErrors = splitField.rowErrors(
     payerId,
@@ -574,7 +603,7 @@ function TxForm({
   const { deleting, remove, refusal, button: deleteButton } = useDelete(onDelete, !!initial?.split, () => turnedHidden("delete", getValues()));
   const saving = formState.isSubmitting;
   const busy = deleting || saving;
-  useEffect(() => onBusy(busy), [busy, onBusy]);
+  useLayoutEffect(() => onBusy(busy), [busy, onBusy]);
 
   // When the picker's list arrives or changes while open (a tree that failed and recovered),
   // the select shows the value that will be sent (#33 F19).
@@ -598,6 +627,7 @@ function TxForm({
       // Or it left the list because it was hidden.
       if (await turnedHidden("save", v)) return;
       setError(sourceField, { type: "required", message: REQUIRED });
+      refused();
       return;
     }
     try {
@@ -608,14 +638,19 @@ function TxForm({
       const onReason = (reason: string) => {
         if (reason === "householdAccount") {
           setError(sourceField, { type: "server", message: "errors.field.householdAccount" });
-          setFocus(sourceField);
+          refused();
         } else if (reason === "notAnExpense") {
           setTypeError("errors.field.notAnExpense");
           focusType();
         } else return false;
         return true;
       };
-      if (splitField.refused(raw, split, payerId, { onReason })) return;
+      // With no total line to point at, the refusal still shows, in general words.
+      const message = (reason: string) => {
+        const key = wholeSplitMessage(reason);
+        return key === TOTAL_LINE_MESSAGE && !isTotalLineShown.current ? "errors.code.VALIDATION" : key;
+      };
+      if (splitField.refused(raw, split, payerId, { onReason, message })) return;
       if (
         error.code === "CONFLICT" &&
         initial?.split &&
@@ -627,9 +662,12 @@ function TxForm({
         // DEC-210: moving to the other member's account is refused only for a reimbursed share.
         splitField.setMessages(["tx.split.ownerChangeRefused"]);
         setFocus("accountId");
-      } else applyServerErrors(raw, setError, fieldMapFor(v.type));
+      } else {
+        applyServerErrors(raw, setError, fieldMapFor(v.type));
+        refused();
+      }
     }
-  });
+  }, refused);
 
   // A transfer's or exchange's input has no `split`: the contract's shape check, before any
   // other field's (no request; transactions.md "Type changes").
@@ -671,8 +709,12 @@ function TxForm({
       </select>
     </Field>
   );
+  // Refused with the same words, the field's error says it in the note's place (once).
+  const householdRefused =
+    formState.errors[type === "installment_purchase" ? "cardId" : "accountId"]?.message === "errors.field.householdAccount";
+  const householdNoteShown = partsShown && householdSource && !householdRefused;
   const accountField = (label: string) => (
-    <Field key="account" label={label} error={err("accountId")}>
+    <Field key="account" label={label} describedBy={householdNoteShown ? "tx-household-note" : undefined} error={err("accountId")}>
       <select {...register("accountId", { onChange: () => setShareKept(split.on || (refund && shareKept)) })} className={controlClass}>
         <option value="">{t("tx.form.choose")}</option>
         <AccountOptions accounts={accounts} />
@@ -689,8 +731,8 @@ function TxForm({
           {t("tx.split.paidBy", { name: payer.displayName })}
         </p>
       )}
-      {partsShown && householdSource && (
-        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
+      {householdNoteShown && (
+        <p id="tx-household-note" className="text-muted-foreground -mt-2 text-xs">{t("tx.split.householdAccount")}</p>
       )}
     </>
   );
@@ -738,13 +780,18 @@ function TxForm({
   const shareFields = shareShown && (
     <>
       <div className="flex items-center gap-2">
-        <Switch id="tx-share" checked={split.on} onCheckedChange={toggleShare} />
+        <Switch
+          id="tx-share"
+          checked={split.on}
+          onCheckedChange={toggleShare}
+          aria-describedby={split.on && attributionCleared ? "tx-share-attribution" : undefined}
+        />
         <label htmlFor="tx-share" className="text-sm font-medium">
           {t("tx.split.share")}
         </label>
       </div>
       {split.on && attributionCleared && (
-        <p className="text-muted-foreground -mt-2 text-xs">{t("tx.split.clearsAttribution")}</p>
+        <p id="tx-share-attribution" className="text-muted-foreground -mt-2 text-xs">{t("tx.split.clearsAttribution")}</p>
       )}
       {partsShown && (
         <SplitEditor
@@ -754,8 +801,7 @@ function TxForm({
           participants={participants}
           payerId={payerId}
           currency={source?.currency ?? ""}
-          // A household account or a type that can't share (transactions.md "Type changes").
-          noPreview={householdSource || !shareable}
+          noPreview={noPreview}
           waitingInstallments={waitingInstallments}
           waitingTotal={type === "installment_purchase" && preview.status === "ready" && preview.busy}
           preview={splitPreview}
@@ -784,7 +830,7 @@ function TxForm({
   );
   const dateField = (label: string) => (
     <Field key="date" label={label} error={err("date")}>
-      <input type="date" {...register("date")} className={controlClass} />
+      <DateInput {...register("date")} />
     </Field>
   );
   // Tab order (transactions.md Keyboard): … Descripción → Compartir → Partes → Atribuir a → Nota.
@@ -808,20 +854,31 @@ function TxForm({
   );
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
-      <div className="-mx-1 grid min-h-0 gap-4 overflow-y-auto px-1 pb-1">
+    <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+      <DialogBody className="grid">
         <fieldset
           ref={typeGroup}
           className="flex gap-1 rounded-md border p-1"
           aria-describedby={typeError ? "tx-type-error" : undefined}
+          onKeyDown={onTypeKeyDown}
         >
           <legend className="sr-only">{t("tx.type.legend")}</legend>
           {(mode === "create" ? TX_TYPES : TX_TYPES.slice(0, 3)).map((value) => (
             <label
               key={value}
-              className="has-[:checked]:bg-accent has-[:focus-visible]:ring-ring/50 flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
+              // `relative`: the hidden radio stays here, so focus brings its label into view.
+              className="has-[:checked]:bg-accent relative has-[:focus-visible]:ring-focus-ring flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
             >
-              <input type="radio" value={value} {...typeField} className="sr-only" />
+              <input
+                type="radio"
+                value={value}
+                {...typeField}
+                // One Tab stop, the chosen type: the dialog's focus trap counts every radio.
+                tabIndex={value === type ? 0 : -1}
+                // WebKit gives a pressed radio no focus, and the arrows would then do nothing.
+                onClick={(e) => e.currentTarget.focus({ preventScroll: true })}
+                className="sr-only"
+              />
               {t(`tx.type.${value}`)}
             </label>
           ))}
@@ -835,27 +892,42 @@ function TxForm({
 
         {type === "installment_purchase" ? (
           <>
-            <Field key="card" label={t("tx.form.card")} error={err("cardId")}>
+            <Field
+              key="card"
+              label={t("tx.form.card")}
+              hint={cards.length === 0 ? t("tx.form.noCard") : undefined}
+              describedBy={householdNoteShown ? "tx-household-note" : undefined}
+              error={err("cardId")}
+            >
               <select {...register("cardId")} className={controlClass}>
                 {cards.length > 0 && <option value="">{t("tx.form.choose")}</option>}
                 <AccountOptions accounts={cards} />
               </select>
             </Field>
-            {cards.length === 0 && <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.noCard")}</p>}
             {paymentNotes}
             {categoryField(expenseOptions)}
             <Field label={t("tx.form.price")} error={err("price")}>
               <MoneyInput currency={currencyOf(cardId)} {...register("price")} />
             </Field>
             <div className="grid grid-cols-[5rem_1fr] gap-4">
-              <Field label={t("tx.form.count")} error={err("installments")}>
+              <div id="tx-count">
+              <Field label={t("tx.form.count")} error={countError} errorId="tx-count-error">
                 <input inputMode="numeric" autoComplete="off" {...register("installments")} className={controlClass} />
               </Field>
-              <Field label={t("tx.form.installmentAmount")} error={err("installmentAmount")}>
+              </div>
+              <Field label={t("tx.form.installmentAmount")} describedBy="tx-installment-hint" error={err("installmentAmount")}>
                 <MoneyInput currency={currencyOf(cardId)} {...register("installmentAmount")} />
               </Field>
             </div>
-            <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
+            {/* Under both fields: "Cuotas" is too narrow for its message (Design/DEC-1071). */}
+            {countError && (
+              <div className="-mt-2">
+                <FieldError key={countError} id="tx-count-error" controlId="tx-count">
+                  {countError}
+                </FieldError>
+              </div>
+            )}
+            <p id="tx-installment-hint" className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
             <Field label={t("tx.form.interestCategory")} error={err("interestCategoryId")}>
               <select
                 {...register("interestCategoryId", { onChange: () => (interestTouched.current = true) })}
@@ -865,7 +937,7 @@ function TxForm({
                 <CategoryOptionList options={expenseOptions ?? []} />
               </select>
             </Field>
-            <Field label={t("tx.form.budgetMode")} error={err("budgetMode")}>
+            <Field label={t("tx.form.budgetMode")} hint={t("tx.form.budgetModeHint")} error={err("budgetMode")}>
               <select
                 {...register("budgetMode", { onChange: () => (budgetTouched.current = true) })}
                 className={controlClass}
@@ -876,7 +948,6 @@ function TxForm({
                 <option value="at_purchase">{t("tx.form.atPurchase")}</option>
               </select>
             </Field>
-            <p className="text-muted-foreground -mt-2 text-xs">{t("tx.form.budgetModeHint")}</p>
             {dateField(t("tx.form.purchaseDate"))}
             {descriptionField}
             {memoField}
@@ -914,8 +985,7 @@ function TxForm({
             {textFields}
           </>
         )}
-
-      </div>
+      </DialogBody>
       {/* Outside the scrolling fields: a form-level answer is always in view (transactions.md Scrolling). */}
       <FormError
         code={formState.errors.root?.server?.type as string | undefined}
@@ -932,9 +1002,7 @@ function TxForm({
       {household?.status === "error" && (
         <ErrorAlert>
           <p>{t("tx.split.membersFailed")}</p>
-          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
-            {t("shell.retry")}
-          </Button>
+          <RetryButton size="sm" className="mt-2" focusNext={saveButton} onClick={household.retry} />
         </ErrorAlert>
       )}
 
@@ -942,19 +1010,12 @@ function TxForm({
         {onDelete && (
           <DeleteButton buttonRef={deleteButton} disabled={busy} deleting={deleting} onClick={() => void remove()} />
         )}
-        <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+        <LockedButton type="button" variant="outline" locked={busy} onClick={() => onOpenChange(false)}>
           {t("tx.form.cancel")}
-        </Button>
-        {/* A save in flight keeps Guardar focused: aria-disabled, never native `disabled` (R4). */}
-        <Button
-          type="submit"
-          disabled={deleting}
-          aria-disabled={saving || membersBlockSave || undefined}
-          aria-busy={saving || undefined}
-          onClick={(e) => (saving || membersBlockSave) && e.preventDefault()}
-        >
+        </LockedButton>
+        <LockedButton ref={saveButton} type="submit" locked={busy || membersBlockSave} aria-busy={saving || undefined}>
           {t("tx.form.save")}
-        </Button>
+        </LockedButton>
       </DialogFooter>
     </form>
   );

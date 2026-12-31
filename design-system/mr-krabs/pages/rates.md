@@ -44,7 +44,7 @@ Tasas de cambio            [USD | EUR | UF]      [Importar CSV]  [+ Nueva tasa]
   `source`; `fetched` does not occur in M4), and a row-actions cell with a ghost icon
   `MoreHorizontal` "Más acciones para la tasa del {fecha}": "Editar…", separator, "Eliminar" in
   `destructive` text (MASTER §5).
-- Rows 36px, `text-[13px]`; the table virtualizes with the window above 50 rows (as
+- Rows 36px, `text-table`; the table virtualizes with the window above 50 rows (as
   Transacciones, MASTER §7.3 R3): a year of daily USD rates is ~250 rows.
 - Only the pair {moneda} → {base} is listed and written here. Rust may also use an inverse pair
   when converting (DEC-100 Q3), but this page never creates one.
@@ -113,12 +113,14 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 
 ## States (MASTER §7.2)
 
-- **Loading:** "Cargando…" with `aria-busy` on the table region.
+- **Loading:** "Cargando…" with `aria-busy` on the table region; "Nueva tasa" and "Importar CSV" are
+  disabled *(approved, Design/DEC-1065)*.
 - **Empty** (no rates for the chosen currency): `Inbox` block "Aún no hay tasas de {moneda}.
   Agrega una con «Nueva tasa» o importa un archivo." (points at the primary).
 - **Not yet available:** the Hourglass block replaces the table; "Nueva tasa" and "Importar CSV"
   are disabled.
-- **Load error:** `ErrorAlert` + outline "Reintentar".
+- **Load error:** `ErrorAlert` + outline "Reintentar"; the two buttons are disabled, as while it loads
+  *(approved, Design/DEC-1065)*.
 - **Base currency unknown:** as above (Layout).
 
 ## Copy (es-CL / en)
@@ -135,6 +137,7 @@ Hasta 10.000 líneas y 1 MB. Si una línea tiene un error, no se importa nada.
 | more actions | Más acciones para la tasa del {fecha} | More actions for the rate of {date} |
 | edit / delete | Editar… / Eliminar | Edit… / Delete |
 | new title / edit title | Nueva tasa {moneda} / Editar tasa del {fecha} | New {currency} rate / Edit rate of {date} |
+| what Valor compares, read with the field *(approved, Design/DEC-1060)* | {base} por 1 {moneda} | {base} per 1 {currency} |
 | replace hint | Si ya hay una tasa para esa fecha, se reemplaza. | A rate for that date is replaced. |
 | delete title / body | ¿Eliminar la tasa del {fecha}? / Los informes usarán la tasa anterior más cercana, o ninguna, en las fechas hasta la siguiente tasa. | Delete the rate of {date}? / Reports will use the closest earlier rate, or none, on the dates up to the next rate. |
 | deleted | Tasa del {fecha} eliminada | Rate of {date} deleted |

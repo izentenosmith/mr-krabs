@@ -9,6 +9,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberDot } from "@/components/MemberDot";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { fold } from "@/lib/fold";
 import { percentText } from "@/lib/percent";
 import { cn } from "@/lib/utils";
 
@@ -105,6 +106,7 @@ export function SplitEditor(props: SplitEditorProps) {
       .map((selector) => el?.querySelector<HTMLElement>(selector))
       .find(Boolean);
     target?.focus();
+    el?.scrollIntoView?.({ block: "nearest" }); // the row's message too (MASTER §7.1)
     // Only a new refusal moves focus, not a row or value change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusError]);
@@ -114,8 +116,7 @@ export function SplitEditor(props: SplitEditorProps) {
     return splitText(t, partMessage(key));
   };
 
-  const data =
-    props.preview.status === "ready" ? props.preview.data : props.preview.status === "invalid" ? props.preview.last : undefined;
+  const data = props.preview.status === "ready" ? props.preview.data : undefined;
   const memberName = (id: string) => members.find((m) => m.id === id)?.displayName ?? "";
   const nameOf = (r: SplitRow) => (r.memberId ? memberName(r.memberId) : r.name.trim() || t("tx.split.name"));
 
@@ -156,6 +157,7 @@ export function SplitEditor(props: SplitEditorProps) {
     <div role="group" aria-label={t("tx.split.parts")} className="grid gap-3 rounded-md border p-3">
       <ToggleGroup
         type="single"
+        aria-label={t("tx.split.mode")}
         variant="outline"
         size="sm"
         value={state.mode}
@@ -180,7 +182,8 @@ export function SplitEditor(props: SplitEditorProps) {
         </p>
       )}
 
-      <div className={cn("grid gap-2", rows.length > ROWS_BEFORE_SCROLL && "max-h-64 overflow-y-auto")}>
+      {/* The padding, outside the height and given back by the margin, keeps their focus rings whole. */}
+      <div className={cn("grid gap-2", rows.length > ROWS_BEFORE_SCROLL && "-m-1 box-content max-h-64 scroll-py-3 overflow-y-auto p-1")}>
         {rows.map((r) => (
           <div
             key={r.key}
@@ -244,12 +247,16 @@ export function SplitEditor(props: SplitEditorProps) {
                   autoComplete="off"
                   aria-label={t("tx.split.percentOf", { name: nameOf(r) })}
                   aria-invalid={rowError(r) ? true : undefined}
-                  aria-describedby={rowError(r) ? `split-error-${r.key}` : undefined}
+                  aria-describedby={`split-percent-${r.key}${rowError(r) ? ` split-error-${r.key}` : ""}`}
                   value={r.value}
                   onChange={(e) => update(r.key, { value: e.target.value })}
                   className={cn(controlClass, "pr-6 text-right tabular-nums")}
                 />
-                <span aria-hidden className="text-muted-foreground pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs">
+                <span
+                  id={`split-percent-${r.key}`}
+                  aria-hidden
+                  className="text-muted-foreground pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs"
+                >
                   {t("tx.split.percentSign")}
                 </span>
               </div>
@@ -267,7 +274,6 @@ export function SplitEditor(props: SplitEditorProps) {
                 />
               </div>
             )}
-            {!weightsOnly && <span className="w-24 shrink-0 text-right tabular-nums">{amountOf(r)}</span>}
             {!r.memberId && (
               <Button
                 type="button"
@@ -280,6 +286,8 @@ export function SplitEditor(props: SplitEditorProps) {
                 <XIcon aria-hidden />
               </Button>
             )}
+            {/* Last, so every amount ends at the same edge (SB-22). */}
+            {!weightsOnly && <span className="w-24 shrink-0 text-right tabular-nums">{amountOf(r)}</span>}
             </div>
             {rowError(r) && (
               <p id={`split-error-${r.key}`} className="text-destructive flex items-center gap-1 text-xs">
@@ -312,9 +320,8 @@ export function SplitEditor(props: SplitEditorProps) {
 /** The remainder line: Rust's total and which way the parts miss it (`remainderKind`). */
 function RemainderLine({ preview, waitingInstallments, waitingTotal }: SplitEditorProps) {
   const { t } = useTranslation();
-  const data = preview.status === "ready" ? preview.data : preview.status === "invalid" ? preview.last : undefined;
-  const busy =
-    !!(waitingTotal && data) || (preview.status === "ready" && preview.busy) || (preview.status === "invalid" && !!preview.last);
+  const data = preview.status === "ready" ? preview.data : undefined;
+  const busy = (waitingTotal && !!data) || (preview.status !== "empty" && preview.busy);
   let content: React.ReactNode;
   if (waitingInstallments) content = <Muted>{t("tx.split.fixInstallments")}</Muted>;
   else if (preview.status === "notAvailable")
@@ -356,8 +363,6 @@ function Muted({ children, icon }: { children: React.ReactNode; icon?: React.Rea
   );
 }
 
-const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es-CL");
-
 /**
  * A friend's name: a combobox over `participant_list` (↑ ↓ move, Enter picks the highlighted
  * name or accepts the typed one, Esc closes the list first). A typed name is sent as
@@ -383,6 +388,10 @@ function ParticipantName({
   const typed = fold(row.name.trim());
   const matches = typed === "" || row.participantId ? [] : options.filter((p) => fold(p.name).includes(typed));
   const expanded = open && matches.length > 0;
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (expanded) list.current?.scrollIntoView?.({ block: "nearest" });
+  }, [expanded, matches.length]);
   const pick = (p: ParticipantDto) => {
     setOpen(false);
     setActive(-1);
@@ -426,11 +435,12 @@ function ParticipantName({
         className={controlClass}
       />
       <ul
+        ref={list}
         id={listId}
         role="listbox"
         aria-label={t("tx.split.name")}
         hidden={!expanded}
-        className="bg-popover absolute z-10 mt-1 w-full rounded-md border py-1 shadow-md"
+        className="bg-popover absolute z-40 mt-1 w-full rounded-md border py-1 shadow-md"
       >
         {matches.map((p, i) => (
           <li

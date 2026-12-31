@@ -177,11 +177,14 @@ function Row({
   const id = node.id;
   const name = node.name;
   // The row's hover surface and the kit's focus ring are drawn on its cells, as in ReportGrid:
-  // a <tr> paints no rounded corners or ring of its own.
-  const surface = "p-0 align-middle group-hover/row:bg-accent/50";
+  // a <tr> paints no rounded corners or ring of its own. An open menu takes the pointer, so the row
+  // keeps its surface by the menu's state (DEC-1049).
+  const surface = "p-0 align-middle group-hover/row:bg-accent group-has-[button[data-state=open]]/row:bg-accent";
   const ringEdge = { first: cn("rounded-l-md", rowRing("first")), middle: rowRing("middle"), last: cn("rounded-r-md", rowRing("last")) };
   const cellClass = "flex h-9 items-center justify-center";
-  const hover = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100";
+  // The row's hover is already `accent`, the ghost button's own fill, so its icons use the page's (DEC-1048).
+  const iconButton =
+    "size-7 not-aria-disabled:hover:bg-background opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100";
   return (
     <tr
       role="row"
@@ -200,8 +203,7 @@ function Row({
         role="rowheader"
         {...kb.cellProps(id, 0)}
         tabIndex={renaming ? undefined : editing ? -1 : kb.cellProps(id, 0).tabIndex}
-        title={name}
-        className={cn(surface, ringEdge.first, "focus-visible:ring-ring/50 outline-none focus-visible:ring-[3px] focus-visible:ring-inset")}
+        className={cn(surface, ringEdge.first, "focus-visible:ring-focus-ring outline-none focus-visible:ring-[3px] focus-visible:ring-inset")}
       >
         <div className="relative flex h-9 min-w-0 items-center gap-1" style={{ paddingLeft: 12 + 16 * (level - 1) }}>
         <span
@@ -237,7 +239,7 @@ function Row({
           <Button
             variant="ghost"
             size="icon"
-            className={cn("size-7", hover)}
+            className={iconButton}
             {...kb.cellProps(id, 1, { widgetKeys: BUTTON_KEYS })}
             tabIndex={editing ? -1 : kb.cellProps(id, 1).tabIndex}
             aria-label={t("categories.newSub", { name })}
@@ -254,7 +256,7 @@ function Row({
           <Button
             variant="ghost"
             size="icon"
-            className={cn("size-7", hover)}
+            className={iconButton}
             {...kb.cellProps(id, 2, { widgetKeys: BUTTON_KEYS })}
             tabIndex={editing ? -1 : kb.cellProps(id, 2).tabIndex}
             aria-label={t("categories.rename", { name })}
@@ -272,7 +274,7 @@ function Row({
             <Button
               variant="ghost"
               size="icon"
-              className={cn("size-7", hover, "data-[state=open]:opacity-100")}
+              className={cn(iconButton, "data-[state=open]:bg-background data-[state=open]:opacity-100")}
               {...kb.cellProps(id, 3, { widgetKeys: MENU_TRIGGER_KEYS })}
             tabIndex={editing ? -1 : kb.cellProps(id, 3).tabIndex}
               aria-label={t("categories.more", { name })}
@@ -354,7 +356,7 @@ function RenameInput({
         aria-busy={renaming.pending || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
-        className="border-input focus-visible:ring-ring/50 aria-invalid:border-destructive h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px]"
+        className="border-input focus-visible:ring-focus-ring aria-invalid:border-destructive h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px]"
         onChange={(e) => {
           setValue(e.target.value);
           setEdited(true);

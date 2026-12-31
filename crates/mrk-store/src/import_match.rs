@@ -41,8 +41,10 @@ pub struct StagedLineRow {
 pub struct LabelRow {
     pub batch_id: String,
     pub name_key: String,
+    /// Empty when the sheet doesn't say it.
     pub sheet_part: String,
-    pub kind: String,
+    /// `None` while the user must say it.
+    pub kind: Option<String>,
     pub account_id: Option<String>,
 }
 
@@ -92,7 +94,10 @@ impl Store {
                AND r.currency_code IS NOT NULL \
                AND (r.is_set_aside = 0 OR r.decided_by = 'user') \
                AND NOT EXISTS (SELECT 1 FROM import_month m WHERE m.batch_id = b.id \
-                               AND m.period = substr(r.txn_date, 1, 7) AND m.is_included = 0) \
+                               AND m.period = \
+                                   ifnull(json_extract(r.raw_json, '$.month'), \
+                                          substr(r.txn_date, 1, 7)) \
+                               AND m.is_included = 0) \
              ORDER BY r.batch_id, r.row_no",
         )?;
         let rows = stmt

@@ -74,7 +74,7 @@ Report it with the commit it ran on. It informs the owner's decision; it does no
 
 ## Changing the UI
 
-Every visual decision is in [MASTER.md](../design-system/mr-krabs/MASTER.md) and the page's own spec in [`pages/`](../design-system/mr-krabs/pages/). Read both first, and update them in the same PR.
+Every visual decision is in [MASTER.md](../design-system/mr-krabs/MASTER.md) and the page's own spec in [`pages/`](../design-system/mr-krabs/pages/). Read both first, with the [`patterns/`](../design-system/mr-krabs/patterns/) files they link to, and update them in the same PR.
 
 ## Endpoints (devserver)
 
@@ -84,7 +84,7 @@ Every visual decision is in [MASTER.md](../design-system/mr-krabs/MASTER.md) and
 | `GET` | `/api/commands` | Command catalogue. |
 | `POST` | `/api/invoke/{command}` | Same commands as Tauri, JSON args/result. Errors: `422` refused input or file, `404` unknown, `409` conflict or a cancelled import, `501` registered but not built, `500` internal. |
 
-The devserver binds to `127.0.0.1:7878` by default (`MRK_BIND`), and its database is the file in `MRK_DB_PATH` (by default, one under `./.data/`). A request whose `Host` is not this machine or compose's `back` gets `403`. The container sets `0.0.0.0` and compose publishes it on `127.0.0.1` only. It shuts down cleanly on Ctrl-C and SIGTERM (`docker stop`, cargo-watch restarts), and it is never packaged with the app.
+The devserver binds to `127.0.0.1:7878` by default (`MRK_BIND`), and its database is the file in `MRK_DB_PATH` (by default, one under `./.data/`). A second devserver on the same file is refused: it says that it is already open and exits. A request whose `Host` is not this machine or compose's `back` gets `403`, and so does one from a page of another site, by its `Origin`. The container sets `0.0.0.0` and compose publishes it on `127.0.0.1` only. Two devservers on this machine can be paired: give each its own `MRK_BIND`, `MRK_DB_PATH` and `MRK_COMPUTER_NAME`, and the same `MRK_SYNC_PORT` (7879 by default). It shuts down cleanly on Ctrl-C and SIGTERM (`docker stop`, cargo-watch restarts), and it is never packaged with the app.
 
 ## Logs (desktop app)
 

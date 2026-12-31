@@ -142,7 +142,7 @@ const detail: TxDetailDto = {
 let state: SettleUpDto;
 let boot: BootstrapDto;
 
-const title = () => screen.findByRole("heading", { level: 2, name: "Liquidar cuentas" });
+const title = () => screen.findByRole("heading", { level: 1, name: "Liquidar cuentas" });
 const card = async (name: string) => screen.findByRole("region", { name });
 const between = () => card("Entre ustedes");
 const since = () => card("Movimientos desde que quedaron a mano");
@@ -230,7 +230,7 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     // The UI language follows the household's locale unless this device chose one (DEC-16).
     boot = { ...twoMembers, household: { ...twoMembers.household!, locale: "en" }, settings: { ...twoMembers.settings!, locale: "en" } };
     renderApp("/settle-up");
-    await screen.findByRole("heading", { level: 2, name: "Settle up" });
+    await screen.findByRole("heading", { level: 1, name: "Settle up" });
     const b = within(await card("Between you"));
     await b.findByText("$45.000");
     expect(b.getAllByRole("listitem")[0]).toHaveTextContent("Pareja Prueba owes Persona Prueba");
@@ -588,7 +588,7 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     state = { balances: [], entries: [], receivables: [] };
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await screen.findByText("Nadie te debe nada.");
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Liquidar cuentas" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Liquidar cuentas" })).toHaveFocus());
   });
 
   it.each([
@@ -630,7 +630,7 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     act(() => go.focus());
     fireEvent.click(go);
     await waitFor(() => expect(history.location.pathname).toBe("/settings"));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Ajustes" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Ajustes" })).toHaveFocus());
   });
 
   // ---------- edge cases ----------
@@ -905,7 +905,7 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     expect(screen.queryByText("Cargando…")).toBeNull();
   });
 
-  it("Edge scrolling: dialogs are bounded to the window; Partes scrolls inside the dialog beyond 8 shares", async () => {
+  it("Edge scrolling: dialogs are bounded to the window; beyond 8 shares the dialog's body is the one scroll (Design/DEC-1019)", async () => {
     const many = Array.from({ length: 9 }, (_, i) => share(`m${i}`, "2026-12-01", `Parte ${i + 1}`, "$1.000"));
     state = { ...summary, receivables: [receivable("p-1", "Amiga Prueba", "CLP", ME, "$9.000", many)] };
     await shown();
@@ -913,7 +913,8 @@ describe("M3 U3 — Liquidar cuentas (REQ-215)", () => {
     const d = await screen.findByRole("dialog", { name: /Registrar reembolso de Amiga Prueba/ });
     expect(d.className).toContain("max-h-[calc(100vh-4rem)]");
     const partes = within(d).getByRole("group", { name: "Partes" });
-    expect(partes.querySelector(".overflow-y-auto") ?? partes).toHaveClass("overflow-y-auto");
+    const scrollers = [d, ...d.querySelectorAll("*")].filter((el) => /(^|\s)overflow(-y)?-(auto|scroll)/.test(el.className.toString()));
+    expect(scrollers).toEqual([partes.closest("[data-slot=dialog-body]")]);
   });
 
   it("Edge scrolling: the page has no inner scroll region (window scroll, R1)", async () => {
@@ -1029,6 +1030,8 @@ describe("M3 U3 — Liquidar cuentas, remediation of iteration 1 (REQ-215)", () 
     fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba en CLP/));
     const d = await dialog(/Registrar reembolso de Amiga Prueba/);
     api.reimbursement.create.mockRejectedValueOnce(new ApiError("VALIDATION", "bad", { shareIds: "errors.field.required" }));
+    // From outside the group: focus comes in and reads the message, so it isn't announced as well.
+    act(() => d.getByRole("button", { name: "Guardar" }).focus());
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     const partes = d.getByRole("group", { name: "Partes" });
     await waitFor(() => expect(partes).toHaveAccessibleDescription(/Este campo es obligatorio/));
@@ -1279,5 +1282,66 @@ describe("DEC-273 — Liquidar cuentas: a cut description shows its full text in
     keyboardFocus(box);
     await noTip();
     expect(box).toHaveAccessibleName(new RegExp(long));
+  });
+});
+
+// ---------- Design alignment (REQ-1007) ----------
+
+describe("Design P4 — Liquidar cuentas", () => {
+  const cut = stubCut();
+  const inBody = (el: HTMLElement) => !!el.closest("[data-slot=dialog-body]");
+
+  it("SC-6, SC-7: an entry's link has the focus ring; its description gives way, never who paid", async () => {
+    await shown();
+    const link = within(await since()).getByRole("link", { name: "Supermercado Líder" });
+    expect(link).toHaveClass("focus-visible:ring-[3px]", "outline-none", "min-w-0");
+    const marker = within(link.closest("li")!).getByText(/^Compartido/);
+    expect(marker).toHaveClass("shrink-0", "whitespace-nowrap");
+    expect(marker).not.toHaveClass("truncate");
+    expect(marker).toHaveTextContent("Compartido · Pagó Persona Prueba");
+  });
+
+  it("SC-8: in a group's header a long friend's name is cut, the currency kept, and the button's focus shows it whole", async () => {
+    const long = "Amiga Prueba de la Universidad con un nombre muy largo";
+    cut.add(long);
+    state = { ...summary, receivables: [{ ...amigaClp, participantName: long }] };
+    await shown();
+    const group = within(await owed()).getByRole("group", { name: `${long} · CLP` });
+    expect(leafWith(long, group)).toHaveClass("truncate");
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => within(group).getByRole("button").focus());
+    expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+  });
+
+  it("SC-13, SC-21: card titles are 16/24, 600; names in a sentence align to its baseline", async () => {
+    await shown();
+    for (const name of ["Entre ustedes", "Movimientos desde que quedaron a mano", "Lo que te deben"])
+      expect(screen.getByRole("heading", { level: 2, name })).toHaveClass("text-base", "font-semibold");
+    const row = within(await between()).getAllByRole("listitem")[0]!;
+    expect(row.querySelector(".rounded-full")!.parentElement).toHaveClass("inline-flex", "items-baseline");
+  });
+
+  it("SC-15, DS-13: in both dialogs only the fields scroll; messages and buttons stay in view, Cancelar locks with the save", async () => {
+    await shown();
+    fireEvent.click(primary());
+    let d = await dialog("Registrar pago");
+    expect(inBody(select(d, "Desde"))).toBe(true);
+    expect(inBody(d.getByRole("button", { name: "Guardar" }))).toBe(false);
+    fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(reimburseButton(/Registrar reembolso de Amiga Prueba/));
+    d = await dialog(/Registrar reembolso de Amiga Prueba/);
+    for (const box of d.getAllByRole("checkbox")) fireEvent.click(box);
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    expect(inBody(await d.findByRole("alert"))).toBe(false);
+    for (const box of d.getAllByRole("checkbox")) fireEvent.click(box);
+    api.reimbursement.create.mockReturnValue(never());
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    const cancel = d.getByRole("button", { name: "Cancelar" });
+    await waitFor(() => expect(cancel).toHaveAttribute("aria-disabled", "true"));
+    expect(cancel).not.toBeDisabled();
+    // The press stays on the button: it moves no focus to what is behind it.
+    expect(fireEvent.mouseDown(cancel)).toBe(false);
   });
 });

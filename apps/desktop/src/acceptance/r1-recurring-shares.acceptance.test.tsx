@@ -171,7 +171,7 @@ afterEach(() => {
 
 const page = async () => {
   renderApp("/recurring");
-  await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+  await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
   await afterTurns(() => screen.getByRole("button", { name: "Editar Arriendo" }));
 };
 
@@ -370,7 +370,7 @@ describe("AC20 (DEC-263): Registrar a shared rule shows its weights", () => {
     await page();
     const card = screen.getByRole("region", { name: "Desde la última vez" });
     await afterTurns(() => within(card).getByText("Arriendo · Gasto fijo"));
-    fireEvent.click(within(card).getAllByRole("button", { name: "Registrar" })[0]!);
+    fireEvent.click(within(card).getAllByRole("button", { name: /^Registrar / })[0]!);
     const dialog = await screen.findByRole("dialog", { name: /Registrar Arriendo/ });
     const line = within(dialog).getByText(/Se reparte:/).closest("p")!;
     expect(line).toHaveTextContent("Se reparte:");
@@ -385,7 +385,7 @@ describe("AC20 (DEC-263): Registrar a shared rule shows its weights", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     const light = within(card).getByText("Luz · Gasto fijo").closest("li")!;
-    fireEvent.click(within(light).getByRole("button", { name: "Registrar" }));
+    fireEvent.click(within(light).getByRole("button", { name: /^Registrar / }));
     const other = await screen.findByRole("dialog", { name: /Registrar Luz/ });
     expect(within(other).queryByText(/Se reparte:/)).not.toBeInTheDocument();
   });
@@ -399,7 +399,7 @@ describe("AC20 (DEC-247): friends, member dots and cut names on the weights line
     await page();
     const card = screen.getByRole("region", { name: "Desde la última vez" });
     const water = (await afterTurns(() => within(card).getByText("Agua · Gasto fijo"))).closest("li")!;
-    fireEvent.click(within(water).getByRole("button", { name: "Registrar" }));
+    fireEvent.click(within(water).getByRole("button", { name: /^Registrar / }));
     const dialog = await screen.findByRole("dialog", { name: /Registrar Agua/ });
     const line = within(dialog).getByText(/Se reparte:/).closest("p")!;
     expect(line).toHaveTextContent("Javiera Prueba 33,3 %");

@@ -9,7 +9,8 @@ import { createViewModeStore, type ViewMode } from "@/components/chart/useWindow
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
-import { currentMonth } from "@/lib/period";
+import { useToday } from "@/lib/civilDay";
+import { monthOf } from "@/lib/period";
 
 // "Gráfico | Tabla" is kept per window (net-worth.md), like Resumen's.
 const viewStore = createViewModeStore();
@@ -93,7 +94,7 @@ function Plot({
     onShowMonth,
     summary: (p) => t("netWorth.monthSummary", { month: names.inText(p.month), ...figures(p) }),
   });
-  const thisMonth = currentMonth();
+  const thisMonth = monthOf(useToday());
 
   return (
     <div className="flex flex-col gap-2">
@@ -102,7 +103,7 @@ function Plot({
         aria-roledescription={t("netWorth.roleDescription")}
         aria-label={shown ? t("netWorth.chartLabel", { ...range, month: names.inText(shown.month), ...figures(shown) }) : undefined}
         {...plotProps}
-        className="focus-visible:ring-ring/50 relative rounded-md outline-none focus-visible:ring-[3px]"
+        className="focus-visible:ring-focus-ring relative rounded-md outline-none focus-visible:ring-[3px]"
       >
         <ChartContainer config={config} className="aspect-auto h-64 w-full">
           <LineChart data={data} accessibilityLayer={false} margin={{ top: 8, right: 16, bottom: 0, left: 16 }} {...chartMouseProps}>

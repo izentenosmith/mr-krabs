@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, batch, committed, db, deferred, profile, remembered, resetImports, OWN_COPY, undone } from "./m5-import-fixtures";
+import { api, batch, committed, db, deferred, profile, remembered, report, resetImports, OWN_COPY, step, undone } from "./m5-import-fixtures";
 import {
   button, card, choose, dialogGone, expectLocked, focused, menuItem, openImport, press, rowOf, title,
 } from "./m5-import-screen";
@@ -26,7 +26,7 @@ afterEach(async () => {
   toast.dismiss();
   await i18n.changeLanguage("es-CL");
 });
-const heading = (name: string) => screen.queryByRole("heading", { level: 3, name });
+const heading = (name: string) => screen.queryByRole("heading", { level: 2, name });
 const inDialog = async (name: string) => within(await screen.findByRole("dialog", { name }));
 
 describe("C13: Sin terminar", () => {
@@ -54,7 +54,7 @@ describe("C13: Sin terminar", () => {
     expect(await rowOf("enero.csv")).toHaveTextContent("28 dic 2026 – 27 ene 2027");
     expect(heading("Importaciones")).not.toBeInTheDocument();
     await press("Continuar con cartola-dic.csv");
-    await focused(() => screen.getByRole("heading", { level: 2, name: "Revisar importación" }));
+    await focused(() => screen.getByRole("heading", { level: 1, name: "Revisar importación" }));
     expect(at()).toBe("/import/b-1");
   });
 
@@ -93,6 +93,18 @@ describe("C14: Descartar…", () => {
     await focused(() => screen.getByRole("button", { name: "Continuar con uno.csv" }));
     await discard("uno.csv");
     await focused(() => screen.getByRole("button", { name: "Elegir archivo" }));
+  });
+
+  it("waits in its dialog while another import runs, and says why", async () => {
+    db.batches = [batch("b-1", "uno.csv")];
+    await openImport();
+    await choose("uno.csv", "Descartar…");
+    const ask = await inDialog("¿Descartar esta revisión?");
+    await act(async () => report(step({ step: "matching" })));
+    await expectLocked("Descartar", "Buscando duplicados…");
+    fireEvent.click(ask.getByRole("button", { name: "Descartar" }));
+    await act(async () => {});
+    expect(api.import.discard).not.toHaveBeenCalled();
   });
 
   it("one already gone says so and leaves the list", async () => {
@@ -209,6 +221,7 @@ describe("C16: Formatos guardados", () => {
     await choose("Banco Prueba", EDIT);
     const d = await inDialog("Cambiar formato");
     api.importProfile.save.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
+    fireEvent.change(d.getByRole("textbox", { name: "Nombre" }), { target: { value: "Tarjeta Prueba" } }); // unchanged, it would send nothing
     save(d);
     await waitFor(() => expect(d.getByRole("textbox", { name: "Nombre" })).toHaveAccessibleDescription(OWN_COPY.nameTaken));
     await focused(() => d.getByRole("textbox", { name: "Nombre" }));

@@ -14,8 +14,10 @@ import {
 } from "@mr-krabs/api-client";
 
 import { LoadError } from "@/components/LoadError";
+import { LockedButton } from "@/components/LockedButton";
 import { NotAvailable } from "@/components/NotAvailable";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
+import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
@@ -381,19 +383,19 @@ export function RecurringPage() {
   return (
     <section className="flex flex-col gap-6" onFocus={focusRest.onFocus}>
       <header className="flex h-11 items-center gap-3">
-        <h2 ref={title} tabIndex={-1} className="text-xl font-semibold focus-visible:outline-hidden">
+        <PageTitle ref={title}>
           {t("recurring.title")}
-        </h2>
+        </PageTitle>
         <div className="ml-auto flex gap-2">
-          <Button
+          <LockedButton
             ref={detectButton}
             variant="outline"
-            aria-disabled={detecting || undefined}
+            locked={detecting}
             aria-busy={detecting || undefined}
             onClick={() => void detect()}
           >
             {t("recurring.detect")}
-          </Button>
+          </LockedButton>
           <Button ref={newRule} disabled={!canCreate} onClick={(e) => openEditor({ type: "new" }, e.currentTarget)}>
             <Plus aria-hidden />
             {t("recurring.newRule")}
@@ -417,7 +419,7 @@ export function RecurringPage() {
         ) : sinceNotAvailable ? (
           <NotAvailable />
         ) : since.isError ? (
-          <LoadError error={since.error} onRetry={() => void since.refetch()} />
+          <LoadError focusTitle error={since.error} onRetry={() => void since.refetch()} />
         ) : (
           <Loading />
         )}
@@ -441,7 +443,7 @@ export function RecurringPage() {
         ) : rulesNotAvailable ? (
           <NotAvailable />
         ) : rules.isError ? (
-          <LoadError error={rules.error} onRetry={() => void rules.refetch()} />
+          <LoadError focusTitle error={rules.error} onRetry={() => void rules.refetch()} />
         ) : (
           <Loading />
         )}

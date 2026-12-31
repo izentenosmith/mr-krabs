@@ -6,7 +6,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 **Mr Krabs** — local-first personal & household finance desktop app for macOS. Tauri v2 shell, Rust core, SQLite storage, React + shadcn/ui frontend, P2P LAN sync between two devices. $0 infrastructure, no servers. Base currency chosen at onboarding, **CLP** by default (USD, EUR and UF/CLF built in). UI language es-CL first.
 
-**Status:** M0–M4 are done. M1–M4 are each proved end to end over HTTP by a journey in `apps/devserver/src/` (`journey.rs`, `journey_m2.rs`, `journey_m3.rs`, `journey_m4.rs`). M5 (import) and M9 (backup, export, packaging) are in progress; of the M5 commands, only the three `import_workbook_*` are still `NOT_IMPLEMENTED` stubs. M6–M8 are not started. The status table and each milestone's open follow-ups are in `docs/07-roadmap.md`. Follow it in order; do not start a new milestone unless asked.
+**Status:** M0–M4 are done. M1–M4 are each proved end to end over HTTP by a journey in `apps/devserver/src/` (`journey.rs`, `journey_m2.rs`, `journey_m3.rs`, `journey_m4.rs`). M5 (import) and M9 (backup, export, packaging) are in progress; of the M5 commands, only the three `import_workbook_*` are still `NOT_IMPLEMENTED` stubs. M7 (sync core) and M8 (sync network) are in progress: the exchange between two databases is built and tested, and two Macs can be paired and unpaired by commands (not in the desktop app, which has no key store yet), but nothing syncs yet; the full rules for what each person may see, resolving conflicts and restoring a backup into sync are still to come in M7. Only M6 (AI extraction) is not started. The status table and each milestone's open follow-ups are in `docs/07-roadmap.md`. Follow it in order; do not start a new milestone unless asked.
 
 ## Non-negotiable architecture rules
 
@@ -17,7 +17,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 5. **React is presentational.** No money math, parsing or formatting in TS. Money arrives as `MoneyDto { minor: string, currency, display }` and user input goes back as text. Only `packages/api-client` may import `@tauri-apps/*` (ESLint enforces it).
 6. **Migrations are forward-only**: add `crates/mrk-store/migrations/NNNN_name.sql` and register it in `MIGRATIONS`. Never edit an applied migration. Every replicated table needs `hlc`, `hlc_device`, `deleted` (see `docs/05-sync.md`).
 7. **Public repo:** never commit secrets, tokens, real bank statements, spreadsheets, databases, or personal names/amounts. Test fixtures must be synthetic.
-8. **Never invent how the UI looks.** Every visual decision (colors, type, spacing, layout, components, states, motion, copy tone) is defined in `design-system/mr-krabs/MASTER.md`; a page file in `design-system/mr-krabs/pages/<page>.md`, if present, overrides it. Read both before any frontend work and use only the semantic tokens in `apps/desktop/src/index.css`, no raw hex. If the design system doesn't cover something, ask or propose an addition to `MASTER.md` instead of improvising.
+8. **Never invent how the UI looks.** Every visual decision (colors, type, spacing, layout, components, states, motion, copy tone) is defined in `design-system/mr-krabs/MASTER.md`; a page file in `design-system/mr-krabs/pages/<page>.md`, if present, overrides it. Read both, and the `design-system/mr-krabs/patterns/` files they link to, before any frontend work and use only the semantic tokens in `apps/desktop/src/index.css`, no raw hex. If the design system doesn't cover something, ask or propose an addition to `MASTER.md` instead of improvising.
 
 Decisions are recorded in `docs/adr/`. If a change contradicts an ADR, write a new ADR rather than silently diverging.
 
@@ -32,7 +32,9 @@ crates/
   mrk-store/       rusqlite Store + embedded migrations
   mrk-import/      Statement readers (CSV, XLSX, XLS, PDF), rate CSV (`fecha;valor`) parser
   mrk-ai/          Optional AI provider types (off by default)
-  mrk-sync/        HLC (protocol and transport in M7/M8; the change log is written by mrk-store)
+  mrk-sync/        HLC, exchange contract, merge rules, positions, batch format; no network and
+                   no storage (mrk-store writes the change log, mr-krabs-core implements the exchange)
+  mrk-net/         Finds the other Mac (mDNS), pairs by typed code, encrypted sessions (Noise)
   mr-krabs-core/   App facade, DTOs (api.rs), command catalogue (commands.rs)
 apps/
   devserver/       Dev-only axum HTTP shell (docker `back`)
@@ -40,7 +42,7 @@ apps/
 packages/
   api-client/      Typed client: Tauri IPC or HTTP transport
 design-system/
-  mr-krabs/        UI design system: MASTER.md + pages/<page>.md overrides
+  mr-krabs/        UI design system: MASTER.md, patterns/ (shared by some pages) + pages/<page>.md overrides
 docs/              Design docs 00–09, ADRs, glossary
 tools/             SQL-logic guardrail, fixtures/ (mrk-fixtures: synthetic import files),
                    release/ (.dmg build and checks)

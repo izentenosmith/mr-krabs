@@ -4,6 +4,7 @@
 > ruled by DEC-501 to DEC-505 and DEC-508 to DEC-514; a detail no earlier ruling settled is marked *(DEC-513)*. Builders: U1
 > (Importar, column matching, undo) and U2 (the review). The workbook's own screen is
 > [importar-planilla.md](importar-planilla.md); rules are [reglas.md](reglas.md).
+> A workbook's budgets and savings transfers are not part of M5 (DEC-559, DEC-565).
 
 Overrides and extends [MASTER.md](../MASTER.md). FR-IM-01, FR-IM-03, FR-IM-05, FR-IM-07, FR-TX-07.
 Data (C0's names): `import_detect`, `import_preview`, `import_profile_list`, `import_profile_save`,
@@ -381,7 +382,7 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 (MASTER §7); each says its place in the list (`aria-setsize`, `aria-posinset`).
 
 - A disclosure button heads it ("Categorías del archivo que no reconocemos ({n})", `aria-expanded`, open at
-  first). Each row: the name as the file has it, how many rows use it, a searchable category `Select`
+  first). Each row: the name as the file has it, how many rows use it, a category `SearchSelect`
   (DEC-55 groups, both kinds under "Gastos" and "Ingresos") and a ghost "Crear categoría…". A name with charges only offers
   expense categories alone, and its "Nueva categoría" says "Gasto" with no "Ingreso" to choose (DEC-571).
 - Choosing one calls `import_category_resolve`: every row with that name takes it, for the
@@ -410,7 +411,7 @@ DEC-505 Q14, FR-IM-07. Rendered only while names are unresolved; `max-h-44`, scr
 - **Selecting:** the first column's checkboxes; the header's selects every row of the filter, also those not
   loaded. With any selected, this bar takes the filters' place on the same line:
   "{n} seleccionadas  [Poner categoría…] [Compartir…] [Omitir]  [Quitar selección]" *(DEC-513)*. "Poner categoría…" is how a file with no categories is resolved quickly.
-- **Poner categoría…** opens a `Dialog` (`sm:max-w-md`) "Poner categoría a {n} filas" with one searchable `Select`, both kinds
+- **Poner categoría…** opens a `Dialog` (`sm:max-w-md`) "Poner categoría a {n} filas" with one `SearchSelect`, both kinds
   under "Gastos" and "Ingresos", and "Guardar" / "Cancelar". An expense category makes money coming in a refund. Rows that
   can't take the category (an income one on money going out, transfers, merged, omitted) are left as they were, and the toast
   counts them: "Categoría puesta en {n} filas. {m} quedaron igual." None changed: "Ninguna fila puede llevar esa categoría."
@@ -671,10 +672,8 @@ category, the source line reads "Elegida por ti" and "Crear regla…" is the way
   category or account archived, a cuota or recurring item already paid): nothing was written. The table comes
   back on "Por resolver" with a form-level alert: "Tus datos cambiaron mientras revisabas. {n} filas necesitan
   que elijas de nuevo; no se importó nada."
-- **What changed was a budget** (workbook): the alert reads "Cambiaron presupuestos mientras revisabas; no se importó nada." with
-  "Ver planilla", and no row count when no row went back; a workbook label whose category or savings account was archived counts as
-  this, and the workbook page shows which one; the filter stays as it was. When rows went back too, both texts show, the
-  rows' first.
+- **A workbook's label lost its category or its account**, archived since: the review closes and the workbook's page shows which
+  one (importar-planilla.md).
 - **What changed was only the account, archived:** the alert reads "No se importó nada.", the archived-account notice shows with it
   and no row count, and the filter stays as it was.
 - Commit writes the review as last saved, whichever window saved it; every window shows that state after its next read.
@@ -995,7 +994,6 @@ Strings already given in both languages above are not repeated.
 | payer by row | Según la cuenta de cada fila | By each row's account |
 | shared all | Compartidos {n}. | {n} shared. |
 | shared none | No se compartió ninguna: solo se comparten gastos nuevos de una cuenta personal. | None was shared: only new expenses from a personal account can be. |
-| budgets changed | Cambiaron presupuestos mientras revisabas; no se importó nada. | Budgets changed while you were reviewing; nothing was imported. |
 | undo recurring | {n} recurrentes vuelven a quedar pendientes: {nombres}. | {n} recurring items go back to unpaid: {names}. |
 | undo other import | {n} movimientos también están unidos a otra importación ({archivo}); se eliminan igual. | {n} transactions are also merged into another import ({file}); they are deleted anyway. |
 | change account title | Cambiar cuenta | Change account |
@@ -1090,7 +1088,7 @@ arrows, "Guardar y ver la siguiente" until none is left → focus is on the prim
 - **Sharing:** cancelled, its opener; if the menu opened it, the row. Saved: the same row (R6).
 - **Commit:** the primary keeps focus, `aria-disabled` + `aria-busy` (R4). `committed`: the new row's "Deshacer…"
   in Importar, once the list shows it (R6; overrides R13, because the row is the result). `needs_review`: the first row that went back;
-  when only budgets changed, the alert's "Ver planilla"; when only an account was archived, that notice's way out.
+  when only an account was archived, that notice's way out.
   Any other error: the primary.
 - "Regla" and the links of a blocked undo navigate: R13, or `transactions.md`'s override for `entryId`.
 - "Cambiar" (account): cancelled, its button; done, the review's title.

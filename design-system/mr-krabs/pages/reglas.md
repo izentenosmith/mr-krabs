@@ -3,6 +3,7 @@
 > **Status:** approved by the owner (DEC-513). The behaviour is ruled by
 > DEC-503 Q9, DEC-504 Q11 and DEC-505 Q15; a detail no earlier ruling settled is marked *(DEC-513)*. Builder: U3,
 > which also owns the rule dialog other screens open and lands before U2 (N-503).
+> A workbook's budgets and savings transfers are not part of M5 (DEC-559, DEC-565): what this page still says of them comes out when the workbook's commands are built.
 
 Overrides and extends [MASTER.md](../MASTER.md). FR-TX-10, FR-TX-12, FR-IM-08. Data (C0's names): `rule_list`,
 `rule_save`, `rule_move`, `rule_delete`, `rule_apply_preview`, `rule_apply`, `import_mapping_list`,
@@ -55,7 +56,7 @@ Reglas de movimientos
 - **Editing** a rule never changes a review that is open, also when it was opened from the review's "Regla" link: the toast says "Regla
   guardada. Se usa desde la próxima importación." The review's row is corrected there.
 - **Eliminar…** asks: "¿Eliminar «{nombre}»?" / "Deja de usarse en las próximas importaciones. Tus movimientos no cambian."
-  (DEC-505).
+  (DEC-505). After it, the message "Regla eliminada" (MASTER §7.2), as in Recurrentes *(approved, M9/DEC-967)*.
 
 ### Rule dialog
 
@@ -157,7 +158,8 @@ one "Descripción contiene «{texto}»" condition for each text and the category
   quedan las categorías que asocies al importar."; Sugerencias ignoradas: "No has ignorado ninguna sugerencia." The first with
   `Inbox`, the other two as one `text-sm text-muted-foreground` line.
 - **Not yet available:** the Hourglass block in the card; "Nueva regla" disabled.
-- **Load error:** `ErrorAlert` with an outline "Reintentar" in the card.
+- **Load error:** `ErrorAlert` with an outline "Reintentar" in the card; "Nueva regla" is disabled, as while it
+  loads *(approved, Design/DEC-1071)*.
 - **A rule whose category or account was archived:** the sentence adds "Archivada" (`Archive`) after its name and
   "No se aplica hasta que la edites." in `text-xs text-muted-foreground`.
 - **`?rule=` that no longer exists:** the page shows with `toast.error` "Esa regla ya no existe."
@@ -247,7 +249,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | archived | Archivada | Archived |
 | archived rule | No se aplica hasta que la edites. | It isn't applied until you edit it. |
 | rule gone | Esa regla ya no existe. | That rule no longer exists. |
-| archived value | Está archivada; elige otra opción | It is archived; choose another option |
+| archived value | Está archivada; elige otra opción | It's archived; choose another option |
 | status values | Liquidado / Pendiente | Cleared / Pending |
 | apply installments | {n} compras en cuotas no se pueden cambiar. | {n} purchases in installments can't be changed. |
 | apply note / status | Nota: {antes} → {después} / Estado: {antes} → {después} | Note: {before} → {after} / Status: {before} → {after} |
@@ -255,7 +257,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | format this version can't read (DEC-544) | Formato no disponible | Format not available |
 | workbook parts (DEC-544) | Ingresos / Gastos / Ahorro | Income / Expenses / Savings |
 | close | Cerrar | Close |
-| names | Más acciones para {nombre} / Quitar {valor} / Volver a permitir {categoría} para {texto} / Cambiar la categoría de {nombre} | More actions for {name} / Remove {value} / Allow {category} again for {text} / Change the category of {name} |
+| names | Más acciones para {nombre} / Quitar {valor} / Volver a permitir {categoría} para {texto} / Cambiar la categoría de {nombre} | More actions for {name} / Remove {value} / Allow again: {category} for {text} / Change the category of {name} |
 
 ### Copy: singular forms (n = 1)
 

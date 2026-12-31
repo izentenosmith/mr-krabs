@@ -7,8 +7,8 @@
 //! any scrypt work; the decrypted database's `user_version` is authoritative.
 //!
 //! Restore is the only way the live database is replaced (X-901: M7 adds its paired-device rule
-//! here). Everything that can fail runs on a temp copy first, so a refusal leaves the live file
-//! byte-identical.
+//! here). A restored Mac trusts no other until it is paired again (REQ-813). Everything that can
+//! fail runs on a temp copy first, so a refusal leaves the live file byte-identical.
 //!
 //! Never logged or returned in an error: the passphrase, any path, any row content.
 
@@ -18,11 +18,14 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use age::secrecy::SecretString;
+use mrk_domain::backup_reminder_due;
+use mrk_domain::recurring::Date;
 use mrk_store::Store;
 use serde::{Deserialize, Serialize};
 
 use crate::FieldReason;
-use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, RestoreDto};
+use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, BackupStatusDto, RestoreDto};
+use crate::peers::end_pairing_in_copy;
 use crate::support::command;
 use crate::{ApiError, App, ErrorCode, VERSION};
 
@@ -35,6 +38,15 @@ const PRE_RESTORE_PREFIX: &str = "mrkrabs.pre-restore-";
 const PRE_RESTORE_KEEP: usize = 3;
 /// DEC-907: at least 8 Unicode scalar values, no other rule.
 const PASSPHRASE_MIN: usize = 8;
+/// DEC-964: a new backup's scrypt cost, 2^18. Fixed, because `age` would otherwise pick it from
+/// one timing of about 1 ms, which a busy Mac gets wrong (X-920).
+const SCRYPT_COST: u8 = 18;
+/// DEC-964: the highest scrypt cost a restore accepts, 2^22 (4 GiB). The highest measured in what
+/// `age` picked by itself was 2^20.
+const SCRYPT_COST_MAX: u8 = 22;
+
+/// `local_setting` key of the last backup's day (`YYYY-MM-DD`), which is never synced (REQ-910).
+const LAST_BACKUP: &str = "backup.last_day";
 
 /// A backup passphrase (DEC-907). Never printable: `Debug` is redacted and there is no
 /// `Display`.
@@ -168,6 +180,7 @@ impl App {
                 .with_field("folder", FieldReason::NotFound));
         }
         let schema_version = self.store.schema_version()?;
+        let day = self.today()?;
         // The plaintext snapshot stays next to the live file (never in the user's folder).
         let scratch = self
             .data_dir()
@@ -175,6 +188,7 @@ impl App {
             .join(format!("mrkrabs.backup-{}.tmp", uuid::Uuid::now_v7()));
         let snapshot = TempFile::new(scratch);
         snapshot_into(&self.store, snapshot.path())?;
+        date_snapshot(snapshot.path(), day)?;
 
         let header = Header {
             format: FORMAT,
@@ -185,11 +199,41 @@ impl App {
             TempFile::new(folder.join(format!(".mrkrabs-{}.partial", uuid::Uuid::now_v7())));
         encrypt_into(&header, snapshot.path(), partial.path(), &passphrase)?;
         let file_name = publish_without_overwrite(partial.path(), &folder)?;
+        // The file is written and good: a day that can't be saved must not report it as failed.
+        if let Err(e) = record_backup_day(&self.store, day) {
+            tracing::warn!(code = ?e.code, "the backup's day was not saved");
+        }
         Ok(BackupDto {
             file_name,
             schema_version,
             app_version: VERSION.to_owned(),
         })
+    }
+
+    /// The last recorded backup's day, and whether a reminder is due (REQ-910). With none
+    /// recorded, the days count from this Mac's first change.
+    pub fn backup_status(&self) -> Result<BackupStatusDto, ApiError> {
+        command("backup_status", || {
+            let last = self.last_backup_day()?;
+            let since = match last {
+                Some(day) => Some(day),
+                None => self.first_change_day()?,
+            };
+            Ok(BackupStatusDto {
+                last_backup: last.map(|day| day.to_string()),
+                reminder_due: backup_reminder_due(since, self.today()?),
+            })
+        })
+    }
+
+    /// A stored value that is no date counts as none recorded, so the reminder still comes.
+    fn last_backup_day(&self) -> Result<Option<Date>, ApiError> {
+        let day = self.store.local_setting(LAST_BACKUP)?;
+        Ok(day.and_then(|day| day.parse().ok()))
+    }
+
+    fn first_change_day(&self) -> Result<Option<Date>, ApiError> {
+        self.store.first_own_change_ms()?.map(local_day).transpose()
     }
 
     /// Replaces the live database with the backup at `path` (REQ-904, REQ-905; DEC-903 Q7).
@@ -198,6 +242,7 @@ impl App {
         command("backup_restore", || {
             let started = Instant::now();
             let out = self.restore(input);
+            self.reload_peers();
             match &out {
                 Ok(dto) => tracing::info!(
                     backup_schema_version = dto.backup_schema_version,
@@ -323,6 +368,29 @@ impl App {
     }
 }
 
+/// The civil date, in this Mac's time zone, of a moment in milliseconds since 1970.
+fn local_day(ms: u64) -> Result<Date, ApiError> {
+    i64::try_from(ms)
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map(|at| at.to_zoned(jiff::tz::TimeZone::system()).date())
+        .and_then(|day| day.to_string().parse().ok())
+        .ok_or_else(|| ApiError::internal("the first change has no civil date"))
+}
+
+/// Writes the backup's own day into the copy it is made from, so a restore brings it back.
+fn date_snapshot(snapshot: &Path, day: Date) -> Result<(), ApiError> {
+    // SQLite's error text can name the file, so it does not leave here.
+    let failed = |_| ApiError::internal("the database copy could not be dated");
+    let copy = Store::open(snapshot).map_err(failed)?;
+    record_backup_day(&copy, day)?;
+    copy.close().map_err(failed)
+}
+
+fn record_backup_day(store: &Store, day: Date) -> Result<(), ApiError> {
+    Ok(store.write(|w| w.set_local_setting(LAST_BACKUP, &day.to_string()))?)
+}
+
 /// Encrypts `snapshot` with `passphrase` into `dest`, header first.
 fn encrypt_into(
     header: &Header,
@@ -339,7 +407,11 @@ fn encrypt_into(
     out.write_all(MAGIC).map_err(io_internal)?;
     serde_json::to_writer(&mut out, header).map_err(ApiError::internal)?;
     out.write_all(b"\n").map_err(io_internal)?;
-    let encryptor = age::Encryptor::with_user_passphrase(passphrase.0.clone());
+    let mut recipient = age::scrypt::Recipient::new(passphrase.0.clone());
+    recipient.set_work_factor(SCRYPT_COST);
+    let encryptor =
+        age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+            .map_err(|_| ApiError::internal("the backup could not be encrypted"))?;
     let mut writer = encryptor.wrap_output(out).map_err(io_internal)?;
     io::copy(&mut File::open(snapshot).map_err(io_internal)?, &mut writer).map_err(io_internal)?;
     let out = writer.finish().map_err(io_internal)?;
@@ -421,14 +493,23 @@ fn read_header(reader: &mut impl Read) -> Result<Header, ApiError> {
     Ok(header)
 }
 
+/// Opens an age stream written with a scrypt cost of 2^`cost_max` at most. A higher one is
+/// refused before any scrypt work.
+fn open_stream(
+    reader: impl Read,
+    passphrase: &Passphrase,
+    cost_max: u8,
+) -> Result<impl Read, age::DecryptError> {
+    let mut identity = age::scrypt::Identity::new(passphrase.0.clone());
+    identity.set_max_work_factor(cost_max);
+    age::Decryptor::new(reader)?.decrypt(std::iter::once(&identity as &dyn age::Identity))
+}
+
 /// Decrypts the age stream into a new file at `dest`. Any failure — wrong passphrase, a
 /// truncated or tampered stream — is `BACKUP_PASSPHRASE` (DEC-903: indistinguishable).
 fn decrypt_into(reader: impl Read, dest: &Path, passphrase: &Passphrase) -> Result<(), ApiError> {
-    let decryptor = age::Decryptor::new(reader).map_err(|_| passphrase_error())?;
-    let identity = age::scrypt::Identity::new(passphrase.0.clone());
-    let mut stream = decryptor
-        .decrypt(std::iter::once(&identity as &dyn age::Identity))
-        .map_err(|_| passphrase_error())?;
+    let mut stream =
+        open_stream(reader, passphrase, SCRYPT_COST_MAX).map_err(|_| passphrase_error())?;
     let out = File::options()
         .write(true)
         .create_new(true)
@@ -494,6 +575,7 @@ fn check_and_migrate(candidate: &Path, header: &Header, live: &Store) -> Result<
         .migrate()
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;
     store.stamp_after(live)?;
+    end_pairing_in_copy(&store, live)?;
     store
         .close()
         .map_err(|_| invalid("the backup database cannot be closed"))?;
@@ -535,6 +617,79 @@ mod tests {
             "path leaked: {}",
             e.message
         );
+    }
+
+    /// An age stream of `plain`, written with scrypt cost 2^`cost`.
+    fn age_stream(plain: &[u8], passphrase: &Passphrase, cost: u8) -> Vec<u8> {
+        let mut to = age::scrypt::Recipient::new(passphrase.0.clone());
+        to.set_work_factor(cost);
+        let mut out = Vec::new();
+        let mut w = age::Encryptor::with_recipients(std::iter::once(&to as &dyn age::Recipient))
+            .unwrap()
+            .wrap_output(&mut out)
+            .unwrap();
+        w.write_all(plain).unwrap();
+        w.finish().unwrap();
+        out
+    }
+
+    fn temp_dest() -> TempFile {
+        TempFile::new(std::env::temp_dir().join(format!("mrk-x920-{}", uuid::Uuid::now_v7())))
+    }
+
+    /// DEC-964 (X-920): 2^20 is the highest cost measured in files made before the cost was
+    /// fixed. They open.
+    #[test]
+    fn x920_a_file_written_at_cost_20_opens() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let file = age_stream(b"synthetic bytes", &passphrase, 20);
+        assert!(file.windows(4).any(|w| w == b" 20\n"), "not at cost 20");
+        let dest = temp_dest();
+        decrypt_into(&file[..], dest.path(), &passphrase).unwrap();
+        assert_eq!(fs::read(dest.path()).unwrap(), b"synthetic bytes");
+    }
+
+    /// DEC-964: a file asking for 2^23 is refused before any scrypt work. `age` compares the
+    /// cost with the limit first and says `ExcessiveWork`; a key it had computed and found wrong
+    /// is another error. The file is a cheap one with its cost rewritten.
+    #[test]
+    fn x920_a_file_over_the_cost_limit_is_refused_without_scrypt_work() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let mut file = age_stream(b"synthetic bytes", &passphrase, 10);
+        let at = file.windows(4).position(|w| w == b" 10\n").unwrap();
+        file[at..at + 4].copy_from_slice(b" 23\n");
+
+        // The code alone would not tell a refusal from a wrong key: read the cause.
+        let cause = open_stream(&file[..], &passphrase, SCRYPT_COST_MAX).err();
+        assert!(
+            matches!(
+                cause,
+                Some(age::DecryptError::ExcessiveWork { required: 23, .. })
+            ),
+            "{cause:?}"
+        );
+
+        let dest = temp_dest();
+        let e = decrypt_into(&file[..], dest.path(), &passphrase).unwrap_err();
+        assert_eq!(e.code, ErrorCode::BackupPassphrase);
+        assert!(!dest.path().exists());
+    }
+
+    /// DEC-964: the limit is the one given, never one timed on this machine. A timed one is 2^14
+    /// or more, so it would accept this file both times.
+    #[test]
+    fn x920_the_cost_limit_is_the_one_given() {
+        let passphrase = Passphrase::for_restore("correct horse battery".into());
+        let file = age_stream(b"synthetic bytes", &passphrase, 10);
+        let cause = open_stream(&file[..], &passphrase, 9).err();
+        assert!(
+            matches!(
+                cause,
+                Some(age::DecryptError::ExcessiveWork { required: 10, .. })
+            ),
+            "{cause:?}"
+        );
+        assert!(open_stream(&file[..], &passphrase, 10).is_ok());
     }
 
     #[test]

@@ -353,7 +353,7 @@ it("F50: the row ring is drawn on the cells with --row-ring, never on the row", 
     return <ReportGrid label="g" firstColumnHeader="C" columns={columns} rows={makeRows(1)} />;
   }
   render(<Two />);
-  expect(screen.getByRole("treegrid").style.getPropertyValue("--row-ring")).toContain("var(--color-ring)");
+  expect(screen.getByRole("treegrid").style.getPropertyValue("--row-ring")).toBe("var(--focus-ring)");
   const row = screen.getByRole("row", { name: /^Cat c0 / });
   expect(row.className).not.toContain("focus-visible:ring");
   const [first, middle, last] = [within(row).getByRole("rowheader"), ...within(row).getAllByRole("gridcell")];

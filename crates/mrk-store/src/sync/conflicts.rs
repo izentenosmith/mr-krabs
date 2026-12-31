@@ -2,7 +2,8 @@
 //! version that lost, and its answer. Which version holds is [`mrk_sync::entry::merge`]'s to say.
 
 use mrk_sync::entry::{
-    Copy, EntryMerge, EntryVersion, Holder, Lost, VersionPart, last_change, merge, money_changes,
+    Copy, EntryMerge, EntryVersion, Filled, Holder, Lost, Owner, VersionPart, fill, last_change,
+    merge_filled, money_changes,
 };
 
 use super::*;
@@ -28,21 +29,29 @@ pub struct EntryConflictRow {
 /// An entry of a batch beside this Mac's copy of it, as they were before the batch.
 pub(super) struct Meeting<'p> {
     entry: &'p str,
-    theirs: Vec<Row>,
+    /// `None` when a hidden part is in another currency than here: nothing of it is taken.
+    theirs: Option<Filled>,
     their_seen: &'p Position,
     mine: Vec<Row>,
+    /// `mine` as the other Mac's member may see it.
+    told: Vec<Row>,
     my_seen: Position,
+    owner: Owner,
+    viewer: Option<String>,
     is_retyped: bool,
     /// The changes that answered a conflict of this entry, on either Mac.
     answers: Vec<Stamp>,
-    were_open: Vec<String>,
+    /// The conflicts that this Mac had.
+    had: Vec<Row>,
 }
 
 /// The fields a batch gives an entry's rows here, and the rows of this Mac that go.
 pub(super) struct Taken {
-    /// Each by its place in the group.
-    pub won: Vec<(String, String, Vec<String>)>,
+    /// Each by its table and id.
+    pub won: Vec<((String, String), Vec<String>)>,
     pub removed: Vec<(String, String)>,
+    /// This Mac's money holds although theirs is later.
+    pub is_held: bool,
     holder: Holder,
     lost: Option<Lost>,
 }
@@ -52,76 +61,96 @@ impl<'p> Meeting<'p> {
         conn: &Connection,
         payload: &'p Payload,
         group: &'p Group,
+        (member, viewer): (Viewer<'_>, Viewer<'_>),
     ) -> Result<Option<Self>> {
         let Some(entry) = group.rows.first().filter(|r| r.table == "journal_entry") else {
             return Ok(None);
         };
-        let (their_conflicts, theirs) = split(group.rows.clone());
         let table = Table::named("journal_entry").ok_or(StoreError::NoLocalDevice)?;
-        let mut mine = shared_rows(conn, table, &entry.id)?.unwrap_or_default();
-        let my_seen = seen(conn, &mine)?;
-        // A part that this Mac wouldn't send is still the same part.
-        for row in &theirs {
-            let is_here = mine.iter().any(|m| m.table == row.table && m.id == row.id);
-            if let Some(table) = Table::named(&row.table).filter(|_| !is_here) {
-                mine.extend(read(conn, table, &row.id)?);
-            }
+        let (their_conflicts, theirs) = split(group.rows.clone());
+        let mut mine: Vec<Row> = read(conn, table, &entry.id)?.into_iter().collect();
+        if let Some(here) = mine.first() {
+            let parts = parts(conn, here)?;
+            mine.extend(parts);
         }
-        let (_, mine) = split(mine);
-        let mut conflicts = conflicts_of(conn, &entry.id)?;
-        let were_open = open_of(&conflicts, &mine);
-        let were_open = were_open.into_iter().map(|c| c.id.clone()).collect();
-        conflicts.extend(their_conflicts);
+        let (had, mine) = split(mine);
+        let told = shared_rows(conn, table, &entry.id, viewer)?.unwrap_or_default();
+        let my_seen = seen(conn, &told)?;
+        let (_, told) = split(told);
+
+        let mut own = Vec::new();
+        let mut owner = Owner::default();
+        if let Some((here, parts)) = mine.split_first() {
+            for part in parts.iter().filter(|p| is_leg_of(here, p)) {
+                let account = text(part, "account_id").map(|id| account(conn, id));
+                let Some(account) = account.transpose()?.flatten() else {
+                    continue;
+                };
+                owner.is_hidden |= !account.is_whole_for(viewer);
+                if account.belongs_to(member) {
+                    own.push(part.id.as_str());
+                }
+            }
+            owner.is_eithers = text(here, "kind") == Some("settlement")
+                || is_between_private(conn, here, parts, (member, viewer))?;
+        }
+        let is_retyped = is_retyped(conn, payload, &mine, &theirs)?;
+        let theirs = fill(&theirs, &mine, &own);
+        let answers = had.iter().chain(&their_conflicts);
+        let answers = answers.filter_map(|c| change(c, "answered")).collect();
         Ok(Some(Self {
             entry: &entry.id,
-            is_retyped: is_retyped(conn, payload, &mine, &theirs)?,
             theirs,
             their_seen: &group.seen,
-            my_seen,
             mine,
-            answers: conflicts
-                .iter()
-                .filter_map(|c| change(c, "answered"))
-                .collect(),
-            were_open,
+            told,
+            my_seen,
+            owner,
+            viewer: viewer.map(str::to_owned),
+            is_retyped,
+            answers,
+            had,
         }))
     }
 
-    pub(super) fn mine(&self, table: &str, id: &str) -> Option<&Row> {
-        self.mine.iter().find(|m| m.table == table && m.id == id)
+    /// The row of the other Mac, with what was filled in.
+    pub(super) fn their_row(&self, (table, id): &(String, String)) -> Option<&Row> {
+        let mut rows = self.theirs.iter().flat_map(|t| &t.rows);
+        rows.find(|r| r.table == *table && r.id == *id)
     }
 
-    /// What this batch changes in the entry. A change of this Mac (`me`) that its log lacks means
-    /// that its database was put back; one that it has may come from any copy, also after it lost
-    /// here.
-    pub(super) fn merge(&self, conn: &Connection, me: &str, now_ms: u64) -> SyncResult<Taken> {
+    pub(super) fn mine(&self, row: &Row) -> Option<&Row> {
+        self.mine
+            .iter()
+            .find(|m| m.table == row.table && m.id == row.id)
+    }
+
+    /// What this batch changes in the entry; `None` when it is left out, with no word to the other
+    /// Mac. So is one with a change of this Mac (`me`) that its log lacks: it was made up, and one
+    /// that is there may come from any copy, also after it lost here.
+    pub(super) fn merge(&self, conn: &Connection, me: &str) -> SyncResult<Option<Taken>> {
+        let Some(theirs) = &self.theirs else {
+            tracing::warn!(entry = self.entry, "a hidden part in another currency");
+            return Ok(None);
+        };
         let mut logged = conn
             .prepare_cached(
                 "SELECT EXISTS (SELECT 1 FROM change_log \
                  WHERE device_id = ?1 AND hlc = ?2 AND entity = ?3 AND entity_id = ?4)",
             )
             .map_err(StoreError::from)?;
-        for row in &self.theirs {
-            let mine = self.mine(&row.table, &row.id);
-            for (name, field) in &row.fields {
-                let Some(stamp) = &field.stamp else { continue };
-                check_ahead(stamp, now_ms)?;
-                let my = mine.and_then(|m| m.fields.get(name)?.stamp.as_ref());
-                if stamp.device == me && my != Some(stamp) {
-                    let change = params![me, column_hlc(stamp.hlc), row.table, row.id];
-                    let is_logged: bool = logged
-                        .query_row(change, |r| r.get(0))
-                        .map_err(StoreError::from)?;
-                    if !is_logged {
-                        return Err(SyncError::IdentityReset);
-                    }
+        for row in &theirs.rows {
+            for stamp in row.stamps().filter(|s| s.device == me) {
+                let change = params![me, column_hlc(stamp.hlc), row.table, row.id];
+                let is_logged: bool = logged
+                    .query_row(change, |r| r.get(0))
+                    .map_err(StoreError::from)?;
+                if !is_logged {
+                    tracing::warn!(entry = self.entry, "a change that this Mac never made");
+                    return Ok(None);
                 }
             }
         }
-        let theirs = Copy {
-            rows: &self.theirs,
-            seen: self.their_seen,
-        };
         let mine = Copy {
             rows: &self.mine,
             seen: &self.my_seen,
@@ -131,23 +160,77 @@ impl<'p> Meeting<'p> {
             won,
             removed,
             lost,
-            // Only a copy with hidden parts is held.
-            is_held: _,
-        } = merge(mine, theirs, self.is_retyped, &self.answers);
+            is_held,
+        } = merge_filled(
+            mine,
+            &self.told,
+            theirs,
+            self.their_seen,
+            self.owner,
+            self.is_retyped,
+            &self.answers,
+        );
         let name = |r: &Row| (r.table.clone(), r.id.clone());
-        Ok(Taken {
+        // They may have ignored the deletion of a hidden part they never had: it stays.
+        let is_only_here = |r: &&Row| {
+            let mut told = self.told.iter();
+            told.any(|t| t.id == r.id && is_deleted_hidden(t))
+        };
+        Ok(Some(Taken {
             won: won
                 .into_iter()
-                .map(|(row, fields)| {
-                    let (table, id) = name(row);
-                    (table, id, fields.into_iter().map(str::to_owned).collect())
-                })
+                .map(|(row, fields)| (name(row), fields.into_iter().map(str::to_owned).collect()))
                 .collect(),
-            removed: removed.into_iter().map(name).collect(),
+            removed: removed
+                .into_iter()
+                .filter(|r| !is_only_here(r))
+                .map(name)
+                .collect(),
+            is_held,
             holder,
             lost,
-        })
+        }))
     }
+}
+
+/// Leaves out of a conflict the accounts that `viewer` may not see; whether they get it at all: they
+/// see one of its accounts, or the entry or the version that lost is household data (`is_shared`).
+pub(super) fn tell_conflict(
+    conn: &Connection,
+    conflict: &mut Row,
+    is_shared: bool,
+    viewer: Viewer<'_>,
+) -> Result<bool> {
+    let Some(mut lost) = lost_version(conflict) else {
+        // A kind that keeps no version names no account.
+        return Ok(text(conflict, "lost_json").is_none());
+    };
+    // One of here from before the limit: the other Mac takes none (DEC-771).
+    if !is_all_within_limit(&lost) {
+        return Ok(false);
+    }
+    let mut is_seen = is_shared || lost.is_deleted;
+    is_seen |= !lost.shares.is_empty() || lost.kind == "settlement";
+    let mut is_masked = false;
+    for part in &mut lost.parts {
+        let Some(id) = &part.account_id else {
+            continue;
+        };
+        if account(conn, id)?.is_some_and(|a| a.is_whole_for(viewer)) {
+            is_seen = true;
+        } else {
+            part.leg = "hidden".to_owned();
+            part.account_id = None;
+            part.status = None;
+            is_masked = true;
+        }
+    }
+    if is_masked && let Some(field) = conflict.fields.get_mut("lost_json") {
+        lost.parts.sort();
+        let json = version_json(&lost)?;
+        field.value = Value::Text(json);
+    }
+    Ok(is_seen)
 }
 
 impl Write<'_> {
@@ -156,6 +239,7 @@ impl Write<'_> {
     pub(super) fn settle(&self, met: &Meeting<'_>, taken: &Taken) -> SyncResult<u64> {
         let conn: &Connection = self.tx();
         self.note_seen(met)?;
+        self.keep_accounts(met)?;
         if taken.lost.is_none() && conflicts_of(conn, met.entry)?.is_empty() {
             return Ok(0);
         }
@@ -171,11 +255,14 @@ impl Write<'_> {
             };
             let found = taken.lost.as_ref().map(|lost| {
                 let of = if lost.holder == my {
-                    &met.mine
+                    Some(&met.mine)
                 } else {
-                    &met.theirs
+                    met.theirs.as_ref().map(|t| &t.rows)
                 };
-                (lost.change.clone(), EntryVersion::of(of))
+                (
+                    lost.change.clone(),
+                    of.and_then(|rows| EntryVersion::of(rows)),
+                )
             });
             // One found before, when the Mac of the version in force hadn't heard of it, or of its
             // answer: unless that version is an answer too, and then the later one holds.
@@ -202,11 +289,18 @@ impl Write<'_> {
             }
             for (change, version) in last.into_values() {
                 let version = version.ok_or(SyncError::Malformed)?;
+                // No app sends a live one, and the other Mac would refuse the conflict for good.
+                if taken.lost.as_ref().is_some_and(|l| l.holder == their)
+                    && !is_all_within_limit(&version)
+                {
+                    return Err(SyncError::Malformed);
+                }
                 self.raise(met.entry, &rows, &conflicts, &change, version)?;
             }
         }
         let now = conflicts_of(conn, met.entry)?;
-        let is_new = |c: &&Row| !met.were_open.contains(&c.id);
+        let were_open = open_of(&met.had, &met.mine);
+        let is_new = |c: &&Row| !were_open.iter().any(|w| w.id == c.id);
         Ok(open_of(&now, &rows).into_iter().filter(is_new).count() as u64)
     }
 
@@ -272,7 +366,12 @@ impl Write<'_> {
     /// of the rows as they are now.
     fn note_seen(&self, met: &Meeting<'_>) -> Result<()> {
         let mut seen = Position::default();
-        for stamp in met.theirs.iter().flat_map(Row::stamps) {
+        for stamp in met
+            .theirs
+            .iter()
+            .flat_map(|t| &t.rows)
+            .flat_map(Row::stamps)
+        {
             seen.raise(&stamp.device, stamp.hlc);
         }
         if met.mine.is_empty() && seen.covers(met.their_seen) {
@@ -283,7 +382,8 @@ impl Write<'_> {
             seen.raise(device, hlc);
         }
         let table = Table::named("journal_entry").ok_or(StoreError::NoLocalDevice)?;
-        let rows = shared_rows(self.tx(), table, met.entry)?.unwrap_or_default();
+        let rows =
+            shared_rows(self.tx(), table, met.entry, met.viewer.as_deref())?.unwrap_or_default();
         let told = super::seen(self.tx(), &rows)?;
         let mut stmt = self.tx().prepare_cached(
             "INSERT INTO entry_seen (entry_id, device_id, hlc) VALUES (?1, ?2, ?3) \
@@ -302,6 +402,60 @@ impl Write<'_> {
         Ok(())
     }
 
+    /// A conflict comes without the accounts that its sender doesn't see. This Mac keeps the ones it
+    /// had for them, or those it has in the entry.
+    fn keep_accounts(&self, met: &Meeting<'_>) -> Result<()> {
+        for conflict in conflicts_of(self.tx(), met.entry)? {
+            let Some(mut lost) = lost_version(&conflict) else {
+                continue;
+            };
+            let had = met.had.iter().find(|h| h.id == conflict.id);
+            let had = had.and_then(lost_version);
+            let mut is_filled = false;
+            for part in lost.parts.iter_mut().filter(|p| p.leg == "hidden") {
+                let mut earlier = had.iter().flat_map(|h| &h.parts);
+                let earlier = earlier.find(|p| p.id == part.id && p.account_id.is_some());
+                let here = met.mine.iter().find(|r| r.id == part.id);
+                let (account_id, status) = match (earlier, here) {
+                    (Some(p), _) => (p.account_id.clone(), p.status.clone()),
+                    (None, Some(r)) => {
+                        let of = |name| text(r, name).map(str::to_owned);
+                        (of("account_id"), of("status"))
+                    }
+                    (None, None) => (None, None),
+                };
+                if account_id.is_some() {
+                    part.leg = "account".to_owned();
+                    part.account_id = account_id;
+                    part.status = status;
+                    is_filled = true;
+                }
+            }
+            if is_filled {
+                lost.parts.sort();
+                let json = version_json(&lost)?;
+                // The same change as the other Mac's, told whole: nothing to log.
+                self.tx()
+                    .prepare_cached("UPDATE sync_conflict SET lost_json = ?1 WHERE id = ?2")?
+                    .execute(params![json, conflict.id])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stamps the money that is here again, later than `after`, so that both end with it.
+    pub(super) fn hold_money(&self, met: &Meeting<'_>, after: Hlc) -> Result<()> {
+        // Against a deletion it has to be a later restore, not only later money.
+        let is_gone = met
+            .theirs
+            .as_ref()
+            .is_some_and(|t| t.rows.first().is_some_and(is_dead));
+        let field = if is_gone { "deleted" } else { "kind" };
+        let fields = [field];
+        self.store()
+            .restamp(self.tx(), "journal_entry", met.entry, &fields, after)
+    }
+
     /// Removes a part of a version that lost, which the other Mac never had: with its clocks, so
     /// that both hold the same rows.
     pub(super) fn remove_part(&self, table: &str, id: &str) -> Result<()> {
@@ -314,19 +468,23 @@ impl Write<'_> {
         Ok(())
     }
 
+    fn stamp_again(&self, table: &'static str, id: &str, field: &str) -> Result<()> {
+        self.store()
+            .restamp(self.tx(), table, id, &[field], Hlc::new(0, 0))
+    }
+
     /// Answers a conflict with the version in force: the same values, as a new change.
     pub fn keep_version(&self, conflict: &EntryConflictRow) -> Result<()> {
         let entry = &conflict.entry_id;
         let rows = entry_rows(self.tx(), entry)?;
-        let vis = Visibility::Household;
         let died = |r: &Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
         if rows.first().is_some_and(is_dead) {
             // The entry before its postings, as the app deletes one: `shared_rows` reads that order.
             // A posting that was gone before stays before.
-            self.restamp("journal_entry", entry, vis, "deleted")?;
+            self.stamp_again("journal_entry", entry, "deleted")?;
             for p in rows.iter().filter(|r| r.table == "posting" && is_dead(r)) {
                 if died(p) > died(&rows[0]) {
-                    self.restamp("posting", &p.id, vis, "deleted")?;
+                    self.stamp_again("posting", &p.id, "deleted")?;
                 }
             }
         } else {
@@ -336,7 +494,7 @@ impl Write<'_> {
             } else {
                 "kind"
             };
-            self.restamp("journal_entry", entry, vis, field)?;
+            self.stamp_again("journal_entry", entry, field)?;
         }
         self.mark_answered(conflict)
     }
@@ -526,15 +684,13 @@ fn conflicts_of(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
-/// The entry and its parts here, without its conflicts. A dead part that isn't sent is left out: the
-/// other Mac doesn't know when it died.
+/// The entry and its parts here, without its conflicts.
 fn entry_rows(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
     let table = Table::named("journal_entry").ok_or(StoreError::NoLocalDevice)?;
     let mut rows: Vec<Row> = read(conn, table, entry)?.into_iter().collect();
-    for part in split(parts(conn, entry)?).1 {
-        if !is_dead(&part) || is_shared(conn, &part)? {
-            rows.push(part);
-        }
+    if let Some(here) = rows.first() {
+        let parts = split(parts(conn, here)?).1;
+        rows.extend(parts);
     }
     Ok(rows)
 }
@@ -568,6 +724,13 @@ fn change(conflict: &Row, what: &str) -> Option<Stamp> {
         }),
         _ => None,
     }
+}
+
+fn version_json(version: &EntryVersion) -> Result<String> {
+    serde_json::to_string(version).map_err(|_| StoreError::UnloggableValue {
+        entity: CONFLICT.into(),
+        field: "lost_json".into(),
+    })
 }
 
 fn lost_version(conflict: &Row) -> Option<EntryVersion> {
@@ -610,18 +773,12 @@ fn conflict_id(entry: &str, lost: &Stamp) -> Option<String> {
     Some(uuid::Uuid::new_v5(&entry, change.as_bytes()).to_string())
 }
 
-/// Whether the other Mac may have a conflict: it sees every account of the version that lost.
-pub(super) fn is_conflict_shared(conn: &Connection, conflict: &Row) -> Result<bool> {
-    let Some(lost) = lost_version(conflict) else {
-        // A kind that keeps no version names no account.
-        return Ok(text(conflict, "lost_json").is_none());
-    };
-    for account in lost.parts.iter().filter_map(|p| p.account_id.as_deref()) {
-        if !is_account_shared(conn, account)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+/// The limit of DEC-771 for a version that is kept, which nothing merges into afterwards. Said of the
+/// bytes alone, so the answer tells nothing of what is here.
+fn is_all_within_limit(version: &EntryVersion) -> bool {
+    let amounts = version.parts.iter().map(|p| p.amount_minor);
+    let mut amounts = amounts.chain(version.shares.iter().map(|s| s.amount_minor));
+    amounts.all(is_within_limit)
 }
 
 /// A conflict that came is one that some Mac could have raised: its version can be read, adds up,
@@ -638,8 +795,13 @@ pub(super) fn check_conflict(conn: &Connection, conflict: &Row) -> SyncResult<()
     for p in &lost.parts {
         *sums.entry(&p.currency_code).or_default() += i128::from(p.amount_minor);
     }
-    let mut is_known =
-        lost.parts.is_empty() == lost.is_deleted && sums.values().all(|sum| *sum == 0);
+    let mut is_known = lost.parts.is_empty() == lost.is_deleted
+        && sums.values().all(|sum| *sum == 0)
+        && is_all_within_limit(&lost)
+        && lost
+            .parts
+            .iter()
+            .all(|p| p.leg != "hidden" || p.account_id.is_none());
     let mut has = |table: &str, id: &Option<String>| -> Result<()> {
         if let Some(id) = id {
             let sql = format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)");

@@ -19,9 +19,9 @@ export function SettleCard({ title, busy, children }: { title: string; busy?: bo
   const id = useId();
   return (
     <section aria-labelledby={id} aria-busy={busy || undefined} className="bg-card flex flex-col gap-3 rounded-lg border p-4">
-      <h3 id={id} className="text-sm font-semibold">
+      <h2 id={id} className="text-base font-semibold">
         {title}
-      </h3>
+      </h2>
       {children}
     </section>
   );
@@ -71,14 +71,14 @@ export function BalancesList({
         const reason = even ? undefined : missingAccountReason(b);
         const reasonId = `${baseId}-${i}`;
         return (
-          <li key={b.currency} className="flex flex-col gap-1">
+          <li key={b.currency} {...CUT_ROW} className="flex flex-col gap-1">
             <div className="flex min-h-8 items-center gap-3 text-sm">
               <span className="text-muted-foreground w-10 shrink-0 text-xs">{b.currency}</span>
               {even ? (
                 <span>{t("settleUp.even")}</span>
               ) : (
                 <>
-                  <span className="flex-1">
+                  <span className="min-w-0 flex-1">
                     <Sentence
                       k="settleUp.owes"
                       nodes={{
@@ -116,6 +116,9 @@ export function BalancesList({
 
 const ENTRY_ROW_HEIGHT = 36;
 
+/** Inside a row a member's name takes at most this much, so what is beside it stays in view. */
+const NAME_WIDTH = "max-w-40";
+
 /** One currency's entries since its balance was last zero, newest first (Rust's order). */
 function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: People }) {
   const { t } = useTranslation();
@@ -141,17 +144,28 @@ function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: P
               to="/transactions"
               search={{ entryId: e.entryId }}
               data-settle-focus={focusKey.entry(e.entryId)}
-              className="min-w-0 underline-offset-4 hover:underline"
+              className="focus-visible:ring-focus-ring min-w-0 rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px]"
             >
               <CutText className="block">
                 {settleDescription(t, e.description, { settlement: e.kind === "settlement", shared: e.kind === "shared" })}
               </CutText>
             </Link>
-            <span className="text-muted-foreground flex-1 truncate text-xs">
+            {/* The description gives way; who paid is always in view. */}
+            <span className="text-muted-foreground mr-auto shrink-0 text-xs whitespace-nowrap">
               {e.kind === "shared" ? (
-                <Sentence k="settleUp.sharedMarker" nodes={{ dot: <MemberDot color={payer?.color ?? null} className="mr-1 align-middle" /> }} values={{ name: payer?.displayName ?? "" }} />
+                <Sentence
+                  k="settleUp.sharedMarker"
+                  nodes={{
+                    dot: <MemberDot color={payer?.color ?? null} className="mr-1" />,
+                    name: (
+                      <span className="inline-flex">
+                        <CutText className={NAME_WIDTH}>{payer?.displayName}</CutText>
+                      </span>
+                    ),
+                  }}
+                />
               ) : (
-                <Sentence k="settleUp.settlementMarker" nodes={{ from: <Member member={payer} />, to: <Member member={other} /> }} />
+                <Sentence k="settleUp.settlementMarker" nodes={{ from: <Member member={payer} className={NAME_WIDTH} />, to: <Member member={other} className={NAME_WIDTH} /> }} />
               )}
             </span>
             <span className="tabular-nums">{e.amount.display}</span>
@@ -220,13 +234,13 @@ export function ReceivableGroups({
           : t("settleUp.reimburseName", { participant: r.participantName, currency: r.currency });
         return (
           <div key={groupKey(r)} role="group" aria-labelledby={headId} className="flex flex-col gap-1">
-            <div className="flex min-h-8 items-center gap-3 text-sm">
-              <span id={headId} className="font-medium">
-                {t("settleUp.group", { participant: r.participantName, currency: r.currency })}
+            <div {...CUT_ROW} className="flex min-h-8 items-center gap-3 text-sm">
+              <span id={headId} className="flex min-w-0 font-medium whitespace-pre">
+                <Sentence k="settleUp.group" nodes={{ participant: <CutText>{r.participantName}</CutText> }} values={{ currency: r.currency }} />
               </span>
               {two && (
-                <span className="text-muted-foreground text-xs">
-                  <Member member={owner} />
+                <span className="text-muted-foreground shrink-0 text-xs">
+                  <Member member={owner} className={NAME_WIDTH} />
                 </span>
               )}
               <span className="ml-auto tabular-nums">{r.amount.display}</span>

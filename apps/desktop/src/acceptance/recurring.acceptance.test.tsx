@@ -16,6 +16,7 @@ import {
 import { launchBanner } from "@/features/recurring/bannerState";
 import i18n from "@/i18n";
 import { chooseLanguage, loadLanguagePreference } from "@/i18n/language";
+import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
@@ -220,8 +221,16 @@ afterEach(() => vi.clearAllMocks());
 
 const page = async () => {
   renderApp("/recurring");
-  return screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+  return screen.findByRole("heading", { level: 1, name: "Recurrentes" });
 };
+/** The pointer over `el` shows `hint` in the app's tooltip, never the system's. */
+async function explains(el: HTMLElement, hint: string) {
+  expect(el.closest("[title]")).toBeNull();
+  fireEvent.mouseOver(el);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(hint);
+  fireEvent.mouseLeave(el.closest("[data-cut-row]")!);
+  await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+}
 const rulesCard = () => screen.getByRole("region", { name: "Reglas" });
 const sinceCard = () => screen.getByRole("region", { name: "Desde la última vez" });
 
@@ -234,7 +243,7 @@ describe("Recurrentes: rules (AC1, AC2)", () => {
     // Frequency from structured fields; window " (+n)"; amounts verbatim.
     expect(within(card).getByText("Mensual, día 5")).toBeInTheDocument();
     expect(within(card).getByText("Mensual, día 12")).toBeInTheDocument();
-    expect(within(card).getByText("(+3)", { exact: false })).toHaveAttribute("title", "Puede llegar hasta 3 días después");
+    await explains(within(card).getByText("(+3)", { exact: false }), "Puede llegar hasta 3 días después");
     expect(within(card).getByText("Mensual, último día")).toBeInTheDocument();
     expect(within(card).getByText("$650.000")).toBeInTheDocument();
     expect(within(card).getByText("$35.000 – $60.000")).toBeInTheDocument();
@@ -245,7 +254,7 @@ describe("Recurrentes: rules (AC1, AC2)", () => {
     // FR-BU-06: the last paid amount outside the range is flagged, with what was expected.
     const flagged = within(card).getByText("Fuera de rango").parentElement!;
     expect(flagged).toHaveTextContent("$72.400");
-    expect(flagged).toHaveAttribute("title", "Esperado: $35.000 – $60.000");
+    await explains(flagged, "Esperado: $35.000 – $60.000");
   });
 
   it("shows a transfer rule's accounts and a yearly frequency (DEC-108)", async () => {
@@ -305,7 +314,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     await within(card).findByText("Arriendo · Gasto fijo");
     expect(within(card).getByText("Atrasado")).toBeInTheDocument();
     expect(within(card).getAllByText("Cuenta corriente · Vivienda")).toHaveLength(1);
-    fireEvent.click(within(card).getAllByRole("button", { name: "Registrar" })[0]!);
+    fireEvent.click(within(card).getAllByRole("button", { name: /^Registrar / })[0]!);
     const dialog = await screen.findByRole("dialog", { name: "Registrar Arriendo · 5 nov" });
     // Amount prefilled from Rust's display; date from the occurrence; account text from the rule.
     expect(within(dialog).getByLabelText("Monto")).toHaveValue("$650.000");
@@ -322,7 +331,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     });
     await waitFor(() => expect(within(card).queryByText("Arriendo · Gasto fijo")).not.toBeInTheDocument());
     // The since-last-run target: the next actionable row's Registrar.
-    await waitFor(() => expect(within(card).getByRole("button", { name: "Registrar" })).toHaveFocus());
+    await waitFor(() => expect(within(card).getByRole("button", { name: /^Registrar / })).toHaveFocus());
   });
 
   it("a range rule's amount starts empty; a candidate links instead of posting", async () => {
@@ -330,7 +339,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     await page();
     const card = sinceCard();
     await within(card).findByText("Luz · Gasto fijo");
-    fireEvent.click(within(card).getAllByRole("button", { name: "Registrar" })[1]!);
+    fireEvent.click(within(card).getAllByRole("button", { name: /^Registrar / })[1]!);
     const dialog = await screen.findByRole("dialog", { name: "Registrar Luz · 12 dic" });
     expect(within(dialog).getByLabelText("Monto")).toHaveValue("");
     const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200");
@@ -346,7 +355,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     // R1 (#62): "already linked" is the field code on `entryId`.
     api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "linked", { entryId: "errors.field.alreadyLinked" }));
     await page();
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[1]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[1]!);
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
@@ -359,7 +368,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     await page();
     const before = api.recurring.sinceLastRun.mock.calls.length;
     api.recurring.post.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[0]!);
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Registrar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(api.recurring.sinceLastRun.mock.calls.length).toBeGreaterThan(before);
@@ -368,13 +377,13 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
   it("a one-day window says '1 día' (DEC-115 copy)", async () => {
     rules = [{ ...light, windowDays: 1 }];
     await page();
-    expect(await within(rulesCard()).findByText("(+1)", { exact: false })).toHaveAttribute("title", "Puede llegar hasta 1 día después");
+    await explains(await within(rulesCard()).findByText("(+1)", { exact: false }), "Puede llegar hasta 1 día después");
   });
 
   it("candidates that fail leave posting usable", async () => {
     api.recurring.candidates.mockRejectedValue(NA());
     await page();
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[0]!);
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText("No pudimos buscar movimientos ya registrados.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeEnabled();
@@ -384,7 +393,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     await page();
     const card = sinceCard();
     api.recurring.post.mockRejectedValueOnce(new ApiError("VALIDATION", "bad", { amount: "errors.field.invalidAmount" }));
-    fireEvent.click((await within(card).findAllByRole("button", { name: "Registrar" }))[0]!);
+    fireEvent.click((await within(card).findAllByRole("button", { name: /^Registrar / }))[0]!);
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
     expect(await within(dialog).findByText("Monto no válido")).toBeInTheDocument();
@@ -396,7 +405,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
 
   it("Omitir asks first (Cancelar focused) and skips", async () => {
     await page();
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!);
     const dialog = await screen.findByRole("dialog", { name: "¿Omitir Arriendo del 5 nov?" });
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancelar" })).toHaveFocus());
     fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
@@ -409,7 +418,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     await page();
     const card = sinceCard();
     expect(await within(card).findByText("Primero registra u omite el 12 nov.")).toBeInTheDocument();
-    expect(within(card).getAllByRole("button", { name: "Registrar" })).toHaveLength(1);
+    expect(within(card).getAllByRole("button", { name: /^Registrar / })).toHaveLength(1);
   });
 
   it("all clear", async () => {
@@ -428,12 +437,12 @@ describe("REQ-52 step 2: dismiss a detection suggestion (AC8)", () => {
     expect(api.recurring.detect).toHaveBeenCalledWith({});
     expect(within(card).getByText("SPOTIFY")).toBeInTheDocument();
     expect(within(card).getAllByText("8 movimientos")).toHaveLength(2);
-    fireEvent.click(within(card).getAllByRole("button", { name: "Descartar" })[0]!);
+    fireEvent.click(within(card).getAllByRole("button", { name: /^Descartar / })[0]!);
     await waitFor(() => expect(within(card).queryByText("SPOTIFY")).not.toBeInTheDocument());
     expect(api.recurring.dismiss).toHaveBeenCalledWith({ key: "s-1" });
-    await waitFor(() => expect(within(card).getByRole("button", { name: "Crear regla" })).toHaveFocus());
+    await waitFor(() => expect(within(card).getByRole("button", { name: /^Crear regla / })).toHaveFocus());
 
-    fireEvent.click(within(card).getByRole("button", { name: "Crear regla" }));
+    fireEvent.click(within(card).getByRole("button", { name: /^Crear regla / }));
     const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
     expect(within(dialog).getByLabelText("Nombre")).toHaveValue("NETFLIX");
     expect(within(dialog).getByLabelText("Tipo")).toHaveValue("subscription");
@@ -537,10 +546,10 @@ describe("launch banner (AC9)", () => {
       expect(screen.getAllByRole("status").some((s) => s.textContent === "Tienes 2 movimientos recurrentes pendientes desde la última vez.")).toBe(true),
     );
     fireEvent.click(screen.getByRole("link", { name: "Revisar" }));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Recurrentes" })).toHaveFocus());
     expect(screen.queryByText(/pendientes desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     expect(screen.queryByText(/pendientes desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
   });
 
@@ -550,13 +559,13 @@ describe("launch banner (AC9)", () => {
     await screen.findByText("Tienes 1 movimiento recurrente pendiente desde la última vez.", { selector: "p" });
     fireEvent.click(screen.getByRole("button", { name: "Ocultar aviso" }));
     expect(screen.queryByText(/pendiente desde la última vez/, { selector: "p" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus();
   });
 
   it("never shows for NOT_IMPLEMENTED or an error", async () => {
     api.recurring.sinceLastRun.mockRejectedValue(NA());
     renderApp("/");
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     await act(async () => {});
     expect(screen.queryByRole("link", { name: "Revisar" })).not.toBeInTheDocument();
   });
@@ -653,7 +662,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
     renderApp("/");
     const card = await screen.findByRole("region", { name: "Próximos" });
     fireEvent.click(await within(card).findByRole("link", { name }));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Visa Banco" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Visa Banco" })).toHaveFocus());
   });
 
   it("an installment inside a listed card payment says so under its name, its amount muted", async () => {
@@ -698,7 +707,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
 
 describe("Iteration 2 remediation (ledger slices)", () => {
   const openPost = async (index = 1) => {
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[index]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[index]!);
     return screen.findByRole("dialog");
   };
 
@@ -767,7 +776,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     return trigger;
   };
   const openPost = async (index = 0) => {
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[index]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[index]!);
     return screen.findByRole("dialog");
   };
 
@@ -783,7 +792,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     await page();
     await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
     api.recurring.list.mockRejectedValue(INTERNAL());
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!);
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Omitir" }));
     await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith(SOMETHING));
     expect(within(rulesCard()).getByRole("button", { name: "Editar Arriendo" })).toBeInTheDocument();
@@ -867,7 +876,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     await page();
     expect(await within(sinceCard()).findByText(SOMETHING)).toBeInTheDocument();
     fireEvent.click(within(sinceCard()).getByRole("button", { name: "Reintentar" }));
-    expect(await within(sinceCard()).findAllByRole("button", { name: "Registrar" })).toHaveLength(2);
+    expect(await within(sinceCard()).findAllByRole("button", { name: /^Registrar / })).toHaveLength(2);
   });
 
   it("AC6: a VALIDATION after which the occurrence is gone closes Registrar with a toast", async () => {
@@ -935,7 +944,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     const qc = testQueryClient();
     api.recurring.candidates.mockResolvedValueOnce([candidate]).mockResolvedValue([]);
     renderApp("/recurring", qc);
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     const dialog = await openPost(1);
     const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200");
     fireEvent.click(pick);
@@ -949,7 +958,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     api.recurring.candidates.mockResolvedValue([candidate]);
     api.recurring.post.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
     renderApp("/recurring", qc);
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     const dialog = await openPost(1);
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
     expect(
@@ -967,7 +976,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     api.recurring.candidates.mockResolvedValue([candidate, other]);
     api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
     renderApp("/recurring", qc);
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     const dialog = await openPost(1);
     fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
@@ -984,7 +993,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
 
   it("AC7: Omitir NOT_FOUND closes with its toast", async () => {
     await page();
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!);
     const dialog = await screen.findByRole("dialog");
     api.recurring.skip.mockRejectedValueOnce(new ApiError("NOT_FOUND", "gone"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
@@ -994,7 +1003,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
 
   it("DEC-127: an Omitir VALIDATION that keeps the occurrence shows its code's copy as the form message", async () => {
     await page();
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!);
     const dialog = await screen.findByRole("dialog");
     api.recurring.skip.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Omitir" }));
@@ -1023,7 +1032,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(within(dialog).getByLabelText("Mínimo").getAttribute("aria-describedby")).toContain(text.closest("[id]")!.id);
   });
 
-  it("X-113: a refused save scrolls the first field with an error into view, message included; focus stays on Guardar", async () => {
+  it("X-113: a refused save scrolls the first field with an error into view, message included, and focuses it (M9/DEC-967)", async () => {
     await page();
     fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
     const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
@@ -1042,7 +1051,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
         await waitFor(() => expect(shown).toHaveLength(times));
         expect(shown.at(-1)!.text).toContain(message);
         expect(shown.at(-1)!.hasInput).toBe(true);
-        expect(save).toHaveFocus();
+        expect(within(dialog).getByLabelText("Mínimo")).toHaveFocus();
       }
     } finally {
       scroll.mockRestore();
@@ -1054,11 +1063,11 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     try {
       api.recurring.detect.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { from: "errors.field.invalidRange" }));
       renderApp("/recurring");
-      await screen.findByRole("heading", { level: 2, name: "Recurring" });
+      await screen.findByRole("heading", { level: 1, name: "Recurring" });
       fireEvent.click(screen.getByRole("button", { name: "Find patterns" }));
       await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith("The start date is after the end date; choose another"));
       const since = screen.getByRole("region", { name: "Since last time" });
-      fireEvent.click((await within(since).findAllByRole("button", { name: "Skip" }))[0]!);
+      fireEvent.click((await within(since).findAllByRole("button", { name: /^Skip / }))[0]!);
       const dialog = await screen.findByRole("dialog");
       api.recurring.skip.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { occurrenceDate: "errors.field.notActionable" }));
       fireEvent.click(within(dialog).getByRole("button", { name: "Skip" }));
@@ -1098,11 +1107,11 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     await page();
     fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
     fireEvent.click(screen.getByRole("link", { name: "Resumen" }));
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     await act(async () => fail(new ApiError("INTERNAL", "x")));
     expect(toastSpy.error).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("link", { name: "Recurrentes" }));
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     await act(async () => {});
     expect(screen.queryByRole("region", { name: "Sugerencias" })).not.toBeInTheDocument();
   });
@@ -1113,7 +1122,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     await page();
     fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
     const card = await screen.findByRole("region", { name: "Sugerencias" });
-    fireEvent.click(await within(card).findByRole("button", { name: "Descartar" }));
+    fireEvent.click(await within(card).findByRole("button", { name: /^Descartar / }));
     await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith(SOMETHING));
     expect(within(card).getByText("NETFLIX")).toBeInTheDocument();
   });
@@ -1121,7 +1130,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
   it("AC9: no pending occurrences, no banner", async () => {
     pending = [];
     renderApp("/");
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     await waitFor(() => expect(api.recurring.sinceLastRun).toHaveBeenCalled());
     await act(async () => {});
     expect(screen.queryByRole("link", { name: "Revisar" })).not.toBeInTheDocument();
@@ -1139,7 +1148,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
 
 describe("Iteration 2 minors", () => {
   const openPostAt = async (index: number) => {
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[index]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[index]!);
     return screen.findByRole("dialog");
   };
   const detectWith = async (...items: RecurringSuggestionDto[]) => {
@@ -1153,7 +1162,7 @@ describe("Iteration 2 minors", () => {
     let answer!: () => void;
     api.recurring.dismiss.mockImplementation(() => new Promise<null>((r) => (answer = () => r(null))));
     const card = await detectWith(suggestion("k1", "NETFLIX"), suggestion("k2", "SPOTIFY"));
-    const [first] = await within(card).findAllByRole("button", { name: "Descartar" });
+    const [first] = await within(card).findAllByRole("button", { name: /^Descartar / });
     first!.focus();
     fireEvent.click(first!);
     const elsewhere = within(rulesCard()).getByRole("button", { name: "Editar Luz" });
@@ -1167,7 +1176,7 @@ describe("Iteration 2 minors", () => {
   it("F3: Descartar in flight is busy and a second press sends nothing (R4, R5)", async () => {
     api.recurring.dismiss.mockImplementation(() => new Promise(() => {}));
     const card = await detectWith(suggestion("k1", "NETFLIX"), suggestion("k2", "SPOTIFY"));
-    const [first, second] = await within(card).findAllByRole("button", { name: "Descartar" });
+    const [first, second] = await within(card).findAllByRole("button", { name: /^Descartar / });
     fireEvent.click(first!);
     await waitFor(() => expect(first).toHaveAttribute("aria-busy", "true"));
     expect(first).toHaveAttribute("aria-disabled", "true");
@@ -1282,13 +1291,13 @@ describe("Iteration 2 minors", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await act(() => new Promise((r) => setTimeout(r, 20)));
-    expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Recurrentes" })).toHaveFocus();
   });
 
   it("F12: a refetch that fails for both cards after an action says so once", async () => {
     await page();
     await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!);
     const dialog = await screen.findByRole("dialog");
     api.recurring.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
     api.recurring.sinceLastRun.mockRejectedValue(new ApiError("INTERNAL", "x"));
@@ -1318,9 +1327,9 @@ describe("Iteration 2 minors", () => {
     const nav = screen.getByRole("link", { name: "Recurrentes" });
     nav.focus();
     fireEvent.click(nav);
-    await screen.findByRole("heading", { level: 2, name: "Recurrentes" });
+    await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     await act(async () => {});
-    expect(screen.getByRole("heading", { level: 2, name: "Recurrentes" })).not.toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Recurrentes" })).not.toHaveFocus();
   });
 
   it("F15: an editor opened before accounts and categories load shows the rule's once they arrive", async () => {
@@ -1379,7 +1388,7 @@ describe("Iteration 2 minors", () => {
     api.recurring.sinceLastRun.mockImplementation(() => new Promise(() => {}));
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const omitir = within(sinceCard()).getAllByRole("button", { name: "Omitir" });
+    const omitir = within(sinceCard()).getAllByRole("button", { name: /^Omitir / });
     fireEvent.click(omitir[omitir.length - 1]!);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
@@ -1390,13 +1399,13 @@ describe("Iteration 2 minors", () => {
     await page();
     await within(rulesCard()).findByRole("button", { name: "Editar Regla 0" });
     expect(within(rulesCard()).getAllByRole("button", { name: /^Editar Regla/ }).length).toBeLessThan(60);
-    await within(sinceCard()).findAllByRole("button", { name: "Omitir" });
-    expect(within(sinceCard()).getAllByRole("button", { name: "Omitir" }).length).toBeLessThan(60);
+    await within(sinceCard()).findAllByRole("button", { name: /^Omitir / });
+    expect(within(sinceCard()).getAllByRole("button", { name: /^Omitir / }).length).toBeLessThan(60);
   });
 
   it("F30: while the list refetches after Registrar, focus rests on the row's Registrar, never the body", async () => {
     await page();
-    const reg = (await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!;
+    const reg = (await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[0]!;
     reg.focus();
     fireEvent.click(reg);
     const dialog = await screen.findByRole("dialog");
@@ -1415,7 +1424,7 @@ describe("Iteration 2 minors", () => {
     api.recurring.sinceLastRun.mockImplementation(() => new Promise((r) => (release = () => r(answer()))));
     fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const [first] = await within(card).findAllByRole("button", { name: "Descartar" });
+    const [first] = await within(card).findAllByRole("button", { name: /^Descartar / });
     first!.focus();
     fireEvent.click(first!);
     await waitFor(() => expect(within(card).queryByText("NETFLIX")).not.toBeInTheDocument());
@@ -1575,7 +1584,7 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
 
   it("D2: after Omitir, focus rests on the row's Omitir while the list refetches", async () => {
     await page();
-    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!;
     skip.focus();
     fireEvent.click(skip);
     const dialog = await screen.findByRole("dialog");
@@ -1585,11 +1594,11 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
     await waitFor(() => expect(skip).toHaveFocus());
   });
 
-  const title = () => screen.getByRole("heading", { level: 2, name: "Recurrentes" });
+  const title = () => screen.getByRole("heading", { level: 1, name: "Recurrentes" });
 
   it("D2: focus is on the opener in the same commit that removes the dialog, before any timer runs", async () => {
     await page();
-    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!;
     skip.focus();
     fireEvent.click(skip);
     const dialog = await screen.findByRole("dialog");
@@ -1606,7 +1615,7 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
 
   it("D2: when the list that settles first removes the opener's row, focus rests on the title until the rules settle", async () => {
     await page();
-    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!;
     skip.focus();
     fireEvent.click(skip);
     const dialog = await screen.findByRole("dialog");
@@ -1653,8 +1662,8 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
 
   it("F60: focus moved to the row's other control, then the list that settles first removes the row: the title, never the body", async () => {
     await page();
-    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
-    const post = (await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!;
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!;
+    const post = (await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[0]!;
     skip.focus();
     fireEvent.click(skip);
     const dialog = await screen.findByRole("dialog");
@@ -1672,7 +1681,7 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
   it("F59: once nothing refetches after a dialog closes, a later refetch that removes its opener's row leaves focus alone", async () => {
     const qc = testQueryClient();
     renderApp("/recurring", qc);
-    const skip = (await within(await screen.findByRole("region", { name: "Desde la última vez" })).findAllByRole("button", { name: "Omitir" }))[0]!;
+    const skip = (await within(await screen.findByRole("region", { name: "Desde la última vez" })).findAllByRole("button", { name: /^Omitir / }))[0]!;
     skip.focus();
     fireEvent.click(skip);
     const dialog = await screen.findByRole("dialog");
@@ -1688,7 +1697,7 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
   it("F59: after a write's reads have settled, a later refetch that removes the focused control's row leaves focus alone", async () => {
     const qc = testQueryClient();
     renderApp("/recurring", qc);
-    const skip = (await within(await screen.findByRole("region", { name: "Desde la última vez" })).findAllByRole("button", { name: "Omitir" }))[0]!;
+    const skip = (await within(await screen.findByRole("region", { name: "Desde la última vez" })).findAllByRole("button", { name: /^Omitir / }))[0]!;
     skip.focus();
     fireEvent.click(skip);
     const dialog = await screen.findByRole("dialog");
@@ -1710,7 +1719,7 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
 
   it("D2: a user who moved focus meanwhile is not pulled to the title when the opener's row leaves (R10)", async () => {
     await page();
-    const skip = (await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!;
+    const skip = (await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!;
     skip.focus();
     fireEvent.click(skip);
     const dialog = await screen.findByRole("dialog");
@@ -1777,7 +1786,7 @@ describe("fix/recurring-focus: D1, a write in flight keeps focus on what sent it
 
   it("D1: Registrar keeps focus, is aria-disabled and aria-busy; Registrar again and Cancelar do nothing", async () => {
     await page();
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Registrar" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[0]!);
     const dialog = await screen.findByRole("dialog");
     api.recurring.post.mockImplementation(() => new Promise(() => {}));
     const submit = within(dialog).getByRole("button", { name: "Registrar" });
@@ -1797,7 +1806,7 @@ describe("fix/recurring-focus: D1, a write in flight keeps focus on what sent it
 
   it("D1: Omitir keeps focus, is aria-disabled and aria-busy; Omitir again and Cancelar do nothing", async () => {
     await page();
-    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: "Omitir" }))[0]!);
+    fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Omitir / }))[0]!);
     const dialog = await screen.findByRole("dialog");
     api.recurring.skip.mockImplementation(() => new Promise(() => {}));
     const submit = within(dialog).getByRole("button", { name: "Omitir" });
@@ -1922,5 +1931,181 @@ describe("X-214: cut names in the rules table and Próximos show a tooltip (DEC-
     fireEvent.mouseOver(link);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+// ---------- Design alignment (REQ-1007) ----------
+
+describe("Design P4 — Recurrentes", () => {
+  const cut = stubCut();
+  const keyboardFocus = (el: HTMLElement) => {
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => el.focus());
+  };
+
+  it("DS-16: keyboard focus on a rule lists its cut names, then its hints, in one tooltip", async () => {
+    cut.add("Luz");
+    await page();
+    keyboardFocus(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
+    const tip = await screen.findByRole("tooltip");
+    expect([...tip.querySelectorAll("span.block")].map((s) => s.textContent)).toEqual([
+      "Luz",
+      "Puede llegar hasta 3 días después",
+      "Esperado: $35.000 – $60.000",
+    ]);
+  });
+
+  it("DS-16: a suggestion's window is explained on hover and from its own buttons", async () => {
+    api.recurring.detect.mockResolvedValue([{ ...suggestion("s1", "Netflix"), windowDays: 3 }]);
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    const create = await screen.findByRole("button", { name: /^Crear regla / });
+    const row = create.closest("li")!;
+    await explains(within(row).getByText("(+3)", { exact: false }), "Puede llegar hasta 3 días después");
+    keyboardFocus(create);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Puede llegar hasta 3 días después");
+  });
+
+  it("DS-26: income has the Banknote icon; HandCoins is Liquidar cuentas'", async () => {
+    await page();
+    const row = (await within(rulesCard()).findByRole("button", { name: "Editar Sueldo" })).closest("tr")!;
+    expect(row.querySelector(".lucide-banknote")).toBeInTheDocument();
+    expect(row.querySelector(".lucide-hand-coins")).toBeNull();
+  });
+
+  it("SC-12: Cada and Ventana are 4rem wide with their unit beside them; hints are the fields' descriptions", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
+    for (const [label, unit] of [["Cada", "mes"], ["Ventana", "días"]] as const) {
+      const input = d.getByLabelText(label);
+      expect(input).toHaveClass("w-16");
+      expect(input).not.toHaveClass("w-full");
+      expect(input.nextElementSibling).toHaveTextContent(unit);
+      expect(input).toHaveAccessibleDescription(expect.stringMatching(new RegExp(`^${unit}( |$)`)) as unknown as string);
+    }
+    fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: "yearly" } });
+    expect(d.getByLabelText("Cada").nextElementSibling?.textContent).toBe("año");
+    expect(d.getByLabelText("Ventana")).toHaveAccessibleDescription(/^días Puede llegar hasta/);
+  });
+
+  it("DS-30: the unit is singular beside 1 and plural beside anything else, on screen and for a screen reader", async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Luz" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
+    const d = within(await screen.findByRole("dialog", { name: "Nueva regla" }));
+    const says = (label: string, value: string, unit: string) => {
+      const input = d.getByLabelText(label);
+      fireEvent.change(input, { target: { value } });
+      expect(input.nextElementSibling?.textContent).toBe(unit);
+      expect(input).toHaveAccessibleDescription(expect.stringMatching(new RegExp(`^${unit}( |$)`)) as unknown as string);
+    };
+    for (const [freq, one, other] of [["weekly", "semana", "semanas"], ["monthly", "mes", "meses"], ["yearly", "año", "años"]] as const) {
+      fireEvent.change(d.getByLabelText("Frecuencia"), { target: { value: freq } });
+      says("Cada", "1", one);
+      for (const v of ["2", "0", "", "1,5", "x", "1000000"]) says("Cada", v, other);
+    }
+    says("Ventana", "1", "día");
+    for (const v of ["0", "5", "", "-1"]) says("Ventana", v, "días");
+  });
+
+  it("DS-13: in both dialogs only the fields scroll, and a refused save's message stays by the buttons", async () => {
+    api.recurring.upsert.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    await page();
+    fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" }));
+    let dialog = await screen.findByRole("dialog", { name: "Editar regla" });
+    const inBody = (el: HTMLElement) => !!el.closest("[data-slot=dialog-body]");
+    expect(inBody(within(dialog).getByLabelText("Nombre"))).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(inBody(await within(dialog).findByRole("alert"))).toBe(false);
+    expect(inBody(within(dialog).getByRole("button", { name: "Guardar" }))).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    api.recurring.post.mockRejectedValue(new ApiError("CONFLICT", "x"));
+    fireEvent.click(within(sinceCard()).getAllByRole("button", { name: /^Registrar / })[0]!);
+    dialog = await screen.findByRole("dialog");
+    expect(inBody(within(dialog).getByLabelText("Fecha"))).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrar" }));
+    expect(inBody(await within(dialog).findByRole("alert"))).toBe(false);
+    expect(inBody(within(dialog).getByRole("button", { name: "Registrar" }))).toBe(false);
+  });
+
+  it("DS-13: Buscar patrones and Descartar take focus from a mouse press and keep it while they run (WebKit)", async () => {
+    let answer!: (v: RecurringSuggestionDto[]) => void;
+    api.recurring.detect.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    await page();
+    const detect = screen.getByRole("button", { name: "Buscar patrones" });
+    fireEvent.click(detect, { detail: 1 });
+    expect(detect).toHaveFocus();
+    expect(detect).toHaveAttribute("aria-disabled", "true");
+    await act(async () => answer([suggestion("s1", "Netflix"), suggestion("s2", "Spotify")]));
+
+    api.recurring.dismiss.mockReturnValueOnce(new Promise(() => {}));
+    const dismiss = (await screen.findAllByRole("button", { name: /^Descartar / }))[0]!;
+    fireEvent.click(dismiss, { detail: 1 });
+    expect(dismiss).toHaveFocus();
+    expect(dismiss).toHaveAttribute("aria-disabled", "true");
+    expect(dismiss).not.toBeDisabled();
+  });
+});
+
+describe("A1 — axe on Recurrentes, the launch banner and Próximos (REQ-908)", () => {
+  const loaded = async () => {
+    await page();
+    await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
+    await within(sinceCard()).findByText("Arriendo · Gasto fijo");
+  };
+
+  it("the page with rules, pending occurrences and suggestions", async () => {
+    api.recurring.detect.mockResolvedValue([suggestion("s-1", "SPOTIFY")]);
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Buscar patrones" }));
+    await screen.findByRole("region", { name: "Sugerencias" });
+    await expectNoAxeViolations();
+  });
+
+  it("the page with no rules and nothing pending", async () => {
+    rules = [];
+    pending = [];
+    await page();
+    await within(rulesCard()).findByText(/Aún no hay reglas/);
+    await within(sinceCard()).findByText(/Todo al día/);
+    await expectNoAxeViolations();
+  });
+
+  it("the Registrar dialog, with a movement to link", async () => {
+    api.recurring.candidates.mockResolvedValue([candidate]);
+    await loaded();
+    fireEvent.click(within(sinceCard()).getAllByRole("button", { name: /^Registrar / })[1]!);
+    await within(await screen.findByRole("dialog")).findByLabelText(/ENEL PAGO EN LINEA/);
+    await expectNoAxeViolations();
+  });
+
+  it("the Omitir question", async () => {
+    await loaded();
+    fireEvent.click(within(sinceCard()).getAllByRole("button", { name: /^Omitir / })[0]!);
+    await screen.findByRole("dialog", { name: "¿Omitir Arriendo del 5 nov?" });
+    await expectNoAxeViolations();
+  });
+
+  it("a rule's menu, then the Eliminar question", async () => {
+    await loaded();
+    fireEvent.keyDown(within(rulesCard()).getByRole("button", { name: "Más acciones para Arriendo" }), { key: "ArrowDown" });
+    const remove = await screen.findByRole("menuitem", { name: "Eliminar…" });
+    // Alone: the open menu hides the page behind it, and its portal sits outside the landmarks.
+    await expectNoAxeViolations(screen.getByRole("menu"));
+    fireEvent.click(remove);
+    await screen.findByRole("dialog", { name: "Eliminar «Arriendo»" });
+    await expectNoAxeViolations();
+  });
+
+  it("Resumen with the launch banner and Próximos", async () => {
+    api.report.upcoming.mockResolvedValue(upItems(rule(), light, salary));
+    renderApp("/");
+    await screen.findByText(/pendientes desde la última vez/, { selector: "p" });
+    await within(await screen.findByRole("region", { name: "Próximos" })).findByText("Luz");
+    await expectNoAxeViolations();
   });
 });

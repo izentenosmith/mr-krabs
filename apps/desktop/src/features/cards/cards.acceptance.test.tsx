@@ -20,6 +20,7 @@ import type {
 
 import App from "@/App";
 import i18n from "@/i18n";
+import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
@@ -118,7 +119,7 @@ function cardSummary(extra: Record<string, unknown> = {}): CardSummaryDto {
       used: money("US$155,00", "USD"),
       closed: { from: "2026-10-21", to: "2026-11-20", dueDate: "2026-12-05", billed: money("US$120,00", "USD") },
       open: { from: "2026-11-21", to: "2026-12-20", dueDate: "2027-01-05", billed: money("US$35,00", "USD") },
-      state: "notIncluded",
+      state: "noRate",
     },
     usedShare: percent(6200, "62,0 %"),
     limitState: "ok",
@@ -204,7 +205,7 @@ function renderAt(path: string) {
   return history;
 }
 
-const title = () => screen.findByRole("heading", { level: 2, name: "Visa Prueba" });
+const title = () => screen.findByRole("heading", { level: 1, name: "Visa Prueba" });
 const main = () => within(screen.getByRole("main"));
 
 /** The form control with that label ("Cuotas" also names the preview region). */
@@ -268,6 +269,7 @@ describe("U1 card fields and card page — acceptance", () => {
   it("account form: a credit card shows the card fields and saves them as AccountInput", async () => {
     renderAt("/cards/k1");
     await title();
+    expect(document.title).toBe("Visa Prueba · Mr Krabs");
     fireEvent.click(main().getByRole("button", { name: "Editar tarjeta" }));
     const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
     expect(await d.findByText("Tarjeta de crédito", { selector: "p, h3, legend, span" })).toBeInTheDocument();
@@ -448,7 +450,7 @@ describe("U1 card fields and card page — acceptance", () => {
     expect(section.getByText(/US\$120,00/)).toBeInTheDocument();
     expect(section.getByText(/US\$35,00/)).toBeInTheDocument();
     expect(
-      section.getByText("No está incluida en el cupo utilizado hasta que haya conversión de monedas."),
+      section.getByText("Sin tasa hasta hoy: no está incluida en el cupo utilizado."),
     ).toBeInTheDocument();
 
     const table = within(screen.getByRole("table", { name: "Cuotas pendientes" }));
@@ -608,7 +610,7 @@ describe("U1 card fields and card page — acceptance", () => {
     expect(screen.queryByRole("button", { name: "Nueva compra en cuotas" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Editar tarjeta" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Ir a Resumen" }));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Resumen" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Resumen" })).toHaveFocus());
   });
 
   it("edge: a load error shows the error alert with Reintentar, which asks again", async () => {
@@ -648,7 +650,7 @@ describe("U1 card fields and card page — acceptance", () => {
     renderAt("/cards/k1");
     await title();
     fireEvent.click(main().getByRole("link", { name: "Ver movimientos" }));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Transacciones" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Transacciones" })).toHaveFocus());
   });
 
   it("copy: the card page renders in English", async () => {
@@ -733,7 +735,7 @@ describe("U1 card page — remediation", () => {
     api.account.get.mockImplementation(async () => detailOf({ ...card, isArchived: true }));
     fireEvent.click(d.getByRole("button", { name: "Archivar" }));
     expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
-    await waitFor(() => expect(main().getByRole("heading", { level: 2 })).toHaveFocus());
+    await waitFor(() => expect(main().getByRole("heading", { level: 1 })).toHaveFocus());
   });
 
   it("F3: Editar tarjeta saved as a non-card shows the gone block and focus lands on the title", async () => {
@@ -748,13 +750,12 @@ describe("U1 card page — remediation", () => {
     api.card.summary.mockRejectedValue(new ApiError("VALIDATION", "x"));
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
-    await waitFor(() => expect(main().getByRole("heading", { level: 2 })).toHaveFocus());
+    await waitFor(() => expect(main().getByRole("heading", { level: 1 })).toHaveFocus());
   });
 
   it.each([
     ["included", "Incluida en el cupo utilizado, convertida con la última tasa hasta hoy.", false],
     ["noRate", "Sin tasa hasta hoy: no está incluida en el cupo utilizado.", true],
-    ["notIncluded", "No está incluida en el cupo utilizado hasta que haya conversión de monedas.", false],
   ])("F6: the USD section with state %s shows its own note", async (state, note, addRates) => {
     const base = cardSummary();
     api.card.summary.mockResolvedValue(cardSummary({ linked: { ...base.linked!, state } }));
@@ -852,13 +853,13 @@ describe("U1 card page — remediation", () => {
     const list = deferred<ReturnType<typeof summaryOf>[]>();
     api.account.list.mockReturnValue(list.promise);
     const history = renderAt("/");
-    await screen.findByRole("heading", { level: 2, name: "Resumen" });
+    await screen.findByRole("heading", { level: 1, name: "Resumen" });
     (document.activeElement as HTMLElement | null)?.blur();
     history.push("/cards/k1");
     await new Promise((r) => setTimeout(r, 50));
-    expect(screen.queryByRole("heading", { level: 2, name: "Visa Prueba" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "Visa Prueba" })).not.toBeInTheDocument();
     list.resolve([card, usdSection, otherUsdCard, checking].map(summaryOf));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Visa Prueba" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Visa Prueba" })).toHaveFocus());
   });
 
   it("F20: Eliminar on the last plan focuses the previous one; on the only plan, 'Nueva compra en cuotas'", async () => {
@@ -972,7 +973,7 @@ describe("U1 card page — iteration 2 remediation", () => {
     expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
     fireEvent.click(d.getByRole("button", { name: "Cerrar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(main().getByRole("heading", { level: 2 })).toHaveFocus());
+    await waitFor(() => expect(main().getByRole("heading", { level: 1 })).toHaveFocus());
     focusManager.setFocused(undefined);
   });
 
@@ -986,7 +987,7 @@ describe("U1 card page — iteration 2 remediation", () => {
     expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
   });
 
-  it("F30: after a navigation to a page whose title takes no focus, the layout keeps no observer on the page", async () => {
+  it("F30: after a navigation the page's title has focus and the layout keeps no observer on the page", async () => {
     const observe = MutationObserver.prototype.observe;
     const disconnect = MutationObserver.prototype.disconnect;
     const live = new Set<MutationObserver>();
@@ -1002,9 +1003,9 @@ describe("U1 card page — iteration 2 remediation", () => {
     await title();
     (document.activeElement as HTMLElement | null)?.blur();
     history.push("/categories");
-    await screen.findByRole("heading", { level: 2, name: "Categorías" });
+    const arrived = await screen.findByRole("heading", { level: 1, name: "Categorías" });
     await pause(50);
-    expect(document.activeElement).toBe(document.body);
+    expect(arrived).toHaveFocus(); // every page's title takes it now (R13)
     expect(live.size).toBe(0);
   });
 
@@ -1020,7 +1021,7 @@ describe("U1 card page — iteration 2 remediation", () => {
     api.card.summary.mockRejectedValue(new ApiError("INTERNAL", "x"));
     fireEvent.click(d.getByRole("button", { name: "Archivar" }));
     expect(await screen.findByText("Esta tarjeta ya no está disponible.")).toBeInTheDocument();
-    await waitFor(() => expect(main().getByRole("heading", { level: 2 })).toHaveFocus());
+    await waitFor(() => expect(main().getByRole("heading", { level: 1 })).toHaveFocus());
   });
 
   it("F34: a Ver compra that fails after another dialog opened shows no error toast", async () => {
@@ -1049,16 +1050,34 @@ describe("X-214: a cut card name in the page title shows a tooltip (DEC-247, DEC
     api.account.get.mockResolvedValue(detailOf(named));
     cut.add(long);
     renderAt("/cards/k1");
-    const heading = await screen.findByRole("heading", { level: 2, name: long });
+    const heading = await screen.findByRole("heading", { level: 1, name: long });
     expect(heading.querySelector("[title]")).toBeNull();
     fireEvent.mouseOver(leafWith(long, heading));
     expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
-    fireEvent.mouseLeave(heading);
+    // The title's row is the whole header: its buttons are the row's controls (MASTER §5.1).
+    fireEvent.mouseLeave(heading.closest("header")!);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Tab" });
     act(() => heading.focus());
     expect(await screen.findByRole("tooltip", { name: long })).toBeInTheDocument();
+  });
+
+  it("Design P4: keyboard focus on the header's controls shows the cut title and the cut owner", async () => {
+    const owner = { id: "m2", displayName: "Pareja Prueba de Nombre Larguísimo", color: "member_b" };
+    const boot = await api.app.bootstrap();
+    api.app.bootstrap.mockResolvedValue({ ...boot, members: [...boot.members, owner] });
+    const named = { ...card, name: long, scope: "personal" as const, ownerMemberId: "m2" };
+    api.account.get.mockResolvedValue(detailOf(named));
+    cut.add(long);
+    cut.add(owner.displayName);
+    renderAt("/cards/k1");
+    await screen.findByText(owner.displayName);
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("link", { name: "Ver movimientos" }).focus());
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(long);
+    expect(tip).toHaveTextContent(owner.displayName);
   });
 
   it("AC4 edge: a title that fits shows none", async () => {
@@ -1067,5 +1086,131 @@ describe("X-214: a cut card name in the page title shows a tooltip (DEC-247, DEC
     fireEvent.mouseOver(heading);
     await settle();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
+
+// ---------- Design alignment (REQ-1007) ----------
+
+describe("Design P4 — card page", () => {
+  const cut = stubCut();
+  const plansTable = () => screen.findByRole("table", { name: "Cuotas pendientes" });
+
+  it("SC-9: a long purchase and category are cut, and the row's one tooltip lists both by column", async () => {
+    const long = "Refrigerador de dos puertas con dispensador de agua";
+    const group = "Electrodomésticos y equipamiento de la casa";
+    api.card.summary.mockResolvedValue(cardSummary({ plans: [plan("p1", long)] }));
+    api.category.tree.mockImplementation(async (q: { kind?: string }) => (q.kind === "income" ? [] : [node("c1", group)]));
+    cut.add(long).add(group);
+    renderAt("/cards/k1");
+    const table = await plansTable();
+    await within(table).findByText(group);
+    const button = within(table).getByRole("button", { name: `Ver compra ${long}, 12 de noviembre de 2026` });
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => button.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(`Compra: ${long}Categoría: ${group}`);
+    // The date is not part of what is cut.
+    expect(leafWith(long, table)).toHaveClass("truncate");
+    expect(within(button).getByText("12 de noviembre")).not.toHaveClass("truncate");
+  });
+
+  it("SC-10, SC-13: column headers are weight 500 and card titles 16/24, 600", async () => {
+    renderAt("/cards/k1");
+    const table = await plansTable();
+    for (const th of within(table).getAllByRole("columnheader")) expect(th).toHaveClass("font-medium");
+    for (const name of [/Sección en dólares/, "Cuotas pendientes"])
+      expect(screen.getByRole("heading", { level: 2, name })).toHaveClass("text-base", "font-semibold");
+  });
+
+  describe("SC-11: the owner after the title", () => {
+    const pareja = { id: "m2", displayName: "Pareja Prueba", color: "member_b" };
+    const own = (extra: Partial<AccountDto>) =>
+      api.account.get.mockImplementation(async () => detailOf({ ...card, scope: "personal", ownerMemberId: "m2", ...extra }));
+    const withTwo = async () => {
+      const boot = await api.app.bootstrap();
+      api.app.bootstrap.mockResolvedValue({ ...boot, members: [...boot.members, pareja] });
+    };
+    const header = async () => (await title()).closest("header")!;
+
+    it("a personal card shows its owner's dot and name, outside the title's own name", async () => {
+      await withTwo();
+      own({});
+      renderAt("/cards/k1");
+      const h = await header();
+      expect(within(h).getByText("Pareja Prueba")).toBeInTheDocument();
+      expect(h.querySelector(".bg-member-b")).toHaveAttribute("aria-hidden", "true");
+    });
+
+    it("a household card, or a single member, shows none", async () => {
+      own({});
+      renderAt("/cards/k1");
+      expect(within(await header()).queryByText("Pareja Prueba")).not.toBeInTheDocument();
+      cleanup();
+      await withTwo();
+      own({ scope: "household", ownerMemberId: null });
+      renderAt("/cards/k1");
+      expect((await header()).querySelector("[class*=bg-member]")).toBeNull();
+    });
+  });
+
+  it("SA-25: 'Agregar tasas' is drawn as the app's links, with its focus ring", async () => {
+    const base = cardSummary();
+    api.card.summary.mockResolvedValue(cardSummary({ linked: { ...base.linked!, state: "noRate" } }));
+    renderAt("/cards/k1");
+    expect(await screen.findByRole("link", { name: "Agregar tasas" })).toHaveClass("text-primary", "underline", "focus-visible:ring-[3px]");
+  });
+});
+
+describe("A1 — axe on the card page (REQ-908)", () => {
+  it("the page with a USD section and pending plans", async () => {
+    renderAt("/cards/k1");
+    await title();
+    await screen.findByRole("button", { name: /Ver compra Refrigerador/ });
+    screen.getByRole("region", { name: /Sección en dólares/ });
+    await expectNoAxeViolations();
+  });
+
+  it("no cycle, no limit and no plans", async () => {
+    api.card.summary.mockResolvedValue(
+      cardSummary({ statementDay: null, closed: null, open: null, creditLimit: null, available: null, usedShare: null, linked: null, plans: [] }),
+    );
+    renderAt("/cards/k1");
+    await screen.findByText("No hay compras en cuotas pendientes.");
+    await expectNoAxeViolations();
+  });
+
+  it("a card that is gone", async () => {
+    api.card.summary.mockRejectedValue(new ApiError("NOT_FOUND", "x"));
+    renderAt("/cards/k9");
+    await screen.findByText("Esta tarjeta ya no está disponible.");
+    await expectNoAxeViolations();
+  });
+
+  it("the Ver compra dialog, with its schedule", async () => {
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: /Ver compra Refrigerador/ }));
+    await within(await screen.findByRole("dialog")).findByRole("table");
+    await expectNoAxeViolations();
+  });
+
+  it("the Nueva compra en cuotas dialog", async () => {
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: "Nueva compra en cuotas" }));
+    await within(await screen.findByRole("dialog", { name: "Nueva transacción" })).findByLabelText("Precio");
+    await expectNoAxeViolations();
+  });
+
+  it("the Editar tarjeta dialog, with a field error", async () => {
+    api.account.update.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { statementDay: "errors.field.invalid" }));
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(main().getByRole("button", { name: "Editar tarjeta" }));
+    const d = within(await screen.findByRole("dialog", { name: "Editar cuenta" }));
+    await d.findByLabelText("Cupo total");
+    await expectNoAxeViolations();
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(d.getByLabelText("Día de facturación")).toHaveAttribute("aria-invalid", "true"));
+    await expectNoAxeViolations();
   });
 });

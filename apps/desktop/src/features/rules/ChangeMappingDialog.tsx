@@ -6,7 +6,7 @@ import type { AccountDto, CategoryNodeDto, ImportMappingDto, ImportProfileDto, I
 import { Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { SearchSelect } from "@/components/form/SearchSelect";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
@@ -75,6 +75,7 @@ export function ChangeMappingDialog({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    if (value === current) return onClose(); // what it goes to now may be newer than what this shows
     clearErrors();
     setBusy(true);
     try {
@@ -89,29 +90,31 @@ export function ChangeMappingDialog({
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onClose()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={busy} showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle className="leading-tight break-words">{t("rules.mappings.changeTitle", { name })}</DialogTitle>
+          <DialogTitle className="break-words">{t("rules.mappings.changeTitle", { name })}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={(e) => void submit(e)} noValidate className="grid gap-4">
-          <Field
-            label={t(toAccount ? "rules.form.fields.account" : "rules.form.category")}
-            error={fieldMessage(t, formState.errors.target?.message)}
-          >
-            <SearchSelect
-              ref={picker}
-              value={value}
-              onChange={(next) => {
-                if (busy) return;
-                clearErrors();
-                setValue("target", next);
-              }}
-              options={withCurrent(t, offered, value, toAccount ? names.account : names.category)}
-              placeholder={t("rules.form.choose")}
-              searchPlaceholder={t(toAccount ? "rules.form.searchAccount" : "rules.form.searchCategory")}
-              emptyText={t("rules.form.noResults")}
-            />
-          </Field>
+        <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
+            <Field
+              label={t(toAccount ? "rules.form.fields.account" : "rules.form.category")}
+              error={fieldMessage(t, formState.errors.target?.message)}
+            >
+              <SearchSelect
+                ref={picker}
+                value={value}
+                onChange={(next) => {
+                  if (busy) return;
+                  clearErrors();
+                  setValue("target", next);
+                }}
+                options={withCurrent(t, offered, value, toAccount ? names.account : names.category)}
+                placeholder={t("rules.form.choose")}
+                searchPlaceholder={t(toAccount ? "rules.form.searchAccount" : "rules.form.searchCategory")}
+                emptyText={t("rules.form.noResults")}
+              />
+            </Field>
+          </DialogBody>
           <FormError code={formState.errors.root?.server?.type as string | undefined} />
           <DialogFooter>
             <LockedButton type="button" variant="outline" locked={busy} onClick={onClose}>

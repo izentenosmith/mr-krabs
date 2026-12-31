@@ -2,10 +2,11 @@
 //! `DomainError` → `ApiError` mapping (design Q6), the per-command span (Q10), wire enums as
 //! their stored codes, and the conversion between stored postings and domain legs.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use mrk_domain::{DomainError, Leg, LegStatus, Posting, StoredLeg};
-use mrk_money::{Currency, CurrencyCode, Money, MoneyError, parse_es_cl};
+use mrk_money::{Currency, CurrencyCode, Money, MoneyError, is_within_limit, parse_new_amount};
 use mrk_store::{PostingRow, StoreError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -17,6 +18,11 @@ impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
         ApiError::internal(e)
     }
+}
+
+/// For what no panic can leave half-changed.
+pub(crate) fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Runs one command inside its `tracing` span and logs its duration and result code at
@@ -108,11 +114,11 @@ impl Fields {
     }
 }
 
-/// Parses user-typed money in `currency`; any failure (text, decimals, overflow) is
+/// Parses user-typed money in `currency`; any failure (text, decimals, over the limit) is
 /// `errors.field.invalidAmount` on `field`. The message never echoes the typed text: it may
 /// be an amount (DEC-202 Q9, F18).
 pub(crate) fn parse_amount(field: &str, text: &str, currency: Currency) -> Result<Money, ApiError> {
-    parse_es_cl(text, currency)
+    parse_new_amount(text, currency)
         .map(|minor| Money::new(minor, currency.code))
         .map_err(|e| {
             let message = match e {
@@ -126,6 +132,20 @@ pub(crate) fn parse_amount(field: &str, text: &str, currency: Currency) -> Resul
                 message,
             )
         })
+}
+
+/// An amount the app adds up itself for something new, which no text was read for, is held to the
+/// same limit as a typed one (DEC-771). `field` is what the person can change.
+pub(crate) fn check_sum(field: &str, sum: Money) -> Result<(), ApiError> {
+    if is_within_limit(sum.minor) {
+        return Ok(());
+    }
+    Err(field_error(
+        ErrorCode::Validation,
+        field,
+        FieldReason::OutOfRange,
+        MoneyError::OverLimit,
+    ))
 }
 
 pub(crate) fn field_error(

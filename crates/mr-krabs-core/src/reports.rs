@@ -418,7 +418,8 @@ fn report_posting(p: &DatedPosting) -> Result<ReportPosting, ApiError> {
         entry_id: p.posting.entry_id.clone(),
         entry_date: p.entry_date.clone(),
         opening_balance: p.entry_kind == OPENING_BALANCE,
-        // Only shared entries come with a hidden leg, and "Por cobrar" is the payer's too.
+        // A shared entry's hidden leg is its payer's, "Por cobrar" too. The others that have one
+        // (transfers, exchanges, reimbursements) have no payer and no category.
         hidden_scope: match leg.leg {
             Leg::Hidden => p
                 .payer_member_id

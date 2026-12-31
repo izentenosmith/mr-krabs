@@ -42,9 +42,9 @@ function Tile({ caption, children }: { caption: string; children: ReactNode }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="bg-card flex flex-col gap-1 rounded-lg border p-4">
-      <h3 id={id} className="text-muted-foreground text-xs font-normal">
+      <h2 id={id} className="text-muted-foreground text-xs font-normal">
         {caption}
-      </h3>
+      </h2>
       <p className="text-[28px] leading-9 font-semibold whitespace-nowrap tabular-nums">{children}</p>
     </section>
   );
@@ -110,16 +110,16 @@ export function NetWorthPage() {
 
   const shown = netWorth.data?.points.find((p) => p.month === month) ?? netWorth.data?.points.at(-1);
   const heading = (
-    <h3 id={titleId} className="text-base font-semibold">
+    <h2 id={titleId} className="text-base font-semibold">
       {t("netWorth.net")}{" "}
       <span className="text-muted-foreground text-sm font-normal">
         · {t("period.range", { from: names.shortWithYear(window12.from), to: names.shortWithYear(window12.to) })}
       </span>
-    </h3>
+    </h2>
   );
   const alert =
     netWorth.isError && !notAvailable ? (
-      <LoadError error={netWorth.error} onRetry={() => void netWorth.refetch()} retryRef={retry} />
+      <LoadError focusTitle error={netWorth.error} onRetry={() => void netWorth.refetch()} retryRef={retry} />
     ) : null;
 
   const createAccount = async (input: AccountInput) => {

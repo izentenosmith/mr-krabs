@@ -23,6 +23,8 @@ pub mod import_enrich;
 mod import_mappings;
 pub mod import_match;
 mod import_names;
+mod import_opening;
+mod import_places;
 mod import_prepare;
 mod import_read;
 mod import_review;
@@ -32,7 +34,10 @@ mod import_split;
 mod import_undo;
 mod import_workbook;
 mod imports;
+mod key_store;
 mod members;
+mod one_copy;
+mod peers;
 mod recurring;
 mod reports;
 mod rule_name;
@@ -44,17 +49,23 @@ mod settle_up;
 mod shares;
 mod support;
 pub mod sync;
+mod sync_service;
 mod transactions;
 mod upcoming;
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use mrk_money::{Currency, parse_es_cl};
+use mrk_money::{Currency, parse_new_amount};
 use mrk_store::{SeedReport, Store};
 
 pub use api::{ApiError, ErrorCode, FieldReason, HealthDto, MoneyDto, MoneyInput};
 pub use import_control::{ImportControl, ImportRun};
 pub use import_read::IMPORT_REFUSAL_KEYS;
+pub use key_store::{KeyStore, KeyStoreError, StoredKey};
+pub use one_copy::{AlreadyOpenMessage, OpenAloneError, already_open_message};
+pub use sync_service::{Machine, SyncNetwork, SyncService};
 
 /// Version of the core, reported to the UI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -64,6 +75,9 @@ pub struct App {
     /// A fixed "today" (`YYYY-MM-DD`) for tests and journeys; `None` = the local date.
     today: Option<mrk_domain::recurring::Date>,
     imports: ImportControl,
+    peers: Arc<peers::Peers>,
+    /// Keeps other copies out ([`App::open_alone`]). After `store`, so that it is released last.
+    lock: Option<File>,
 }
 
 impl App {
@@ -82,11 +96,15 @@ impl App {
     fn ready(mut store: Store) -> Result<Self, ApiError> {
         store.migrate().map_err(ApiError::internal)?;
         store.ensure_local_device().map_err(ApiError::internal)?;
-        Ok(Self {
+        let app = Self {
             store,
             today: None,
             imports: ImportControl::default(),
-        })
+            peers: Arc::default(),
+            lock: None,
+        };
+        app.reload_peers();
+        Ok(app)
     }
 
     /// Fixes the date the app treats as today (`YYYY-MM-DD`), or with `None` returns to the
@@ -145,7 +163,7 @@ impl App {
         let currency = Currency::built_in(&input.currency).ok_or_else(|| {
             ApiError::validation(format!("unsupported currency {:?}", input.currency))
         })?;
-        let minor = parse_es_cl(&input.amount, currency).map_err(ApiError::validation)?;
+        let minor = parse_new_amount(&input.amount, currency).map_err(ApiError::validation)?;
         Ok(MoneyDto::from_money(mrk_money::Money::new(
             minor,
             currency.code,

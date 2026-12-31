@@ -2,6 +2,7 @@ import { screen } from "@testing-library/react";
 import { ApiError } from "@mr-krabs/api-client";
 
 import { renderApp } from "@/acceptance/harness";
+import { expectNoAxeViolations } from "@/test/axe";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -28,5 +29,18 @@ describe("root bootstrap gate (S6 N3: one failure rule, failureState)", () => {
     renderApp();
     expect(await screen.findByText("Aún no disponible")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("A1 — axe on the start screens (REQ-908)", () => {
+  it.each([
+    ["the error", new ApiError("CONFLICT", "x"), "No pudimos iniciar la app"],
+    ["not available", new ApiError("NOT_IMPLEMENTED", "x"), "Aún no disponible"],
+  ])("%s", async (_, error, text) => {
+    api.app.bootstrap.mockRejectedValue(error);
+    renderApp();
+    await screen.findByText(text);
+    // A start screen has a message and no title.
+    await expectNoAxeViolations(document, { rules: { "page-has-heading-one": { enabled: false } } });
   });
 });

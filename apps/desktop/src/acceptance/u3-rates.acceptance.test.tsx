@@ -479,7 +479,8 @@ describe("U3 B — Tasas de cambio, round 2", () => {
     fireEvent.click(screen.getByRole("button", { name: "Nueva tasa" }));
     const dialog = await screen.findByRole("dialog");
     const value = within(dialog).getByLabelText("Valor");
-    const hint = "Si ya hay una tasa para esa fecha, se reemplaza.";
+    // What it compares comes first (Design/DEC-1060).
+    const hint = "CLP por 1 USD Si ya hay una tasa para esa fecha, se reemplaza.";
     expect(value).toHaveAccessibleDescription(hint);
     fireEvent.change(value, { target: { value: "0" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
@@ -854,7 +855,7 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: "CLP", hidden: true })).toBeInTheDocument());
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Tasas de cambio" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Tasas de cambio" })).toHaveFocus());
   });
 
   it("F60: a pinned far row sits at its own offset, not next to the visible range", async () => {
@@ -891,5 +892,40 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     expect(Math.max(...tops)).toBeGreaterThanOrEqual(100 * ROW);
     scrollTo.mockRestore();
     delete (root as { scrollHeight?: number }).scrollHeight;
+  });
+});
+
+describe("A1 — axe on Tasas de cambio (REQ-908)", () => {
+  it("the page, and a currency with no rates", async () => {
+    renderApp("/rates");
+    await table();
+    await expectNoAxeViolations();
+    fireEvent.click(screen.getByRole("radio", { name: "EUR" }));
+    await screen.findByText(/Aún no hay tasas de EUR/);
+    await expectNoAxeViolations();
+  });
+
+  it("a rate's menu, then the Eliminar question", async () => {
+    renderApp("/rates");
+    await table();
+    fireEvent.keyDown(await menuFor("11 nov 2026"), { key: "Enter" });
+    const menu = await screen.findByRole("menu");
+    // Alone: the open menu hides the page behind it, and its portal sits outside the landmarks.
+    await expectNoAxeViolations(menu);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Eliminar" }));
+    await screen.findByRole("dialog", { name: "¿Eliminar la tasa del 11 nov 2026?" });
+    await expectNoAxeViolations();
+  });
+
+  it("the import dialog, before and after a rejected line", async () => {
+    api.fx.importCsv.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { file: "date", line: "4" }));
+    renderApp("/rates");
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Importar CSV" }));
+    const dialog = await screen.findByRole("dialog");
+    await expectNoAxeViolations();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Elegir archivo…" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/^Línea 4:/);
+    await expectNoAxeViolations();
   });
 });

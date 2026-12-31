@@ -2,6 +2,7 @@ import {
   Fragment,
   isValidElement,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -18,7 +19,7 @@ import { ROW_RING_STYLE, rowRing } from "@/components/treegrid/rowRing";
 import { TREEGRID_ROW_HEIGHT, useTreegridVirtualRows } from "@/components/treegrid/useTreegridVirtualRows";
 import { useTreegridKeyboard, type TreegridFocus, type TreegridRowModel } from "@/components/treegrid/useTreegridKeyboard";
 import { cn } from "@/lib/utils";
-import { CUT_ROW, CutText } from "@/components/CutText";
+import { CUT_CELL, CUT_ROW, CutText } from "@/components/CutText";
 
 import {
   reportGridRows,
@@ -148,7 +149,6 @@ export function ReportGrid<R>({
     return { body, bottom, firstSummary: [...body, ...bottom].find((r) => r.type === "summary")?.key };
   }, [rows, summaryRows, collapsed]);
   const hasHeaderStop = columns.some((c) => c.headerFocusable);
-  const endColumn = columns.find((c) => c.sticky === "end");
 
   const contentOf = (r: ReportGridRow<R>, i: number, focused: boolean): ReactNode | null => {
     const d = dataRow(r);
@@ -216,7 +216,7 @@ export function ReportGrid<R>({
     if (expanded !== undefined) setExpanded(key, !expanded);
   };
 
-  const ring = "outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50";
+  const ring = "outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-focus-ring";
   const surface = (r: ReportGridRow<R>) =>
     r.type === "category" && r.category.isGroup ? "bg-muted font-medium" : "bg-card";
   const minWidth = (c: ReportGridColumn<R>): CSSProperties => ({ minWidth: c.minWidth });
@@ -292,6 +292,7 @@ export function ReportGrid<R>({
             <td
               key={c.id}
               role="gridcell"
+              {...CUT_CELL}
               {...props}
               className={cn(
                 // Every cell paints its row's surface: sticky cells (end column, bottom rows) must
@@ -318,6 +319,15 @@ export function ReportGrid<R>({
     );
   };
 
+  // The pinned end column grows with its amounts (calendar.md): a focused cell is shown beside it at
+  // the width it has, after every render that can change it.
+  const { scrollRef } = rowsView;
+  useLayoutEffect(() => {
+    const region = scrollRef.current;
+    const end = region?.querySelector("[data-end-column]")?.getBoundingClientRect().width ?? 0;
+    if (region) region.style.scrollPaddingRight = `${Math.ceil(end)}px`;
+  });
+
   // The grid's own scroll region (DEC-48): it fills the rest of a grid page and scrolls inside.
   return (
     <GridRegion
@@ -327,7 +337,6 @@ export function ReportGrid<R>({
       style={{
         ...rowsView.scrollPadding,
         scrollPaddingLeft: firstColumnWidth,
-        scrollPaddingRight: endColumn?.minWidth ?? 0,
       }}
     >
       <table
@@ -351,6 +360,7 @@ export function ReportGrid<R>({
             {columns.map((c, i) => (
               <th
                 key={c.id}
+                data-end-column={c.sticky === "end" ? "" : undefined}
                 role="columnheader"
                 scope="col"
                 {...(c.headerFocusable ? kb.cellProps(HEADER_KEY, i + 1) : {})}

@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -7,11 +8,11 @@ import type { AccountDto, ReceivableDto, ReimbursementInput } from "@mr-krabs/ap
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { DateInput } from "@/components/form/DateInput";
 import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { requiredText } from "@/components/form/required";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { shareDescription } from "@/features/transactions/settlement";
@@ -76,7 +77,8 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
         description: v.description.trim() === "" ? null : v.description,
       });
     } catch (raw) {
-      applyServerErrors(raw, setError, FIELD_MAP);
+      // Shown before focus moves, so the field is read with its message and not announced too.
+      flushSync(() => applyServerErrors(raw, setError, FIELD_MAP));
       const first = firstServerField(raw, FIELD_MAP, ORDER);
       if (first === "shareIds") document.getElementById(`${partesId}-0`)?.focus();
       else if (first) setFocus(first);
@@ -88,10 +90,11 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
   return (
     <Dialog open onOpenChange={(open) => busy || onOpenChange(open)}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         onCloseAutoFocus={onCloseAutoFocus}
-        className="max-h-[calc(100vh-4rem)] overflow-y-auto sm:max-w-md"
+        className="sm:max-w-md"
       >
         <DialogHeader>
           <DialogTitle>
@@ -100,58 +103,70 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
               : t("settleUp.reimbursementTitle", { participant: group.participantName })}
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="grid gap-4">
-          {/* min-w-0: a fieldset is min-content wide by default, so a long share would widen the
-              dialog past its edge instead of cutting with its tooltip (DEC-273, U3 F45). */}
-          <fieldset className="flex min-w-0 flex-col gap-1.5" aria-describedby={partesError ? `${partesId}-error` : undefined}>
-            <legend className="mb-1.5 text-sm font-medium">{t("settleUp.shares")}</legend>
-            <ul className="flex max-h-72 flex-col overflow-y-auto">
-              {group.shares.map((s, i) => (
-                <li key={s.shareId}>
-                  <label {...CUT_ROW} className="flex h-9 items-center gap-3 text-sm">
-                    <input
-                      id={`${partesId}-${i}`}
-                      type="checkbox"
-                      value={s.shareId}
-                      aria-invalid={partesError ? true : undefined}
-                      {...register("shareIds")}
-                    />
-                    <span className="text-muted-foreground w-14 shrink-0 tabular-nums">{names.dayShort(s.date)}</span>
-                    <CutText className="flex-1">{shareDescription(t, s.description)}</CutText>
-                    <span className="tabular-nums">{s.amount.display}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <p className="text-sm">
-              {checked.length === all.length
-                ? t("settleUp.total", { amount: group.amount.display })
-                : t("settleUp.selected" as "settleUp.selected_other", { count: checked.length })}
-            </p>
-            <p className="text-muted-foreground text-xs">{t("settleUp.wholeSharesOnly")}</p>
-            {partesError && <FieldError id={`${partesId}-error`}>{partesError}</FieldError>}
-          </fieldset>
-          <Field label={t("settleUp.to")} error={err("to")}>
-            <select className={controlClass} {...register("to")}>
-              {targets.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label={t("settleUp.date")} error={err("date")}>
-            <input type="date" className={controlClass} {...register("date")} />
-          </Field>
-          <Field label={t("settleUp.description")} error={err("description")}>
-            <input
-              type="text"
-              autoComplete="off"
-              placeholder={t("settleUp.reimbursementDefault", { participant: group.participantName })}
-              className={controlClass}
-              {...register("description")}
-            />
-          </Field>
+        <form onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
+          <DialogBody>
+            {/* min-w-0: a fieldset is min-content wide by default, so a long share would widen the
+                dialog past its edge instead of cutting with its tooltip (DEC-273, U3 F45). */}
+            <fieldset
+              id={partesId}
+              className="flex min-w-0 flex-col gap-1.5"
+              aria-describedby={partesError ? `${partesId}-hint ${partesId}-error` : `${partesId}-hint`}
+            >
+              <legend className="mb-1.5 text-sm font-medium">{t("settleUp.shares")}</legend>
+              <ul className="flex flex-col">
+                {group.shares.map((s, i) => (
+                  <li key={s.shareId}>
+                    <label {...CUT_ROW} className="flex h-9 items-center gap-3 text-sm">
+                      <input
+                        id={`${partesId}-${i}`}
+                        type="checkbox"
+                        value={s.shareId}
+                        aria-invalid={partesError ? true : undefined}
+                        {...register("shareIds")}
+                      />
+                      <span className="text-muted-foreground w-14 shrink-0 tabular-nums">{names.dayShort(s.date)}</span>
+                      <CutText className="flex-1">{shareDescription(t, s.description)}</CutText>
+                      <span className="tabular-nums">{s.amount.display}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-sm">
+                {checked.length === all.length
+                  ? t("settleUp.total", { amount: group.amount.display })
+                  : t("settleUp.selected" as "settleUp.selected_other", { count: checked.length })}
+              </p>
+              <p id={`${partesId}-hint`} className="text-muted-foreground text-xs">
+                {t("settleUp.wholeSharesOnly")}
+              </p>
+              {partesError && (
+                <FieldError id={`${partesId}-error`} controlId={partesId}>
+                  {partesError}
+                </FieldError>
+              )}
+            </fieldset>
+            <Field label={t("settleUp.to")} error={err("to")}>
+              <select className={controlClass} {...register("to")}>
+                {targets.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t("settleUp.date")} error={err("date")}>
+              <DateInput {...register("date")} />
+            </Field>
+            <Field label={t("settleUp.description")} error={err("description")}>
+              <input
+                type="text"
+                autoComplete="off"
+                placeholder={t("settleUp.reimbursementDefault", { participant: group.participantName })}
+                className={controlClass}
+                {...register("description")}
+              />
+            </Field>
+          </DialogBody>
           {noneChosen && checked.length === 0 && (
             <ErrorAlert>
               <p>{t("settleUp.noneChosen")}</p>
@@ -159,9 +174,9 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
           )}
           <FormError code={formState.errors.root?.server?.type as string | undefined} messageKey={formState.errors.root?.server?.message} />
           <DialogFooter>
-            <Button type="button" variant="outline" aria-disabled={busy || undefined} onClick={() => busy || onOpenChange(false)}>
+            <LockedButton type="button" variant="outline" locked={busy} onClick={() => onOpenChange(false)}>
               {t("settleUp.cancel")}
-            </Button>
+            </LockedButton>
             <LockedButton type="submit" locked={busy} aria-busy={busy || undefined}>
               {t("settleUp.save")}
             </LockedButton>

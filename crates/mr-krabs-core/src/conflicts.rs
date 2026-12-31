@@ -151,7 +151,22 @@ impl App {
         let here = self.store.entry_postings(&conflict.entry_id)?;
         let mut in_force = here.iter().filter(|p| !p.deleted || is_gone);
         let mut lost = conflict.lost.parts.iter();
-        Ok(lost.any(|p| p.leg == "hidden") || in_force.any(|p| p.leg == "hidden"))
+        if lost.any(|p| p.leg == "hidden") || in_force.any(|p| p.leg == "hidden") {
+            return Ok(true);
+        }
+        // Nor on an account of the other person's that this Mac still has a copy of (DEC-759).
+        let lost = conflict
+            .lost
+            .parts
+            .iter()
+            .filter_map(|p| p.account_id.as_deref());
+        let in_force = here.iter().filter(|p| !p.deleted || is_gone);
+        let in_force = in_force.filter_map(|p| p.account_id.as_deref());
+        match self.ensure_open_to_me(lost.chain(in_force)) {
+            Ok(()) => Ok(false),
+            Err(e) if e.code == ErrorCode::Conflict => Ok(true),
+            Err(e) => Err(e),
+        }
     }
 
     fn write_version(

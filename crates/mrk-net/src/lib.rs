@@ -51,6 +51,7 @@ mod decision;
 mod dialer;
 #[doc(hidden)] // Its interfaces and port are for the tests; the rest is re-exported here.
 pub mod discovery;
+mod door;
 mod error;
 mod handshake;
 mod host;
@@ -61,9 +62,11 @@ mod listener;
 mod pairing;
 mod proof;
 mod session;
+mod talk;
 mod timed;
 #[doc(hidden)] // For the tests that fuzz it, not for callers.
 pub mod wire;
+mod words;
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -77,13 +80,15 @@ pub use discovery::{
 };
 pub use error::NetError;
 pub use host::{Confirmed, Gone, HostEvent, HostPairing, PairingHost};
-pub use joiner::{Joiner, JoinerPairing, Refuser};
+pub use joiner::{Joiner, JoinerPairing, Refuser, Tries};
 pub use key::{PublicKey, StaticKey};
 pub use limits::Limits;
 pub use listener::Listener;
 pub use pairing::{CANCELLED, MAX_CARD, OtherMac, PairingError, ThisMac};
 pub use session::{Receiver, Sender, Session};
+pub use talk::{End, Talk};
 pub use wire::Frame;
+pub use words::{Farewell, JoinWord, Stop};
 
 /// Two Macs talk only when theirs are equal; there is nothing to negotiate.
 pub const TRANSPORT_VERSION: u16 = 1;

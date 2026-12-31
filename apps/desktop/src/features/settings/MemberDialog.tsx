@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -67,7 +68,9 @@ export function MemberDialog({
   const err = (f: keyof FormValues) => fieldMessage(t, formState.errors[f]?.message);
   const legendId = useId();
   const takenId = useId();
+  const colorId = useId();
   const colorErrorId = useId();
+  const swapNoteId = useId();
   const colorError = err("color");
   const group = useRef<HTMLDivElement>(null);
   // A taken colour is never chosen: a click or an arrow key onto it keeps the other one.
@@ -86,7 +89,8 @@ export function MemberDialog({
         setFull(true);
         return onHouseholdFull();
       }
-      applyServerErrors(raw, setError, FIELD_MAP);
+      // Shown before focus moves, so the field is read with its message and not announced too.
+      flushSync(() => applyServerErrors(raw, setError, FIELD_MAP));
       if (error.fields?.displayName) setFocus("displayName");
       else if (error.fields?.color) group.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
     }
@@ -95,7 +99,7 @@ export function MemberDialog({
   return (
     // While saving the dialog cannot be closed (R4).
     <Dialog open onOpenChange={(open) => saving || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} className="sm:max-w-md" aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={saving} showCloseButton={false} className="sm:max-w-md" aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t(member ? "members.editTitle" : "members.addTitle")}</DialogTitle>
         </DialogHeader>
@@ -117,10 +121,11 @@ export function MemberDialog({
               </legend>
               <div
                 ref={group}
+                id={colorId}
                 role="radiogroup"
                 aria-labelledby={legendId}
                 aria-invalid={colorError ? true : undefined}
-                aria-describedby={colorError ? colorErrorId : undefined}
+                aria-describedby={[swapsWith && swapNoteId, colorError && colorErrorId].filter(Boolean).join(" ") || undefined}
                 aria-disabled={saving || undefined}
                 // While saving the group ignores presses and arrow keys, and focus stays on the chosen
                 // radio (R4). The click is stopped too: React would report the cancelled change.
@@ -155,9 +160,13 @@ export function MemberDialog({
                   {t("members.colorTaken", { name: other.displayName })}
                 </p>
               )}
-              {colorError && <FieldError id={colorErrorId}>{colorError}</FieldError>}
+              {colorError && (
+                <FieldError id={colorErrorId} controlId={colorId}>
+                  {colorError}
+                </FieldError>
+              )}
               {swapsWith && (
-                <p className="text-muted-foreground text-xs">
+                <p id={swapNoteId} className="text-muted-foreground text-xs">
                   {t("members.swapNote", { other: swapsWith.displayName, color: t(`members.colors.${otherColor(color)}`) })}
                 </p>
               )}

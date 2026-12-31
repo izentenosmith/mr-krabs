@@ -1014,6 +1014,7 @@ fn c23_catalogue_tx_commands_are_implemented_and_malformed_args_are_validation()
             "recurring_since_last_run",
             "participant_list",
             "settle_up_summary",
+            "backup_status",
             "import_profile_list",
             "import_list",
             "import_mapping_list",
@@ -1021,10 +1022,21 @@ fn c23_catalogue_tx_commands_are_implemented_and_malformed_args_are_validation()
             "suggestion_ignored_list",
             "import_progress",
             "import_cancel",
+            "sync_status",
+            "sync_pair_changes",
+            "sync_pair_start",
+            "sync_join_start",
+            "sync_join_confirm",
+            "sync_pairing",
+            "sync_pair_cancel",
+            "sync_unpair",
         ]
         .contains(name)
         {
             continue; // take no arguments
+        }
+        if *name == "sync_join_code" {
+            continue; // the sync service's: pairing_acceptance, ac17
         }
         let e = env.err(
             name,

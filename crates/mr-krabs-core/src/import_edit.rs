@@ -1,7 +1,7 @@
 //! Changing the rows of a review (docs/06, REQ-511). A row takes the whole change or stays as it
 //! was; then every open review is matched again. Nothing here writes to the ledger.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mrk_domain::card::INSTALLMENTS;
 use mrk_domain::recurring::Date;
@@ -29,14 +29,28 @@ const MEMO_MAX: usize = 2_000;
 /// A review while its rows change.
 pub(crate) struct OpenReview {
     pub batch: ImportBatchRow,
-    pub account: AccountRow,
+    /// Each row of a workbook can have another: [`OpenReview::account_of`].
+    pub default_account: AccountRow,
+    pub accounts: BTreeMap<String, AccountRow>,
     pub rows: Vec<ImportRowRow>,
     pub context: Context,
+}
+
+impl OpenReview {
+    /// The account that a row goes to.
+    pub(crate) fn account_of(&self, row: &ImportRowRow) -> Result<&AccountRow, ApiError> {
+        let account = self.context.places.account_of(row);
+        account
+            .and_then(|id| self.accounts.get(id))
+            .ok_or_else(|| ApiError::internal("a row of no account"))
+    }
 }
 
 /// What the user sends, checked as far as it can be without a row. `None` = left as it is.
 struct Patch<'a> {
     choice: Option<&'a Choice>,
+    /// A workbook's row alone goes to it.
+    account_id: Option<&'a String>,
     category_id: Option<&'a String>,
     /// Empty = the file's.
     description: Option<String>,
@@ -98,12 +112,13 @@ pub(crate) fn refused(field: &str, reason: FieldReason) -> ApiError {
 impl App {
     pub(crate) fn review_to_change(&self, id: &str) -> Result<OpenReview, ApiError> {
         let batch = self.open_review(id)?;
-        let account = batch.account_id.as_deref();
-        let account = account.map(|id| self.store.account(id)).transpose()?;
-        let account = account.flatten();
+        let accounts = self.accounts_by_id()?;
+        let account = batch.account_id.as_ref().and_then(|id| accounts.get(id));
+        let account = account.cloned();
         let (rows, context) = self.rows_in_context(&batch)?;
         Ok(OpenReview {
-            account: account.ok_or_else(|| ApiError::internal("a review of no account"))?,
+            default_account: account.ok_or_else(|| ApiError::internal("a review of no account"))?,
+            accounts,
             batch,
             rows,
             context,
@@ -114,13 +129,23 @@ impl App {
         &mut self,
         input: &ImportRowsUpdateInput,
     ) -> Result<ImportRowsChangeDto, ApiError> {
-        let review = self.review_to_change(&input.batch_id)?;
+        let mut review = self.review_to_change(&input.batch_id)?;
+        let patch = self.check_patch(&review, &input.patch)?;
+        if let Some(id) = patch.account_id {
+            let account = self.importable_account("accountId", id)?;
+            if account.currency_code != review.default_account.currency_code {
+                return Err(refused("accountId", FieldReason::CurrencyMismatch));
+            }
+            let side = self.side_of(&account)?;
+            review.context.add_side(account.id, side);
+        }
         let chosen = self.select_rows(&review, &input.rows)?;
         let profile_id = review.batch.profile_id.as_deref();
+        let places = self.places(&review.batch)?;
         let mut editor = Editor {
             app: self,
-            patch: self.check_patch(&review.account, &input.patch)?,
-            preparer: self.preparer(&review.account.id, profile_id, Some(&review.batch.id))?,
+            patch,
+            preparer: self.preparer(places, profile_id, Some(&review.batch.id))?,
             review: &review,
             used: HashSet::new(),
         };
@@ -149,12 +174,13 @@ impl App {
                 }
             }
             for (row, change) in changes {
+                let account_id = review.context.places.account_of(&change.row);
                 let other = self.store.import_rows_of(change.pairs_with.as_slice())?;
                 for other in other {
                     let outcome = ImportOutcome {
                         line_key: other.outcome.line_key,
                         seen_before: other.outcome.seen_before,
-                        transfer_account_id: Some(review.account.id.clone()),
+                        transfer_account_id: account_id.map(str::to_owned),
                         paired_row_id: Some(row.id.clone()),
                         ..by_the_user(ImportDecision::Transfer)
                     };
@@ -230,9 +256,11 @@ impl App {
 
     fn check_patch<'a>(
         &self,
-        account: &AccountRow,
+        review: &OpenReview,
         patch: &'a ImportRowPatch,
     ) -> Result<Patch<'a>, ApiError> {
+        let account = &review.default_account;
+        let is_workbook = review.batch.workbook_year.is_some();
         let mut f = Fields::default();
         let currency = built_in(&account.currency_code)?;
         let mut text = |field, value: &Option<String>, max| {
@@ -242,7 +270,7 @@ impl App {
         let description = text("description", &patch.description, DESCRIPTION_MAX);
         let memo = text("memo", &patch.memo, MEMO_MAX);
         // A statement has one account.
-        if patch.account_id.is_some() {
+        if patch.account_id.is_some() && !is_workbook {
             f.add("accountId", FieldReason::NotAllowed);
         }
         let date = patch.date.as_ref().map(|d| d.trim().parse::<Date>());
@@ -278,7 +306,8 @@ impl App {
         });
         if let Some(Choice::Transfer { account_id, .. }) = &patch.choice {
             let other = self.importable_account("choice.accountId", account_id)?;
-            if other.id == account.id {
+            // A workbook's rows can be of several: each one is checked.
+            if !is_workbook && other.id == account.id {
                 return Err(refused("choice.accountId", FieldReason::SameAccount));
             }
             if other.currency_code != account.currency_code {
@@ -287,6 +316,7 @@ impl App {
         }
         Ok(Patch {
             choice: patch.choice.as_ref(),
+            account_id: patch.account_id.as_ref(),
             category_id: patch.category_id.as_ref(),
             description,
             memo,
@@ -399,7 +429,13 @@ impl Editor<'_> {
             return Err(refused("choice", FieldReason::NotAllowed));
         }
         let mut row = old.clone();
-        let is_corrected = self.correct(&mut row, dto)?;
+        let is_moved = self.go_to_account(&mut row);
+        if let Some(Choice::Transfer { account_id, .. }) = self.patch.choice
+            && self.review.context.places.account_of(&row) == Some(account_id.as_str())
+        {
+            return Err(refused("choice.accountId", FieldReason::SameAccount));
+        }
+        let is_corrected = self.correct(&mut row, dto)? || is_moved;
         let mut target = None;
         let restart = if is_corrected {
             Some(self.restart(old, &mut row)?)
@@ -446,6 +482,18 @@ impl Editor<'_> {
             row,
             restart,
         })
+    }
+
+    /// Whether the row goes to another account than it did: what it was compared with is another's.
+    fn go_to_account(&self, row: &mut ImportRowRow) -> bool {
+        let Some(id) = self.patch.account_id else {
+            return false;
+        };
+        let places = &self.review.context.places;
+        let is_moved = places.account_of(row) != Some(id.as_str());
+        // Its label's own: it follows the label again.
+        row.account_id = (places.usual_account(row) != Some(id.as_str())).then(|| id.clone());
+        is_moved
     }
 
     /// Writes the cells that couldn't be read, and turns the sign. Whether anything changed: the
@@ -557,7 +605,7 @@ impl Editor<'_> {
         let arrived = self.review.context.arrived.as_ref();
         let arrived = arrived.filter(|_| !row.is_share_edited);
         self.app
-            .share_as_usual(row, &self.review.account, arrived)?;
+            .share_as_usual(row, &self.review.default_account, arrived)?;
         let is_other = row.amount_minor != old.amount_minor || cuota(row) != cuota(old);
         Ok(Restart {
             marked,
@@ -695,7 +743,7 @@ impl Editor<'_> {
     }
 
     fn purchase(&self, row: &ImportRowRow) -> Result<Option<RowPurchase>, ApiError> {
-        RowPurchase::of(row, self.review.context.is_card)
+        RowPurchase::of(row, self.review.context.side(row).is_card)
     }
 
     /// Why the row can't keep what the user entered in this field.
@@ -730,7 +778,7 @@ impl Editor<'_> {
             }
             _ => row.first_due_month.as_ref().and_then(|month| {
                 let bought = row.txn_date.as_ref().and_then(|d| d.get(..7));
-                if purchase.is_none() || self.review.context.has_card_days {
+                if purchase.is_none() || self.review.context.side(row).has_card_days {
                     Some(FieldReason::NotAllowed)
                 } else {
                     // A plan never owes a cuota from before it was bought.

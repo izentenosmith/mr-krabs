@@ -28,8 +28,10 @@
   --accent: #addfe1;
   --accent-foreground: #142326;
   --border: #d3e4e5;
-  --input: #d3e4e5;
+  --input: #7d9092;
   --ring: #045b5f;
+  /* Every focus ring and outline (MASTER §5): its strength lives here alone. */
+  --focus-ring: color-mix(in oklab, var(--ring) 75%, transparent);
 
   /* Brand mark only (logo, active-nav marker). Never text. */
   --brand: #c55054;
@@ -72,7 +74,7 @@
     --accent: #25464a;
     --accent-foreground: #eef6f6;
     --border: rgb(255 255 255 / 10%);
-    --input: rgb(255 255 255 / 15%);
+    --input: rgb(255 255 255 / 35%);
     --ring: #addfe1;
 
     --brand: #e1afad;
@@ -122,6 +124,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-focus-ring: var(--focus-ring);
   --color-brand: var(--brand);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
@@ -162,7 +165,12 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-focus-ring;
+  }
+  /* A control scrolled to the window's edge stops short of it, so its focus ring shows whole (MASTER §5).
+     12px, not the ring's 3: for a text field WebKit scrolls to the caret, 9px inside the field. */
+  html {
+    @apply scroll-py-3;
   }
   body {
     @apply bg-background text-foreground font-sans text-sm antialiased;
@@ -171,11 +179,31 @@
     @apply text-muted-foreground;
   }
   input:is([type="radio"], [type="checkbox"]) {
-    @apply accent-primary focus-visible:ring-ring/50 rounded-sm outline-hidden focus-visible:ring-[3px];
+    @apply accent-primary rounded-sm outline-hidden;
   }
   input[type="radio"] {
     @apply rounded-full;
   }
+}
+
+/* WebKit drops `box-shadow` from a native select, so its focus ring is an outline (MASTER §5, F16).
+   Outside the layers: a class's `outline-none` must not win over it. */
+select:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  box-shadow: none;
+}
+
+/* A checkbox and a radio button lose it the same way (Design/DEC-1070). Chromium would leave a gap. */
+:is(input[type="radio"], input[type="checkbox"]):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* In WebKit a date field's focus sits on its day, month or year, and the field never matches
+   `:focus-visible`: the ring shows while any part has focus, in place of the class's (MASTER §5). */
+input[type="date"]:focus-within {
+  outline: 3px solid var(--focus-ring);
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
