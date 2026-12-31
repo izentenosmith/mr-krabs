@@ -157,7 +157,8 @@ function RowFields({
     const missing = missingIn(row, form, isUnusable);
     const said = ([field, key]: (typeof missing)[number]) => {
       if (field === "firstDueMonth" && later) return t("import.review.row.pickLaterDue", { n: later });
-      return field === "ownAccountId" && form.ownAccountId && names.account(form.ownAccountId).ownerOnly ? t("errors.field.ownerOnly") : t(key);
+      const chosen = field === "ownAccountId" || field === "accountId" ? form[field] : null;
+      return isWorkbook && chosen && names.account(chosen).ownerOnly ? t("errors.field.ownerOnly") : t(key);
     };
     if (missing.length > 0) return refuse(Object.fromEntries(missing.map((m) => [m[0], said(m)])));
     setProblems({});

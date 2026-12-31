@@ -46,6 +46,7 @@ export function DefaultAccountDialog({
     if (isSaving || lock.locked) return;
     setFailure(undefined);
     if (!accounts.account) return refuse(t("import.columns.pickAccount"));
+    if (accounts.account.ownerOnly) return refuse(t("errors.field.ownerOnly"));
     setSaving(true);
     try {
       await onSave(accounts.account.id);

@@ -4,7 +4,7 @@ import { ApiError } from "@mr-krabs/api-client";
 import { inLine } from "./inLine";
 
 /** Where the texts about an account that isn't fully shared with the user are said (DEC-593, DEC-594). */
-type Said = "default" | "book" | "rows" | "refused" | "undo";
+type Said = "default" | "book" | "rows" | "refused" | "undo" | "undoRefused";
 
 /** Without a name when Rust gives no account: this Mac doesn't have it any more. */
 export const ownerOnlyText = (t: TFunction, said: Said, account: string | null | undefined) =>

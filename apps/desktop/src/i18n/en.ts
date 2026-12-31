@@ -1651,6 +1651,8 @@ export const en: Messages<typeof esCL> = {
       refusedHelp: "Choose another account in “See workbook”.",
       undo: "{{account}}: it isn't fully shared with you.",
       undoUnnamed: "An account isn't fully shared with you.",
+      undoRefused: "It can't be undone yet: {{account}} isn't fully shared with you.",
+      undoRefusedUnnamed: "It can't be undone yet: an account isn't fully shared with you.",
     },
     undoing: {
       title: "Undo import",

@@ -114,7 +114,7 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onClosed, onLateE
           </p>
           {preview && (isBlocked ? <Blockers preview={preview} nameOf={nameOf} onLeave={() => close("cancelled")} /> : <Effects preview={preview} />)}
         </div>
-        {ownerOnly ? <ErrorAlert>{ownerOnlyText(t, "undo", nameOf(ownerOnly.accountId))}</ErrorAlert> : <FormError code={failure?.code} messageKey={failure ? answerCopyKey(failure) : undefined} />}
+        {ownerOnly ? <ErrorAlert>{ownerOnlyText(t, "undoRefused", nameOf(ownerOnly.accountId))}</ErrorAlert> : <FormError code={failure?.code} messageKey={failure ? answerCopyKey(failure) : undefined} />}
         <DialogFooter>
           {isBlocked ? (
             <Button variant="outline" onClick={() => close("cancelled")}>
@@ -189,6 +189,9 @@ function Blockers({ preview, nameOf, onLeave }: { preview: ImportUndoPreviewDto;
       <p>{t("import.undoing.blocked")}</p>
       <ul className="flex list-disc flex-col gap-1 pl-5">
         {preview.blockers.filter((b, at) => !isRepeated(b, at)).map((b) => {
+          const account = nameOf(b.accountId);
+          // Without a name, its transaction would tell more than the sentence does.
+          if (b.reason === "owner_only" && !account) return <li key={`${b.entryId} ${b.reason}`}>{ownerOnlyText(t, "undo", undefined)}</li>;
           const what = { description: inLine(b.description), date: names.dayShortYear(b.date) };
           return (
             <li key={`${b.entryId} ${b.reason}`}>
@@ -196,10 +199,10 @@ function Blockers({ preview, nameOf, onLeave }: { preview: ImportUndoPreviewDto;
                 {b.reason === "reconciled"
                   ? t("import.undoing.reconciled", what)
                   : b.reason === "owner_only"
-                    ? ownerOnlyText(t, "undo", nameOf(b.accountId))
-                  : b.reason === "account_hidden"
-                    ? t("import.undoing.accountHidden", { ...what, name: inLine(partner) })
-                    : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}
+                    ? ownerOnlyText(t, "undo", account)
+                    : b.reason === "account_hidden"
+                      ? t("import.undoing.accountHidden", { ...what, name: inLine(partner) })
+                      : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}
               </Link>
             </li>
           );

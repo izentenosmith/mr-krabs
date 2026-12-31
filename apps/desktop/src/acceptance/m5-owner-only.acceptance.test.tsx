@@ -12,7 +12,7 @@ import { load as loadStatement } from "./m5-review-fixtures";
 import { accounts } from "./m5-rules-fixtures";
 import { api, book, committed, db, FILE, ID, label, loadBook, resetBook, row, warning } from "./m5-workbook-fixtures";
 import {
-  absent, accountIn, action, chooseFile, click, combo, control, dialog, expectLocked, focused, go, LEAD, open, openBook, openImport, optionsOf, pick, press, shown, text, title, TITLE, toHeadings,
+  absent, accountIn, action, chooseFile, choose, click, combo, control, dialog, expectLocked, focused, go, LEAD, open, openBook, openImport, optionsOf, pick, press, shown, text, title, TITLE, toHeadings,
 } from "./m5-workbook-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -74,8 +74,19 @@ describe("on the workbook's page", () => {
     loadBook({}, { accountId });
     await openBook();
     expect(await screen.findByRole("alert")).toHaveTextContent(line);
+  });
+
+  it("Cambiar cuenta… still names the one chosen, doesn't take it again and offers it no more once another is chosen", async () => {
+    loadBook({}, { accountId: "a-theirs" });
+    await openBook();
     await action("Cambiar cuenta…");
-    expect(optionsOf(accountIn(await dialog("Cuenta por defecto")))).not.toContain("Cuenta pareja");
+    const d = await dialog("Cuenta por defecto");
+    expect(shown(accountIn(d))).toBe("Cuenta pareja");
+    click(d, "Guardar");
+    await waitFor(() => expect(accountIn(d)).toHaveAccessibleDescription(expect.stringContaining(UNDER) as unknown as string));
+    expect(api.importWorkbook.update).not.toHaveBeenCalled();
+    choose(accountIn(d), "Cuenta propia");
+    expect(optionsOf(accountIn(d))).not.toContain("Cuenta pareja");
   });
 });
 
@@ -132,6 +143,18 @@ describe("in the review", () => {
     await press(/^Importar 1/);
     await focused(() => screen.getByRole("button", { name: "Ver planilla" }));
     expect(api.import.commit).not.toHaveBeenCalled();
+  });
+
+  it("a transfer there still names the account, and says so under it", async () => {
+    opened({}, [row(9, "Traspaso", { decision: "transfer", transferAccountId: "a-theirs", options: ["create", "transfer", "skip"] })]);
+    await openTable();
+    const d = await openRow("Traspaso");
+    const other = d.getByRole<HTMLSelectElement>("combobox", { name: "Otra cuenta" });
+    await waitFor(() => expect(shown(other)).toBe("Cuenta pareja"));
+    fireEvent.change(d.getByLabelText("Nota"), { target: { value: "a medias" } });
+    click(d, "Guardar");
+    await waitFor(() => expect(other).toHaveAccessibleDescription(expect.stringContaining(UNDER) as unknown as string));
+    expect(api.import.updateRows).not.toHaveBeenCalled();
   });
 
   it("a row there says so under its Cuenta", async () => {
@@ -192,7 +215,7 @@ describe("undoing", () => {
     return dialog("Deshacer importación");
   };
 
-  it("says each account that stops it once, with a way to a transaction of it", async () => {
+  it("says each account that stops it once, with a way to a transaction of it when it is named", async () => {
     api.import.undoPreview.mockResolvedValue(undoPreview({ blockers: [blocker("t-1"), blocker("t-2"), blocker("t-3", { accountId: null }), blocker("t-4", { reason: "reconciled", accountId: null })] }));
     const d = await asks();
     await d.findByText("Cuenta pareja: no se comparte completa contigo.");
@@ -201,16 +224,21 @@ describe("undoing", () => {
       "Una cuenta no se comparte completa contigo.",
       expect.stringMatching(/^FERIA, 12 nov 2026: está conciliado\.$/i),
     ]);
-    expect(d.getAllByRole("link")[0]).toHaveAttribute("href", expect.stringContaining("t-1"));
+    expect(d.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([expect.stringContaining("t-1"), expect.stringContaining("t-4")]);
   });
 
-  it.each([["a-theirs", "Cuenta pareja: no se comparte completa contigo."], [undefined, "Una cuenta no se comparte completa contigo."]])("refused when only an opening balance is left, by %s", async (account, line) => {
+  it.each([
+    ["a-theirs", "No se puede deshacer todavía: Cuenta pareja no se comparte completa contigo."],
+    [undefined, "No se puede deshacer todavía: una cuenta no se comparte completa contigo."],
+  ])("refused when only an opening balance is left, by %s", async (account, line) => {
     api.import.undoPreview.mockResolvedValue(undoPreview());
     api.import.undo.mockRejectedValueOnce(closed(account));
     const d = await asks();
-    await d.findByRole("button", { name: "Deshacer importación" });
-    click(d, "Deshacer importación");
+    const undo = await d.findByRole("button", { name: "Deshacer importación" });
+    undo.focus();
+    fireEvent.click(undo);
     expect(await d.findByRole("alert")).toHaveTextContent(line);
+    expect(undo).toHaveFocus();
   });
 });
 

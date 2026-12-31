@@ -1658,6 +1658,8 @@ export const esCL = {
       refusedHelp: "Elige otra cuenta en «Ver planilla».",
       undo: "{{account}}: no se comparte completa contigo.",
       undoUnnamed: "Una cuenta no se comparte completa contigo.",
+      undoRefused: "No se puede deshacer todavía: {{account}} no se comparte completa contigo.",
+      undoRefusedUnnamed: "No se puede deshacer todavía: una cuenta no se comparte completa contigo.",
     },
     undoing: {
       title: "Deshacer importación",

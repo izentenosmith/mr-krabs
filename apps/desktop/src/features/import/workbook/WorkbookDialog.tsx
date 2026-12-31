@@ -299,7 +299,7 @@ function StartStep({ yearError, onErrors, onSubmit, ...props }: StartProps & { y
         e.preventDefault();
         if (isLocked) return;
         // One that is no longer live isn't on the list: it is chosen again.
-        const account = accounts.account ? undefined : t("import.columns.pickAccount");
+        const account = !accounts.account ? t("import.columns.pickAccount") : accounts.account.ownerOnly ? t("errors.field.ownerOnly") : undefined;
         if (yearError || account) onErrors({ year: yearError, account });
         else onSubmit();
       }}

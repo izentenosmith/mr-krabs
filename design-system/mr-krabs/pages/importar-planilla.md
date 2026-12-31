@@ -200,6 +200,7 @@ importar.md's, with these differences:
 - **An account that isn't fully shared with the user** *(DEC-593, DEC-594)* is treated as an archived one, in the same places and with its own
   texts (Copy). It is not offered for the workbook. Recording refused for it says why: in the review with the way out, and as a toast
   elsewhere with the first two sentences only. When the user's own list no longer shows the account, the sentence without a name is used.
+  Where it is already chosen, the control keeps its name until another is chosen.
 - In Importar's history the period is the year.
 - **Undo** (importar.md's preview) adds the line "A {n} saldos iniciales se les devuelve lo que movió esta importación."
 - **Opening balances on undo:** the amount goes back whatever changed since, in any order of undoing (DEC-509). The date moves back toward
@@ -297,13 +298,13 @@ before Commit (DEC-503).
 | archived default account | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Cambiar cuenta…». | The account {account} is archived. Reactivate it or choose another in “Change account…”. |
 | not fully shared, under Cuenta | No se comparte completa contigo; elige otra opción. | It isn't fully shared with you; choose another option. |
 | not fully shared, default account | La cuenta {cuenta} no se comparte completa contigo. Elige otra en «Cambiar cuenta…». | The account {account} isn't fully shared with you. Choose another in “Change account…”. |
-| the same, no name | La cuenta por defecto no se comparte completa contigo. Elige otra en «Cambiar cuenta…». | The default account isn't fully shared with you. Choose another in “Change account…”. |
+| the same, no name *(proposed)* | La cuenta por defecto no se comparte completa contigo. Elige otra en «Cambiar cuenta…». | The default account isn't fully shared with you. Choose another in “Change account…”. |
 | not fully shared, default account, in the review | La cuenta {cuenta} no se comparte completa contigo. Elige otra en «Ver planilla». | The account {account} isn't fully shared with you. Choose another in “See workbook”. |
-| the same, no name | La cuenta por defecto no se comparte completa contigo. Elige otra en «Ver planilla». | The default account isn't fully shared with you. Choose another in “See workbook”. |
+| the same, no name *(proposed)* | La cuenta por defecto no se comparte completa contigo. Elige otra en «Ver planilla». | The default account isn't fully shared with you. Choose another in “See workbook”. |
 | rows to one not fully shared | Hay filas que van a {cuenta}, que no se comparte completa contigo. Elige otra cuenta en esas filas. | Some rows go to {account}, which isn't fully shared with you. Choose another account on those rows. |
-| the same, no name | Hay filas que van a una cuenta que no se comparte completa contigo. Elige otra cuenta en esas filas. | Some rows go to an account that isn't fully shared with you. Choose another account on those rows. |
+| the same, no name *(proposed)* | Hay filas que van a una cuenta que no se comparte completa contigo. Elige otra cuenta en esas filas. | Some rows go to an account that isn't fully shared with you. Choose another account on those rows. |
 | recording refused, not fully shared | No se importó nada. Cambiaría el saldo inicial de {cuenta}, que no se comparte completa contigo. Elige otra cuenta en «Ver planilla». | Nothing was imported. It would change the opening balance of {account}, which isn't fully shared with you. Choose another account in “See workbook”. |
-| the same, no name | No se importó nada. Cambiaría el saldo inicial de una cuenta que no se comparte completa contigo. Elige otra cuenta en «Ver planilla». | Nothing was imported. It would change the opening balance of an account that isn't fully shared with you. Choose another account in “See workbook”. |
+| the same, no name *(proposed)* | No se importó nada. Cambiaría el saldo inicial de una cuenta que no se comparte completa contigo. Elige otra cuenta en «Ver planilla». | Nothing was imported. It would change the opening balance of an account that isn't fully shared with you. Choose another account in “See workbook”. |
 | year empty | La planilla no tiene datos para {año}. | The workbook has no data for {year}. |
 | sheets missing | No encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar. | We couldn't find the twelve monthly sheets. Check that it is the household workbook. |
 | days unreadable | No pudimos leer los días de la planilla. Cada mes necesita una fila con los días 1, 2, 3… y un nombre en cada fila con montos. | We couldn't read the workbook's days. Each month needs a row with the days 1, 2, 3… and a name on every row with amounts. |

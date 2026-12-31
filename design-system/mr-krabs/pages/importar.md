@@ -709,8 +709,9 @@ Las categorías, formatos y reglas creados se quedan.
 - **Blocked:** the title stays, the body says "No se puede deshacer todavía:" and lists each reason with a
   link to its transaction (`/transactions?entryId=`): "{descripción}, {fecha}: está conciliado." or
   "{descripción}, {fecha}: {participante} ya te reembolsó su parte." An account that isn't fully shared with the user is one line,
-  whatever the number of its transactions, linked to the first: "{cuenta}: no se comparte completa contigo." *(DEC-593)*. When only its
-  opening balance is left, "Deshacer importación" is refused with that line as the dialog's form-level message. Below: "Se deshace todo o nada."
+  whatever the number of its transactions: "{cuenta}: no se comparte completa contigo." *(DEC-593)*, linked to the first when the account is
+  named; without a name it has no link *(proposed)*. When only its opening balance is left, "Deshacer importación" is refused with the
+  dialog's form-level message, "No se puede deshacer todavía: {cuenta} no se comparte completa contigo.", and keeps focus *(proposed)*. Below: "Se deshace todo o nada."
   No screen sets or clears a reconciliation yet (DEC-503 Q7), so the text promises no way out. The footer has only "Cerrar".
 - **Deshacer importación** (`destructive`) sends the preview's token. The dialog is locked (R4) until Rust refuses
   or `import_progress` reports "Deshaciendo…", which starts only after the token was accepted, or `import_undo` itself answers first; then it closes and the progress block takes the place of Importar's cards, and from any other page the user
@@ -997,7 +998,9 @@ Strings already given in both languages above are not repeated.
 | shared all | Compartidos {n}. | {n} shared. |
 | shared none | No se compartió ninguna: solo se comparten gastos nuevos de una cuenta personal. | None was shared: only new expenses from a personal account can be. |
 | undo, not fully shared | {cuenta}: no se comparte completa contigo. | {account}: it isn't fully shared with you. |
-| undo, not fully shared, no name | Una cuenta no se comparte completa contigo. | An account isn't fully shared with you. |
+| undo, not fully shared, no name *(proposed)* | Una cuenta no se comparte completa contigo. | An account isn't fully shared with you. |
+| undo refused, not fully shared *(proposed)* | No se puede deshacer todavía: {cuenta} no se comparte completa contigo. | It can't be undone yet: {account} isn't fully shared with you. |
+| the same, no name *(proposed)* | No se puede deshacer todavía: una cuenta no se comparte completa contigo. | It can't be undone yet: an account isn't fully shared with you. |
 | undo recurring | {n} recurrentes vuelven a quedar pendientes: {nombres}. | {n} recurring items go back to unpaid: {names}. |
 | undo other import | {n} movimientos también están unidos a otra importación ({archivo}); se eliminan igual. | {n} transactions are also merged into another import ({file}); they are deleted anyway. |
 | change account title | Cambiar cuenta | Change account |
