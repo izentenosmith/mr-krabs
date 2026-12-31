@@ -7,8 +7,19 @@ import { NotAvailable } from "@/components/NotAvailable";
 import { Card } from "@/components/ui/card";
 import { isNotImplemented } from "@/lib/api-errors";
 
-/** A section's card with its loading, not-available and error states (MASTER §7.2); data stays through a refetch. */
-export function SectionCard({ queries, children }: { queries: UseQueryResult[]; children: () => ReactNode }) {
+/**
+ * A section's card with its loading, not-available and error states (MASTER §7.2); data stays through a refetch.
+ * `focusTitle` as in `LoadError`: Importar's lists place the focus of a retry themselves.
+ */
+export function SectionCard({
+  queries,
+  focusTitle,
+  children,
+}: {
+  queries: UseQueryResult[];
+  focusTitle?: boolean;
+  children: () => ReactNode;
+}) {
   const { t } = useTranslation();
   const failed = queries.filter((q) => q.isError && q.data === undefined);
   const pending = failed.length === 0 && queries.some((q) => q.data === undefined);
@@ -18,7 +29,7 @@ export function SectionCard({ queries, children }: { queries: UseQueryResult[]; 
         <NotAvailable className="justify-center p-8" />
       ) : failed[0] ? (
         <div className="p-3">
-          <LoadError error={failed[0].error} onRetry={() => failed.forEach((q) => void q.refetch())} />
+          <LoadError focusTitle={focusTitle} error={failed[0].error} onRetry={() => failed.forEach((q) => void q.refetch())} />
         </div>
       ) : pending ? (
         <p className="text-muted-foreground p-3 text-sm">{t("shell.loading")}</p>

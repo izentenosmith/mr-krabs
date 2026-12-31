@@ -105,7 +105,7 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
   Q4's today's rate is the latest rate on or before today, DEC-100 Q3); **no rate** "Sin tasa
   hasta hoy: no está incluida en el cupo utilizado." + "Agregar tasas" link (budget.md
   notes). The UI never infers the state from amounts.
-- **Cuotas pendientes:** a `Card` with a table (`text-[13px]`, rows 36px, amounts right-aligned
+- **Cuotas pendientes:** a `Card` with a table (`text-table`, rows 36px, amounts right-aligned
   `tabular-nums`) of the card's installment plans with installments still due, **including
   those of its linked USD section** (their amounts in USD, as received), in Rust's order (next
   due first). *(approved, M4/DEC-115; a requirement on K1's plan list)* Columns: **Compra** (description, then the purchase date `text-xs
@@ -121,8 +121,9 @@ Visa Banco · ••4242                         [Ver movimientos] [Editar tarje
 - **Account form, `settings_get` not answered or failed:** the base currency is unknown, so the
   "Sección en dólares" field and the non-base limit hint are hidden; every other field works
   (the page itself does not read `settings_get`).
-- **No statement day:** the Facturado and Ciclo actual tiles show "—" with "Configura el día de
-  facturación para ver el ciclo." and a ghost small "Editar tarjeta"; Cupo tiles still show.
+- **No statement day:** the Facturado tile shows "—" with "Configura el día de facturación para ver el
+  ciclo." and a ghost small "Editar tarjeta"; Ciclo actual shows "—" alone; Cupo tiles still show
+  *(approved, Design/DEC-1071)*.
 - **No limit:** Cupo utilizado shows the amount without a meter; Cupo disponible shows "—" with
   "Sin cupo definido".
 - **No installments:** the Cuotas card shows the `Inbox` block "No hay compras en cuotas

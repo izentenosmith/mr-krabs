@@ -22,7 +22,7 @@ use super::sections::Section;
 use super::words::MONTHS;
 use super::{
     CellIssue, Field, IssueCode, MAX_ROWS, ReadError, Refusal, Source, SourceFile, Spent, cells,
-    quiet,
+    quiet, recorded_description,
 };
 
 /// Most characters of a cell's note that are kept: what a transaction's note can hold.
@@ -228,16 +228,20 @@ impl SourceFile {
     }
 
     /// The headings of its months, as the answers so far leave them. An answer for a name that isn't
-    /// one says nothing.
+    /// one says nothing. `on_sheet` can stop it.
     pub fn workbook_headings(
         &self,
         year: i16,
         currency: Currency,
         answers: &HeadingAnswers,
         spent: &mut Spent,
-    ) -> Result<WorkbookHeadings, Refusal> {
+        on_sheet: &mut dyn FnMut(u32) -> ControlFlow<()>,
+    ) -> Result<WorkbookHeadings, ReadError> {
         let (sheets, _) = self.month_lines(spent)?;
-        heading_list(&tables(&sheets, year, currency)?, answers, currency)
+        quiet::while_reading(|| {
+            let tables = tables(&sheets, year, currency, on_sheet)?;
+            Ok(heading_list(&tables, answers, currency)?)
+        })
     }
 
     /// Reads every amount of its months as of `year`, telling `on_row` how many there are so far;
@@ -252,21 +256,23 @@ impl SourceFile {
         on_row: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Result<Workbook, ReadError> {
         let (sheets, notes) = self.month_lines(spent)?;
-        let tables = tables(&sheets, year, currency)?;
-        let list = heading_list(&tables, answers, currency)?;
-        if !are_all_answered(&list, &possible_headings(&tables), answers) {
-            return Err(Refusal::HeadingsChanged.into());
-        }
-        let mut months = months(&tables, &headings(&tables, answers, false), answers);
-        let names = RowNames::of(&months);
-        ask_where_one_is_missing(&mut months, &names);
-        let mut reading = Reading::new(&months, names, year, currency);
-        for ((number, month), notes) in (1..).zip(&months).zip(notes) {
-            reading.notes = notes;
-            reading.month(number, month, on_row)?;
-            reading.workbook.counts.notes_elsewhere += count(reading.notes.len());
-        }
-        Ok(reading.finish())
+        quiet::while_reading(|| {
+            let tables = tables(&sheets, year, currency, on_row)?;
+            let list = heading_list(&tables, answers, currency)?;
+            if !are_all_answered(&list, &possible_headings(&tables), answers) {
+                return Err(Refusal::HeadingsChanged.into());
+            }
+            let mut months = months(&tables, &headings(&tables, answers, false), answers);
+            let names = RowNames::of(&months);
+            ask_where_one_is_missing(&mut months, &names);
+            let mut reading = Reading::new(&months, names, year, currency);
+            for ((number, month), notes) in (1..).zip(&months).zip(notes) {
+                reading.notes = notes;
+                reading.month(number, month, on_row)?;
+                reading.workbook.counts.notes_elsewhere += count(reading.notes.len());
+            }
+            Ok(reading.finish())
+        })
     }
 
     fn month_lines(&self, spent: &mut Spent) -> Result<(Vec<SheetLines>, Vec<Notes>), Refusal> {
@@ -565,8 +571,10 @@ impl Reading {
         }
     }
 
-    /// The place of a label, which is called as it was the first time.
+    /// The place of a label, which is called as it was the first time. Each of its rows is recorded
+    /// with its name, so it is no longer than a description.
     fn label(&mut self, name: String, part: Option<SheetPart>) -> usize {
+        let name = recorded_description(&name).to_owned();
         let place = self.places.entry((normalize_name(&name), part));
         *place.or_insert_with(|| {
             self.workbook.labels.push(WorkbookLabel {

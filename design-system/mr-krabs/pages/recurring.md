@@ -158,7 +158,7 @@ form-level message (MASTER §7.1). Focus after a close follows "Focus" below.
 
 ## Reglas
 
-- Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-[13px]`,
+- Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-table`,
   two-line rows (52px), amounts right-aligned `tabular-nums`. Columns: **Nombre** (line 1: a
   button "Editar {nombre}" whose text is the name, opening the editor; line 2: `text-xs
   text-muted-foreground` "{tipo} · {cuenta} · {categoría}", truncating with DEC-247's tooltip, the kind's
@@ -293,8 +293,8 @@ Monto        ( ) Exacto  ( ) Aproximado  (•) Rango
   disabled; `recurring_since_last_run` → Desde la última vez; `recurring_detect` → the
   not-available toast and no Sugerencias card). In a dialog, the dialog's message. The banner
   never shows for `NOT_IMPLEMENTED`.
-- **Load error:** per card, `ErrorAlert` + outline "Reintentar". The banner never shows an error;
-  it just doesn't appear.
+- **Load error:** per card, `ErrorAlert` + outline "Reintentar"; when Reglas fails, "Nueva regla" is disabled, as
+  while it loads *(approved, Design/DEC-1071)*. The banner never shows an error; it just doesn't appear.
 - **Errors outside a form:** Descartar → `toast.error`, or for `NOT_IMPLEMENTED` the not-available
   toast, and the suggestion stays. Buscar patrones → `toast.error` (or the not-available toast);
   an existing Sugerencias card stays as it was. (MASTER §7.2.)

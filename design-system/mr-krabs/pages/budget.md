@@ -19,12 +19,12 @@ Presupuesto                     [Mes | Año]   ‹ Noviembre 2026 ›   [Copiar 
 │   ▾ Ingresos             │ $3.200.000  │       $3.150.000 │ ↓ $50.000            │  group
 │       Sueldo             │ $3.000.000  │       $3.000.000 │ $0                   │
 │ ▾ Gastos                 │             │                  │                      │  section
-│   ▾ Comida               │   $600.000  │         $655.000 │ ⊘ -$55.000 excedido  │  group
-│       Supermercado       │   $450.000  │         $520.000 │ ⊘ -$70.000 excedido  │
-│       Delivery           │    $80.000  │ -$12.000 crédito │ ↓ $92.000            │  credit
+│   ▾ Comida               │   $600.000  │         $655.000 │ ⊘ −$55.000 excedido  │  group
+│       Supermercado       │   $450.000  │         $520.000 │ ⊘ −$70.000 excedido  │
+│       Delivery           │    $80.000  │ −$12.000 crédito │ ↓ $92.000            │  credit
 ├──────────────────────────┼─────────────┼──────────────────┼──────────────────────┤
 │ Total ingresos           │ $3.200.000  │       $3.150.000 │ ↓ $50.000            │  summary
-│ Total gastos             │ $2.300.000  │       $2.410.000 │ ⊘ -$110.000 excedido │
+│ Total gastos             │ $2.300.000  │       $2.410.000 │ ⊘ −$110.000 excedido │
 │ Ahorro e inversión       │           — │         $400.000 │                    — │
 │ Flujo libre              │           — │         $340.000 │                    — │
 └──────────────────────────┴─────────────┴──────────────────┴──────────────────────┘
@@ -45,7 +45,7 @@ formats them, sign included.)
 ### Structure
 
 - TanStack Table rendering a `role="treegrid"` (the calendar and categories pages use the same
-  structure). Rows 36px, cells `text-[13px] tabular-nums`, amounts right-aligned.
+  structure). Rows 36px, cells `text-table tabular-nums`, amounts right-aligned.
 - **Row order:** category rows keep the DTO's order, which has one run of rows per
   `category.kind` (cross-slice ask to R0/R1: order roots by kind first, so a user-created root
   never starts a second run). Before each run the grid inserts a **section row** ("Ingresos"
@@ -272,7 +272,9 @@ follow-up for the nexus.
 - **`VALIDATION`:** the input stays open with the typed text and has focus (it gets focus back
   after a blur commit), `aria-invalid`, `border-destructive`, and MASTER §7.2's cell error
   popover. Committing the same text again sends nothing and leaves the input, its error and
-  the popover as they are; editing the text clears the error and closes the popover.
+  the popover as they are; editing the text clears the error and closes the popover. Raising an archived
+  category's plan says "Está archivada; reactívala para subir su plan." / "It's archived; reactivate it to
+  raise its plan." *(approved, Design/DEC-1071)*.
 - **`NOT_IMPLEMENTED`:** the cell returns to its old value and MASTER §7.2's not-available
   toast shows; never `toast.error`.
 - **Any other error:** the cell returns to its old value and `toast.error` (MASTER §7.2).
@@ -379,7 +381,7 @@ negative). Icons are 12px Lucide; `ArrowDown`/`ArrowUp` stand for MASTER §7's �
 | 6 | Income below plan | income, `diff` positive | `muted-foreground`, `ArrowDown`, visually hidden "bajo lo planificado" (not an error: pay may still arrive) |
 
 "Total ingresos" and "Total gastos" use the same table with their kind. The sign is always
-planned − actual, so an income row above plan reads "-$X" next to ▲; how that reads is an open
+planned − actual, so an income row above plan reads "−$X" next to ▲; how that reads is an open
 R1 item (X-18 F31/F32) and the page does not re-sign it. Every state has an
 icon, a sign or a label besides color (MASTER §1.3).
 

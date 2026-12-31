@@ -58,7 +58,7 @@ export function CreateCategoryDialog({ kind, parents, parentId, name = "", kindF
   }, refused);
   return (
     <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
+      <DialogContent saving={formState.isSubmitting} showCloseButton={false} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t("categories.new")}</DialogTitle>
         </DialogHeader>

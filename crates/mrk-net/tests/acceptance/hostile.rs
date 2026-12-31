@@ -8,6 +8,7 @@ use pretty_assertions::assert_eq;
 use proptest::prelude::*;
 
 use crate::support::*;
+use crate::words::words;
 
 const FULL: usize = 65_519;
 const MIB_4: u32 = 4 * 1024 * 1024;
@@ -178,6 +179,7 @@ fn message(limits: &Limits) -> impl Strategy<Value = Message> + use<> {
         bytes(limits.small_body).prop_map(|b| Message::Frame(Frame::Receipt(b))),
         (bytes(limits.batch_body), any::<u64>()).prop_map(|(b, n)| Message::Frame(batch(b, n))),
         Just(Message::Ping),
+        prop::sample::select(words()).prop_map(Message::Frame),
     ]
 }
 

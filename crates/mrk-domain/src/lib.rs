@@ -15,6 +15,7 @@ pub mod fx;
 mod fx_exchange;
 pub mod import_match;
 pub mod ledger;
+mod opening;
 pub mod recurring;
 pub mod report;
 pub mod rules;
@@ -44,6 +45,7 @@ pub use entry::{
 };
 pub use fx_exchange::{FxExchange, fx_exchange_legs};
 pub use ledger::{DomainError, EntryKind, Leg, Posting, classify, validate_balanced};
+pub use opening::{OpeningBalance, OpeningMove, opening_after, opening_without};
 pub use report::{
     AccountKind, BudgetMatrix, BudgetMode, CalendarRow, CashFlow, CashFlowLine, CashFlowMonth,
     CategoryTree, Cell, Excluded, MatrixMonth, MatrixRow, MatrixTotal, MonthCalendar, NetWorth,

@@ -1,7 +1,7 @@
 # Page: Transacciones — drill-down filter line (DEC-61); category picker (DEC-55); M4 dialog types
 
 > **Status:** the filter line is approved (DEC-61, X-22) and built; the category picker is
-> approved (DEC-55). The M4 sections ("En cuotas", "Cambio de moneda", their list rows) are
+> approved (DEC-55; the owner, 2026-12-31). The M4 sections ("En cuotas", "Cambio de moneda", their list rows) are
 > approved (M4/DEC-115; DEC-104 Q11); their single builder is U1
 > `feat/ui-cards-dialog` (DEC-105).
 > The M3 section (split editor, attribution, members) is *(approved, M3/DEC-219)*; its builder is
@@ -61,12 +61,18 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
 | category unreadable (Q-u3-filterline-1) | una categoría | a category |
 | clear | Quitar filtro | Clear filter |
 
-## Category picker (DEC-55, approved)
+## Category picker
 
-- In the transaction dialog's "Categoría" select, each live root group with live children is
-  an `<optgroup>` whose **first option is the group itself**, named after it, then its
-  descendants; any category takes transactions (FR-BU-01), so a group is pickable and a
-  transaction stored on one opens with it selected.
+*(approved by the owner, 2026-12-31; not built. It replaces the native list of DEC-55, which also ruled that a
+group can be chosen and comes first.)*
+
+- "Categoría" is a `SearchSelect`. Each root group with live children is a heading, and its **first option is
+  the group itself**, then its descendants. Any category takes transactions (FR-BU-01), so a group can be
+  chosen, and a transaction stored on one opens with it selected.
+- Typing filters by name, without accents. The first match is highlighted and Enter chooses it.
+- **Focus:** choosing, or Esc, returns to the field; Esc closes the list and not the dialog. **Scrolling:** the
+  list scrolls inside its popover, which never leaves the window (§4). **Late results:** as today, until the
+  list answers the field shows the category it has.
 
 ---
 
@@ -175,7 +181,15 @@ again (DEC-109: there is no update path for these kinds in M4).
 
 - **For a screen reader** *(approved, M9/DEC-967)*: the table is named "Transacciones", and says no
   total while there are rows left to load. A row is named by its own cells, in this order: date,
-  description with its marks, category, account, amount; the status is read in its cell.
+  description with its marks, category, account, amount; a status that shows is read with the description's marks.
+- **Status** *(approved by the owner, 2026-12-31; not built)*:
+  - The list has no Estado column. **Liquidado** is the usual state and isn't shown.
+  - **Pendiente** and **Conciliado** are a mark after the description, with §2's icon, word and colour, before the shared and
+    attributed marks. Like those it never truncates.
+  - In a narrow list only its icon shows. The word moves to the row's tooltip and is still read by screen readers
+    (as "Compartido", Design/DEC-1040).
+  - The freed width goes to the description, category and account columns, in their present proportions.
+- **Fecha** follows MASTER §9's date rule (not built).
 - **Installment purchase:** as an expense row (MASTER §2) on the card, category = the purchase
   category, amount = the card leg's `display` (what the card owes for it: price + interest; a
   drill-down row shows the matched leg instead, budget.md Drill-down); after the description a

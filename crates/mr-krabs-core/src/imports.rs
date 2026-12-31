@@ -1,5 +1,4 @@
 //! Importing statements (M5): formats, the review, commit and undo.
-//! The commands from `import_stage` on answer `NOT_IMPLEMENTED` until their slice lands (REQ-500).
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -50,7 +49,7 @@ pub(crate) fn last_account_key(profile_id: &str) -> String {
 }
 
 impl App {
-    fn household_currency(&self) -> Result<Currency, ApiError> {
+    pub(crate) fn household_currency(&self) -> Result<Currency, ApiError> {
         built_in(&self.household_row()?.base_currency_code)
     }
 
@@ -243,6 +242,27 @@ impl App {
     ) -> Result<ImportDetectDto, ApiError> {
         let file = open_import_file(&input.path, input.password.as_ref())?;
         run.advance(0)?;
+        let months = file.month_sheets()?;
+        let is_workbook = months.is_some();
+        let open_batch_id = self.store.open_import_of(file.sha256(), is_workbook)?;
+        if let Some(months) = months {
+            return Ok(ImportDetectDto {
+                file_name: file.file_name().to_owned(),
+                kind: ImportKind::Workbook,
+                format: file.format(),
+                sheets: file.sheets().to_vec(),
+                mapping: None,
+                preview: ImportPreviewDto {
+                    columns: Vec::new(),
+                    lines: Vec::new(),
+                    rows: Vec::new(),
+                    checks: Some(Vec::new()),
+                },
+                profiles: Vec::new(),
+                year: months.year.and_then(|y| u16::try_from(y).ok()),
+                open_batch_id,
+            });
+        }
         let (mapping, preview) = if file.layout().is_some() {
             let statement = file.read_pdf(&mut |rows| run.advance(rows))?;
             (None, pdf_preview_dto(statement)?)
@@ -254,7 +274,6 @@ impl App {
             (Some(draft_dto(file.format(), mapping)), preview_dto(head)?)
         };
         let profiles = self.formats_that_fit(&file, run)?;
-        let open_batch_id = self.store.open_import_of(file.sha256())?;
         Ok(ImportDetectDto {
             file_name: file.file_name().to_owned(),
             kind: ImportKind::Statement,

@@ -32,6 +32,12 @@ mod kept;
 mod undo;
 #[path = "m5_staging_acceptance/undo_orders.rs"]
 mod undo_orders;
+#[path = "m5_staging_acceptance/workbook.rs"]
+mod workbook;
+#[path = "m5_staging_acceptance/workbook_commit.rs"]
+mod workbook_commit;
+#[path = "m5_staging_acceptance/workbook_undo.rs"]
+mod workbook_undo;
 
 const CHECKING: &str = "month-checking-csv";
 const SAVINGS: &str = "month-savings-csv";
