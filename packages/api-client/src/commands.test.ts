@@ -358,3 +358,36 @@ describe("M9 commands (B1, REQ-903–905)", () => {
     ]);
   });
 });
+
+describe("createApi sends what an edit form opened with (REQ-720)", () => {
+  it("next to the input, as `opened`", async () => {
+    const { calls, api } = recorder();
+    const opened = { ...account, name: "Antes" };
+    const before = { ...expense, memo: "antes" };
+    const details = { id: "t", date: "2026-11-21", description: "Feria", memo: "", categoryId: "c" };
+    const bill = {
+      name: "Arriendo",
+      kind: "bill" as const,
+      template: { type: "expense" as const, accountId: "a", categoryId: "c" },
+      recurrence: { freq: "monthly" as const, interval: 1, monthDay: 5 },
+      startDate: "2027-01-05",
+      windowDays: 0,
+      amount: { mode: "exact" as const, amount: money },
+    };
+    const rule = { name: "Ferias", isEnabled: true, scope: "household" as const, conditions: [], actions: [] };
+    await Promise.allSettled([
+      api.account.update("a", account, opened),
+      api.tx.update("t", expense, before),
+      api.tx.editDetails(details, { ...details, memo: "antes" }),
+      api.recurring.upsert(bill, { ...bill, name: "Antes" }),
+      api.rule.save(rule, { ...rule, name: "Antes" }),
+    ]);
+    expect(calls).toEqual([
+      ["account_update", { id: "a", input: account, opened }],
+      ["tx_update", { id: "t", input: expense, opened: before }],
+      ["tx_edit_details", { input: details, opened: { ...details, memo: "antes" } }],
+      ["recurring_upsert", { input: bill, opened: { ...bill, name: "Antes" } }],
+      ["rule_save", { input: rule, opened: { ...rule, name: "Antes" } }],
+    ]);
+  });
+});

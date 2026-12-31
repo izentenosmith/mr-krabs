@@ -322,13 +322,13 @@ describe("M5 F1 refunds — the dialog", () => {
     api.tx.update.mockRejectedValueOnce(new ApiError("VALIDATION", "x"));
     save(d);
     await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
-    expect(api.tx.update.mock.calls[0]).toMatchObject(["e1", { type: "refund", categoryId: "c1" }]);
+    expect(api.tx.update.mock.calls[0]).toMatchObject(["e1", { type: "refund", categoryId: "c1" }, { type: "refund" }]);
     await d.findByText("Revisa los datos ingresados.");
     toggle(refundSwitch(d));
     expect(screen.getByRole("dialog", { name: "Editar transacción" })).toBeInTheDocument();
     save(d);
     await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(2));
-    expect(api.tx.update.mock.calls[1]).toMatchObject(["e1", { type: "expense", categoryId: "c1" }]);
+    expect(api.tx.update.mock.calls[1]).toMatchObject(["e1", { type: "expense", categoryId: "c1" }, { type: "refund" }]);
   });
 
   it("AC21 it takes the attribution away and says so; the field comes back on Nadie", async () => {

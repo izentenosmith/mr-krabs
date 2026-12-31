@@ -183,15 +183,8 @@ describe("a hidden account on screen", () => {
     fireEvent.change(d.getByLabelText("Descripción"), { target: { value: "Feria" } });
     fireEvent.change(d.getByLabelText("Nota"), { target: { value: "con boleta" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    await waitFor(() =>
-      expect(api.tx.editDetails).toHaveBeenCalledWith({
-        id: "sh1",
-        date: "2026-12-20",
-        description: "Feria",
-        memo: "con boleta",
-        categoryId: "c1",
-      }),
-    );
+    const opened = { id: "sh1", date: "2026-12-20", description: "Supermercado Prueba", memo: "", categoryId: "c1" };
+    await waitFor(() => expect(api.tx.editDetails).toHaveBeenCalledWith({ ...opened, description: "Feria", memo: "con boleta" }, opened));
     expect(api.tx.update).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

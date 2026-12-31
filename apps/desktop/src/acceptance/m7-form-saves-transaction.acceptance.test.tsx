@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   split: { preview: vi.fn() },
   tx: { get: vi.fn(), list: vi.fn(), update: vi.fn(), editDetails: vi.fn() },
   recurring: { sinceLastRun: vi.fn() },
+  rule: { propose: vi.fn() },
 }));
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -50,6 +51,7 @@ beforeEach(() => {
   api.participant.list.mockResolvedValue([]);
   api.split.preview.mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "stub"));
   api.recurring.sinceLastRun.mockResolvedValue([]);
+  api.rule.propose.mockResolvedValue(null);
   api.tx.list.mockResolvedValue(txPage(txRow("t1", "Mercado Prueba")));
   api.tx.update.mockResolvedValue(seen);
   api.tx.editDetails.mockResolvedValue(hidden);
@@ -120,3 +122,36 @@ it.each([["the full form", seen, api.tx.update], ["the details", hidden, api.tx.
     expect(opened).toEqual({ ...input, description: "Mercado Prueba" });
   },
 );
+
+it("what it opened with keeps the category and the currency the pickers no longer offer", async () => {
+  const d = await openEntry({ ...seen, accountId: "a-gone", categoryId: "c-gone", amount: { ...money("US$9,50"), currency: "USD" } } as TxDetailDto);
+  type(d, "Cuenta", "a-me");
+  type(d, "Categoría", "c1");
+  save(d);
+  await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
+  const [, input, opened] = api.tx.update.mock.lastCall!;
+  expect(input).toMatchObject({ accountId: "a-me", categoryId: "c1", amount: { currency: "CLP" } });
+  expect(opened).toMatchObject({ accountId: "a-gone", categoryId: "c-gone", amount: { amount: "US$9,50", currency: "USD" } });
+});
+
+it("an untouched split is the same in both when another account changes who pays", async () => {
+  api.account.list.mockResolvedValue([
+    account("a-me", "Corriente Prueba", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" }),
+    account("a-other", "Cuenta Pareja", "checking", "$1", { scope: "personal", ownerMemberId: "m-2" }),
+  ]);
+  const d = await openEntry(shared);
+  type(d, "Cuenta", "a-other");
+  save(d);
+  await waitFor(() => expect(api.tx.update).toHaveBeenCalledTimes(1));
+  const [, input, opened] = api.tx.update.mock.lastCall!;
+  expect(opened).toEqual({ ...input, accountId: "a-me" });
+});
+
+it("a category changed meanwhile offers no rule: only one the person chose does", async () => {
+  const d = await openEntry(seen);
+  api.tx.update.mockResolvedValue({ ...seen, categoryId: "c2" });
+  type(d, "Nota", "sin boleta");
+  save(d);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(api.rule.propose).not.toHaveBeenCalled();
+});

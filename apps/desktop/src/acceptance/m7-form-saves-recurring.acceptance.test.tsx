@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type RecurringRuleDto } from "@mr-krabs/api-client";
 
 import { account, renderApp, testQueryClient, withHousehold } from "./harness";
+import { twoMembers } from "./m3-fixtures";
 import { arrives } from "./m7-form-saves-arrives";
 
 const api = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const api = vi.hoisted(() => ({
   settings: { get: vi.fn() },
   account: { list: vi.fn() },
   category: { tree: vi.fn() },
+  participant: { list: vi.fn() },
   recurring: { list: vi.fn(), upsert: vi.fn(), sinceLastRun: vi.fn(), detect: vi.fn() },
   tx: { list: vi.fn() },
 }));
@@ -82,4 +84,29 @@ it("criterion 20: a rule deleted meanwhile closes the form and says so", async (
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(await screen.findByText("Esta regla ya no existe.")).toBeInTheDocument();
   expectSavedAsOpened();
+});
+
+it("a shared rule's untouched split goes as it opened, and one turned off is only in what it opened with", async () => {
+  api.app.bootstrap.mockResolvedValue(twoMembers);
+  api.participant.list.mockResolvedValue([]);
+  api.account.list.mockResolvedValue([account("a1", "Corriente Prueba", "checking", "$1", { scope: "personal", ownerMemberId: "m-1" })]);
+  const parts = [["m-1", "60"], ["m-2", "40"]].map(([memberId, weightText]) => ({ memberId, participantId: null, participantName: null, weightText }));
+  api.recurring.list.mockResolvedValue([{ ...rent, split: { mode: "percent", parts } } as unknown as RecurringRuleDto]);
+  api.recurring.upsert.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  renderApp("/recurring", testQueryClient());
+  fireEvent.click(await screen.findByRole("button", { name: "Editar Arriendo" }));
+  const d = within(await screen.findByRole("dialog", { name: "Editar regla" }));
+  const share = await d.findByRole("switch", { name: "Compartir" });
+  const save = d.getByRole("button", { name: "Guardar" });
+  fireEvent.click(save);
+  await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalledTimes(1));
+  const [input, opened] = api.recurring.upsert.mock.lastCall!;
+  expect(input.split).toEqual({ mode: "percent", parts: [{ memberId: "m-1", value: "60" }, { memberId: "m-2", value: "40" }] });
+  expect(opened).toEqual(input);
+  await waitFor(() => expect(save).not.toHaveAttribute("aria-busy"));
+  fireEvent.click(share);
+  fireEvent.click(save);
+  await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalledTimes(2));
+  expect(api.recurring.upsert.mock.lastCall![0]).not.toHaveProperty("split");
+  expect(api.recurring.upsert.mock.lastCall![1]).toEqual(opened);
 });

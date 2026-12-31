@@ -225,9 +225,10 @@ describe("U3 B — Tasas de cambio", () => {
     expect(within(dialog).getByLabelText("Valor")).toHaveValue("947,000001");
     expect(within(dialog).queryByRole("textbox", { name: "Fecha" })).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Si ya hay una tasa para esa fecha, se reemplaza.")).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "947,000002" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(api.fx.upsert).toHaveBeenCalledWith({ base: "USD", quote: "CLP", date: "2026-11-10", rate: "947,000001" });
+    expect(api.fx.upsert).toHaveBeenCalledWith({ base: "USD", quote: "CLP", date: "2026-11-10", rate: "947,000002" });
     await waitFor(async () => expect(await menuFor("10 nov 2026")).toHaveFocus());
   });
 
@@ -557,6 +558,7 @@ describe("U3 B — Tasas de cambio, round 2", () => {
     await table();
     await openMenuItem("10 nov 2026", "Editar…");
     const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "947,000002" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -585,7 +587,9 @@ describe("U3 B — Tasas de cambio, round 2", () => {
     await table();
     await openMenuItem("10 nov 2026", "Editar…");
     api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Guardar" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "947,000002" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(await screen.findByRole("button", { name: "Reintentar" })).toBeInTheDocument();
     const importButton = screen.getByRole("button", { name: "Importar CSV" });
@@ -627,9 +631,10 @@ describe("U3 B — Tasas de cambio, round 2", () => {
     await act(() => qc.invalidateQueries({ queryKey: ["settings"] }));
     // The page now has base USD: its toggle (behind the modal) offers CLP.
     await waitFor(() => expect(screen.getByRole("radio", { name: "CLP", hidden: true })).toBeInTheDocument());
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "947,000002" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.fx.upsert).toHaveBeenCalled());
-    expect(api.fx.upsert).toHaveBeenCalledWith({ base: "USD", quote: "CLP", date: "2026-11-10", rate: "947,000001" });
+    expect(api.fx.upsert).toHaveBeenCalledWith({ base: "USD", quote: "CLP", date: "2026-11-10", rate: "947,000002" });
   });
 
   it("F16: the import toast groups thousands as es-CL writes them", async () => {
@@ -804,7 +809,9 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: menuName("10 nov 2026") }), { key: "Enter" });
     fireEvent.click(await afterTurns(() => screen.getByRole("menuitem", { name: "Editar…" })));
     api.fx.list.mockRejectedValueOnce(new ApiError("INTERNAL", "x"));
-    fireEvent.click(within(await afterTurns(() => screen.getByRole("dialog"))).getByRole("button", { name: "Guardar" }));
+    const dialog = await afterTurns(() => screen.getByRole("dialog"));
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "947,000002" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await afterTurns(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await afterTurns(() => screen.getByRole("button", { name: "Reintentar" }));
     // Focus stays where the dialog put it: the row's own menu.
@@ -853,6 +860,7 @@ describe("U3 B — Tasas de cambio, round 3", () => {
     api.settings.get.mockResolvedValue({ ...withHousehold.settings!, baseCurrency: "USD" });
     await act(() => qc.invalidateQueries({ queryKey: ["settings"] }));
     await waitFor(() => expect(screen.getByRole("radio", { name: "CLP", hidden: true })).toBeInTheDocument());
+    fireEvent.change(within(dialog).getByLabelText("Valor"), { target: { value: "947,000002" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Tasas de cambio" })).toHaveFocus());

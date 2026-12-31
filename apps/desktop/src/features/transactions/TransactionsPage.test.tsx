@@ -200,7 +200,11 @@ describe("TransactionsPage dialog identity", () => {
     expect(d.getByLabelText("Descripción")).toHaveValue("Otra Prueba");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.update).toHaveBeenCalled());
-    expect(api.tx.update).toHaveBeenCalledWith("t2", expect.objectContaining({ description: "Otra Prueba" }));
+    expect(api.tx.update).toHaveBeenCalledWith(
+      "t2",
+      expect.objectContaining({ description: "Otra Prueba" }),
+      expect.objectContaining({ description: "Otra Prueba" }),
+    );
   });
 
   // F12's path (Cancel during a save, then a newer dialog) is closed by #31 F42: a dialog can't

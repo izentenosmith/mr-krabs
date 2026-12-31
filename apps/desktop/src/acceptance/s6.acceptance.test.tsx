@@ -493,18 +493,17 @@ describe("S6 account dialog", () => {
     fireEvent.change(d.getByLabelText("Nombre"), { target: { value: "Corriente Principal" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
 
-    await waitFor(() =>
-      expect(api.account.update).toHaveBeenCalledWith("a-chk", {
-        name: "Corriente Principal",
-        kind: "checking",
-        currency: "CLP",
-        scope: "personal",
-        visibility: "shared_summary",
-        institution: "Banco Prueba",
-        numberMask: "•••• 1234",
-        openingBalance: { amount: { amount: "$500.000", currency: "CLP" }, date: "2026-11-01" },
-      }),
-    );
+    const opened = {
+      name: "Corriente Prueba",
+      kind: "checking",
+      currency: "CLP",
+      scope: "personal",
+      visibility: "shared_summary",
+      institution: "Banco Prueba",
+      numberMask: "•••• 1234",
+      openingBalance: { amount: { amount: "$500.000", currency: "CLP" }, date: "2026-11-01" },
+    };
+    await waitFor(() => expect(api.account.update).toHaveBeenCalledWith("a-chk", { ...opened, name: "Corriente Principal" }, opened));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 

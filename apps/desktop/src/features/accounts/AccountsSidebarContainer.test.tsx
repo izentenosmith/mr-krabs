@@ -239,15 +239,11 @@ describe("accounts sidebar", () => {
     );
 
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    await waitFor(() =>
-      expect(api.account.update).toHaveBeenCalledWith(
-        "a-eur",
-        expect.objectContaining({
-          currency: "EUR",
-          openingBalance: { amount: { amount: "€1.234,56", currency: "EUR" }, date: "2026-11-01" },
-        }),
-      ),
-    );
+    const asRead = expect.objectContaining({
+      currency: "EUR",
+      openingBalance: { amount: { amount: "€1.234,56", currency: "EUR" }, date: "2026-11-01" },
+    });
+    await waitFor(() => expect(api.account.update).toHaveBeenCalledWith("a-eur", asRead, asRead));
   });
 
   describe("DEC-247/DEC-250: a name truncates with a tooltip, the edit button gives way", () => {

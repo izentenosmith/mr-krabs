@@ -134,10 +134,13 @@ const CASES: Case[] = [
   },
   {
     name: "rate",
-    show: (refuse) =>
+    show: (refuse) => {
       render(
         <RateDialog currency="USD" currencyLabel="USD" base="CLP" baseLabel="CLP" edit={{ date: "2026-12-01", rate: "900" }} defaultDate="2026-12-01" onOpenChange={noop} onSubmit={refuse} onCloseAutoFocus={noop} />,
-      ),
+      );
+      // Left as it was, it isn't sent (REQ-720).
+      fireEvent.change(screen.getByLabelText("Valor"), { target: { value: "901" } });
+    },
     submit: "Guardar",
     fields: { rate: invalid },
     first: "Valor",

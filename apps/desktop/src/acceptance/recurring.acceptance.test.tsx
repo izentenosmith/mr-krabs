@@ -507,7 +507,7 @@ describe("editor details (AC3, AC4)", () => {
     api.recurring.upsert.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { windowDays: "errors.field.outOfRange" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
     expect(await within(dialog).findByText("Está fuera del rango permitido")).toBeInTheDocument();
-    expect(api.recurring.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: "r-pay" }));
+    expect(api.recurring.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: "r-pay" }), expect.objectContaining({ id: "r-pay" }));
   });
 
   it.each([

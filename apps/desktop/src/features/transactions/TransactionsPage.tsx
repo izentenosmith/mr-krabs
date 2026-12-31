@@ -328,17 +328,19 @@ export function TransactionsPage({
 
   // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.
   const save = async (target: OpenDialog, input: NewTxInput, opened?: NewTxInput) =>
-    afterSave(target, target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input, opened) : await api.tx.create(input));
+    afterSave(target, input, target.mode === "edit" && target.detail ? await api.tx.update(target.detail.id, input, opened) : await api.tx.create(input));
   const saveDetails = async (target: OpenDialog, input: TxEditDetailsInput, opened: TxEditDetailsInput) =>
-    afterSave(target, await api.tx.editDetails(input, opened));
+    afterSave(target, input, await api.tx.editDetails(input, opened));
 
-  const afterSave = (target: OpenDialog, saved: TxDetailDto) => {
+  const afterSave = (target: OpenDialog, sent: NewTxInput | TxEditDetailsInput, saved: TxDetailDto) => {
     close(target.key, true);
     focusAfter.arm(saved.id, focusNuevo);
     void refresh();
     ruleOffer.withdraw();
     const before = target.mode === "edit" ? target.detail?.categoryId : undefined;
-    if (before && saved.categoryId && saved.categoryId !== before) {
+    // Not one that changed meanwhile and the person left alone.
+    const isChosen = "categoryId" in sent && sent.categoryId === saved.categoryId;
+    if (before && saved.categoryId && saved.categoryId !== before && isChosen) {
       const name =
         categoryName(trees.expense.data ?? [], saved.categoryId) ?? categoryName(trees.income.data ?? [], saved.categoryId);
       void ruleOffer.offer(saved.id, name ?? t("tx.unknownCategory"));

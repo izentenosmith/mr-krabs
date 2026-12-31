@@ -9,7 +9,6 @@ import {
   ApiError,
   type OccurrenceDto,
   type RecurringRuleDto,
-  type RecurringRuleInput,
   type RecurringSuggestionDto,
 } from "@mr-krabs/api-client";
 
@@ -232,11 +231,11 @@ export function RecurringPage() {
       opener,
     );
   };
-  const saveRule = async (input: RecurringRuleInput, opened?: RecurringRuleInput) => {
+  const saveRule = async (...sent: Parameters<typeof api.recurring.upsert>) => {
     if (!editor) return;
     const { source, opener } = editor;
     try {
-      const saved = await api.recurring.upsert(input, opened);
+      const saved = await api.recurring.upsert(...sent);
       setEditor(null);
       // Focus moves once the refetched list shows the result (R6); it rests on the opener meanwhile.
       await refreshRecurring();

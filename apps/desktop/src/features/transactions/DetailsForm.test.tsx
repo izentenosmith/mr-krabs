@@ -75,7 +75,10 @@ describe("an entry whose account is hidden", () => {
     expect(d.getByRole("button", { name: "Cancelar" })).toBeEnabled();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() =>
-      expect(onEditDetails).toHaveBeenCalledWith({ id: "sh1", date: "2026-12-20", description: "Feria", memo: "", categoryId: "c2" }),
+      expect(onEditDetails).toHaveBeenCalledWith(
+        { id: "sh1", date: "2026-12-20", description: "Feria", memo: "", categoryId: "c2" },
+        { id: "sh1", date: "2026-12-20", description: "Supermercado Prueba", memo: "", categoryId: "c1" },
+      ),
     );
   });
 
@@ -134,7 +137,10 @@ describe("an entry whose account is hidden", () => {
     type(d.getByLabelText("Fecha"), "2026-12-21");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() =>
-      expect(onEditDetails).toHaveBeenCalledWith({ id: "sh1", date: "2026-12-21", description: "Supermercado Prueba", memo: "", categoryId: "c1" }),
+      expect(onEditDetails).toHaveBeenCalledWith(
+        { id: "sh1", date: "2026-12-21", description: "Supermercado Prueba", memo: "", categoryId: "c1" },
+        { id: "sh1", date: "2026-12-20", description: "Supermercado Prueba", memo: "", categoryId: "c1" },
+      ),
     );
   });
 

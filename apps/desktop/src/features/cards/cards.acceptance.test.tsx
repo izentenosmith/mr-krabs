@@ -298,7 +298,10 @@ describe("U1 card fields and card page — acceptance", () => {
         dueDay: 5,
         linkedAccountId: "k3",
       }),
+      // As it was when the form opened (REQ-720).
+      expect.objectContaining({ kind: "credit_card", dueDay: 5 }),
     );
+    expect(api.account.update.mock.calls[0]![2]).not.toMatchObject({ statementDay: 25 });
   });
 
   it("account form: changing Tipo away from a card hides and clears the four fields; none is sent", async () => {

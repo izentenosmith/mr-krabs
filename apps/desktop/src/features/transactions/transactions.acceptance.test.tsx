@@ -405,17 +405,16 @@ describe("S7 transactions — acceptance", () => {
 
     fill(d, "Descripción", "Feria");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    await waitFor(() =>
-      expect(api.tx.update).toHaveBeenCalledWith("t1", {
-        type: "expense",
-        accountId: "a1",
-        categoryId: "c1",
-        amount: { amount: "$45.990", currency: "CLP" },
-        date: "2026-11-20",
-        description: "Feria",
-        memo: "nota previa",
-      }),
-    );
+    const opened = {
+      type: "expense",
+      accountId: "a1",
+      categoryId: "c1",
+      amount: { amount: "$45.990", currency: "CLP" },
+      date: "2026-11-20",
+      description: "Supermercado Prueba",
+      memo: "nota previa",
+    };
+    await waitFor(() => expect(api.tx.update).toHaveBeenCalledWith("t1", { ...opened, description: "Feria" }, opened));
     expect(api.tx.create).not.toHaveBeenCalled();
   });
 

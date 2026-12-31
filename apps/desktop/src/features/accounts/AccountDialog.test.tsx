@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+import { ApiError } from "@mr-krabs/api-client";
+
 import { account, detail } from "@/acceptance/harness";
-import { me } from "@/acceptance/m3-fixtures";
+import { me, partner } from "@/acceptance/m3-fixtures";
 
 import { AccountDialog } from "./AccountDialog";
 
@@ -170,5 +172,44 @@ describe("AccountDialog", () => {
       />,
     );
     expect(save).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("AccountDialog, what it opened with (REQ-720)", () => {
+  const of = (extra: Parameters<typeof account>[4]) =>
+    detail(account("a-1", "Cuenta Prueba", "checking", "$0", { scope: "personal", visibility: "shared_full", ownerMemberId: me.id, ...extra }), null);
+  const props = {
+    onOpenChange: vi.fn(),
+    onArchive: vi.fn(),
+    onUnarchive: vi.fn(),
+    people: { meId: me.id, members: [me, partner] },
+  };
+
+  it("the owner it opened with goes there, and in the input only once another is chosen (ledger F25)", async () => {
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError("INTERNAL", "x"));
+    render(<AccountDialog {...props} onSubmit={onSubmit} state={{ mode: "edit", status: "ready", detail: of({}) }} />);
+    const save = screen.getByRole("button", { name: "Guardar" });
+    fireEvent.click(save);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const [input, opened] = onSubmit.mock.lastCall!;
+    expect(input).not.toHaveProperty("ownerMemberId");
+    expect(opened).toEqual({ ...input, ownerMemberId: me.id });
+    await waitFor(() => expect(save).not.toHaveAttribute("aria-busy"));
+    fireEvent.change(screen.getByLabelText("Dueño"), { target: { value: partner.id } });
+    fireEvent.click(save);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit.mock.lastCall![0]).toMatchObject({ ownerMemberId: partner.id });
+    expect(onSubmit.mock.lastCall![1]).toEqual(opened);
+  });
+
+  it("an owner changed meanwhile isn't taken for one the person chose: a CONFLICT reads in general", async () => {
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError("CONFLICT", "x"));
+    const dialog = (now: ReturnType<typeof of>) => <AccountDialog {...props} onSubmit={onSubmit} state={{ mode: "edit", status: "ready", detail: now }} />;
+    const { rerender } = render(dialog(of({})));
+    rerender(dialog(of({ ownerMemberId: partner.id })));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Esto entra en conflicto con datos existentes.");
+    expect(onSubmit.mock.lastCall![0]).not.toHaveProperty("ownerMemberId");
+    expect(onSubmit.mock.lastCall![1]).toMatchObject({ ownerMemberId: me.id });
   });
 });

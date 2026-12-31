@@ -237,7 +237,7 @@ describe("TxDialog", () => {
     expect(d.getByLabelText("Categoría")).toHaveValue("c1");
     expect(d.getByRole("option", { name: "Categoría actual" })).toBeInTheDocument();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "c1" })));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "c1" }), expect.objectContaining({ categoryId: "c1" })));
   });
 
   it("an edit whose category is no longer offered says so when the dialog opens (X-13 F11)", () => {
@@ -316,7 +316,7 @@ describe("M1 follow-ups in the dialog (X-14)", () => {
     expect(d.getByLabelText("Categoría")).toHaveValue("c1");
     expect(d.getByRole("option", { name: "Supermercado" })).toHaveProperty("selected", true);
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "c1" })));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "c1" }), expect.objectContaining({ categoryId: "c1" })));
   });
 
   it("#31 F22: a save whose account isn't listed is stopped at the account field, never sent with currency \"\"", async () => {
