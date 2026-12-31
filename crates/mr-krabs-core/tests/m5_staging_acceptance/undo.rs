@@ -17,7 +17,7 @@ impl Env {
         self.ok("import_undo_preview", json!({ "id": batch["id"] }))
     }
     /// Undoes an import with a preview just asked for, and gives that preview.
-    fn undo(&mut self, batch: &Value) -> Value {
+    pub(super) fn undo(&mut self, batch: &Value) -> Value {
         let preview = self.preview(batch);
         let answer = self.ok("import_undo", with(&preview));
         assert_eq!(answer["type"], "undone", "{answer}");
@@ -29,7 +29,7 @@ impl Env {
         preview
     }
     /// A review of `csv` with every line new, in one category, committed.
-    fn recorded(&mut self, name: &str, account: &str, csv: &str) -> Value {
+    pub(super) fn recorded(&mut self, name: &str, account: &str, csv: &str) -> Value {
         let batch = self.stage_csv(name, account, csv);
         let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
         let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
@@ -987,9 +987,28 @@ fn after_undo_no_transaction_comes_back_alone() {
     env.undo(&bought);
     for id in [kept, gone, purchase] {
         assert!(id.is_string());
+        let before = env.ledger();
         let refused = env.refused("tx_restore", json!({ "id": id }));
         assert_eq!(refused.code, ErrorCode::Conflict);
+        assert_eq!(env.ledger(), before);
     }
+}
+
+/// It was there before the import that joined it, so it is the user's again.
+#[test]
+fn after_undo_a_transaction_that_was_there_can_still_be_deleted_and_restored() {
+    let mut env = Env::new("after-joined");
+    let by_hand = env.spend("checking", "2026-11-10", "KIOSCO", 5_000);
+    env.sql("UPDATE posting SET status = 'pending' WHERE account_id IS NOT NULL");
+    let batch = env.stage_csv("nov.csv", "checking", KIOSK);
+    env.choose(&batch, 2, json!({ "type": "merge", "entryId": by_hand }));
+    env.record(&batch);
+    env.undo(&batch);
+    env.delete(&json!(by_hand));
+    let refused = env.refused("account_update", opening(&env, "checking", 900_000));
+    assert_eq!(field_of(&refused), ["openingBalance.amount"]);
+    env.ok("tx_restore", json!({ "id": by_hand }));
+    assert_eq!(env.balance("checking"), "-5000");
 }
 
 // ───────────────────────────── what stops it or is warned about ─────────────────────────────

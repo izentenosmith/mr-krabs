@@ -228,3 +228,23 @@ fn a_deleted_transaction_counts_unless_its_import_was_undone() {
     set("UPDATE journal_entry SET deleted = 1, import_batch_id = NULL WHERE id = 'e1'");
     assert!(counts(None));
 }
+
+/// Its undo takes back what it moved, so nobody else changes it before.
+#[test]
+fn an_opening_balance_that_a_standing_import_moved_is_fixed() {
+    let s = store();
+    let set = |sql: &str| s.connection().execute_batch(sql).unwrap();
+    let is_fixed = |id| s.account_has_transactions_outside(id, None).unwrap();
+    set(
+        "INSERT INTO account (id,name,kind,currency_code,scope,visibility,hlc,hlc_device)
+             VALUES ('other','Otra','checking','CLP','household','shared_full',1,'a')",
+    );
+    assert!(!is_fixed("other"));
+    set(
+        "INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,old_json,new_json)
+             VALUES ('b2',9,9,'account','other','updated','opening_minor','0','5')",
+    );
+    assert!(is_fixed("other"));
+    set("UPDATE import_batch SET status = 'reverted' WHERE id = 'b2'");
+    assert!(!is_fixed("other"));
+}

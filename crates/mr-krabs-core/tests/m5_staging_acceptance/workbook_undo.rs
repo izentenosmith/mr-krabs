@@ -6,7 +6,7 @@ use pretty_assertions::{assert_eq, assert_ne};
 
 use super::undo::{opening, with};
 use super::workbook::{MARKET, SALARY, all_labels};
-use super::workbook_commit::coming;
+use super::workbook_commit::{coming, first_salary};
 use super::*;
 
 impl Env {
@@ -281,9 +281,35 @@ fn after_undo_of_a_workbook_its_opening_balance_can_be_changed() {
     assert_eq!(field_of(&refused), ["openingBalance.amount"]);
     env.undo_workbook(&book);
     assert_eq!(env.held("wallet"), before);
+    let one = "SELECT id FROM journal_entry WHERE import_batch_id IS NOT NULL ORDER BY id LIMIT 1";
+    let after = env.ledger();
+    let refused = env.refused("tx_restore", json!({ "id": env.lines(one)[0] }));
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(env.ledger(), after);
     env.ok("account_update", change);
     let changed = (600_000, Some((600_000, "2026-10-01".to_owned())));
     assert_eq!(env.held("wallet"), changed);
+}
+
+/// The only transaction there is of a statement that was undone, but the workbook that counted it
+/// still stands: its own undo takes back what it moved, so nothing else changes it before (DEC-509).
+#[test]
+fn after_undo_a_workbook_that_stands_still_fixes_the_opening_balance_it_moved() {
+    let mut env = Env::new("wb-after-both");
+    let line = format!("05/01/2026;A MI OTRA CUENTA;-{}", first_salary());
+    let csv = format!("Fecha;Detalle;Monto\n{line}\n");
+    let statement = env.recorded("enero.csv", "checking", &csv);
+    let entry = text(&env.rows(&statement)[0]["matchedEntryId"]);
+    let book = env.converting_one(&entry, "2026-01-05");
+    env.record(&book["batch"]);
+    env.undo(&statement);
+    let change = opening(&env, "savings", 600_000);
+    let refused = env.refused("account_update", change.clone());
+    assert_eq!(field_of(&refused), ["openingBalance.amount"]);
+    env.undo_workbook(&book);
+    assert_eq!(env.held("savings"), (0, None));
+    env.ok("account_update", change);
+    assert_eq!(env.held("savings").0, 600_000);
 }
 
 /// A backup brings the import back with its opening balance, and it can still be undone.
