@@ -8,10 +8,11 @@
 //! Records of kind 2 are pairing's. Its first messages are not frames, nor all encrypted: see
 //! `proof.rs`.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::io::Read;
 
-use crate::{Limits, NetError};
+use crate::{Farewell, JoinWord, Limits, NetError, Stop};
 
 const RECORD_HEADER: usize = 3;
 const FRAME_HEADER: usize = 13;
@@ -20,7 +21,8 @@ pub(crate) const TAG: usize = 16;
 /// The largest plaintext in a record: Noise messages end at 65,535 bytes.
 const FULL: usize = 65_535 - TAG;
 
-/// One message between the Macs. The bytes are the sync engine's, never read here.
+/// One message between the Macs. The bytes are the sync engine's, never read here. Which may come
+/// when is the caller's to check (docs/05).
 #[derive(Clone, PartialEq, Eq)]
 pub enum Frame {
     Hello(Vec<u8>),
@@ -30,6 +32,14 @@ pub enum Frame {
         remaining: u64,
     },
     Receipt(Vec<u8>),
+    /// There is nothing more to send for what the other Mac said last that it has.
+    NothingMore,
+    Stopped(Stop),
+    /// The last one of whoever sends it.
+    Closing(Farewell),
+    Word(JoinWord),
+    /// What the word says is stored.
+    Heard(JoinWord),
 }
 
 impl fmt::Debug for Frame {
@@ -41,6 +51,11 @@ impl fmt::Debug for Frame {
                 write!(f, "Batch({} bytes, {remaining} remaining)", bytes.len())
             }
             Self::Receipt(bytes) => write!(f, "Receipt({} bytes)", bytes.len()),
+            Self::NothingMore => f.write_str("NothingMore"),
+            Self::Stopped(stop) => write!(f, "Stopped({stop:?})"),
+            Self::Closing(why) => write!(f, "Closing({why:?})"),
+            Self::Word(word) => write!(f, "Word({word:?})"),
+            Self::Heard(word) => write!(f, "Heard({word:?})"),
         }
     }
 }
@@ -68,13 +83,28 @@ enum Kind {
     Refused = 5,
     Confirmed = 6,
     Accepted = 7,
+    NothingMore = 8,
+    Stopped = 9,
+    Closing = 10,
+    Word = 11,
+    Heard = 12,
 }
 
 impl Kind {
     /// The kind this byte says, if it may come at this stage.
     fn of(byte: u8, stage: Stage) -> Option<Self> {
         let kinds: &[Self] = if stage == Stage::Session {
-            &[Self::Hello, Self::Batch, Self::Receipt, Self::Ping]
+            &[
+                Self::Hello,
+                Self::Batch,
+                Self::Receipt,
+                Self::Ping,
+                Self::NothingMore,
+                Self::Stopped,
+                Self::Closing,
+                Self::Word,
+                Self::Heard,
+            ]
         } else {
             &[Self::Ping, Self::Refused, Self::Confirmed, Self::Accepted]
         };
@@ -85,8 +115,8 @@ impl Kind {
     fn len(self) -> Option<usize> {
         match self {
             Self::Hello | Self::Batch | Self::Receipt => None,
-            Self::Refused => Some(1),
-            Self::Ping | Self::Confirmed | Self::Accepted => Some(0),
+            Self::Refused | Self::Stopped | Self::Closing | Self::Word | Self::Heard => Some(1),
+            Self::Ping | Self::Confirmed | Self::Accepted | Self::NothingMore => Some(0),
         }
     }
 
@@ -95,22 +125,31 @@ impl Kind {
         match self {
             Self::Hello | Self::Receipt => limits.small_body,
             Self::Batch => limits.batch_body,
-            Self::Refused => 1,
-            Self::Ping | Self::Confirmed | Self::Accepted => 0,
+            Self::Refused | Self::Stopped | Self::Closing | Self::Word | Self::Heard => 1,
+            Self::Ping | Self::Confirmed | Self::Accepted | Self::NothingMore => 0,
         }
     }
 }
 
 impl Message {
-    fn parts(&self) -> (Kind, u64, &[u8]) {
+    fn parts(&self) -> (Kind, u64, Cow<'_, [u8]>) {
+        let byte = |byte: u8| Cow::Owned(vec![byte]);
+        let none = Cow::Borrowed(&[][..]);
         match self {
-            Self::Frame(Frame::Hello(bytes)) => (Kind::Hello, 0, bytes),
-            Self::Frame(Frame::Batch { bytes, remaining }) => (Kind::Batch, *remaining, bytes),
-            Self::Frame(Frame::Receipt(bytes)) => (Kind::Receipt, 0, bytes),
-            Self::Ping => (Kind::Ping, 0, &[]),
-            Self::Refused(reason) => (Kind::Refused, 0, std::slice::from_ref(reason)),
-            Self::Confirmed => (Kind::Confirmed, 0, &[]),
-            Self::Accepted => (Kind::Accepted, 0, &[]),
+            Self::Frame(Frame::Hello(bytes)) => (Kind::Hello, 0, bytes.into()),
+            Self::Frame(Frame::Batch { bytes, remaining }) => {
+                (Kind::Batch, *remaining, bytes.into())
+            }
+            Self::Frame(Frame::Receipt(bytes)) => (Kind::Receipt, 0, bytes.into()),
+            Self::Frame(Frame::NothingMore) => (Kind::NothingMore, 0, none),
+            Self::Frame(Frame::Stopped(stop)) => (Kind::Stopped, 0, byte(*stop as u8)),
+            Self::Frame(Frame::Closing(why)) => (Kind::Closing, 0, byte(*why as u8)),
+            Self::Frame(Frame::Word(word)) => (Kind::Word, 0, byte(*word as u8)),
+            Self::Frame(Frame::Heard(word)) => (Kind::Heard, 0, byte(*word as u8)),
+            Self::Ping => (Kind::Ping, 0, none),
+            Self::Refused(reason) => (Kind::Refused, 0, byte(*reason)),
+            Self::Confirmed => (Kind::Confirmed, 0, none),
+            Self::Accepted => (Kind::Accepted, 0, none),
         }
     }
 
@@ -265,6 +304,11 @@ impl FrameDecoder {
             Kind::Refused => Message::Refused(*bytes.first().ok_or(NetError::Malformed)?),
             Kind::Confirmed => Message::Confirmed,
             Kind::Accepted => Message::Accepted,
+            Kind::NothingMore => Message::Frame(Frame::NothingMore),
+            Kind::Stopped => Message::Frame(Frame::Stopped(Stop::read(&bytes)?)),
+            Kind::Closing => Message::Frame(Frame::Closing(Farewell::read(&bytes)?)),
+            Kind::Word => Message::Frame(Frame::Word(JoinWord::read(&bytes)?)),
+            Kind::Heard => Message::Frame(Frame::Heard(JoinWord::read(&bytes)?)),
         }))
     }
 
