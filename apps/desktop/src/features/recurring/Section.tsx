@@ -22,7 +22,12 @@ export function Section({
     <section ref={ref} aria-label={label} aria-busy={busy || undefined} className="bg-card flex min-w-0 flex-col gap-3 rounded-lg border p-4">
       <h2 className="text-base font-semibold">
         {title}
-        {aside && <span className="text-muted-foreground ml-2 text-sm font-normal">{aside}</span>}
+        {aside && (
+          <>
+            {" "}
+            <span className="text-muted-foreground text-sm font-normal">{aside}</span>
+          </>
+        )}
       </h2>
       {children}
     </section>

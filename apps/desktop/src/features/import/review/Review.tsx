@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
@@ -17,9 +17,11 @@ import { rulesQuery, useRuleData } from "@/features/rules/queries";
 import { ruleStartOf, type RuleStart } from "@/features/rules/ruleForm";
 import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { focusPressed } from "@/lib/focusPressed";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
+import { bookChangesKey, workbookQuery } from "../queries";
 import { QueryNote } from "../QueryNote";
 import { RetryArea } from "../RetryArea";
 import { AccountDialog } from "./AccountDialog";
@@ -46,7 +48,7 @@ const only = (row: ImportRowDto): ImportRowSelection => ({ type: "ids", ids: [ro
 type OpenDialog = { type: "row"; row: ImportRowDto; isNext: boolean; asked?: ImportAskedAgainDto } | { type: "rule"; start: RuleStart } | { type: "share"; rows: ImportRowDto[]; selected: ImportRowSelection; isFromMenu?: boolean } | { type: "category" } | { type: "account"; accountId: string; refusal?: ApiError };
 
 /**
- * One statement's review, loaded and still open: everything under its title (pages/importar.md). Its
+ * One review, loaded and still open: everything under its title (pages/importar.md). Its
  * primary goes in the page's header, which is there before the review is: `primarySlot`. `review` read it.
  */
 export function Review({ batch, review, filter, primarySlot, isCovered }: { batch: ImportBatchDto; review: UseQueryResult<ImportBatchDto>; filter: ImportFilter; primarySlot: HTMLElement; /** A dialog of the page is open over it. */ isCovered: boolean }) {
@@ -58,7 +60,8 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
   const running = useRunningImport();
   const { accounts, names, queries } = useRuleData();
   const accountList = queries[0]!;
-  const words = useRowWords(names);
+  const words = useRowWords(names, batch);
+  const isWorkbook = batch.kind === "workbook";
   const account = accounts.find((a) => a.id === batch.accountId);
 
   const total = batch.counts[filter];
@@ -128,8 +131,10 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     setSelection((s) => without(s, before.ids.filter((row) => !now.has(row))));
   }, [rows, filter]);
 
-  // A change that leaves the filter empty takes the row, and the table, that had focus.
+  const isBookChanging = useIsMutating({ mutationKey: bookChangesKey(batchId) }) > 0;
+  // A change that leaves the filter empty takes the row, and the table, that had focus: also one made on the workbook's page.
   useEffect(() => {
+    if (isBookChanging) hasChanged.current = true;
     if (!hasChanged.current || query.isFetching) return;
     hasChanged.current = false;
     if (rows.length === 0 && document.activeElement === document.body && !dialog) focusPrimary();
@@ -305,21 +310,30 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     else primary.current?.focus();
   }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each refusal
 
-  // What is on screen and couldn't be read again: it may be old by now.
-  const unknowns = useQuery(unknownQuery(batchId));
-  const stale = [review, query, unknowns].filter((q) => q.isError && q.data !== undefined && !(q === query && query.isFetchNextPageError));
+  // What is on screen and couldn't be read again: it may be old by now. And the balances, which nothing else says are missing.
+  const unknowns = useQuery({ ...unknownQuery(batchId), enabled: !isWorkbook }); // its page matches every name
+  const tellsAmounts = batch.warnings.some((w) => w.code === "opening_balance_changes" && w.accountIds.length === 1);
+  const book = useQuery({ ...workbookQuery(batchId), enabled: tellsAmounts });
+  const stale = [review, query, unknowns, ...(tellsAmounts ? [book] : [])].filter((q) => q.isError && (q.data !== undefined || q === book) && !(q === query && query.isFetchNextPageError));
 
-  const ids = { stale: `${id}-stale`, left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account` };
+  const ids = { stale: `${id}-stale`, left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account`, empty: `${id}-empty` };
   const { unresolved } = batch.counts;
   const isMissing = query.isError && query.data === undefined && isNotImplemented(query.error);
-  const waits = lock.locked || isMissing || !account || review.isError; // Commit names the account it writes to
-  const isStopped = unresolved > 0 || isArchived || !batch.canCommit;
-  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, review.isError && ids.stale, !account && ids.account, unresolved > 0 && ids.left, ...archived.map((accountId) => archivedNotice(ids.archived, accountId))];
+  // The last change of its page is still being saved: what is recorded is what that leaves.
+  const waits = lock.locked || isBookChanging || isMissing || (!account && !isWorkbook) || review.isError; // Commit names the account it writes to
+  /** No month ticked, or nothing to import in them: the workbook's page is the way out. */
+  const isEmpty = isWorkbook && batch.counts.all === 0;
+  const isStopped = unresolved > 0 || isArchived || isEmpty || !batch.canCommit;
+  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, review.isError && ids.stale, !account && !isWorkbook && ids.account, isEmpty && ids.empty, unresolved > 0 && ids.left, ...archived.map((accountId) => archivedNotice(ids.archived, accountId))];
   const press = () => {
     if (waits) return;
     if (unresolved > 0) void goToUnresolved();
     else if (isArchived) focusArchived();
-    else if (batch.canCommit) commit();
+    else if (isEmpty) change.current?.focus();
+    else if (batch.canCommit) {
+      focusPressed(primary.current!);
+      commit();
+    }
   };
 
   const isOwn = running.batchId === batchId;
@@ -342,6 +356,12 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
       return (
         <p aria-busy className="text-muted-foreground text-sm">
           {t("shell.loading")}
+        </p>
+      );
+    if (isEmpty)
+      return (
+        <p id={ids.empty} className="text-muted-foreground text-sm">
+          {t("import.review.emptyBook")}
         </p>
       );
     if (rows.length === 0 && missing === 0)
@@ -373,6 +393,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     );
   };
 
+  const seeBook = () => void navigate({ to: "/import/$batchId/workbook", params: { batchId }, state: { isFromReview: true } });
   const focusBack = () => {
     if (table.current && returnTo.current) table.current.focus(returnTo.current);
     else focusPrimary();
@@ -393,11 +414,11 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
       {createPortal(
         <PrimaryButton
           ref={primary}
-          account={account?.name ?? ""}
+          account={isWorkbook ? undefined : (account?.name ?? "")}
           transactions={batch.transactionCount}
           unresolved={unresolved}
           isStopped={isStopped || waits}
-          isBusy={isOwn && running.isCommitting}
+          isBusy={(isOwn && running.isCommitting) || isBookChanging}
           aria-describedby={reasons.filter(Boolean).join(" ") || undefined}
           onClick={press}
         />,
@@ -409,7 +430,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
         leftId={ids.left}
         lock={lock}
         change={change}
-        onChange={() => setDialog({ type: "account", accountId: batch.accountId ?? "" })}
+        onChange={() => (isWorkbook ? seeBook() : setDialog({ type: "account", accountId: batch.accountId ?? "" }))}
       />
       <QueryNote query={accountList} id={ids.account} primary={primary} />
       {refusal && (
@@ -417,9 +438,11 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
           <p>{commitRefusalText(t, refusal)}</p>
         </ErrorAlert>
       )}
-      <StaleNote queries={stale} id={ids.stale} primary={primary} />
+      <StaleNote queries={stale} isBusy={tellsAmounts && book.isFetching} id={ids.stale} primary={primary} />
       <Notices
         batch={batch}
+        balances={book.data?.balances}
+        isReadingBalances={book.isFetching}
         names={names}
         archivedId={ids.archived}
         isBusy={isSaving}
@@ -429,21 +452,24 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
           goTo(rowIds, "all", focusGuard());
           setSelection(picked("all", rowIds));
         }}
+        onSeeBook={seeBook}
       />
-      <UnknownPanel
-        batchId={batchId}
-        profileId={batch.profileId}
-        lock={lock}
-        resolve={async (...name) => {
-          try {
-            return (await changes.resolve(...name)) !== null;
-          } catch (raw) {
-            failedToast(raw);
-            return false;
-          }
-        }}
-        focusFilters={focusFilters}
-      />
+      {!isWorkbook && (
+        <UnknownPanel
+          batchId={batchId}
+          profileId={batch.profileId}
+          lock={lock}
+          resolve={async (...name) => {
+            try {
+              return (await changes.resolve(...name)) !== null;
+            } catch (raw) {
+              failedToast(raw);
+              return false;
+            }
+          }}
+          focusFilters={focusFilters}
+        />
+      )}
       <div ref={filters} className="flex min-h-9 shrink-0 items-center">
         {selected === 0 ? (
           <Filters filter={filter} counts={batch.counts} lock={whileRunning} onFilter={show} />
@@ -472,6 +498,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
       {dialog?.type === "row" && (
         <RowDialog
           row={dialog.row}
+          isWorkbook={isWorkbook}
           isNext={dialog.isNext}
           asked={dialog.asked}
           hasNext={unresolved > (dialog.row.decision === "pending" ? 1 : 0)}

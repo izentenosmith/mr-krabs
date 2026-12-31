@@ -420,6 +420,7 @@ function PassphraseDialog({
     // While a write runs the dialog cannot be closed: Esc, the overlay and Cancelar do nothing (R4).
     <Dialog open onOpenChange={(open) => busy || open || onCancel()}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         role={alert ? "alertdialog" : "dialog"}
         {...(description ? {} : { "aria-describedby": undefined })}

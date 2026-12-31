@@ -14,7 +14,7 @@ import {
   type CategoryNodeDto,
 } from "@mr-krabs/api-client";
 
-import { ErrorAlert } from "@/components/ErrorAlert";
+import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
@@ -290,8 +290,16 @@ export function CategoriesPage() {
     await refreshThenFocus(input.id, input.id, forKind);
   };
 
+  // Undoing an archive adds rows above the focused one: it is brought back into view.
+  const revealFocused = useRef(false);
+  useEffect(() => {
+    if (!revealFocused.current) return;
+    revealFocused.current = false;
+    document.activeElement?.closest("[role=treegrid] [role=row]")?.scrollIntoView?.({ block: "nearest" });
+  }, [rows]);
   const setArchived = async (id: string, archived: boolean) => {
     await api.category.archive({ id, archived });
+    revealFocused.current = true;
     await refresh();
   };
 
@@ -375,16 +383,12 @@ export function CategoriesPage() {
           ) : tree.isPending ? (
             <p className="text-muted-foreground p-3 text-sm">{t("shell.loading")}</p>
           ) : tree.isError && !tree.data ? (
-            <div className="flex flex-col items-start gap-3 p-3">
-              <ErrorAlert>
-                <p>{t(errorCopyKey(ApiError.from(tree.error).code))}</p>
-              </ErrorAlert>
-              <Button variant="outline" onClick={() => void tree.refetch()}>
-                {t("shell.retry")}
-              </Button>
+            <div className="p-3">
+              <LoadError focusTitle error={tree.error} onRetry={() => void tree.refetch()} />
             </div>
           ) : rows.length === 0 ? (
             <StateBlock
+              className="border-0"
               icon={Inbox}
               title={t(kind === "income" ? "categories.emptyIncome" : "categories.emptyExpense")}
               body=""

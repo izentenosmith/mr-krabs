@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use mrk_domain::OpeningBalance;
 use mrk_store::{
     AccountRow, EntryRow, EntryShareRow, ImportBatchRow, ImportChangeRow, LaterJoinRow, PostingRow,
     Visibility,
@@ -13,6 +14,7 @@ use crate::api::{
     ImportStatus, ImportStep, ImportUndoDto, ImportUndoInput, ImportUndoPreviewDto, LaterMergeDto,
     LegStatus, UndoBlockReason, UndoBlockerDto, UnpaidRecurringDto,
 };
+use crate::import_opening::{ACCOUNT, OpeningUndo};
 use crate::recurring::RuleWrite;
 use crate::support::wire;
 use crate::transactions::SETTLEMENT;
@@ -26,6 +28,8 @@ struct Undo {
     /// What it changed, as it goes back.
     restored: Vec<(Tx, Visibility)>,
     unpaid: Vec<RuleWrite>,
+    /// The opening balances that a workbook moved.
+    openings: Vec<OpeningUndo>,
     /// Of the import's record, by its account as it is now.
     vis: Visibility,
 }
@@ -59,6 +63,8 @@ impl App {
             let message = "a transaction keeps the import from being undone";
             return Err(ApiError::new(ErrorCode::Conflict, message));
         }
+        // One that only its owner corrects now (DEC-759), with no transaction left to say so.
+        self.ensure_open_to_me(undo.openings.iter().map(|o| o.account_id.as_str()))?;
         let total = u32::try_from(undo.created.len() + undo.restored.len()).ok();
         let run = self.imports.begin(ImportStep::Undoing, total);
         self.store.write(|w| {
@@ -79,6 +85,9 @@ impl App {
             for item in &undo.unpaid {
                 w.update_recurring_rule(&item.rule, item.vis)?;
             }
+            for opening in &undo.openings {
+                self.set_opening(w, &opening.account_id, opening.after)?;
+            }
             self.ensure_balances(false)?;
             let now = format!("{:.6}", jiff::Timestamp::now());
             w.revert_import_batch(id, &now, undo.vis)?;
@@ -97,6 +106,10 @@ impl App {
         let (items, changes): (Vec<_>, Vec<_>) = changes
             .into_iter()
             .partition(|c| c.entity == "recurring_rule");
+        let (openings, changes): (Vec<_>, Vec<_>) =
+            changes.into_iter().partition(|c| c.entity == ACCOUNT);
+        let mut openings = self.opening_undos(&batch.id, &openings)?;
+        openings.retain(|o| o.before != o.after);
 
         let created = self.txs(self.store.entries_of_import(&batch.id)?)?;
         let created_ids = ids_of(&created);
@@ -144,7 +157,7 @@ impl App {
             deleted_count: count(created.len())?,
             edited_count: count(created.iter().filter(|t| edited.contains(t.id())).count())?,
             restored_count: count(restored.len())?,
-            opening_balance_count: 0,
+            opening_balance_count: count(openings.len())?,
             unpaid_recurring: UnpaidRecurringDto {
                 count: count(unpaid.len())?,
                 names: unpaid.iter().map(|i| i.rule.name.clone()).collect(),
@@ -155,12 +168,17 @@ impl App {
         };
         // Everything the undo depends on: what it shows, what it writes, and the last change to
         // each transaction.
+        let opening = |o: Option<OpeningBalance>| o.map(|o| (o.amount.minor, o.date.to_string()));
+        let moved = openings.iter();
+        let moved = moved.map(|o| (&o.account_id, opening(o.before), opening(o.after)));
+        let moved: Vec<_> = moved.collect();
         let stamps: Vec<_> = stamps.iter().map(|s| (&s.entry_id, s.hlc)).collect();
         let legs = restored.iter().flat_map(|tx| &tx.legs);
         let legs: Vec<_> = legs
             .map(|l| (&l.id, &l.account_id, &l.category_id, &l.status))
             .collect();
-        let whole = serde_json::to_vec(&(&preview, stamps, legs)).map_err(ApiError::internal)?;
+        let whole =
+            serde_json::to_vec(&(&preview, stamps, legs, moved)).map_err(ApiError::internal)?;
         preview.token = format!("{:x}", Sha256::digest(whole));
 
         // What goes back leaves an account at most, so it is as private as it is now.
@@ -187,6 +205,7 @@ impl App {
             created,
             restored,
             unpaid,
+            openings,
             vis,
         })
     }
@@ -303,7 +322,10 @@ impl App {
             if tx.legs.iter().any(|l| l.status == reconciled) {
                 blockers.push(block(UndoBlockReason::Reconciled, None));
             }
-            if tx.legs.iter().any(|l| l.leg == "hidden") {
+            // Also one that only its owner corrects now (DEC-759).
+            let accounts = tx.legs.iter().filter_map(|l| l.account_id.as_deref());
+            let is_open = self.ensure_open_to_me(accounts).is_ok();
+            if !is_open || tx.legs.iter().any(|l| l.leg == "hidden") {
                 blockers.push(block(UndoBlockReason::AccountHidden, None));
             }
             for friend in friends.get(tx.id()).into_iter().flatten() {
@@ -342,7 +364,8 @@ impl Tx {
         let reconciled = Some(wire(LegStatus::Reconciled));
         let mut tx = self.clone();
         for c in unit {
-            let (old, new) = (value(&c.old_json)?, value(&c.new_json)?);
+            let (old, new): (Option<String>, Option<String>) =
+                (value(&c.old_json)?, value(&c.new_json)?);
             let field = if c.entity == "journal_entry" {
                 match c.field.as_str() {
                     "attributed_member_id" => &mut tx.entry.attributed_member_id,
@@ -389,12 +412,12 @@ fn count(n: usize) -> Result<u32, ApiError> {
     u32::try_from(n).map_err(ApiError::internal)
 }
 
-fn value(json: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn value<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, ApiError> {
     serde_json::from_str(json).map_err(|_| unknown_change())
 }
 
 /// Nothing is undone by halves, so what isn't known stops the undo.
-fn unknown_change() -> ApiError {
+pub(crate) fn unknown_change() -> ApiError {
     ApiError::internal("an import changed something its undo doesn't know")
 }
 

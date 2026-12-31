@@ -43,7 +43,7 @@ export function IgnoredSection() {
   };
 
   return (
-    <SectionCard queries={[ignored, ...data.queries]}>
+    <SectionCard focusTitle queries={[ignored, ...data.queries]}>
       {() =>
         !ignored.data?.length ? (
           <EmptyLine>{t("rules.ignored.empty")}</EmptyLine>

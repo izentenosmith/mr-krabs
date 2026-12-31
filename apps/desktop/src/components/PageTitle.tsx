@@ -7,8 +7,8 @@ import { cn } from "@/lib/utils";
 const TITLE_ATTR = "data-page-title";
 
 /** MASTER §7.3 R11 d: focus the shown page's title (no ring, M2/DEC-66). */
-export function focusPageTitle() {
-  document.querySelector<HTMLElement>(`[${TITLE_ATTR}]`)?.focus();
+export function focusPageTitle(options?: FocusOptions) {
+  document.querySelector<HTMLElement>(`[${TITLE_ATTR}]`)?.focus(options);
 }
 
 /**

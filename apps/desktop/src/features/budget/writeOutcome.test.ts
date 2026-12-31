@@ -2,7 +2,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { copiedMessage, writeFailure } from "./writeOutcome";
+import { copiedMessage, planFailure, writeFailure } from "./writeOutcome";
 
 const t = i18n.t.bind(i18n);
 
@@ -15,6 +15,13 @@ describe("writeFailure: how a failed budget write shows (pages/budget.md, MASTER
   it("VALIDATION on another field still shows that field's copy", () => {
     const e = new ApiError("VALIDATION", "x", { categoryId: "errors.field.archived" });
     expect(writeFailure(e, t)).toEqual({ kind: "invalid", message: "Está archivada; elige otra opción" });
+  });
+
+  it("a plan raised on an archived category says what to do there, in both languages; other refusals as above (DEC-1071)", () => {
+    const e = new ApiError("VALIDATION", "x", { categoryId: "errors.field.archived" });
+    expect(planFailure(e, t)).toEqual({ kind: "invalid", message: "Está archivada; reactívala para subir su plan." });
+    expect(planFailure(e, i18n.getFixedT("en"))).toEqual({ kind: "invalid", message: "It's archived; reactivate it to raise its plan." });
+    expect(planFailure(new ApiError("VALIDATION", "x", { amount: "errors.field.invalidAmount" }), t)).toEqual({ kind: "invalid", message: "Monto no válido" });
   });
 
   it("VALIDATION with no fields, or an unknown key → generic copy, never the raw key", () => {

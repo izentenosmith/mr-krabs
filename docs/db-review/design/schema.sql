@@ -1,6 +1,6 @@
 -- Mr Krabs · TARGET schema: what the database is after the latest migration (not a migration itself)
 -- Design: docs/db-review/design/design.md  ·  Audit: docs/db-review/analysis/
--- Engine: SQLite 3.45+ (rusqlite 0.37 bundled). First written 2026-11-21. Mode: target state, full script.
+-- Engine: SQLite 3.45+ (rusqlite 0.44 bundled). First written 2026-11-21. Mode: target state, full script.
 -- Every PR with a migration updates this file; the test `migrated_schema_matches_accepted_design` in
 -- crates/mrk-store/src/lib.rs fails when the two differ. Applied migrations are never edited (forward-only).
 -- Rules unchanged from 0001: storage + integrity only (ADR-0002), INTEGER minor units, UUID TEXT ids,
@@ -118,6 +118,8 @@ CREATE TABLE account (
     system_role TEXT CHECK (system_role IS NULL OR system_role = 'receivable'),
     -- M5 (DEC-550): how its imported purchases arrive shared, `mode` and `parts` as typed.
     usual_split_json TEXT,
+    -- M7 (DEC-766): who created it, and so who can make it somebody's. Written once.
+    created_by_member_id TEXT REFERENCES member(id),
     UNIQUE (id, currency_code),                                                -- [D-04] target of composite FKs
     CHECK ((scope = 'personal' AND owner_member_id IS NOT NULL) OR (scope = 'household' AND owner_member_id IS NULL)),
     CHECK (visibility = 'shared_full' OR scope = 'personal'),

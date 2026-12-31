@@ -56,6 +56,7 @@ export function DeleteCategoryDialog({ node, targets, onOpenChange, onSubmit }: 
   return (
     <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
       <DialogContent
+        saving={formState.isSubmitting}
         showCloseButton={false}
         onOpenAutoFocus={(e) => {
           e.preventDefault();

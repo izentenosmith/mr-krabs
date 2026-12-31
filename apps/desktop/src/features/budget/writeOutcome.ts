@@ -20,6 +20,12 @@ export function writeFailure(raw: unknown, t: TFunction): WriteFailure {
   return { kind: "error", message: t(errorCopyKey(error.code)) };
 }
 
+/** As above for a plan's amount: an archived category's can't be raised, and its cell has no other to choose. */
+export function planFailure(raw: unknown, t: TFunction): WriteFailure {
+  const isArchived = Object.values(ApiError.from(raw).fields ?? {}).includes("errors.field.archived");
+  return isArchived ? { kind: "invalid", message: t("budget.archivedPlan") } : writeFailure(raw, t);
+}
+
 /** The toast after "Copiar mes anterior": how many lines Rust wrote, from which month. */
 export function copiedMessage(t: TFunction, count: number, from: string): string {
   return count === 0 ? t("budget.copiedNone") : t("budget.copied", { count, from });

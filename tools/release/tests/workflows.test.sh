@@ -127,7 +127,7 @@ test_signing_steps_are_gated_on_the_signing_mode() {
 test_pr_runs_get_no_secrets() {
   f="$WF/package.yml"
   [ -f "$f" ] || fail "package.yml missing"
-  for p in 'apps/desktop/src-tauri/**' '.github/workflows/release.yml' '.github/workflows/macos-bundle.yml' '.github/workflows/package.yml' 'tools/release/**'; do
+  for p in 'apps/desktop/src-tauri/**' '.github/workflows/release.yml' '.github/workflows/macos-bundle.yml' '.github/workflows/package.yml' 'tools/release/**' Cargo.toml Cargo.lock; do
     q "$f" '.on.pull_request.paths[]' | grep -qxF "$p" || fail "package.yml paths lack $p"
   done
   assert_eq "$(q "$f" '.on.pull_request_target // "none"')" "none" "never pull_request_target"

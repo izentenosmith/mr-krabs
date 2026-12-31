@@ -102,7 +102,7 @@ describe("FB-1 · a grid cell focused by ← or → is brought whole into view",
     for (const [key, cell] of walk) {
       const moved = press(key);
       expect(cell).toHaveFocus();
-      expect(moved).toEqual({ how: { preventScroll: true }, shown: [[cell, NEAREST]], at: [555, 11] });
+      expect(moved).toEqual({ how: { preventScroll: true, focusVisible: true }, shown: [[cell, NEAREST]], at: [555, 11] });
     }
   });
 
@@ -112,10 +112,10 @@ describe("FB-1 · a grid cell focused by ← or → is brought whole into view",
     act(() => heads[1]!.focus());
     const moved = press("ArrowRight");
     expect(heads[2]).toHaveFocus();
-    expect(moved).toEqual({ how: { preventScroll: true }, shown: [[heads[2], NEAREST]], at: [555, 90] });
+    expect(moved).toEqual({ how: { preventScroll: true, focusVisible: true }, shown: [[heads[2], NEAREST]], at: [555, 90] });
   });
 
-  it("with no cell further on, ← and → don't let the browser scroll the focused one away", async () => {
+  it("with no cell further on, the arrows don't let the browser scroll the focused one away", async () => {
     const { grid } = await open();
     const heads = within(grid).getAllByRole("columnheader");
     const isLeftToTheBrowser = (el: HTMLElement, init: object) => {
@@ -126,6 +126,9 @@ describe("FB-1 · a grid cell focused by ← or → is brought whole into view",
     };
     expect(isLeftToTheBrowser(heads[30]!, { key: "ArrowRight" })).toBe(false);
     expect(isLeftToTheBrowser(heads[1]!, { key: "ArrowLeft" })).toBe(false);
+    // WebKit's smooth scroll would still run at the next key and undo that move's (FF-11).
+    const last = within(within(grid).getAllByRole("row").at(-1)!).getAllByRole("gridcell")[4]!;
+    expect(isLeftToTheBrowser(last, { key: "ArrowDown" })).toBe(false);
     expect(isLeftToTheBrowser(heads[30]!, { key: "ArrowRight", altKey: true })).toBe(true);
   });
 

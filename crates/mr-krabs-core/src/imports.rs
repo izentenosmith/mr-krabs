@@ -1,5 +1,4 @@
 //! Importing statements (M5): formats, the review, commit and undo.
-//! The commands from `import_stage` on answer `NOT_IMPLEMENTED` until their slice lands (REQ-500).
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -486,13 +485,7 @@ impl App {
 
     /// Writes a review's rows, all or none.
     pub fn import_commit(&mut self, id: String) -> Result<ImportCommitDto, ApiError> {
-        command("import_commit", || {
-            // Its opening balances are not written yet (REQ-514).
-            if self.open_review(&id)?.workbook_year.is_some() {
-                return Err(ApiError::not_implemented("import_commit of a workbook"));
-            }
-            self.commit_review(&id)
-        })
+        command("import_commit", || self.commit_review(&id))
     }
 
     /// What undoing an import would do.

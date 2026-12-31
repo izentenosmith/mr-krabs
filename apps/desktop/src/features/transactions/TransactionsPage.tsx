@@ -420,7 +420,7 @@ export function TransactionsPage({
       )}
       {supportFailure && !notAvailable && (
         // One alert for every failed load; its retry retries them all (F43).
-        <LoadError
+        <LoadError focusTitle
           error={supportFailure.error}
           onRetry={() => {
             for (const q of support) if (q.isError) void q.refetch();
@@ -436,7 +436,7 @@ export function TransactionsPage({
         </p>
       ) : list.isError && !list.data ? (
         supportFailure ? null : (
-          <LoadError error={list.error} onRetry={() => void list.refetch()} />
+          <LoadError focusTitle error={list.error} onRetry={() => void list.refetch()} />
         )
       ) : rows.length === 0 && isFiltered ? (
         <StateBlock icon={Inbox} title={t("tx.member.noRows")}>

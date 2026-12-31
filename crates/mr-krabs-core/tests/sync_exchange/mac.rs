@@ -2,6 +2,7 @@
 //! read what is stored. Everything the app writes goes through its commands; what the network
 //! (M8) will write, the rows of `device`, goes in directly.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -18,15 +19,22 @@ pub const T0: u64 = 1_800_000_000_000;
 
 const PASSPHRASE: &str = "frase de prueba larga";
 
-/// The tables this slice sends, the columns it never sends, and which rows may be sent.
-const SHARED: [(&str, &[&str], &str); 9] = [
+/// The tables that are sent, the columns that never are or that depend on who gets them, and the
+/// rows that both members may see.
+const SHARED: [(&str, &[&str], &str); 12] = [
     ("household", &[], "1"),
     ("member", &[], "1"),
     ("category", &[], "1"),
     (
         "account",
-        &["linked_account_id", "usual_split_json"],
-        "visibility = 'shared_full'",
+        &["linked_account_id"],
+        "visibility = 'shared_full' AND system_role IS NULL",
+    ),
+    (
+        "external_participant",
+        &[],
+        "id IN (SELECT participant_id FROM entry_share WHERE deleted = 0 \
+         AND entry_id NOT IN (SELECT id FROM hidden_entry))",
     ),
     (
         "journal_entry",
@@ -35,43 +43,57 @@ const SHARED: [(&str, &[&str], &str); 9] = [
             "recurring_rule_id",
             "recurring_date",
             "import_batch_id",
-            "installment_plan_id",
             "fingerprint",
         ],
-        "id NOT IN (SELECT entry_id FROM hidden_entry)",
+        "id NOT IN (SELECT id FROM hidden_entry)",
     ),
     (
         "posting",
         &["reconciliation_id"],
-        "entry_id NOT IN (SELECT entry_id FROM hidden_entry) \
-         AND id NOT IN (SELECT id FROM hidden_posting)",
+        "entry_id NOT IN (SELECT id FROM hidden_entry) \
+         AND NOT (deleted = 1 AND id IN (SELECT id FROM hidden_posting))",
     ),
     (
         "entry_share",
-        &["settled_entry_id"],
-        "entry_id NOT IN (SELECT entry_id FROM hidden_entry) AND participant_id IS NULL",
+        &[],
+        "entry_id NOT IN (SELECT id FROM hidden_entry)",
+    ),
+    (
+        "installment_plan",
+        &["account_id"],
+        "id IN (SELECT installment_plan_id FROM journal_entry \
+         WHERE id NOT IN (SELECT id FROM hidden_entry))",
+    ),
+    (
+        "installment",
+        &["paid_entry_id"],
+        "plan_id IN (SELECT installment_plan_id FROM journal_entry \
+         WHERE id NOT IN (SELECT id FROM hidden_entry))",
     ),
     ("budget_line", &[], "scope = 'household'"),
     ("fx_rate", &[], "1"),
 ];
 
-/// Postings on an account that is not fully shared or not here, and the entries that stay home:
-/// those with one of them or a friend's share, live or deleted with the entry. One deleted before
-/// leaves no mark.
+/// What a hidden part doesn't say.
+const NOT_TOLD: [&str; 5] = ["leg", "account_id", "status", "hlc", "hlc_device"];
+
+/// Postings on an account that only its owner sees, or that is not here; and the entries that
+/// can't be compared: those that stay home, and a deleted one that ever had a hidden part or a
+/// friend, which a Mac that never had it alive ignores.
 const HIDDEN: &str = "
-    CREATE TEMP TABLE hidden_posting AS SELECT p.id, p.entry_id, p.deleted FROM posting p
+    CREATE TEMP TABLE hidden_posting AS SELECT p.id, p.entry_id FROM posting p
         LEFT JOIN account a ON a.id = p.account_id
-        WHERE a.visibility <> 'shared_full' OR p.leg = 'hidden';
-    CREATE TEMP TABLE hidden_entry AS
-        SELECT entry_id FROM hidden_posting WHERE deleted = 0
-        UNION SELECT entry_id FROM entry_share WHERE participant_id IS NOT NULL AND deleted = 0
-        UNION SELECT h.entry_id FROM hidden_posting h
-            JOIN journal_entry e ON e.id = h.entry_id AND e.deleted = 1
-            JOIN field_clock p ON p.entity = 'posting' AND p.entity_id = h.id
-                AND p.field = 'deleted'
-            JOIN field_clock d ON d.entity = 'journal_entry' AND d.entity_id = e.id
-                AND d.field = 'deleted'
-            WHERE p.hlc > d.hlc;";
+        WHERE p.leg = 'hidden' OR a.visibility <> 'shared_full' OR a.system_role IS NOT NULL;
+    CREATE TEMP TABLE hidden_entry AS SELECT e.id FROM journal_entry e
+        WHERE (e.kind <> 'settlement'
+            AND NOT EXISTS (SELECT 1 FROM entry_share s WHERE s.entry_id = e.id AND s.deleted = 0)
+            AND NOT EXISTS (SELECT 1 FROM posting p WHERE p.entry_id = e.id AND p.leg = 'account'
+                AND (p.deleted = 0 OR e.deleted = 1)
+                AND p.id NOT IN (SELECT id FROM hidden_posting)))
+        OR (e.deleted = 1 AND (
+            EXISTS (SELECT 1 FROM hidden_posting h WHERE h.entry_id = e.id)
+            OR EXISTS (SELECT 1 FROM entry_share s WHERE s.entry_id = e.id
+                AND s.participant_id IS NOT NULL)));";
 
 pub struct Mac {
     pub dir: PathBuf,
@@ -223,7 +245,8 @@ impl Mac {
         }
         self.ok("tx_update", json!({ "id": id, "input": input }));
     }
-    /// What `tx_update` takes to save an expense as it is.
+    /// What `tx_update` takes to save an expense as it is, with the people it is shared with. Every
+    /// split here is equal.
     fn stored_input(&self, id: &str) -> Value {
         let tx = self.ok("tx_get", json!({ "id": id }));
         let mut input = json!({
@@ -231,8 +254,13 @@ impl Mac {
             "amount": { "amount": tx["amount"]["minor"], "currency": tx["amount"]["currency"] },
             "date": tx["date"], "description": tx["description"], "memo": tx["memo"],
         });
-        if !tx["split"].is_null() {
-            input["split"] = self.halves();
+        if let Some(shares) = tx["split"]["shares"].as_array() {
+            let person = |s: &Value| match &s["memberId"] {
+                Value::Null => json!({ "participantId": s["participantId"] }),
+                member => json!({ "memberId": member }),
+            };
+            let parts: Vec<Value> = shares.iter().map(person).collect();
+            input["split"] = json!({ "mode": "equal", "parts": parts });
         }
         input
     }
@@ -350,37 +378,76 @@ impl Mac {
     pub fn shared(&self) -> Vec<String> {
         let raw = self.raw();
         raw.connection().execute_batch(HIDDEN).unwrap();
-        let mut out = Vec::new();
-        for (table, withheld, visible) in SHARED {
-            let columns: Vec<String> = lines_of(
-                &raw,
-                &format!("SELECT name FROM pragma_table_info('{table}') ORDER BY name"),
-            )
-            .into_iter()
-            .filter(|c| !withheld.contains(&c.as_str()))
+        let tables = SHARED.iter();
+        let mut out: Vec<String> = tables
+            .flat_map(|(table, _, visible)| told(&raw, table, visible))
             .collect();
-            let columns = columns.join(", ");
-            for line in lines_of(
-                &raw,
-                &format!("SELECT {columns} FROM {table} WHERE {visible}"),
-            ) {
-                out.push(format!("{table}: {line}"));
-            }
-            let withheld: Vec<String> = withheld.iter().map(|c| format!("'{c}'")).collect();
-            let withheld = withheld.join(", ");
-            for line in lines_of(
-                &raw,
-                &format!(
-                    "SELECT entity_id, field, hlc, device_id FROM field_clock \
-                     WHERE entity = '{table}' AND field NOT IN ({withheld}) \
-                       AND entity_id IN (SELECT id FROM {table} WHERE {visible})"
-                ),
-            ) {
-                out.push(format!("clock of {table}: {line}"));
-            }
+        out.sort();
+        out
+    }
+
+    /// The deleted entries that [`HIDDEN`] leaves out here, with their parts and plans. Another Mac
+    /// may still have one on the account it was on: a deleted part doesn't say that it moved.
+    pub fn deleted_out_of_sight(&self) -> Vec<String> {
+        let raw = self.raw();
+        raw.connection().execute_batch(HIDDEN).unwrap();
+        lines_of(
+            &raw,
+            "WITH gone AS (SELECT id, installment_plan_id AS plan FROM journal_entry \
+                 WHERE deleted = 1 AND id IN (SELECT id FROM hidden_entry)) \
+             SELECT id FROM gone UNION SELECT plan FROM gone WHERE plan IS NOT NULL \
+             UNION SELECT id FROM posting WHERE entry_id IN (SELECT id FROM gone) \
+             UNION SELECT id FROM entry_share WHERE entry_id IN (SELECT id FROM gone) \
+             UNION SELECT id FROM installment WHERE plan_id IN (SELECT plan FROM gone)",
+        )
+    }
+
+    /// The postings on an account of this Mac that the other member doesn't see.
+    pub fn hidden_postings(&self) -> Vec<String> {
+        let raw = self.raw();
+        raw.connection().execute_batch(HIDDEN).unwrap();
+        lines_of(
+            &raw,
+            "SELECT h.id FROM hidden_posting h JOIN posting p ON p.id = h.id \
+             WHERE p.leg <> 'hidden'",
+        )
+    }
+
+    /// All of a deleted entry but its `hidden` parts: see [`Mac::hidden_part`].
+    pub fn deleted_entry(&self, id: &str, hidden: &BTreeSet<String>) -> Vec<String> {
+        let raw = self.raw();
+        raw.connection().execute_batch(HIDDEN).unwrap();
+        let hidden: Vec<String> = hidden.iter().map(|id| format!("'{id}'")).collect();
+        let hidden = hidden.join(", ");
+        let plan = format!("(SELECT installment_plan_id FROM journal_entry WHERE id = '{id}')");
+        let friends = format!("(SELECT participant_id FROM entry_share WHERE entry_id = '{id}')");
+        let mut out = Vec::new();
+        for (table, which) in [
+            ("journal_entry", format!("id = '{id}'")),
+            (
+                "posting",
+                format!("entry_id = '{id}' AND id NOT IN ({hidden})"),
+            ),
+            ("entry_share", format!("entry_id = '{id}'")),
+            ("installment_plan", format!("id = {plan}")),
+            ("installment", format!("plan_id = {plan}")),
+            ("external_participant", format!("id IN {friends}")),
+        ] {
+            out.extend(told(&raw, table, &which));
         }
         out.sort();
         out
+    }
+
+    /// What a part that is `hidden` on some Mac says to each: whether it is deleted, and since
+    /// when. `None` on one that never had it.
+    pub fn hidden_part(&self, id: &str) -> Option<String> {
+        let sql = format!(
+            "SELECT p.deleted, c.hlc, c.device_id FROM posting p LEFT JOIN field_clock c \
+             ON c.entity = 'posting' AND c.entity_id = p.id AND c.field = 'deleted' \
+             WHERE p.id = '{id}'"
+        );
+        self.lines(&sql).pop()
     }
 
     /// Live entries whose live postings don't add up to zero in each currency, or whose shares
@@ -415,6 +482,39 @@ impl Mac {
     pub fn take(&self, from: &Mac, batch: &Batch) -> Result<Applied, SyncError> {
         self.engine.apply(&from.peer(), &batch.bytes)
     }
+}
+
+/// The rows of `table` that are `visible`, and the clock of each field, without what is never told.
+fn told(raw: &Store, table: &str, visible: &str) -> Vec<String> {
+    let (_, withheld, _) = SHARED.iter().find(|(t, _, _)| *t == table).unwrap();
+    let names = format!("SELECT name FROM pragma_table_info('{table}') ORDER BY name");
+    let columns: Vec<String> = lines_of(raw, &names)
+        .into_iter()
+        .filter(|c| !withheld.contains(&c.as_str()))
+        .map(|c| {
+            if table == "posting" && NOT_TOLD.contains(&c.as_str()) {
+                format!("iif(id IN (SELECT id FROM hidden_posting), 'hidden', {c})")
+            } else {
+                c
+            }
+        })
+        .collect();
+    let columns = columns.join(", ");
+    let rows = format!("SELECT {columns} FROM {table} WHERE {visible}");
+    let withheld: Vec<String> = withheld.iter().map(|c| format!("'{c}'")).collect();
+    let withheld = withheld.join(", ");
+    let clocks = format!(
+        "SELECT entity_id, field, hlc, device_id FROM field_clock \
+         WHERE entity = '{table}' AND field NOT IN ({withheld}) \
+           AND entity_id IN (SELECT id FROM {table} WHERE {visible}) \
+           AND NOT (field IN ('leg', 'account_id', 'status') \
+               AND entity_id IN (SELECT id FROM hidden_posting))"
+    );
+    let rows = lines_of(raw, &rows);
+    let mut out: Vec<String> = rows.iter().map(|l| format!("{table}: {l}")).collect();
+    let clocks = lines_of(raw, &clocks);
+    out.extend(clocks.iter().map(|l| format!("clock of {table}: {l}")));
+    out
 }
 
 fn lines_of(store: &Store, sql: &str) -> Vec<String> {
@@ -488,8 +588,17 @@ pub fn offer(from: &Mac, to: &Mac) -> Result<Applied, SyncError> {
 }
 
 /// Two paired Macs of one household, in sync. The first made it; the second joined it empty and is
-/// the partner's.
+/// the partner's. Neither knows whose the other is, which no pairing leaves so: see `home`.
 pub fn couple(test: &str) -> (Mac, Mac) {
+    joined(test, false)
+}
+
+/// The same, each knowing whose the other is, the first since before it sent anything (docs/05).
+pub fn known_couple(test: &str) -> (Mac, Mac) {
+    joined(test, true)
+}
+
+fn joined(test: &str, is_known: bool) -> (Mac, Mac) {
     let mut a = Mac::new(test, 1);
     let mut b = Mac::new(test, 2);
     a.ok(
@@ -501,8 +610,20 @@ pub fn couple(test: &str) -> (Mac, Mac) {
         json!({ "input": { "displayName": "Beto", "color": "member_b" } }),
     );
     pair(&a, &b);
+    let knows = |mac: &Mac, name: &str| {
+        mac.exec(&format!(
+            "UPDATE device SET member_id = (SELECT id FROM member WHERE display_name = '{name}') \
+             WHERE is_local = 0"
+        ));
+    };
+    if is_known {
+        knows(&a, "Beto");
+    }
     push(&a, &b);
     link_partner(&a, &b);
+    if is_known {
+        knows(&b, "Ana");
+    }
     a.tick();
     b.tick();
     (a, b)

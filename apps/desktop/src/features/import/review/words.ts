@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { ImportCandidateDto, ImportDecision, ImportRowDto } from "@mr-krabs/api-client";
+import type { ImportBatchDto, ImportCandidateDto, ImportDecision, ImportRowDto } from "@mr-krabs/api-client";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
@@ -17,7 +17,7 @@ export const isQuiet = (row: ImportRowDto) => QUIET.includes(row.decision);
 const joined = (...parts: (string | null | undefined | false)[]) => inLine(parts.filter(Boolean).join(" · "));
 
 /** What the table says of a row (pages/importar.md "Rows"): Rust's decision in the user's words. */
-export function useRowWords(names: RuleNames) {
+export function useRowWords(names: RuleNames, batch: Pick<ImportBatchDto, "kind" | "accountId">) {
   const { t } = useTranslation();
   const dates = usePeriodNames();
   const cuota = (row: ImportRowDto) => row.installment && t("import.review.installment", { n: row.installment.number, total: row.installment.total });
@@ -89,9 +89,9 @@ export function useRowWords(names: RuleNames) {
     return isPending && row.pendingReason !== "category_missing" ? null : ("missing" as const);
   };
 
-  /** Under the file's text. "Compartido" comes apart: it has an icon. */
+  /** Under the file's text; a workbook's row that isn't in the default account says in which. "Compartido" comes apart: it has an icon. */
   const notes = (row: ImportRowDto) =>
-    joined(cuota(row), row.memo !== "" && t("import.review.hasNote"), row.seenBefore === "skipped" && t("import.review.skippedBefore"));
+    joined(batch.kind === "workbook" && row.accountId !== null && row.accountId !== batch.accountId && names.account(row.accountId).name, cuota(row), row.memo !== "" && t("import.review.hasNote"), row.seenBefore === "skipped" && t("import.review.skippedBefore"));
 
   return { decision, category, notes, date: (row: ImportRowDto) => (row.date ? dates.dayShort(row.date) : "—") };
 }
@@ -123,8 +123,8 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
         return t(`import.review.row.${is}`);
     }
   };
-  const describe = (c: ImportCandidateDto) =>
-    joined(c.date && dates.dayShort(c.date), c.description, c.categoryId && names.category(c.categoryId).name, c.amount?.display);
+  /** All but its amount, which `Option` shows after it. */
+  const describe = (c: ImportCandidateDto) => joined(c.date && dates.dayShort(c.date), c.description, c.categoryId && names.category(c.categoryId).name);
   const takenBy = (c: ImportCandidateDto) =>
     c.takenByDate
       ? t("import.review.row.takenByRow", { date: dates.dayShort(c.takenByDate) })

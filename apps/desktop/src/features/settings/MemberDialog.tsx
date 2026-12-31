@@ -99,7 +99,7 @@ export function MemberDialog({
   return (
     // While saving the dialog cannot be closed (R4).
     <Dialog open onOpenChange={(open) => saving || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} className="sm:max-w-md" aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={saving} showCloseButton={false} className="sm:max-w-md" aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t(member ? "members.editTitle" : "members.addTitle")}</DialogTitle>
         </DialogHeader>
