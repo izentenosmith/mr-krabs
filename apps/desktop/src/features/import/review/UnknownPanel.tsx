@@ -200,7 +200,7 @@ export function UnknownPanel({
             {t("import.review.unknown.title", { n: names.length })}
           </button>
           {isOpen && (
-            <div ref={box} className="min-h-0 overflow-y-auto px-3 pb-2">
+            <div ref={box} className="-mt-0.5 min-h-0 scroll-py-1 overflow-y-auto px-3 pt-0.5 pb-2">
               {names.some((u) => !u.isRemembered) && <p className="text-muted-foreground pb-2 text-xs">{t(hasFormat ? "import.review.unknown.notRemembered" : "import.review.unknown.onlyHere")}</p>}
               <ul ref={list} className="flex flex-col gap-1" style={{ paddingBottom: padBottom }}>
                 {drawn.map(({ unknown: u, index, padBefore }) => (
