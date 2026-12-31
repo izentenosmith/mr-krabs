@@ -6,11 +6,11 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
+import { renderApp, testQueryClient } from "./harness";
 import { batch, detected, detectedPdf, PATH, PDF_PATH, profile, remembered } from "./m5-import-fixtures";
 import { button, choose, dialogGone, focused, openColumns, openImport, press, radio, rowOf } from "./m5-import-screen";
 import { doubtful, load, unknown, unread } from "./m5-review-fixtures";
 import { check, dialog, openRow, openTable, option, primary } from "./m5-review-screen";
-import { openRules } from "./m5-rules-screen";
 import { api, db, loadBook, report, resetBook, row, step } from "./m5-workbook-fixtures";
 import { accountIn, action, choose as chooseIn, chooseFile, click, openBook, STEP } from "./m5-workbook-screen";
 
@@ -56,7 +56,8 @@ describe("C32: a remembered category", () => {
   it("saved without a change sends nothing, closes, and what is stored now stays", async () => {
     db.profiles = [profile("p-1", "Banco Prueba")];
     db.mappings = [remembered("m-1", "Tiendas", "p-1")];
-    await openRules("/rules?section=mappings");
+    const qc = testQueryClient();
+    renderApp("/rules?section=mappings", qc);
     const opener = await screen.findByRole("button", { name: "Cambiar la categoría de Tiendas" });
     act(() => opener.focus());
     fireEvent.click(opener);
@@ -65,6 +66,7 @@ describe("C32: a remembered category", () => {
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await dialogGone();
     expect(api.importMapping.update).not.toHaveBeenCalled();
+    await act(() => qc.invalidateQueries());
     expect(await screen.findByText("«Tiendas» → Salud")).toBeInTheDocument();
     await focused(() => screen.getByRole("button", { name: "Cambiar la categoría de Tiendas" }));
   });
@@ -73,13 +75,15 @@ describe("C32: a remembered category", () => {
 describe("C33: a saved format", () => {
   it("saved without a change sends nothing, closes, and what is stored now stays", async () => {
     db.profiles = [profile("p-1", "Banco Prueba")];
-    await openImport();
+    const { qc } = await openImport();
     await choose("Banco Prueba", EDIT);
     const d = await dialog("Cambiar formato");
     db.profiles = [profile("p-1", "Banco de la casa")]; // renamed elsewhere meanwhile
     click(d, "Guardar");
     await dialogGone();
     expect(api.importProfile.save).not.toHaveBeenCalled();
+    await focused(() => screen.getByRole("button", { name: "Más acciones para Banco Prueba" }));
+    await act(() => qc.invalidateQueries());
     await rowOf("Banco de la casa");
     await focused(() => screen.getByRole("button", { name: "Más acciones para Banco de la casa" }));
   });
