@@ -117,7 +117,7 @@ M1/DEC-6 from C0's brief.)*
 | | `fx_rate_import_csv` | `{ path, base, quote, overwrite }` (`fecha;valor`, all-or-nothing) | `{ added, replaced, unchanged }` |
 | **Accounts** | `account_list` | `{ query: { view, includeArchived? } }` | `AccountSummaryDto[]` (with balance) |
 | | `account_get` | `{ id }` | `AccountDetailDto` |
-| | `account_create` / `account_update` | `AccountInput`; while the account has an open review, its currency and its kind are refused with `underReview` *(N-546, N-547)* | `AccountDto` |
+| | `account_create` / `account_update` | `AccountInput`; while the account has an open review, its currency and its kind are refused with `underReview` *(N-546, N-547)*; while it has transactions, its currency and its opening balance with `lockedByPostings`. A deleted transaction counts, but for the opening balance not one of an undone import *(DEC-590)* | `AccountDto` |
 | | `account_archive` / `account_unarchive` | `{ id }` (this account only; a linked USD section keeps its own state) | `AccountDto` |
 | **Categories** | `category_tree` | `{ kind? }` | `CategoryNodeDto[]` |
 | | `category_create` | `CategoryInput { kind, parentId?, name, icon? }` | `CategoryDto` |
@@ -128,7 +128,7 @@ M1/DEC-6 from C0's brief.)*
 | | `tx_create` | `NewTxInput`, one of `expense`, `income`, `transfer`, `installment_purchase`, `fx_exchange` and `refund`; `split` and `attributedMemberId` are fields, not types | `TxDetailDto` |
 | | `tx_update` | `{ id, input: NewTxInput }` (the whole transaction, not a patch: a split or an attribution left out is removed. Only `recurringLink` differs: left out, the link stays, and `{ ruleId: null }` clears it; an entry that becomes a refund always loses it) | `TxDetailDto` |
 | | `tx_edit_details` | `{ id, date, description, memo, categoryId }`: all that can change of a shared expense whose account, or only its friends' part, is hidden on this Mac (M7, REQ-705, DEC-722); for an entry whose accounts are all here it is `VALIDATION` | `TxDetailDto` |
-| | `tx_delete` / `tx_restore` | `{ id }` | `()` |
+| | `tx_delete` / `tx_restore` | `{ id }` | `()`; restoring a transaction of an undone import is `CONFLICT` *(DEC-590)* |
 | | `tx_set_status` *(not built; comes with reconciliation, not scheduled)* | `{ ids, status }` | `()` |
 | | `split_preview` (M3) | `{ input: SplitPreviewInput { accountId, amount, split: SplitInput } }` | `SplitPreviewDto { total, parts[{ memberId \| participantId \| newParticipantName, amount, percent }], remainder, remainderKind, isValid }` |
 | | `participant_list` / `participant_rename` (M3) | – / `{ input: { id, name } }` | `ParticipantDto[] { id, name, inUse }` / `ParticipantDto` |

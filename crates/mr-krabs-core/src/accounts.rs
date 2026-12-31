@@ -137,12 +137,14 @@ impl App {
             }
             // Unchanged = same amount (currency included) and date, however it was typed (X-8).
             let opening_changed = opening != stored.as_ref().and_then(StoredOpening::live);
-            if (currency_changed || opening_changed)
-                && self.store.account_has_postings_outside(
-                    &id,
-                    stored.as_ref().map(|s| s.entry.id.as_str()),
-                )?
-            {
+            let own = stored.as_ref().map(|s| s.entry.id.as_str());
+            let is_locked = if currency_changed {
+                // Deleted ones keep their amounts in it, whatever happened to their import.
+                self.store.account_has_postings_outside(&id, own)?
+            } else {
+                opening_changed && self.store.account_has_transactions_outside(&id, own)?
+            };
+            if is_locked {
                 return Err(if currency_changed {
                     field_error(
                         ErrorCode::CurrencyMismatch,

@@ -256,7 +256,7 @@ All or nothing, after a preview, on the Mac that made the import:
 | A recurring item it marked paid | Unpaid again, and so are the later dates that this import's transactions paid, even one deleted or unlinked by hand since. A date that something else paid or skipped since stays so, with those before it. Nothing moves when the item is gone. When its schedule changed since, the undo goes back by the new one: past a date it no longer has, even one paid, and no further than one that this import didn't pay |
 | Categories, profiles and rules made along the way | Stay |
 
-The same file can be imported again afterwards.
+The same file can be imported again afterwards. None of the undone import's transactions can be restored alone, not even one that the user had deleted before. So they no longer fix the account's opening balance, which can be changed again unless other transactions fix it; its currency stays fixed *(DEC-590)*.
 
 ## Time budgets (DEC-505)
 

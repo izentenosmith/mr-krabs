@@ -15,8 +15,8 @@ use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, V
 use crate::FieldReason;
 use crate::accounts::OPENING_BALANCE;
 use crate::api::{
-    self, FxExchangeInput, NewTxInput, Page, TxDetailDto, TxEditDetailsInput, TxKind, TxQuery,
-    TxRowDto, View,
+    self, FxExchangeInput, ImportStatus, NewTxInput, Page, TxDetailDto, TxEditDetailsInput, TxKind,
+    TxQuery, TxRowDto, View,
 };
 use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
@@ -489,6 +489,7 @@ impl App {
             if !entry.deleted {
                 return Ok(());
             }
+            self.ensure_import_stands(&entry)?;
             ensure_no_hidden(&legs)?;
             ensure_unlocked(&legs).map_err(domain_error)?;
             // Its shares were reopened when it was deleted: it is recorded again (DEC-244).
@@ -543,6 +544,22 @@ impl App {
             }
             self.set_deleted(&entry, &legs, false, &[])
         })
+    }
+
+    /// An import is undone whole, so nothing of it comes back alone (DEC-590). The account's
+    /// opening balance may have changed since, too.
+    fn ensure_import_stands(&self, entry: &EntryRow) -> Result<(), ApiError> {
+        let Some(id) = &entry.import_batch_id else {
+            return Ok(());
+        };
+        let batch = self.store.import_batch(id)?;
+        if batch.is_some_and(|b| b.status == wire(ImportStatus::Reverted)) {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "a transaction of an undone import is imported again, not restored",
+            ));
+        }
+        Ok(())
     }
 
     /// A shared expense comes back only on a personal account its payer still owns: the AC 17
