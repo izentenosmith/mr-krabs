@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -144,7 +144,7 @@ impl Bridge {
             closers: [near.closer(), far.closer()],
             has_ended: Arc::default(),
         };
-        let left = Arc::new(AtomicUsize::new(most));
+        let left = Arc::new(Mutex::new(most));
         let (mut to_a, from_a) = near.split();
         let (to_b, from_b) = far.split();
         to_a.send(Frame::Hello(holds(b.engine.received().len())))
@@ -178,7 +178,7 @@ enum Opening {
     Answers(mpsc::Sender<()>),
 }
 
-fn carry_frames(mut from: Receiver, mut to: Sender, opening: &Opening, left: &AtomicUsize) {
+fn carry_frames(mut from: Receiver, mut to: Sender, opening: &Opening, left: &Mutex<usize>) {
     while let Ok(frame) = from.recv() {
         let is_hello = matches!(frame, Frame::Hello(_));
         if let Opening::Answers(answered) = opening {
@@ -188,9 +188,14 @@ fn carry_frames(mut from: Receiver, mut to: Sender, opening: &Opening, left: &At
                 continue;
             }
         }
-        let one_less = |left: usize| left.checked_sub(1);
-        let may = left.try_update(Ordering::SeqCst, Ordering::SeqCst, one_less);
-        if may.is_err() || to.send(frame).is_err() {
+        {
+            let mut left = left.lock().unwrap();
+            let Some(fewer) = left.checked_sub(1) else {
+                return;
+            };
+            *left = fewer;
+        }
+        if to.send(frame).is_err() {
             return;
         }
         if let (Opening::Waits(answer), true) = (opening, is_hello) {
