@@ -261,7 +261,7 @@ impl Side<'_> {
         }
     }
 
-    /// Only a receipt that moves is progress: neither other bytes nor fewer rows left are.
+    /// The same receipt again is no progress. Any other counts, an older one too (X-846).
     fn follow(&mut self, state: Vec<u8>) -> Ended {
         let sent = self.in_flight.take();
         if self.state.as_ref() == Some(&state) {
