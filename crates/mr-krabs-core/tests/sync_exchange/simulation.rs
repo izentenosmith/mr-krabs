@@ -716,7 +716,7 @@ impl World {
                            AND a.owner_member_id <> '{}'",
                         mac.me()
                     );
-                    let is_hidden = *hidden && self.macs.len() == 2 && mac.int(&theirs) == 0;
+                    let is_hidden = *hidden && mac.int(&theirs) == 0;
                     let hidden = is_hidden.then(|| private.clone());
                     let Some(to) = hidden.or_else(|| self.transfer_target(on)) else {
                         return;
