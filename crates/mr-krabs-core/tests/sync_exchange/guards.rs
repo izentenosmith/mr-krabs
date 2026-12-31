@@ -2866,7 +2866,8 @@ fn two_hundred_and_forty_accounts_for_the_partner_fit_with_their_opening_balance
     let hello = b.hello_for(&a);
     let batch = a.batch_for(&b, &hello).unwrap();
     assert_eq!(batch.remaining, 0);
-    let more = account_of(&a, &beto, "Una más", "private", with_opening("5000"));
+    // "Completa": once the two are paired, she can't change what is on another kind of his.
+    let more = account_of(&a, &beto, "Una más", "shared_full", with_opening("5000"));
     let refused = a.engine.next_batch(&b.peer(), &hello).err();
     assert!(
         matches!(refused, Some(SyncError::TooLarge { .. })),
@@ -2887,6 +2888,26 @@ fn two_hundred_and_forty_accounts_for_the_partner_fit_with_their_opening_balance
     assert_eq!(b.int(opened), 241);
 }
 
+/// F129. A batch that was cut brings it and claims less, so the position doesn't say that he has it.
+#[test]
+fn an_opening_balance_removed_after_a_batch_that_was_cut_is_removed_on_both() {
+    let mut theirs = String::new();
+    let (mut a, b) = about_to_join("f129", FEW_ROWS, |a, beto| {
+        let hers = a.account("Corriente", "shared_full");
+        for note in ["pan", "leche", "queso", "fruta", "arroz", "aceite"] {
+            a.spend(&hers, &food(), "1000", note);
+        }
+        theirs = account_of(a, beto, "De Beto", "shared_full", with_opening("5000"));
+    });
+    assert!(take_one(&a, &b), "it takes several batches");
+    let live = "SELECT count(*) FROM journal_entry WHERE kind = 'opening_balance' AND deleted = 0";
+    assert_eq!((a.int(live), b.int(live)), (1, 1));
+    a.tick();
+    change(&a, &theirs, json!({ "openingBalance": null })).unwrap();
+    assert_eq!(try_push(&a, &b).err(), None);
+    assert_eq!((a.int(live), b.int(live)), (0, 0));
+}
+
 /// F114. An expense and what closed it that don't fit beside what is never cut: 991 rows of it, and
 /// 8 and 3 more. On his account the share could never be closed later, so nothing goes. On hers it
 /// goes as open, and the next batch closes it.
@@ -2895,16 +2916,17 @@ fn an_expense_that_fits_only_without_its_reimbursement_waits_on_the_partners_acc
     for is_his in [true, false] {
         let mut accounts = Vec::new();
         let (a, b) = about_to_join(&format!("f114-{is_his}"), MAX_BATCH_ROWS, |a, beto| {
-            // Four rows either way: one account with its opening balance, or four without.
-            for n in 0..if is_his { 238 } else { 237 } {
+            // His "Por cobrar" goes, as his; hers doesn't.
+            let first = if is_his { beto.to_owned() } else { a.me() };
+            let kind = if is_his { "private" } else { "shared_full" };
+            accounts.push(account_of(a, &first, "Donde se paga", kind, json!({})));
+            for n in 0..237 {
                 let name = format!("De Beto {n}");
-                accounts.push(account_of(a, beto, &name, "private", with_opening("5000")));
+                let kind = if n == 0 { "shared_full" } else { "private" };
+                accounts.push(account_of(a, beto, &name, kind, with_opening("5000")));
             }
-            if !is_his {
-                accounts.insert(0, a.account("Corriente", "shared_full"));
-                for n in 0..3 {
-                    a.account(&format!("Otra {n}"), "shared_full");
-                }
+            for n in 0..if is_his { 2 } else { 3 } {
+                a.account(&format!("Otra {n}"), "shared_full");
             }
             split_expense(a, &accounts[0], "9000", &with_everyone(a, "Caro"));
             let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
@@ -2920,7 +2942,7 @@ fn an_expense_that_fits_only_without_its_reimbursement_waits_on_the_partners_acc
                 matches!(refused, Some(SyncError::TooLarge { .. })),
                 "{refused:?}"
             );
-            // The way out (docs/05).
+            // The way out (docs/05), on one of his that is "Completa".
             change(&a, &accounts[1], json!({ "openingBalance": null })).unwrap();
         } else {
             assert!(take_one(&a, &b), "the reimbursement waits");

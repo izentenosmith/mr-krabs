@@ -337,14 +337,14 @@ impl Store {
         }
         // An account entered for the other member and its opening balance are never cut apart: once
         // their Mac has the account, and it is theirs alone, it takes no opening balance for it. One
-        // removed before their Mac had it isn't sent: it would take the room of one that counts.
+        // removed before their Mac took any batch isn't sent: it would take the room of one that
+        // counts. Later the position doesn't say: a batch that was cut brought more than it claims.
         let mine = self.local_member_id()?;
         for (one, rows) in openings {
             let id = rows.iter().find_map(|r| text(r, "account_id"));
             let of = id.map(|id| account(conn, id)).transpose()?.flatten();
             let is_anothers = of.is_some_and(|a| !a.is_household && !a.belongs_to(mine.as_deref()));
-            let made = rows[0].fields.get("kind").and_then(|f| f.stamp.as_ref());
-            if is_anothers && is_dead(&rows[0]) && made.is_some_and(|s| one.lacks.contains(s)) {
+            if is_joining && is_anothers && is_dead(&rows[0]) {
                 continue;
             }
             let mut sent = payload.catalogue.iter().filter(|r| r.table == "account");
