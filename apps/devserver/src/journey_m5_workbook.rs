@@ -67,7 +67,7 @@ pub async fn stage(app: &Router, mut confirmed: Value, account: &str) -> Value {
     input(app, "import_workbook_stage", confirmed).await
 }
 
-/// Gives each label its category, ticks every month and goes on to the review.
+/// Gives each label its category and goes on to the review.
 pub async fn open(app: &Router, book: &Value, wallet: &str) -> Value {
     let labels: Vec<Value> = list(&book["labels"])
         .iter()
@@ -80,6 +80,11 @@ pub async fn open(app: &Router, book: &Value, wallet: &str) -> Value {
                     "categoryId": seed_id(category), "accountId": is_food.then_some(wallet) })
         })
         .collect();
+    confirm(app, book, labels).await
+}
+
+/// Ticks every month and goes on to the review, with nothing missing.
+pub async fn confirm(app: &Router, book: &Value, labels: Vec<Value>) -> Value {
     let months: Vec<Value> = list(&book["months"])
         .iter()
         .map(|m| json!({ "period": m["period"], "isIncluded": true }))
@@ -176,10 +181,24 @@ async fn check_rows(app: &Router, batch: &Value, year: &HouseholdYear, new: Vec<
     let wanted = year.rows.iter().map(|r| {
         let category = seed_id(category_of(r.label));
         let date = day(r.month, r.day);
-        json!([date, r.label, "expense", category, -r.amount_minor])
+        json!([
+            date,
+            r.label,
+            "expense",
+            category,
+            -r.amount_minor,
+            "cleared"
+        ])
     });
     // And the opening balance of the account that had none, as the review said.
-    let opening = json!(["2026-01-01", "", "opening_balance", null, 27_607_038]);
+    let opening = json!([
+        "2026-01-01",
+        "",
+        "opening_balance",
+        null,
+        27_607_038,
+        "cleared"
+    ]);
     assert_eq!(by_text(new), by_text(wanted.chain([opening]).collect()));
 
     let mut notes = Vec::new();

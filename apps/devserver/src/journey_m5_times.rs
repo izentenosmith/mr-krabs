@@ -1,18 +1,19 @@
 //! REQ-519: a bank's file and the household's workbook within DEC-505's times, as the user meets
-//! them: over HTTP, on a database file, with 20,000 transactions that an import recorded. One request at a time and nothing else
-//! running. A time says nothing in a debug build, so it only counts with `--release`:
+//! them: over HTTP, on a database file, with 20,000 transactions that an import recorded. One test
+//! and one request at a time, and nothing else running. A time says nothing in a debug build, so
+//! it only counts with `--release`:
 //!
-//! `cargo test --release -p mrk-devserver journey_m5_times -- --nocapture`
+//! `cargo test --release -p mrk-devserver journey_m5_times -- --nocapture --test-threads=1`
 
 use std::time::Instant;
 
 use axum::Router;
 use mr_krabs_core::seed::seed_id;
-use mrk_fixtures::{household_year, sized};
+use mrk_fixtures::{household_full, household_year, sized};
 use serde_json::{Value, json};
 
 use crate::journey_m5::{commit, with_amount};
-use crate::journey_m5_workbook::{headings, open, stage};
+use crate::journey_m5_workbook::{confirm, headings, open, stage};
 use crate::journey_support::{TempDir, create, input, list, onboard, post, query, serve_on, write};
 
 const FILTERS: [&str; 5] = ["unresolved", "duplicates", "transfers", "errors", "all"];
@@ -26,7 +27,10 @@ struct Clock {
 impl Clock {
     /// Notes how long something took, since `start`.
     fn stop(&mut self, what: &str, start: Instant, most: u128) {
-        let took = start.elapsed().as_millis();
+        self.note(what, start.elapsed().as_millis(), most);
+    }
+
+    fn note(&mut self, what: &str, took: u128, most: u128) {
         let line = format!("{what}, {} rows: {took} ms of {most}", self.rows);
         println!("{line}");
         if took > most {
@@ -113,12 +117,14 @@ async fn req_519_a_bank_file_goes_in_and_comes_back_out_in_time() {
 
         let one = json!({ "batchId": batch["id"], "rows": { "type": "ids", "ids": [first] },
             "patch": { "categoryId": seed_id("expense.food") } });
-        for (what, change) in [("edit one row", one), ("edit every row", every_row(&batch))] {
+        for (what, change, count) in [
+            ("edit one row", one, 1),
+            ("edit every row", every_row(&batch), rows),
+        ] {
             let start = Instant::now();
             let answer = input(&app, "import_rows_update", change).await;
             clock.stop(what, start, open);
-            println!("{what}: {} changed", answer["changed"]);
-            assert_ne!(answer["changed"], 0, "{what}");
+            assert_eq!(answer["changed"], count, "{what}");
         }
 
         let start = Instant::now();
@@ -193,5 +199,70 @@ async fn req_519_the_workbook_goes_in_and_comes_back_out_in_time() {
     let answer = input(&app, "import_undo", token).await;
     clock.stop("undo", start, 2_000);
     assert_eq!(answer["type"], "undone");
+    assert!(clock.missed.is_empty(), "{:#?}", clock.missed);
+}
+
+/// Reads the review's rows page after page, as the app does once the user has reached the last.
+/// DEC-505 limits each read and not all of them together, so their sum is only printed.
+async fn read_every_row(app: &Router, batch: &Value, what: &str, clock: &mut Clock) {
+    let (mut read, mut rows, mut slowest) = (0, 0, 0);
+    let mut asked = page(batch, "all");
+    let start = Instant::now();
+    loop {
+        let one = Instant::now();
+        let shown = query(app, "import_rows", asked.clone()).await;
+        slowest = slowest.max(one.elapsed().as_millis());
+        read += 1;
+        rows += list(&shown["items"]).len();
+        if shown["nextCursor"].is_null() {
+            break;
+        }
+        asked["cursor"] = shown["nextCursor"].clone();
+    }
+    let took = start.elapsed().as_millis();
+    println!("{what}, {rows} rows in {read} reads: {took} ms");
+    assert_eq!(rows, clock.rows, "{what}");
+    clock.note(&format!("{what}, the slowest read"), slowest, 1_000);
+}
+
+/// A workbook with an amount every day in 48 labels. With all its rows on screen, a change makes
+/// the app read them all again.
+#[tokio::test]
+#[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
+async fn req_519_every_row_of_a_long_workbook_is_read_in_time() {
+    let dir = TempDir::new("req-519-long-workbook");
+    let app = serve_on(&dir.0.join("mrkrabs.sqlite"), "2027-01-04");
+    onboard(&app).await;
+    let account = |name: &str| json!({ "name": name, "kind": "checking", "currency": "CLP" });
+    let bank = create(&app, "account_create", account("Corriente")).await;
+    let home = create(&app, "account_create", account("Hogar")).await;
+    record_20_000(&app, &dir, &bank).await;
+    let year = household_full(1, 48);
+    let path = write(&dir, "planilla.xlsx", &year.bytes);
+    let mut clock = Clock {
+        rows: year.rows.len(),
+        missed: Vec::new(),
+    };
+
+    let confirmed = headings(&app, &path).await;
+    let book = stage(&app, confirmed, &home).await;
+    let food = seed_id("expense.food");
+    let labels = list(&book["labels"]).iter().map(|l| {
+        json!({ "name": l["name"], "part": l["part"], "kind": "expense", "categoryId": food,
+                "accountId": null })
+    });
+    let book = confirm(&app, &book, labels.collect()).await;
+    let batch = &book["batch"];
+    read_every_row(&app, batch, "read every row", &mut clock).await;
+
+    // On the workbook's page: a label takes another category.
+    let label = &list(&book["labels"])[0];
+    let change = json!({ "batchId": batch["id"], "labels": [{ "name": label["name"],
+        "part": label["part"], "kind": "expense", "categoryId": seed_id("expense.leisure"),
+        "accountId": null }] });
+    let start = Instant::now();
+    input(&app, "import_workbook_update", change).await;
+    clock.stop("change a label", start, 10_000);
+    read_every_row(&app, batch, "read every row again", &mut clock).await;
     assert!(clock.missed.is_empty(), "{:#?}", clock.missed);
 }

@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mrk_domain::report::Scope;
 use mrk_domain::{
-    EntryKind, JournalEntry, Participant, Posting, Remaining, Share, ShareError, ShownMode, Split,
-    SplitInput, normalize_name, part_hints, payer_of, remaining, rule_weights, shown_mode, split,
-    weights_input, with_receivable,
+    EntryKind, JournalEntry, Leg, Participant, Posting, Remaining, Share, ShareError, ShownMode,
+    Split, SplitInput, StoredLeg, normalize_name, part_hints, payer_of, remaining, rule_weights,
+    shown_mode, split, weights_input, with_receivable,
 };
 use mrk_money::{Currency, Money, format_percent_es_cl, parse_percent_es_cl};
 use mrk_store::{AccountRow, EntryShareRow, ParticipantRow};
@@ -20,13 +20,42 @@ use crate::api::{
     SplitPreviewDto, SplitPreviewInput, SplitPreviewPartDto,
 };
 use crate::household::NAME_MAX;
-use crate::support::{check_id, field_error, new_id, parse_amount, wire};
+use crate::support::{check_id, currency_code, field_error, new_id, parse_amount, wire};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
 /// `account.system_role` of the "Por cobrar" accounts (DEC-201 Q5).
 pub(crate) const RECEIVABLE: &str = "receivable";
 /// The name core gives a receivable it creates.
 const RECEIVABLE_NAME: &str = "Por cobrar";
+
+pub(crate) fn is_category(leg: &StoredLeg) -> bool {
+    matches!(leg.posting.leg, Leg::Category(_))
+}
+
+/// The shares of an expense, none below zero, add up to what it spent. `legs` with the friends'
+/// part back in the category. One without shares has nothing to add up.
+pub(crate) fn add_up(shares: &[EntryShareRow], legs: &[StoredLeg]) -> Result<bool, ApiError> {
+    let Some(first) = shares.first() else {
+        return Ok(true);
+    };
+    let currency = currency_code(&first.currency_code)?;
+    let mut parts = Vec::new();
+    for s in shares {
+        parts.push(Money::new(s.amount_minor, currency_code(&s.currency_code)?));
+    }
+    let spent = legs.iter().filter(|l| is_category(l));
+    let zero = Money::zero(currency);
+    let shared = parts.into_iter().try_fold(zero, Money::checked_add);
+    let spent = spent
+        .map(|l| l.posting.amount)
+        .try_fold(zero, Money::checked_add);
+    Ok(match (shared, spent) {
+        (Ok(shared), Ok(spent)) => {
+            shared == spent && spent.minor > 0 && shares.iter().all(|s| s.amount_minor >= 0)
+        }
+        _ => false,
+    })
+}
 
 /// A split as [`App::check_split`] leaves it: the parts resolved, and the computed shares or
 /// why the split is not complete yet.

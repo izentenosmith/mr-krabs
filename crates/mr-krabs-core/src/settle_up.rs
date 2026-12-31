@@ -19,7 +19,8 @@ use crate::api::{
 };
 use crate::shares::{RECEIVABLE, participant_key, participant_of, paying_scope, share_money};
 use crate::support::{
-    Fields, account_hidden, command, currency_code, field_error, new_id, posting_row, stored_leg,
+    Fields, account_hidden, check_sum, command, currency_code, field_error, new_id, posting_row,
+    stored_leg,
 };
 use crate::transactions::{DESCRIPTION_MAX, REGULAR, SETTLEMENT, check_input, tx_error};
 use crate::{ApiError, App, ErrorCode, MoneyDto};
@@ -161,12 +162,15 @@ impl App {
             f.finish()?;
             let chosen = self.open_shares(&input.participant_id, &input.share_ids)?;
             let receivable = self.receivable_holding(&chosen)?;
+            // What a friend owes the partner is collected on their Mac (DEC-759).
+            self.ensure_open_to_me([receivable.id.as_str()])?;
             let mut amount = Money::zero(currency_code(&receivable.currency_code)?);
             for s in &chosen {
                 amount = amount
                     .checked_add(share_money(s)?)
                     .map_err(ApiError::internal)?;
             }
+            check_sum("shareIds", amount)?;
             let to = self.reimbursement_target(&input.to_account_id, &receivable)?;
             let postings = vec![
                 Posting::account(&to.id, amount),

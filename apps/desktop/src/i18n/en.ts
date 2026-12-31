@@ -1648,6 +1648,8 @@ export const en: Messages<typeof esCL> = {
       restored_other: "{{count, number}} transactions you already had stay and go back to how they were, except what you changed later.",
       recurring_one: "{{count, number}} recurring item goes back to unpaid: {{names}}.",
       recurring_other: "{{count, number}} recurring items go back to unpaid: {{names}}.",
+      openings_one: "{{count, number}} opening balance gets back what this import moved.",
+      openings_other: "{{count, number}} opening balances get back what this import moved.",
       laterMerge_one: "{{count, number}} transaction is also merged into another import ({{file}}); it is deleted anyway.",
       laterMerge_other: "{{count, number}} transactions are also merged into another import ({{file}}); they are deleted anyway.",
       settlement: "There is a later payment between you: who owes whom will change.",

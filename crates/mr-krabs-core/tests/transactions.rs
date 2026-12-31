@@ -1169,14 +1169,21 @@ fn journey_record_expenses_and_a_transfer_edit_delete_and_undo_and_see_the_balan
 
 // ─────────────────────── remediation (tyr-verdict iteration 1) ───────────────────────
 
-const I64_MAX_CLP: &str = "9.223.372.036.854.775.807";
+/// Leaves an entry with the largest amount a database holds, which no command writes since DEC-771.
+fn set_to_the_largest(env: &Env, entry: &str) {
+    env.exec(&format!(
+        "UPDATE posting SET amount_minor = sign(amount_minor) * {} WHERE entry_id = '{entry}'",
+        i64::MAX
+    ));
+}
 
 #[test]
 fn r_f1_a_change_that_would_overflow_a_balance_is_refused_and_writes_nothing() {
     let mut env = Env::new("rf1");
     let a = env.account("A", None, false);
     let e = env.create_id(expense(&a, "1", "2026-11-01"));
-    env.create(income(&a, I64_MAX_CLP, "2026-11-02"));
+    let large = env.create_id(income(&a, "1", "2026-11-02"));
+    set_to_the_largest(&env, &large);
     let j = env.create_id(income(&a, "1", "2026-11-03"));
     assert_eq!(env.balance(&a), "9223372036854775807");
 
@@ -1212,6 +1219,45 @@ fn r_f1_a_change_that_would_overflow_a_balance_is_refused_and_writes_nothing() {
     assert_eq!(e3.code, ErrorCode::Validation, "{e3}");
     assert_eq!(env.state(), before);
     env.ok("account_list", json!({ "query": { "view": "combined" } }));
+}
+
+/// DEC-771: the limit itself is an amount, and one more isn't.
+#[test]
+fn an_amount_reaches_the_limit_and_goes_no_further() {
+    let mut env = Env::new("limit");
+    let a = env.account("A", None, false);
+    let most = env.create_id(expense(&a, "1.000.000.000.000.000", "2026-11-01"));
+    assert_eq!(env.balance(&a), "-1000000000000000");
+    let before = env.state();
+    let over = expense(&a, "1.000.000.000.000.001", "2026-11-01");
+    for (command, args) in [
+        ("tx_create", json!({ "input": over })),
+        ("tx_update", json!({ "id": most, "input": over })),
+    ] {
+        let e = env.err(command, args);
+        field_error(
+            &e,
+            ErrorCode::Validation,
+            "amount",
+            "errors.field.invalidAmount",
+        );
+    }
+    assert_eq!(env.state(), before);
+}
+
+/// DEC-771: an entry from before the limit opens, and is deleted and restored as any other.
+#[test]
+fn an_amount_from_before_the_limit_is_read_deleted_and_restored() {
+    let mut env = Env::new("before-limit");
+    let a = env.account("A", None, false);
+    let old = env.create_id(income(&a, "1", "2026-11-01"));
+    set_to_the_largest(&env, &old);
+    let largest = i64::MAX.to_string();
+    assert_eq!(env.get(&old)["amount"]["minor"], json!(largest));
+    env.ok("tx_delete", json!({ "id": old }));
+    assert_eq!(env.balance(&a), "0");
+    env.ok("tx_restore", json!({ "id": old }));
+    assert_eq!(env.balance(&a), largest);
 }
 
 #[test]

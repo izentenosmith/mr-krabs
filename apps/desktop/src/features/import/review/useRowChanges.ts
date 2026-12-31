@@ -34,11 +34,11 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
     if (!batch) await qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
   };
   /** Sends one change; `null` when it can't start, or the review is gone and the page says so. */
-  const write = async <T extends { batch?: ImportBatchDto }>(call: () => Promise<T>) => {
+  const write = async <T extends { batch?: ImportBatchDto }>(call: () => Promise<T>, isChoice = true) => {
     if (lock.locked) return null;
     setSaving(true);
     try {
-      const answer = (await mutateAsync(call)) as T;
+      const answer = isChoice ? ((await mutateAsync(call)) as T) : await call();
       await changed(answer.batch); // with no batch, the counts are the old ones until then
       return answer;
     } catch (raw) {
@@ -62,7 +62,7 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
       await api.suggestion.ignore({ description: fileDescription, categoryId: categoryId! });
       void qc.invalidateQueries({ queryKey: ignoredQuery.queryKey });
       return { askedAgain: [] };
-    });
+    }, false);
   const resolve = (name: string, appliesTo: ImportSides, categoryId: string) => write(() => resolveName(batchId, name, appliesTo, categoryId));
   return { update, share, ignoreSuggestion, resolve, changed, isSaving, lock, whileRunning };
 }

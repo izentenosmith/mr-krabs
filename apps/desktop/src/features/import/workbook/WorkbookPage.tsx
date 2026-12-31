@@ -16,6 +16,7 @@ import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
 import { useRuleData } from "@/features/rules/queries";
 import { useRowFocus } from "@/features/rules/RowList";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { focusPressed } from "@/lib/focusPressed";
 
 import { useLockedWhileRunning, useRunningImport, workbookPath } from "../ImportProvider";
 import { inLine } from "../inLine";
@@ -29,7 +30,7 @@ import { AlreadyOpenNote, DiscardReview, LockedItem, ReviewMenu } from "../Revie
 import { useOpenReview } from "../useOpenReview";
 import { BalancesCard } from "./BalancesCard";
 import { DefaultAccountDialog } from "./DefaultAccountDialog";
-import { type BookChange, gapOf, isArchivedAccount, labelKey, labelNames, losesChoices, rowAccounts } from "./labels";
+import { archivedOf, type BookChange, labelKey, labelNames, losesChoices, rowAccounts } from "./labels";
 import { LabelsCard } from "./LabelsCard";
 import { MonthsCard } from "./MonthsCard";
 import { useBookChanges } from "./useBookChanges";
@@ -74,19 +75,23 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const ready = queries.every((q) => q.data !== undefined) ? shown : undefined;
   const stale = queries.filter((q) => q.isError && q.data !== undefined);
 
-  // From the review, straight to what was archived since; from anywhere else the title keeps focus.
+  const isOwn = running.batchId === batchId && running.shown !== null;
+  const isRefreshing = queries.some((q) => q.isFetching);
+  // From the review, straight to what was archived or deleted since; from anywhere else the title keeps focus.
   const [isFromReview] = useState(useLocation({ select: (l) => l.state.isFromReview === true }));
   const hasArrived = useRef(false);
+  const [isArchivedFirst, setArchivedFirst] = useState(isFromReview);
   useEffect(() => {
-    if (!ready || hasArrived.current) return;
+    if (!ready || isOwn || hasArrived.current) return; // its rows are not on screen while it runs
+    if (isFromReview && isRefreshing) return; // what the app kept may be from before it was archived
     hasArrived.current = true;
     // Coming back to this entry later isn't arriving from the review.
     if (isFromReview) void navigate({ to: ".", replace: true, resetScroll: false, state: (state) => ({ ...state, isFromReview: undefined }) });
     const active = document.activeElement;
     if (!isFromReview || (active !== document.body && !active?.hasAttribute("data-page-title"))) return;
-    const archived = ready.labels.find((l) => l.kind !== null && (l.categoryId !== null || isArchivedAccount(l.accountId, names)) && gapOf(l, names) !== null);
-    if (archived) focusRow(labelKey(archived));
-  }, [ready, isFromReview, names, focusRow, navigate]);
+    const lost = ready.labels.find((l) => archivedOf(l, names) !== null) ?? ready.labels.find((l) => l.isMissing);
+    if (lost) focusRow(labelKey(lost));
+  }, [ready, isOwn, isRefreshing, isFromReview, names, focusRow, navigate]);
 
   const isChoosing = useIsMutating({ mutationKey: rowChangesKey(batchId) }) > 0;
   // At once here, and from what is being saved for who comes back.
@@ -105,8 +110,10 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const isStopped = !ready || lock.locked || isWaiting || missing > 0;
   const goOn = async () => {
     if (!ready || lock.locked || isWaiting) return;
+    focusPressed(primary.current!);
     const active = document.activeElement;
     setPreparing(true);
+    setArchivedFirst(false);
     setFailure(null);
     try {
       // A change on its way may be refused, or decide what is missing.
@@ -120,7 +127,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         return;
       }
       await changes.save({ isPrepared: true });
-      if (changes.isHere.current) void navigate({ to: "/import/$batchId", params: { batchId } });
+      if (changes.isHere.current) await navigate({ to: "/import/$batchId", params: { batchId } }); // locked until the review is here
     } catch (raw) {
       const error = await changes.explain(raw);
       // A row was left without a target meanwhile: the page, read again, says how many.
@@ -130,7 +137,6 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
     }
   };
 
-  const isOwn = running.batchId === batchId && running.shown !== null;
   const account = accounts.find((a) => a.id === batch?.accountId);
   const offered = rowAccounts(accounts, account?.currency);
   const reasons = [lock["aria-describedby"], missing > 0 && `${id}-missing`, !ready && `${id}-waits`];
@@ -170,6 +176,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
             accounts={offered}
             lock={lock}
             lists={rowLists}
+            isArchivedFirst={isArchivedFirst}
             onChange={(label, field, value) =>
               // A category is of one kind: another kind leaves it without one.
               change({ of: "label", label, field, patch: field === "kind" ? { kind: value as ImportLabelKind, categoryId: null } : { [field]: value } })
@@ -226,7 +233,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
       {account?.isArchived && ready && <ErrorAlert>{t("import.workbook.archivedDefault", { account: inLine(account.name) })}</ErrorAlert>}
       {failure && <ErrorAlert>{t(answerCopyKey(failure))}</ErrorAlert>}
       <StaleNote queries={stale} id={`${id}-stale`} primary={primary} />
-      <RetryArea isBusy={queries.some((q) => q.isFetching) || review.isFetching} primary={primary}>
+      <RetryArea isBusy={isRefreshing || review.isFetching} primary={primary}>
         {cards()}
       </RetryArea>
 
@@ -256,7 +263,12 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
           warns={batch.hasChoices || isChoosing}
           onCancel={() => setDialog(null)}
           onSave={async (accountId) => {
-            await changes.save({ accountId });
+            try {
+              await changes.save({ accountId });
+            } catch (raw) {
+              if (!changes.isHere.current) void changes.explain(raw); // the dialog that would say it is gone
+              throw raw;
+            }
             hasSaved.current = true;
             setDialog(null);
           }}
