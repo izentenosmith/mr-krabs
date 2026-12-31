@@ -90,6 +90,7 @@ mr-krabs/
 ├── docs/
 ├── tools/
 │   ├── check-no-sql-logic.sh     # CI: fail on CREATE TRIGGER/VIEW/PROCEDURE in migrations
+│   ├── check-desktop-commands.sh # CI: fail on a desktop command that holds the window's thread
 │   ├── release/                  # .dmg build, inspection and launch check
 │   └── fixtures/                 # mrk-fixtures: synthetic statements and workbooks, test-only
 └── .github/workflows/
@@ -128,6 +129,7 @@ flowchart LR
 | No floats in money | Workspace-wide: root `clippy.toml` `disallowed-types = ["f32", "f64"]` plus `[workspace.lints.clippy]` `disallowed_types` and `float_arithmetic` = `deny`; CI runs clippy with `-D warnings`. |
 | No SQL logic | `tools/check-no-sql-logic.sh` greps migrations + `.rs` SQL strings for `TRIGGER`, `CREATE VIEW`, `PROCEDURE`, `create_function`. CI fails on hit. |
 | Tauri stays thin | Shell depends only on `mr-krabs-core`; review rule: commands contain no `rusqlite`, no arithmetic. |
+| The window keeps answering | `tools/check-desktop-commands.sh` fails CI on a desktop command without `(async)`, except the few it names, which wait for nothing. |
 | React stays presentational | ESLint `no-restricted-imports` for `@tauri-apps/*` outside `packages/api-client`; money values arrive as `MoneyDto` with a pre-formatted string; no arithmetic helpers exported for money. |
 
 ## Runtime view
@@ -163,7 +165,7 @@ The UI refreshes its own queries. An event for changes it didn't ask for, `ledge
 
 ### Process & threads
 - Tauri main thread: UI/IPC.
-- **Until M7** the core is synchronous: the shell holds one `App` (one SQLite connection, WAL) behind a `Mutex`, and every `App` method is one call and one SQL transaction. Commands that can take long, such as imports, backups and the CSV export, run off the main thread, so the window keeps responding. `import_progress` and `import_cancel` answer without waiting for that lock, and the shell emits `import:progress` meanwhile.
+- **Until M7** the core is synchronous: the shell holds one `App` (one SQLite connection, WAL) behind a `Mutex`, and every `App` method is one call and one SQL transaction. Every command that waits for that lock, or for anything else, runs off the main thread, so the window keeps responding while an import or a backup holds it. `import_progress` and `import_cancel` answer without waiting for that lock, and the shell emits `import:progress` meanwhile.
 - **From M7** (sync), the core moves onto a **tokio** runtime owned by the shell: one **writer** connection (serialized through an `mpsc` actor) + a small pool of **read** connections (WAL allows concurrent reads). The `App` API stays the same, so callers don't change.
 - Pairing (M8) runs beside the `App`, in `SyncService`, on ordinary threads. Each shell gives it a `KeyStore`, the computer's name and the network to use. Its commands start something or read a state, and return; the threads wait for the network, the key store and the two people. They take the `App` only for one short transaction, so `sync_status` and `sync_pairing` answer while an import holds it.
 - Locks are taken in this order: the `App`, the service's state, what is known of the paired Mac. Nobody asks for the `App` while holding the state.

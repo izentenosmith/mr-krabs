@@ -41,6 +41,8 @@ jobs:
           fetch-depth: 0
       - name: No SQL logic (ADR-0002)
         run: ./tools/check-no-sql-logic.sh
+      - name: Desktop commands stay off the window's thread (docs/04)
+        run: ./tools/check-desktop-commands.sh
       - name: Schema applies cleanly
         # Migrations build on each other: apply them in order to one database, each on a fresh
         # connection (foreign keys off, as Store::migrate runs them), then check the result.

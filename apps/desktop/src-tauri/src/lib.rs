@@ -66,22 +66,22 @@ fn with_core_mut<T>(
     f(&mut app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn app_health(core: State<'_, Core>) -> Result<HealthDto, ApiError> {
     with_core(&core, App::health)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn money_parse(core: State<'_, Core>, input: MoneyInput) -> Result<MoneyDto, ApiError> {
     with_core(&core, |app| app.money_parse(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn app_bootstrap(core: State<'_, Core>) -> Result<BootstrapDto, ApiError> {
     with_core(&core, App::bootstrap)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn household_create(
     core: State<'_, Core>,
     input: HouseholdInput,
@@ -89,12 +89,12 @@ fn household_create(
     with_core_mut(&core, |app| app.household_create(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn settings_get(core: State<'_, Core>) -> Result<SettingsDto, ApiError> {
     with_core(&core, App::settings_get)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn account_list(
     core: State<'_, Core>,
     query: AccountListQuery,
@@ -102,17 +102,17 @@ fn account_list(
     with_core(&core, |app| app.account_list(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn account_get(core: State<'_, Core>, id: String) -> Result<AccountDetailDto, ApiError> {
     with_core(&core, |app| app.account_get(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn account_create(core: State<'_, Core>, input: AccountInput) -> Result<AccountDto, ApiError> {
     with_core_mut(&core, |app| app.account_create(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn account_update(
     core: State<'_, Core>,
     id: String,
@@ -121,17 +121,17 @@ fn account_update(
     with_core_mut(&core, |app| app.account_update(id, input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn account_archive(core: State<'_, Core>, id: String) -> Result<AccountDto, ApiError> {
     with_core_mut(&core, |app| app.account_archive(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn account_unarchive(core: State<'_, Core>, id: String) -> Result<AccountDto, ApiError> {
     with_core_mut(&core, |app| app.account_unarchive(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn category_tree(
     core: State<'_, Core>,
     query: CategoryTreeQuery,
@@ -139,22 +139,22 @@ fn category_tree(
     with_core(&core, |app| app.category_tree(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tx_create(core: State<'_, Core>, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
     with_core_mut(&core, |app| app.tx_create(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tx_get(core: State<'_, Core>, id: String) -> Result<TxDetailDto, ApiError> {
     with_core(&core, |app| app.tx_get(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tx_list(core: State<'_, Core>, query: TxQuery) -> Result<Page<TxRowDto>, ApiError> {
     with_core(&core, |app| app.tx_list(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tx_update(
     core: State<'_, Core>,
     id: String,
@@ -163,7 +163,7 @@ fn tx_update(
     with_core_mut(&core, |app| app.tx_update(id, input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tx_edit_details(
     core: State<'_, Core>,
     input: TxEditDetailsInput,
@@ -171,22 +171,22 @@ fn tx_edit_details(
     with_core_mut(&core, |app| app.tx_edit_details(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tx_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
     with_core_mut(&core, |app| app.tx_delete(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tx_restore(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
     with_core_mut(&core, |app| app.tx_restore(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn category_create(core: State<'_, Core>, input: CategoryInput) -> Result<CategoryDto, ApiError> {
     with_core_mut(&core, |app| app.category_create(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn category_update(
     core: State<'_, Core>,
     input: CategoryUpdateInput,
@@ -194,12 +194,12 @@ fn category_update(
     with_core_mut(&core, |app| app.category_update(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn category_move(core: State<'_, Core>, input: CategoryMoveInput) -> Result<CategoryDto, ApiError> {
     with_core_mut(&core, |app| app.category_move(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn category_archive(
     core: State<'_, Core>,
     input: CategoryArchiveInput,
@@ -207,14 +207,14 @@ fn category_archive(
     with_core_mut(&core, |app| app.category_archive(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn category_delete(core: State<'_, Core>, input: CategoryDeleteInput) -> Result<(), ApiError> {
     with_core_mut(&core, |app| {
         app.category_delete(&input.id, input.merge_into_id.as_deref())
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn budget_set(
     core: State<'_, Core>,
     input: BudgetSetInput,
@@ -222,12 +222,12 @@ fn budget_set(
     with_core_mut(&core, |app| app.budget_set(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn budget_copy_month(core: State<'_, Core>, input: BudgetCopyInput) -> Result<u32, ApiError> {
     with_core_mut(&core, |app| app.budget_copy_month(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn budget_matrix(
     core: State<'_, Core>,
     query: BudgetMatrixQuery,
@@ -235,7 +235,7 @@ fn budget_matrix(
     with_core(&core, |app| app.budget_matrix(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn report_month_calendar(
     core: State<'_, Core>,
     query: MonthCalendarQuery,
@@ -243,19 +243,19 @@ fn report_month_calendar(
     with_core(&core, |app| app.report_month_calendar(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn report_cash_flow(core: State<'_, Core>, query: CashFlowQuery) -> Result<CashFlowDto, ApiError> {
     with_core(&core, |app| app.report_cash_flow(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn report_spending(core: State<'_, Core>, query: SpendingQuery) -> Result<BreakdownDto, ApiError> {
     with_core(&core, |app| app.report_spending(query))
 }
 
 // ───── M4 (REQ-35): NOT_IMPLEMENTED in core until each slice lands ─────
 
-#[tauri::command]
+#[tauri::command(async)]
 fn settings_update(
     core: State<'_, Core>,
     input: SettingsUpdateInput,
@@ -263,7 +263,7 @@ fn settings_update(
     with_core_mut(&core, |app| app.settings_update(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn card_summary(
     core: State<'_, Core>,
     query: CardSummaryQuery,
@@ -271,7 +271,7 @@ fn card_summary(
     with_core(&core, |app| app.card_summary(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn installment_plan_preview(
     core: State<'_, Core>,
     input: InstallmentPreviewInput,
@@ -279,12 +279,12 @@ fn installment_plan_preview(
     with_core(&core, |app| app.installment_plan_preview(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_list(core: State<'_, Core>) -> Result<Vec<RecurringRuleDto>, ApiError> {
     with_core(&core, App::recurring_list)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_upsert(
     core: State<'_, Core>,
     input: RecurringRuleInput,
@@ -292,12 +292,12 @@ fn recurring_upsert(
     with_core_mut(&core, |app| app.recurring_upsert(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
     with_core_mut(&core, |app| app.recurring_delete(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_post(
     core: State<'_, Core>,
     input: RecurringPostInput,
@@ -305,7 +305,7 @@ fn recurring_post(
     with_core_mut(&core, |app| app.recurring_post(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_skip(
     core: State<'_, Core>,
     input: OccurrenceRef,
@@ -313,7 +313,7 @@ fn recurring_skip(
     with_core_mut(&core, |app| app.recurring_skip(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_link(
     core: State<'_, Core>,
     input: RecurringLinkInput,
@@ -321,7 +321,7 @@ fn recurring_link(
     with_core_mut(&core, |app| app.recurring_link(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_candidates(
     core: State<'_, Core>,
     input: OccurrenceRef,
@@ -329,12 +329,12 @@ fn recurring_candidates(
     with_core(&core, |app| app.recurring_candidates(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_since_last_run(core: State<'_, Core>) -> Result<Vec<OccurrenceDto>, ApiError> {
     with_core(&core, App::recurring_since_last_run)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_detect(
     core: State<'_, Core>,
     query: RecurringDetectQuery,
@@ -342,37 +342,37 @@ fn recurring_detect(
     with_core(&core, |app| app.recurring_detect(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn recurring_dismiss(core: State<'_, Core>, input: RecurringDismissInput) -> Result<(), ApiError> {
     with_core_mut(&core, |app| app.recurring_dismiss(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn report_upcoming(core: State<'_, Core>, query: UpcomingQuery) -> Result<UpcomingDto, ApiError> {
     with_core(&core, |app| app.report_upcoming(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn report_net_worth(core: State<'_, Core>, query: NetWorthQuery) -> Result<NetWorthDto, ApiError> {
     with_core(&core, |app| app.report_net_worth(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn fx_rate_list(core: State<'_, Core>, query: FxRateQuery) -> Result<Vec<FxRateDto>, ApiError> {
     with_core(&core, |app| app.fx_rate_list(query))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn fx_rate_upsert(core: State<'_, Core>, input: FxRateInput) -> Result<FxRateDto, ApiError> {
     with_core_mut(&core, |app| app.fx_rate_upsert(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn fx_rate_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
     with_core_mut(&core, |app| app.fx_rate_delete(id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn fx_rate_import_csv(
     core: State<'_, Core>,
     input: FxImportInput,
@@ -382,17 +382,17 @@ fn fx_rate_import_csv(
 
 // ── M3 (REQ-200): NOT_IMPLEMENTED until each slice lands.
 
-#[tauri::command]
+#[tauri::command(async)]
 fn member_add(core: State<'_, Core>, input: MemberInput) -> Result<MemberDto, ApiError> {
     with_core_mut(&core, |app| app.member_add(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn member_update(core: State<'_, Core>, input: MemberUpdateInput) -> Result<MemberDto, ApiError> {
     with_core_mut(&core, |app| app.member_update(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn split_preview(
     core: State<'_, Core>,
     input: SplitPreviewInput,
@@ -400,12 +400,12 @@ fn split_preview(
     with_core(&core, |app| app.split_preview(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn participant_list(core: State<'_, Core>) -> Result<Vec<ParticipantDto>, ApiError> {
     with_core(&core, App::participant_list)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn participant_rename(
     core: State<'_, Core>,
     input: ParticipantRenameInput,
@@ -413,12 +413,12 @@ fn participant_rename(
     with_core_mut(&core, |app| app.participant_rename(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn settle_up_summary(core: State<'_, Core>) -> Result<SettleUpDto, ApiError> {
     with_core(&core, App::settle_up_summary)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn settlement_create(
     core: State<'_, Core>,
     input: SettlementInput,
@@ -426,7 +426,7 @@ fn settlement_create(
     with_core_mut(&core, |app| app.settlement_create(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn reimbursement_create(
     core: State<'_, Core>,
     input: ReimbursementInput,
@@ -459,7 +459,7 @@ fn backup_restore(
     with_core_mut(&core, |app| app.backup_restore(input))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn backup_status(core: State<'_, Core>) -> Result<BackupStatusDto, ApiError> {
     with_core(&core, App::backup_status)
 }
