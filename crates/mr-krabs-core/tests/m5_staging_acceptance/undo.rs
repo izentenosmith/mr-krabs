@@ -100,6 +100,12 @@ impl Env {
 pub(super) fn with(preview: &Value) -> Value {
     json!({ "input": { "batchId": preview["batchId"], "token": preview["token"] } })
 }
+/// The input that gives an account, named as its kind, another opening balance.
+pub(super) fn opening(env: &Env, account: &str, amount: i64) -> Value {
+    let input = json!({ "name": account, "kind": account, "currency": "CLP",
+        "openingBalance": { "amount": clp(amount), "date": "2026-10-01" } });
+    json!({ "id": env.accounts[account], "input": input })
+}
 /// `[deleted, edited, restored, unpaid]`.
 fn counts(preview: &Value) -> Value {
     json!([
@@ -913,6 +919,77 @@ fn c35_a_purchase_goes_with_its_cuotas_and_their_lines_are_free() {
     env.change(&bought, &[2], json!({ "categoryId": food() }));
     env.record(&bought);
     assert_eq!(env.row(&again, 2)["decision"], "installment_known");
+}
+
+// ───────────────────────────── what is left afterwards (DEC-590) ─────────────────────────────
+
+#[test]
+fn after_undo_the_opening_balance_can_be_changed() {
+    let mut env = Env::new("after-opening");
+    let batch = env.recorded("nov.csv", "checking", TWO);
+    // One that the user deleted before is of the undone import too.
+    let gone = env.row(&batch, 3)["matchedEntryId"].clone();
+    env.delete(&gone);
+    let refused = env.refused("account_update", opening(&env, "checking", 900_000));
+    assert_eq!(field_of(&refused), ["openingBalance.amount"]);
+    env.undo(&batch);
+    env.ok("account_update", opening(&env, "checking", 900_000));
+    assert_eq!(env.balance("checking"), "900000");
+}
+
+#[test]
+fn after_undo_another_deleted_transaction_still_fixes_the_opening_balance() {
+    let mut env = Env::new("after-others");
+    let undone = env.recorded("nov.csv", "checking", KIOSK);
+    let stands = env.recorded("arriendo.csv", "checking", RENT);
+    env.undo(&undone);
+    let of_import = env.row(&stands, 2)["matchedEntryId"].clone();
+    env.delete(&of_import);
+    let change = opening(&env, "checking", 900_000);
+    let refused = env.refused("account_update", change.clone());
+    assert_eq!(field_of(&refused), ["openingBalance.amount"]);
+    env.undo(&stands);
+    let by_hand = env.spend("checking", "2026-11-20", "Pan", 1_000);
+    env.delete(&json!(by_hand));
+    let refused = env.refused("account_update", change);
+    assert_eq!(field_of(&refused), ["openingBalance.amount"]);
+    // Because it can come back.
+    env.ok("tx_restore", json!({ "id": by_hand }));
+}
+
+#[test]
+fn after_undo_the_currency_stays_fixed() {
+    let mut env = Env::new("after-currency");
+    let batch = env.recorded("nov.csv", "checking", KIOSK);
+    env.undo(&batch);
+    let input = json!({ "name": "checking", "kind": "checking", "currency": "USD" });
+    let change = json!({ "id": env.accounts["checking"], "input": input });
+    let refused = env.refused("account_update", change);
+    assert_eq!(refused.code, ErrorCode::CurrencyMismatch);
+    assert_eq!(field_of(&refused), ["currency"]);
+}
+
+#[test]
+fn after_undo_no_transaction_comes_back_alone() {
+    let mut env = Env::new("after-restore");
+    let batch = env.recorded("nov.csv", "checking", TWO);
+    let [kept, gone] = [2, 3].map(|line| env.row(&batch, line)["matchedEntryId"].clone());
+    // While its import stands it does.
+    env.delete(&kept);
+    env.ok("tx_restore", json!({ "id": kept }));
+    env.delete(&gone);
+    let bought = "Fecha;Detalle;Monto;Cuota\n02/11/2026;TELEVISOR;-10.000;01/03\n";
+    let bought = env.stage_csv("tarjeta.csv", "card", bought);
+    env.change(&bought, &[2], json!({ "categoryId": food() }));
+    env.record(&bought);
+    let purchase = env.row(&bought, 2)["matchedEntryId"].clone();
+    env.undo(&batch);
+    env.undo(&bought);
+    for id in [kept, gone, purchase] {
+        assert!(id.is_string());
+        let refused = env.refused("tx_restore", json!({ "id": id }));
+        assert_eq!(refused.code, ErrorCode::Conflict);
+    }
 }
 
 // ───────────────────────────── what stops it or is warned about ─────────────────────────────

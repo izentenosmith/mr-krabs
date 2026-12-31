@@ -4,7 +4,7 @@
 use mrk_fixtures::{Part, household_mixed};
 use pretty_assertions::{assert_eq, assert_ne};
 
-use super::undo::with;
+use super::undo::{opening, with};
 use super::workbook::{MARKET, SALARY, all_labels};
 use super::workbook_commit::coming;
 use super::*;
@@ -266,6 +266,24 @@ fn workbook_ac37_a_conversion_that_stays_leaves_what_the_later_statement_says() 
     let legs =
         format!("SELECT leg FROM posting WHERE entry_id = '{entry}' AND deleted = 0 ORDER BY leg");
     assert_eq!(env.lines(&legs), ["account", "account"]);
+}
+
+/// DEC-590: until then its transactions fix it.
+#[test]
+fn after_undo_of_a_workbook_its_opening_balance_can_be_changed() {
+    let mut env = Env::new("wb-after");
+    env.wallet();
+    let before = env.held("wallet");
+    let book = env.wallet_book(3, 1);
+    let mut change = opening(&env, "wallet", 600_000);
+    change["input"]["kind"] = json!("cash");
+    let refused = env.refused("account_update", change.clone());
+    assert_eq!(field_of(&refused), ["openingBalance.amount"]);
+    env.undo_workbook(&book);
+    assert_eq!(env.held("wallet"), before);
+    env.ok("account_update", change);
+    let changed = (600_000, Some((600_000, "2026-10-01".to_owned())));
+    assert_eq!(env.held("wallet"), changed);
 }
 
 /// A backup brings the import back with its opening balance, and it can still be undone.
