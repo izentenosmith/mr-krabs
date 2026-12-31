@@ -332,6 +332,39 @@ fn owner_only_ac06_a_workbook_that_changes_what_is_there_is_refused() {
     }
 }
 
+/// Commit asks about the accounts it writes to, and `openings_to_record` asserts that no other one's
+/// opening balance moves. The other account of a transfer gets its side; that of a transaction that a
+/// row converts had it already, so its opening balance stays.
+#[test]
+fn owner_only_ac06_every_opening_balance_that_moves_is_of_an_account_that_was_asked_about() {
+    for choice in ["convert", "transfer"] {
+        let mut env = Env::new(&format!("oo-06-moved-{choice}"));
+        env.own("other", "checking", "shared_full");
+        let year = household_mixed(3);
+        let first = year.rows.iter().find(|r| r.label == SALARY).unwrap();
+        let date = format!("2026-{:02}-{:02}", first.month, first.day);
+        let to = match choice {
+            "convert" => {
+                let entry = env.spend("other", &date, "A la casa", first.amount_minor);
+                json!({ "type": choice, "entryId": entry })
+            }
+            _ => json!({ "type": choice, "accountId": env.accounts["other"] }),
+        };
+        let book = env.opened_whole(&year, all_labels());
+        let row = env.first_of(&book, SALARY);
+        env.patch(&book, &row, json!({ "choice": to }));
+        env.record(&book["batch"]);
+        let moved =
+            env.lines("SELECT DISTINCT entity_id FROM import_change WHERE entity = 'account'");
+        assert!(
+            moved.contains(&text(&row["accountId"])),
+            "{choice}: {moved:?}"
+        );
+        let is_moved = moved.contains(&env.accounts["other"]);
+        assert_eq!(is_moved, choice == "transfer", "{moved:?}");
+    }
+}
+
 /// Of a bank's file, only those rows go back, and there they can go in as new ones.
 #[test]
 fn owner_only_ac10_a_statement_sends_back_the_rows_that_change_what_is_there() {

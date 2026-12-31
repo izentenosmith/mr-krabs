@@ -1272,6 +1272,7 @@ fn what_was_entered_on_the_partners_private_account_is_theirs_to_correct() {
         a.exec("UPDATE device SET paired_at = '2026-11-01T00:00:00Z' WHERE is_local = 0");
         exchange(&a, &b);
         let before = a.everything();
+        let reason = json!({ "reason": "ownerOnly" });
         let now = get(&a, &entry);
         let input = json!({ "type": "expense", "accountId": theirs, "categoryId": food(),
             "amount": clp("3000"), "date": now["date"], "description": "pan y queso" });
@@ -1281,14 +1282,13 @@ fn what_was_entered_on_the_partners_private_account_is_theirs_to_correct() {
             ("tx_restore", json!({ "id": gone })),
             ("account_archive", json!({ "id": theirs })),
         ] {
-            assert_eq!(
-                code(a.call(command, args)),
-                Some(ErrorCode::Conflict),
-                "{command}"
-            );
+            let error = a.call(command, args).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Conflict, "{command}");
+            assert_eq!(json!(error.fields), reason, "{command}");
         }
-        let renamed = change(&a, &theirs, json!({ "name": "Beto sueldo" }));
-        assert_eq!(code(renamed), Some(ErrorCode::Conflict));
+        let renamed = change(&a, &theirs, json!({ "name": "Beto sueldo" })).unwrap_err();
+        assert_eq!(renamed.code, ErrorCode::Conflict);
+        assert_eq!(json!(renamed.fields), reason);
         assert_eq!(a.everything(), before);
         // A new one still goes in, and its owner corrects them all.
         a.spend(&theirs, &food(), "2000", "queso");

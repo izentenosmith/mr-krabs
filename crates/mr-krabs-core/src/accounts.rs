@@ -683,20 +683,20 @@ pub(crate) struct OwnerOnly {
 impl OwnerOnly {
     /// The page says why, and names the account from the user's own list (DEC-593).
     pub(crate) fn refusal(self) -> ApiError {
-        let refusal = closed_to_me().with_detail("reason", FieldReason::OwnerOnly.as_str());
         match self.account_id {
-            Some(id) => refusal.with_detail("account", id),
-            None => refusal,
+            Some(id) => closed_to_me().with_detail("account", id),
+            None => closed_to_me(),
         }
     }
 }
 
-/// The one refusal of DEC-759.
+/// The one refusal of DEC-759, with its reason: a `CONFLICT` has others.
 pub(crate) fn closed_to_me() -> ApiError {
     ApiError::new(
         ErrorCode::Conflict,
         "only its owner changes what is on this account",
     )
+    .with_detail("reason", FieldReason::OwnerOnly.as_str())
 }
 
 /// It has more digits, of any script, than a mask may show.

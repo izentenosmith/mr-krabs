@@ -12,7 +12,7 @@ use mrk_store::{ImportChangeRow, OpeningChangeRow};
 use crate::api::{ImportBalanceDto, ImportDecision, MoneyDto};
 use crate::import_commit::json;
 use crate::import_match::stored_date;
-use crate::import_review_read::{Context, Shown};
+use crate::import_review_read::{Context, Shown, accounts_written};
 use crate::import_undo::{unknown_change, value};
 use crate::support::currency_code;
 use crate::{ApiError, App, ErrorCode};
@@ -107,8 +107,16 @@ impl App {
         context: &Context,
         rows: &[Shown<'_>],
     ) -> Result<Vec<OpeningChange>, ApiError> {
-        let movements = self.movements(context, rows)?.into_iter();
-        let changes = movements.map(|(id, movements)| {
+        let movements = self.movements(context, rows)?;
+        // Commit asks only of those whether this member may change them (DEC-589).
+        debug_assert!(
+            {
+                let written = accounts_written(context, rows);
+                movements.keys().all(|id| written.contains_key(id))
+            },
+            "an opening balance moves on an account that Commit didn't check"
+        );
+        let changes = movements.into_iter().map(|(id, movements)| {
             self.opening_change(id, &movements)?.ok_or_else(|| {
                 let message = "an opening balance is out of range";
                 ApiError::new(ErrorCode::Validation, message)
