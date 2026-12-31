@@ -3101,6 +3101,8 @@ fn a_link_in_the_bytes_doesnt_tell_whether_a_card_has_a_hidden_one() {
         "private",
         json!({ "kind": "credit_card", "currency": "USD" }),
     );
+    // Both have it, so nothing but the kind is wrong with a link to it.
+    let section = joint_card(&a, "Dólares", json!({ "currency": "USD" }));
     for (n, link) in [Value::Null, json!(secret)].into_iter().enumerate() {
         let card = json!({ "kind": "credit_card", "scope": "household", "ownerMemberId": null,
             "linkedAccountId": link });
@@ -3108,7 +3110,7 @@ fn a_link_in_the_bytes_doesnt_tell_whether_a_card_has_a_hidden_one() {
         exchange(&a, &b);
         change(&b, &card, json!({ "kind": "savings" })).unwrap();
         for (field, value) in [
-            ("linked_account_id", json!(card)),
+            ("linked_account_id", json!(section)),
             ("credit_limit_minor", json!(1000)),
             ("statement_day", json!(20)),
             ("due_day", json!(5)),
@@ -3136,11 +3138,17 @@ fn a_link_to_nowhere_doesnt_tell_whether_a_card_has_a_hidden_one() {
         exchange(&a, &b);
         b.tick();
         change(&b, &card, json!({ "name": format!("Visa {n}") })).unwrap();
-        for (i, to) in [&card, &nowhere].into_iter().enumerate() {
+        // Also one without its stamp, which would never be saved.
+        let links = [(&card, true), (&nowhere, true), (&card, false)];
+        for (i, (to, is_stamped)) in links.into_iter().enumerate() {
             let mac = a.twin(&format!("f111-{n}-{i}"));
             let before = mac.everything();
             let answer = craft(&b, &mac, |batch, late| {
-                row(batch, &card)["fields"]["linked_account_id"] = json!([to, late, b.device]);
+                let link = match is_stamped {
+                    true => json!([to, late, b.device]),
+                    false => json!([to]),
+                };
+                row(batch, &card)["fields"]["linked_account_id"] = link;
             });
             assert_eq!(answer, Err(SyncError::Malformed), "{n} {i}");
             assert_eq!(mac.everything(), before);
