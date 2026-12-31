@@ -37,7 +37,15 @@ export function useRuleOffer() {
     if (!proposal || proposal.isCovered || asked !== lastAsked.current) return;
     shownOffer.current = toast(t("rules.offer.changed", { category }), {
       duration: OFFER_MS,
-      action: { label: t("rules.offer.create"), onClick: () => setStart(ruleStartOf(proposal)) },
+      action: {
+        label: t("rules.offer.create"),
+        onClick: () => {
+          // As focus leaves the toast sonner returns it to what had it before, here the row. Let it do so
+          // now: later, it would take it from the dialog as that opens.
+          (document.activeElement as HTMLElement | null)?.blur();
+          setStart(ruleStartOf(proposal));
+        },
+      },
     });
   };
   return { start, offer, withdraw, close: () => setStart(null) };

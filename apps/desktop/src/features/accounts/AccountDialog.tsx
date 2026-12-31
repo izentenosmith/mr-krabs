@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DateInput } from "@/components/form/DateInput";
 import { controlClass, Field } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { useRefusedFocus } from "@/components/form/useRefusedFocus";
@@ -85,7 +86,7 @@ export function AccountDialog({
   return (
     <Dialog open onOpenChange={(open) => (open || !busy) && onOpenChange(open)}>
       {/* Bounded to the window: the fields scroll between header and footer (cards.md Scrolling). */}
-      <DialogContent showCloseButton={false} className="flex max-h-[calc(100vh-4rem)] flex-col" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={busy} showCloseButton={false} className="flex max-h-[calc(100vh-4rem)] flex-col" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{edit ? t("accounts.editTitle") : t("accounts.new")}</DialogTitle>
           <DialogDescription>{t("accounts.dialogDescription")}</DialogDescription>
@@ -150,6 +151,7 @@ function AccountForm({
     register,
     handleSubmit,
     setError,
+    setFocus,
     setValue,
     watch,
     formState: { errors, isSubmitting },
@@ -161,7 +163,7 @@ function AccountForm({
   const [archiving, setArchiving] = useState(false);
   // One write at a time: a save or an archive in flight locks the whole footer (R4).
   const busy = isSubmitting || archiving;
-  useEffect(() => onBusy(busy), [busy, onBusy]);
+  useLayoutEffect(() => onBusy(busy), [busy, onBusy]);
 
   const submit = handleSubmit(async (values) => {
     if (people === undefined || archiving) return;
@@ -211,6 +213,11 @@ function AccountForm({
   const sections = card.cards.filter(
     (a) => a.kind === "credit_card" && !a.isArchived && a.id !== detail?.account.id && a.currency === "USD",
   );
+
+  // The account can arrive after the dialog opened: Nombre takes focus then, if it still rests on the dialog.
+  useEffect(() => {
+    if (document.activeElement?.matches("[role=dialog]")) setFocus("name");
+  }, [setFocus]);
 
   return (
     <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-col gap-4">
@@ -302,7 +309,7 @@ function AccountForm({
           <MoneyInput currency={watch("currency")} {...register("openingAmount")} />
         </Field>
         <Field label={t("accounts.openingDate")} error={msg(errors.openingDate?.message)}>
-          <input type="date" className={controlClass} {...register("openingDate")} />
+          <DateInput {...register("openingDate")} />
         </Field>
       </div>
       {isCard && (

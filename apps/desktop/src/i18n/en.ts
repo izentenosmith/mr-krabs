@@ -717,6 +717,7 @@ export const en: Messages<typeof esCL> = {
     copied_one: "Copied {{count, number}} amount from {{from}}",
     copied_many: "Copied {{count, number}} amounts from {{from}}",
     copied_other: "Copied {{count, number}} amounts from {{from}}",
+    archivedPlan: "It's archived; reactivate it to raise its plan.",
     copiedNone: "There were no new amounts to copy",
     variance: {
       unplanned: "no budget",

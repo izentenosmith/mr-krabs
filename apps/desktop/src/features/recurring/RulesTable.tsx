@@ -32,8 +32,9 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
   const rows = useWindowRows<HTMLTableSectionElement>(rules.length, ROW_HEIGHT);
   useImperativeHandle(reveal, () => rows.scrollToIndex, [rows.scrollToIndex]);
   return (
-    // A long amount scrolls the table inside its card, never the window.
-    <div className="overflow-x-auto">
+    // A long amount scrolls the table inside its card, never the window. The padding, given back by the
+    // margin, keeps the focus rings at its sides whole.
+    <div className="-mx-1 scroll-px-1 overflow-x-auto px-1">
       {/* Past 50 rows only some render: the table states its full size and each row its place. */}
       <table aria-label={t("recurring.rules.title")} aria-rowcount={rules.length + 1} className="w-full text-[13px]">
         <thead className="text-muted-foreground text-xs">
