@@ -311,7 +311,7 @@ Each stops that direction until the data changes and the two Macs connect again,
 - The points marked M7 above: snapshots, `tree_cycle`, and budget lines that meet through rule 10.
 
 ## Speed
-One call holds the app while it works, so its time is the longest the app can wait. **The limits** (DEC-732): 0.5 s in normal use, and 2 s while a Mac joins. Measured in a release build with 20,000 transactions: at most 0.35 s and 0.85 s, 2,000 hidden parts included (2026-12-30). `crates/mr-krabs-core/tests/sync_exchange/measure.rs` measures it. Each batch reads every balance again, so the whole time of a first join grows faster than the ledger (slice 12).
+One call holds the app while it works, so its time is the longest the app can wait. **The limits** (DEC-732): 0.5 s in normal use, and 2 s while a Mac joins. Measured in a release build with 20,000 transactions: at most 0.46 s in normal use and 0.57 s joining, 2,000 hidden parts included (2026-12-31, three runs). On a busy Mac, one call in normal use took 0.53 s, over its limit. `crates/mr-krabs-core/tests/sync_exchange/measure.rs` measures it. Each batch reads every balance again, so the whole time of a first join grows faster than the ledger (slice 12).
 
 ## Testing strategy
 - Property tests: random interleavings of operations on 2–3 simulated peers with random partitions ⇒ all peers converge to identical tables (excluding local-only), and every non-conflicted entry is balanced. The exchange's simulation repeats, delays, reorders, drops and cuts batches between 2 and 3 copies; what is refused for now is left out of it by name.
