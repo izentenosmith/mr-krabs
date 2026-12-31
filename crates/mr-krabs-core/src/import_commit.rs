@@ -68,7 +68,7 @@ impl App {
         let review = self.review_to_change(id)?;
         let lost = lost_since(&show_all(&review.rows, &review.context)?)?;
         let shown = self.candidates_of(&review.rows)?;
-        let saved = if review.account.is_archived {
+        let saved = if review.default_account.is_archived {
             Err(Stop::NeedsReview(lost))
         } else {
             self.store.write(|w| {
@@ -83,10 +83,7 @@ impl App {
                 // A cancel that was accepted leaves the review alone too.
                 run.finish()?;
                 self.send_back(&review, &row_ids)?;
-                return Ok(ImportCommitDto::NeedsReview {
-                    row_ids,
-                    budgets_changed: false,
-                });
+                return Ok(ImportCommitDto::NeedsReview { row_ids });
             }
         }
         self.rematch_reviews();
@@ -162,7 +159,7 @@ impl App {
             committed_at: Some(format!("{:.6}", jiff::Timestamp::now())),
             ..review.batch.clone()
         };
-        let mut accounts = HashSet::from([review.account.id.clone()]);
+        let mut accounts = HashSet::from([review.default_account.id.clone()]);
         let mut vis = Visibility::Household;
         let mut changes = Vec::new();
         for (done, row) in (1..).zip(order) {
@@ -257,7 +254,7 @@ impl App {
         };
         let tx = self
             .prepare_entry(&input, check_input(&input)?, link)?
-            .imported(&review.batch.id, &review.account.id, status(row));
+            .imported(&review.batch.id, &review.default_account.id, status(row));
         self.write_tx(w, &tx)?;
         if let Some(other) = &row.outcome.paired_row_id {
             self.join_other_side(w, other, tx.id())?;
@@ -301,7 +298,7 @@ impl App {
         let price = row.cash_price_minor.unwrap_or(purchase.total_minor);
         let (date, description, memo) = header(row);
         // The bank dates every cuota on the day of the purchase (DEC-574).
-        let days = self.card_days(&review.account)?;
+        let days = self.card_days(&review.default_account)?;
         let due = days.map(|days| days.due_month(&date, purchase.number));
         let first_due_month = match shown.first_due_month {
             Some(month) => Some(month.to_owned()),
@@ -309,7 +306,7 @@ impl App {
         };
         let tx = self
             .prepare_installment(&InstallmentPurchaseInput {
-                account_id: review.account.id.clone(),
+                account_id: review.default_account.id.clone(),
                 category_id: shown.category_id.unwrap_or_default().to_owned(),
                 price: typed(Some(price), &row.currency_code)?,
                 installments: left.ok_or_else(|| ApiError::internal("a count of cuotas"))?,
@@ -344,7 +341,8 @@ impl App {
         let vis = self.entry_visibility(&entry_id)?;
         let mut changes = Vec::new();
         for leg in self.store.entry_postings(&entry_id)? {
-            let is_own = !leg.deleted && leg.account_id.as_ref() == Some(&review.account.id);
+            let is_own =
+                !leg.deleted && leg.account_id.as_ref() == Some(&review.default_account.id);
             if is_own && leg.status == Some(wire(LegStatus::Pending)) {
                 let new = PostingRow {
                     status: Some(wire(LegStatus::Cleared)),
@@ -382,7 +380,7 @@ impl App {
         };
         let new = PostingRow {
             leg: "account".to_owned(),
-            account_id: Some(review.account.id.clone()),
+            account_id: Some(review.default_account.id.clone()),
             category_id: None,
             status: Some(wire(status(shown.row))),
             ..leg.clone()
@@ -390,7 +388,7 @@ impl App {
         let mut change = vec![posting_change(&leg, &new)?];
         // As private as the more private of what it was and what it is.
         let before = self.entry_visibility(&entry_id)?;
-        let vis = match review.account.log_visibility() {
+        let vis = match review.default_account.log_visibility() {
             Visibility::Private => Visibility::Private,
             _ => before,
         };
@@ -572,7 +570,7 @@ fn new_tx(review: &OpenReview, shown: &Shown<'_>) -> Result<NewTxInput, ApiError
     let row = shown.row;
     let minor = row.amount_minor.unwrap_or_default();
     let amount = typed(minor.checked_abs(), &row.currency_code)?;
-    let account_id = review.account.id.clone();
+    let account_id = review.default_account.id.clone();
     let (date, description, memo) = header(row);
     if shown.decision == ImportDecision::Transfer {
         let other = row.outcome.transfer_account_id.clone().unwrap_or_default();

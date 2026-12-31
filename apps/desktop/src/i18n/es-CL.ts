@@ -411,6 +411,8 @@ export const esCL = {
       sheetsMissing: "No encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar.",
       daysUnreadable: "No pudimos leer los días de la planilla. Cada mes necesita una fila con los días 1, 2, 3… y un nombre en cada fila con montos.",
       headingsChanged: "La planilla cambió. Confirma los encabezados de nuevo.",
+      headingsMissing: "Falta decir qué hay bajo algún encabezado.",
+      yearEmpty: "La planilla no tiene datos para ese año.",
       oldExcel: "El archivo es de una versión muy antigua de Excel. Ábrelo y guárdalo como .xlsx.",
       notATable: "El archivo no parece una lista de movimientos. Revisa que sea el correcto.",
       noDates: "No pudimos leer ninguna fecha. Revisa la columna y el formato de la fecha.",

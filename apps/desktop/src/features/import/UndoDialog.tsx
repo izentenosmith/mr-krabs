@@ -135,7 +135,7 @@ function Effects({ preview: p }: { preview: ImportUndoPreviewDto }) {
     p.restoredCount > 0 && t("import.undoing.restored", { count: p.restoredCount }),
     p.unpaidRecurring.count > 0 && t("import.undoing.recurring", { count: p.unpaidRecurring.count, names: inLine(p.unpaidRecurring.names.join(", ")) }),
   ].filter((line) => line !== false);
-  const isNothing = lines.length === 0 && p.openingBalanceCount === 0 && p.budgetCount === 0;
+  const isNothing = lines.length === 0 && p.openingBalanceCount === 0;
   return (
     <>
       {isNothing && <p>{t("import.undoing.nothing")}</p>}

@@ -34,7 +34,7 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
 | M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
-| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; the workbook's reader is built, and its commands and screens are to come |
+| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; the workbook is read and prepared by the commands, and recording it and its screens are to come |
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
@@ -145,7 +145,8 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 - **Household workbook import** (FR-IM-06): bring the spreadsheet's history in through staging, without its planned budgets (DEC-559) or savings transfers (DEC-565).
 - Rules engine with one ordered list (stages stored, not shown; DEC-508) + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08). The Reglas page (rules, remembered categories, ignored suggestions; REQ-517) ✅
 - Synthetic fixtures generator (statements and a synthetic workbook).
-- The Importar page: choosing a CSV, Excel or PDF file, matching its columns beside a preview, a PDF's password and account, past and unfinished imports, saved formats and the undo dialog (REQ-515) ✅. A review opens but shows "Aún no disponible" until its own page lands.
+- The Importar page: choosing a CSV, Excel or PDF file, matching its columns beside a preview, a PDF's password and account, past and unfinished imports, saved formats and the undo dialog (REQ-515) ✅.
+- The review page of a bank file: its rows, transfers and unknown categories, up to recording it (U2) ✅
 - Refunds: worked out from the entry and shown as "Devolución", `+` in the normal text color, created and edited by hand (DEC-501; F1, closes X-30). ✅
 - **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), a file whose amounts have no sign and whose own column says "Cargo" or "Abono" (DEC-501 has two ways of giving amounts), AI (M6), sync (M7).
 - **Done when:** a month is imported from a file, reviewed, committed and undone end to end through the devserver, with no movement counted twice and nothing written before the user confirms it.
@@ -157,8 +158,8 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
   - K1, staging and the review, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows`, `import_rows_update`, `import_rows_share`, `import_unknown_categories`, `import_category_resolve` and `import_discard`.
   - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); the review page shows them.
   - K2, Commit and undo, answers `import_commit`, `import_undo_preview` and `import_undo`. Undoing opening balances comes with W1.
-  - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Its commands, one more to list the headings among them, and recording and undoing it, come next.
-  - Not started: U4 and J1. Only the three `import_workbook_*` commands still answer `NOT_IMPLEMENTED`.
+  - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Then its commands: the headings, preparing the review and its page. Recording and undoing it come next.
+  - Not started: U4 and J1. Only `import_commit` of a workbook's review still answers `NOT_IMPLEMENTED`.
 
 ### Reconciliation (after M5, not scheduled)
 - FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).

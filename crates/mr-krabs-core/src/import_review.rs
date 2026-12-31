@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use mrk_import::statement::{Statement, StatementRow, recorded_description};
+use mrk_money::CurrencyCode;
 use mrk_store::{
     AccountRow, ImportBatchRow, ImportCandidateRow, ImportOutcome, ImportRowRow, Write,
 };
@@ -12,19 +13,20 @@ use mrk_store::{
 use crate::FieldReason;
 use crate::api::{
     ImportAccountSetInput, ImportBatchDto, ImportCandidateKind, ImportDecision, ImportIssueDto,
-    ImportNotConvertible, ImportPendingReason, ImportSeenBefore, ImportStageInput, ImportStatus,
-    ImportStep,
+    ImportKind, ImportNotConvertible, ImportPendingReason, ImportSeenBefore, ImportStageInput,
+    ImportStatus, ImportStep,
 };
 use crate::import_checks::checks_json;
 use crate::import_match::{
     ImportMatch, MatchCandidate, MatchTarget, NotConvertible, Pending, Proposal, TakenBy,
 };
+use crate::import_places::Places;
 use crate::import_prepare::{Preparer, is_left_out, undecided};
 use crate::import_read::open_import_file;
 use crate::import_split::split_json;
 use crate::imports::{built_in, check_currency, issue_dto, last_account_key};
 use crate::recurring::ItemTaken;
-use crate::support::{check_id, field_error, new_id, not_found_on, wire};
+use crate::support::{check_id, currency_code, field_error, new_id, not_found_on, wire};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
 impl App {
@@ -36,14 +38,14 @@ impl App {
         let file = open_import_file(&input.path, input.password.as_ref())?;
         check_currency(&file, currency)?;
         if let Some(id) = &input.replaces_batch_id {
-            self.check_same_file(id, file.sha256())?;
+            self.check_same_file(id, file.sha256(), ImportKind::Statement)?;
         }
         let format = self.import_format(&file, &input.profile, &account.name)?;
         let statement = file.read(&format, currency, &run)?;
 
         let total = u32::try_from(statement.rows.len()).ok();
         run.step(ImportStep::Matching, total)?;
-        let preparer = self.preparer(&account.id, Some(format.id()), None)?;
+        let preparer = self.preparer(Places::one_account(&account.id), Some(format.id()), None)?;
         let mut batch = ImportBatchRow {
             id: new_id(),
             account_id: Some(account.id.clone()),
@@ -67,25 +69,43 @@ impl App {
             self.share_as_usual(&mut row, &account, usual.as_ref())?;
             rows.push(row);
         }
-        self.store.write(|w| {
+        let batch_id = batch.id.clone();
+        self.keep_new_review(&run, &batch_id, input.replaces_batch_id.as_deref(), |w| {
             let profile_id = App::keep_import_format(w, &format)?;
             if file.layout().is_some() {
                 w.set_local_setting(&last_account_key(&profile_id), &account.id)?;
             }
             batch.profile_id = Some(profile_id);
-            if let Some(id) = &input.replaces_batch_id {
-                w.delete_import_review(id)?;
-            }
             w.insert_import_batch(&batch)?;
             w.insert_import_rows(&rows)?;
-            self.match_reviews(w, Some((&run, &batch.id)))?;
+            Ok(())
+        })?;
+        self.import_batch_dto(&batch_id)
+    }
+
+    /// Saves the new review `batch_id` with its rows, in place of the one it `replaces`, and
+    /// matches it.
+    pub(crate) fn keep_new_review(
+        &self,
+        run: &ImportRun,
+        batch_id: &str,
+        replaces: Option<&str>,
+        insert: impl FnOnce(&Write<'_>) -> Result<(), ApiError>,
+    ) -> Result<(), ApiError> {
+        let saved = self.store.write(|w| {
+            if let Some(id) = replaces {
+                w.delete_import_review(id)?;
+            }
+            insert(w)?;
+            self.match_reviews(w, Some((run, batch_id)))?;
             // Before the commit: a cancel that was accepted leaves nothing.
             run.finish()
-        })?;
-        if input.replaces_batch_id.is_some() {
+        });
+        // One that failed can have left the file's text in the log too.
+        if saved.is_err() || replaces.is_some() {
             self.forget_deleted_text();
         }
-        self.import_batch_dto(&batch.id)
+        saved
     }
 
     pub(crate) fn importable_account(&self, field: &str, id: &str) -> Result<AccountRow, ApiError> {
@@ -120,11 +140,18 @@ impl App {
         Ok(batch)
     }
 
-    fn check_same_file(&self, id: &str, sha256: &str) -> Result<(), ApiError> {
+    /// A review is replaced by another reading of the same kind of its file.
+    pub(crate) fn check_same_file(
+        &self,
+        id: &str,
+        sha256: &str,
+        kind: ImportKind,
+    ) -> Result<(), ApiError> {
         let review = self
             .open_review(id)
             .map_err(not_found_on("replacesBatchId"))?;
-        if review.file_sha256 == sha256 {
+        let is_workbook = review.workbook_year.is_some();
+        if review.file_sha256 == sha256 && is_workbook == (kind == ImportKind::Workbook) {
             return Ok(());
         }
         Err(field_error(
@@ -141,6 +168,14 @@ impl App {
         input: &ImportAccountSetInput,
     ) -> Result<ImportBatchDto, ApiError> {
         let batch = self.open_review(&input.batch_id)?;
+        if batch.workbook_year.is_some() {
+            return Err(field_error(
+                ErrorCode::Validation,
+                "batchId",
+                FieldReason::NotAllowed,
+                "a workbook's account is changed on its page",
+            ));
+        }
         let account = self.importable_account("accountId", &input.account_id)?;
         let rows = self.store.import_rows(&batch.id)?;
         // The stored amounts are in the first account's (N-544).
@@ -155,7 +190,8 @@ impl App {
                 "the review's amounts are in another currency",
             ));
         }
-        let preparer = self.preparer(&account.id, batch.profile_id.as_deref(), None)?;
+        let places = Places::one_account(&account.id);
+        let preparer = self.preparer(places, batch.profile_id.as_deref(), None)?;
         let usual = self.usual_split(&account)?;
         let arrived = split_json(usual.as_ref())?;
         self.store.write(|w| {
@@ -201,10 +237,7 @@ impl App {
     }
 
     pub(crate) fn has_open_review(&self, account_id: &str) -> Result<bool, ApiError> {
-        let open = self.store.open_import_batches()?;
-        Ok(open
-            .iter()
-            .any(|b| b.account_id.as_deref() == Some(account_id)))
+        Ok(self.store.is_under_review(account_id)?)
     }
 
     /// Compares every open review with the ledger, with each other and with earlier imports, and
@@ -219,13 +252,18 @@ impl App {
         if open.is_empty() {
             return Ok(());
         }
+        self.close_unmatched_workbooks(w, &open)?;
         let mut before = HashMap::new();
         let accounts = self.store.accounts()?.into_iter();
         let archived: HashSet<String> = accounts.filter(|a| a.is_archived).map(|a| a.id).collect();
         for batch in open {
-            let is_archived = batch.account_id.is_some_and(|id| archived.contains(&id));
+            let places = self.places(&batch)?;
+            let is_archived = |r: &ImportRowRow| {
+                let account = places.account_of(r);
+                account.is_some_and(|id| archived.contains(id))
+            };
             let rows = self.store.import_rows(&batch.id)?.into_iter();
-            before.extend(rows.map(|r| (r.id.clone(), (r, is_archived))));
+            before.extend(rows.map(|r| (r.id.clone(), (is_archived(&r), r))));
         }
         let matches = self.import_match()?;
         let ids: Vec<String> = matches.iter().map(|m| m.row_id.clone()).collect();
@@ -245,7 +283,7 @@ impl App {
                 run.advance(done)?;
                 done += u32::from(m.batch_id == batch_id);
             }
-            let (row, is_archived) = before
+            let (is_archived, row) = before
                 .remove(&m.row_id)
                 .ok_or_else(|| ApiError::internal("a match for a row of no open review"))?;
             let candidates = candidate_rows(&m);
@@ -538,34 +576,63 @@ fn staged_row(
         issue_dto(issue)
     });
     let issues: Vec<ImportIssueDto> = issues.collect();
+    let currency = currency_code(&account.currency_code)?;
     let mut row = ImportRowRow {
-        id: new_id(),
-        batch_id: batch_id.to_owned(),
-        row_no: i64::from(line.line),
         source_category: line.category.filter(|c| !c.trim().is_empty()).map(cut),
         txn_date: line.date.map(|d| d.to_string()),
-        description: cut(line.description),
+        amount_minor: line.amount.map(|a| a.minor),
+        installment_no: line.installment.map(|(number, _)| i64::from(number)),
+        installment_total: line.installment.map(|(_, total)| i64::from(total)),
+        is_set_aside,
+        ..new_row(
+            batch_id,
+            line.line,
+            cut(line.description),
+            currency,
+            &issues,
+        )?
+    };
+    preparer.prepare(&mut row)?;
+    Ok(row)
+}
+
+/// A row with its text and nothing else read, prepared or decided.
+pub(crate) fn new_row(
+    batch_id: &str,
+    line: u32,
+    description: String,
+    currency: CurrencyCode,
+    issues: &[ImportIssueDto],
+) -> Result<ImportRowRow, ApiError> {
+    Ok(ImportRowRow {
+        id: new_id(),
+        batch_id: batch_id.to_owned(),
+        row_no: i64::from(line),
+        source_category: None,
+        sheet_part: None,
+        raw_json: None,
+        account_id: None,
+        txn_date: None,
+        description,
         edited_description: None,
         is_flipped: false,
-        amount_minor: line.amount.map(|a| a.minor),
-        currency_code: account.currency_code.clone(),
+        amount_minor: None,
+        currency_code: currency.as_str().to_owned(),
         category_id: None,
         category_source: None,
         rule_id: None,
         memo: None,
         status: None,
-        installment_no: line.installment.map(|(number, _)| i64::from(number)),
-        installment_total: line.installment.map(|(_, total)| i64::from(total)),
+        installment_no: None,
+        installment_total: None,
         first_due_month: None,
         cash_price_minor: None,
         interest_category_id: None,
         share_mode: None,
         is_share_edited: false,
         item_json: None,
-        issues_json: serde_json::to_string(&issues).map_err(ApiError::internal)?,
-        is_set_aside,
+        issues_json: serde_json::to_string(issues).map_err(ApiError::internal)?,
+        is_set_aside: false,
         outcome: undecided(ImportDecision::Pending),
-    };
-    preparer.prepare(&mut row)?;
-    Ok(row)
+    })
 }

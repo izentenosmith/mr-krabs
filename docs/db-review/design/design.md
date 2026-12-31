@@ -314,7 +314,7 @@ Unchanged relationships are as recovered in [../analysis/tables.md](../analysis/
 | rule / rule_condition / rule_action | id → all | id | BCNF | the value columns are a typed arc, guarded by a `CHECK` |
 | import_row_candidate | (row_id, entry_id) → score | (row_id, entry_id) | BCNF | |
 | import_category_mapping | (profile_id, source_name_key, applies_to, sheet_part) → category_id, account_id | id; (profile_id, source_name_key, applies_to, sheet_part)* | BCNF | one target, guarded by a `CHECK` |
-| import_label | (batch_id, name_key, sheet_part) → name, kind, target | (batch_id, name_key, sheet_part) | BCNF | |
+| import_label | (batch_id, name_key, sheet_part) → position, name, kind, target | (batch_id, name_key, sheet_part) | BCNF | |
 
 \* among live rows (partial unique index).
 
@@ -364,7 +364,7 @@ Bold rules are **not** held by the schema.
 | import_row_candidate.score | TEXT | no | Decimal 0..1 match score (FR-TX-07) |
 | import_category_mapping.source_name_key | TEXT | no | `normalize(file text)` remembered per profile |
 | import_category_mapping.sheet_part | TEXT | yes | Part of the workbook's sheet: `income`, `expense` or `savings`; empty for a statement |
-| import_label.sheet_part, import_budget_row.sheet_part | TEXT | no | Part of the sheet the label is in, whatever type the user picks |
+| import_label.sheet_part, import_budget_row.sheet_part | TEXT | no | Part of the sheet the label is in, whatever type the user picks; a label's is empty when it depends on the row |
 | recurring_rule.amount_mode / expected_minor / tolerance_pct | — | yes | What the user typed (FR-BU-06) |
 
 ## 10. Audit traceability

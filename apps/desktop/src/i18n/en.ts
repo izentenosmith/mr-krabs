@@ -408,6 +408,8 @@ export const en: Messages<typeof esCL> = {
       sheetsMissing: "We couldn't find the twelve monthly sheets. Check that it is the household workbook.",
       daysUnreadable: "We couldn't read the workbook's days. Each month needs a row with the days 1, 2, 3… and a name on every row with amounts.",
       headingsChanged: "The workbook changed. Confirm the headings again.",
+      headingsMissing: "Say what is under each heading.",
+      yearEmpty: "The workbook has no data for that year.",
       oldExcel: "The file is from a very old version of Excel. Open it and save it as .xlsx.",
       notATable: "The file doesn't look like a list of transactions. Check that it's the right one.",
       noDates: "We couldn't read any date. Check the date column and its format.",
