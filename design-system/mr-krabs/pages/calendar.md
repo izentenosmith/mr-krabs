@@ -48,6 +48,12 @@ Calendario                                          ‹ Noviembre 2026 ›
 - **Day totals:** two summary rows, "Gastos del día" (`dayTotals.expense[d]`) and "Ingresos del
   día" (`dayTotals.income[d]`), `font-medium`, blank when zero; a negative "Gastos del día" is a
   credit (shared rule). The UI never sums.
+- **Where it starts** *(not built)*: when the current month is first drawn, the grid is scrolled sideways, without
+  motion, so today is the last whole day before Total. When the days up to today already fit, it doesn't
+  scroll. Any other month starts on day 1.
+  It happens each time the grid is drawn anew: the page opens, the stepper changes the month, or a lens switch
+  replaces the grid. A refetch, a saved quick-add or a change of day keeps the scroll position (MASTER §7.3 R1).
+  It never moves focus.
 
 ## Quick-add (DEC-29 Q6)
 
