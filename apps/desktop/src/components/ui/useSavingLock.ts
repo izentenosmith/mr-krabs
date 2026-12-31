@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type SyntheticEvent } from "react"
 
+import { isUndoKey, TEXT } from "@/lib/undoToast"
+
 const CONTROLS = "input, select, textarea, button, label, [role=option]"
 
 /**
@@ -31,6 +33,8 @@ export function useSavingLock<T extends HTMLElement>(saving: boolean) {
   const onKeyDownCapture = (e: KeyboardEvent) => {
     // Focus still moves, Escape is the dialog's own; with ⌘ or Ctrl, all but what edits.
     if (e.key === "Tab" || e.key === "Escape") return
+    // What a toast offers to undo is none of these fields'.
+    if (isUndoKey(e) && !(e.target as Element).closest(TEXT)) return
     if ((e.metaKey || e.ctrlKey) && !/^([zyxv]|Enter|Backspace|Delete|Arrow.*)$/i.test(e.key)) return
     stop(e)
   }

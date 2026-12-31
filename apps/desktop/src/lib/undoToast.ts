@@ -31,13 +31,16 @@ function undoLatest() {
 }
 
 /** A field with an undo of its own. */
-const TEXT = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, [contenteditable="true"]';
+export const TEXT = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, [contenteditable="true"]';
+
+export const isUndoKey = (e: Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "altKey" | "ctrlKey">) =>
+  e.key.toLowerCase() === "z" && e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey;
 
 /** ⌘Z, anywhere in the app but in a text field or over a dialog. */
 export function useUndoKey() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "z" || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.repeat || e.defaultPrevented) return;
+      if (!isUndoKey(e) || e.repeat || e.defaultPrevented) return;
       if (e.target instanceof Element && e.target.closest(TEXT)) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (undoLatest()) e.preventDefault();
