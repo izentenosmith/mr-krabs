@@ -37,14 +37,16 @@
 //! - with three copies, by the owner's ruling and only until then (DEC-778): the deletion of an
 //!   expense that has or had a friend's part, once a batch had the expense and while a copy lacks
 //!   it. That copy ignores the deletion, and its next batch claims it. Two copies do it;
-//! - `Retype` into a hidden transfer does run with three copies. It can fail there, rarely, where two
-//!   copies are one person's: the second keeps its own account's side, which the first moved (F134);
 //! - with three copies, changes of money made in turn by two that reach the third from the last
 //!   one (6);
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
 //!   that another copy made (5, 6, 8);
-//! - with three copies, by the owner's ruling and until all six are tested, before a third Mac is
-//!   allowed (DEC-785): `SpendHidden`, `MoveHidden`, `Buy`, `Reimburse`, `Pay`, `DeletePayment`;
+//! - with three copies, by the owner's ruling and until all seven are tested, before a third Mac is
+//!   allowed (DEC-785, DEC-1707): `SpendHidden`, `MoveHidden`, `Buy`, `Reimburse`, `Pay`,
+//!   `DeletePayment`, and `Retype` of a transfer between two open accounts of one person into one
+//!   to their private account. Where two copies are one person's, the second keeps its own
+//!   account's side, which the first moved (F134). It goes to an open account instead. An expense
+//!   or an income does become a transfer to the private account;
 //! - imports and recurring items (5, 10);
 //! - accounts of the household, and one of them made somebody's; an account entered for the other
 //!   person; a friend renamed; the usual split of an account; a split between more than two; a
@@ -728,7 +730,14 @@ impl World {
                            AND a.owner_member_id <> '{}'",
                         mac.me()
                     );
-                    let is_hidden = *hidden && mac.int(&theirs) == 0;
+                    // See the top: with three copies, not a transfer between two open accounts.
+                    let others = format!(
+                        "SELECT count(*) FROM posting p JOIN account a ON a.id = p.account_id \
+                         WHERE p.entry_id = '{id}' AND p.deleted = 0 AND a.system_role IS NULL \
+                           AND a.id NOT IN ('{open}', '{private}')"
+                    );
+                    let may_hide = self.macs.len() == 2 || mac.int(&others) == 0;
+                    let is_hidden = *hidden && may_hide && mac.int(&theirs) == 0;
                     let hidden = is_hidden.then(|| private.clone());
                     let Some(to) = hidden.or_else(|| self.transfer_target(on)) else {
                         return;
