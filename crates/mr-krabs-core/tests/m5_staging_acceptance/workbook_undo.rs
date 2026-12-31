@@ -5,7 +5,7 @@ use mrk_fixtures::{Part, household_mixed};
 use pretty_assertions::{assert_eq, assert_ne};
 
 use super::undo::with;
-use super::workbook::{MARKET, all_labels};
+use super::workbook::{MARKET, SALARY, all_labels};
 use super::workbook_commit::coming;
 use super::*;
 
@@ -209,4 +209,38 @@ fn workbook_ac37_a_failure_while_undoing_leaves_everything_as_it_was() {
     env.ok("import_undo", undo);
     assert!(year.rows.iter().any(|r| r.part == Part::Savings));
     assert_eq!(env.entries(), 0);
+}
+
+/// What an account received adds up to nothing, so its opening balance didn't move.
+#[test]
+fn workbook_ac37_an_opening_balance_that_stayed_is_not_counted() {
+    let mut env = Env::new("wb-37h");
+    let opening = json!({ "amount": clp(500_000), "date": "2025-01-01" });
+    env.account(
+        "wallet",
+        json!({ "kind": "cash", "openingBalance": opening }),
+    );
+    let before = env.held("wallet");
+    let book = env.stage_workbook(&household_mixed(3));
+    env.sql(&format!(
+        "UPDATE import_row SET amount_minor = 7000,
+             raw_json = json_set(raw_json, '$.minor', 7000) WHERE source_category = '{SALARY}';
+         UPDATE import_row SET amount_minor = -7000,
+             raw_json = json_set(raw_json, '$.minor', 7000) WHERE source_category = '{MARKET}'"
+    ));
+    let book = env.update(&book, json!({ "labels": all_labels(), "isPrepared": true }));
+    for name in [SALARY, MARKET] {
+        let row = env.first_of(&book, name);
+        env.patch(&book, &row, json!({ "accountId": env.accounts["wallet"] }));
+    }
+    let wallet = env.accounts["wallet"].clone();
+    assert_eq!(
+        env.saldos(&book, &wallet),
+        Some([500_000, 500_000, 500_000])
+    );
+    env.record(&book["batch"]);
+    assert_eq!(env.held("wallet"), before);
+    let preview = env.undo_workbook(&book);
+    assert_eq!(preview["openingBalanceCount"], 1);
+    assert_eq!(env.held("wallet"), before);
 }

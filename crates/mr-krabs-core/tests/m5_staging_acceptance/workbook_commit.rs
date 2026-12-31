@@ -655,6 +655,55 @@ fn workbook_ac32_a_recorded_expense_becomes_a_transfer_to_the_rows_account() {
     assert_eq!([env.held("checking").0, env.held("savings").0], before);
 }
 
+/// It confirms the side of its own account, not of the review's, and an undo puts it back. The
+/// record is as private as that account too.
+#[test]
+fn workbook_ac32_a_merged_row_confirms_the_side_of_its_account() {
+    let mut env = Env::new("wb-32f");
+    env.own("own", "checking", "shared_summary");
+    let year = household_mixed(3);
+    let first = year.rows.iter().find(|r| r.label == MARKET).unwrap();
+    let date = format!("2026-{:02}-{:02}", first.month, first.day);
+    let entry = env.spend("own", &date, MARKET, first.amount_minor);
+    env.sql("UPDATE posting SET status = 'pending' WHERE account_id IS NOT NULL");
+    let book = env.opened_whole(&year, all_labels());
+    let row = env.first_of(&book, MARKET);
+    env.patch(&book, &row, json!({ "accountId": env.accounts["own"] }));
+    let choice = json!({ "type": "merge", "entryId": entry });
+    env.patch(&book, &row, json!({ "choice": choice }));
+    let skip = env.logged(0).len();
+    env.record(&book["batch"]);
+    let logged = env.logged(skip);
+    let record = "import_batch|upsert|private".to_owned();
+    assert!(logged.contains(&record), "{logged:?}");
+    let status =
+        format!("SELECT status FROM posting WHERE entry_id = '{entry}' AND account_id IS NOT NULL");
+    assert_eq!(env.lines(&status), ["cleared"]);
+    let preview = env.ok("import_undo_preview", json!({ "id": book["batch"]["id"] }));
+    assert_eq!(preview["restoredCount"], 1);
+    env.ok("import_undo", super::undo::with(&preview));
+    assert_eq!(env.lines(&status), ["pending"]);
+}
+
+/// Without rows of its own it doesn't ask, so its category may be archived by now.
+#[test]
+fn workbook_ac35_an_archived_category_is_not_remembered() {
+    let mut env = Env::new("wb-35c");
+    let mut labels = all_labels();
+    labels[2]["categoryId"] = json!(pharmacy());
+    let book = env.opened_whole(&household_mixed(3), labels);
+    env.sql(&format!(
+        "DELETE FROM import_row_candidate;
+         DELETE FROM import_row WHERE source_category = '{MARKET}';
+         UPDATE category SET is_archived = 1 WHERE id = '{}'",
+        pharmacy()
+    ));
+    env.record(&book["batch"]);
+    let kept = remembered(&env);
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert!(kept.iter().all(|k| !k.starts_with(MARKET)), "{kept:?}");
+}
+
 /// F238: only a linked row leaves the other account to its statement (DEC-503).
 #[test]
 fn workbook_ac32_a_transfer_and_its_statement_leave_the_balance_that_was_said() {
