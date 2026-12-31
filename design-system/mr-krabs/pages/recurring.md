@@ -158,7 +158,7 @@ form-level message (MASTER §7.1). Focus after a close follows "Focus" below.
 
 ## Reglas
 
-- Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-[13px]`,
+- Rows from `recurring_list`, in Rust's order (next date first). A `<table>`, `text-table`,
   two-line rows (52px), amounts right-aligned `tabular-nums`. Columns: **Nombre** (line 1: a
   button "Editar {nombre}" whose text is the name, opening the editor; line 2: `text-xs
   text-muted-foreground` "{tipo} · {cuenta} · {categoría}", truncating with DEC-247's tooltip, the kind's

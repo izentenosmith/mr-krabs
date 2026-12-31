@@ -9,14 +9,22 @@ Charts follow MASTER §8 and §8.1; rules marked **(shared)** are budget.md's re
 
 ```
 Resumen                                              ‹ Noviembre 2026 ›
-┌──────────────────────────┬──────────────────────────┐
-│ Ingresos                 │ Gastos                   │  stat tiles (shown month)
-│ $3.150.000               │ $2.410.000               │
-├──────────────────────────┼──────────────────────────┤
-│ Ahorro e inversión       │ Flujo libre              │
-│ $400.000                 │ $340.000                 │
-│ 12,7 % de los ingresos   │                          │
-└──────────────────────────┴──────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│ Flujo libre                                              │
+│ $1.020.670                                               │
+│ $85.300 más que en octubre                               │
+│ ──────────────────────────────────────────────────────── │
+│ Ingresos          Gastos              Ahorro e inversión │
+│ $2.650.000        $1.379.330          $250.000           │
+│ Igual que en      $85.300 menos       9,4 % de los       │
+│ octubre           que en octubre      ingresos           │
+└──────────────────────────────────────────────────────────┘
+┌ Presupuesto del mes · noviembre 2026 ──────────────────────────────┐
+│ below, "Presupuesto del mes"                                       │
+└────────────────────────────────────────────────────────────────────┘
+┌ Próximos · 30 días ────────────────────────────────────────────────┐
+│ below, "M4: Próximos"                                              │
+└────────────────────────────────────────────────────────────────────┘
 ┌ Flujo de caja · dic 2025 – nov 2026 ──────────── [Gráfico | Tabla] ┐
 │ ⓘ other-currency notes for dic 2025 – nov 2026, if any              │
 │ ■ Ingresos  ■ Gastos  ■ Ahorro e inversión  ─● Flujo libre         │
@@ -44,10 +52,14 @@ Resumen                                              ‹ Noviembre 2026 ›
 
 ## Stat tiles
 
-`Card`s in a grid, 16px gap: **two columns** while the content area is under 1280px wide, four
-from 1280px (at 1024×700 the content is ~720px). Caption `text-xs text-muted-foreground`; value
-as MASTER §3's hero figure (`text-[28px] font-semibold tabular-nums`, `foreground`), the shown
-month's `CashFlowMonthDto` `display` as received (no sign added or removed), never truncated.
+*(One card with a main figure, and the change: approved by the owner, 2026-12-31; not built. Until then, four equal cards.)*
+
+One card. **Flujo libre** is the main figure, first and alone on its row (§3 hero figure). Under it, after a `border`
+line, Ingresos, Gastos and Ahorro e inversión share one row in three equal columns, each a caption
+(`text-xs text-muted-foreground`) over its amount (`text-xl font-semibold tabular-nums`). An amount never truncates: when
+three don't fit, the columns stack.
+
+Every value is in `foreground`: the shown month's `CashFlowMonthDto` `display` as received (no sign added or removed).
 The caption names the kind, so tiles follow MASTER §2's "Report grids" rule: no income color.
 
 | Tile | Value | Extra |
@@ -57,10 +69,69 @@ The caption names the kind, so tiles follow MASTER §2's "Report grids" rule: no
 | Ahorro e inversión | `saved` | second line `text-xs text-muted-foreground` "{tasa} de los ingresos" with `savingsRate.display` (a `PercentDto`); when `savingsRate` is `null` (no income) the whole line is "—" |
 | Flujo libre | `freeCashFlow` | negative `minor`: `destructive` + `CircleAlert` + visible "déficit" |
 
+- **Change:** one `text-xs text-muted-foreground` line under Flujo libre, Ingresos and Gastos. It has no colour and no
+  arrow, because more spending isn't always bad. Ahorro e inversión keeps its share of income instead.
+- **The current month isn't over**, so it is compared with the whole of last month only once it ends. Until then the line
+  isn't shown.
+- With no movements in the month before, the line isn't shown.
+- The existing rules for "déficit", "crédito" and a missing share of income don't change.
+
+| Key | es-CL | en |
+|---|---|---|
+| more | {monto} más que en {mes} | {amount} more than in {month} |
+| less | {monto} menos que en {mes} | {amount} less than in {month} |
+| same | Igual que en {mes} | Same as in {month} |
+
+The change arrives from Rust for each month of `report_cash_flow`: the unsigned amount, and whether it is more, less or
+the same. It is absent when there is nothing to compare. The UI subtracts nothing.
+
 Percentages arrive as `PercentDto {bp, display}` formatted in Rust (X-17); the UI shows
 `display` in the active language (MASTER §9) and never formats `bp`. FR-RP-02's "net" (income − expense) is not a tile: DEC-29 Q7
 defines free cash flow as the month's bottom line; a separate net is an M2 follow-up for the
 nexus if the owner wants it.
+
+## Presupuesto del mes
+
+*(approved by the owner, 2026-12-31; not built)*
+
+**Presupuesto del mes** is a `SectionCard` after the tiles and before Próximos. It follows the stepper and the lens.
+
+```
+┌ Presupuesto del mes · diciembre 2026 ─────────────────────┐
+│ Quedan $240.000 de $1.137.000                             │
+│ ███████████████████████░░░░░░░                            │
+│ Supermercado                        ⊘ −$38.200 excedido   │
+│ Luz                                 ⊘ −$3.800 excedido    │
+│ Ver presupuesto                                           │
+└───────────────────────────────────────────────────────────┘
+```
+
+- **It counts only categories with a budget**, so spending nobody planned doesn't use up the rest. A line says how much was
+  spent outside it, when there is any: "{monto} en categorías sin presupuesto".
+- **First line** (`text-sm`): "Quedan {resto} de {planificado}". Over the total: "Excedido en {monto} de {planificado}", in
+  `destructive` with `CircleAlert`.
+- **Bar:** 8px, `rounded-full`, `primary` on a `muted` track with a border; `destructive` when over. It is decorative
+  (`aria-hidden`), because the line above says the same. Its length comes from Rust's percentage, as in "Gastos por grupo".
+- **Rows:** up to three categories over budget, largest excess first, in Rust's order. The amount is drawn by
+  `VarianceCell`. A name opens that category's movements in the month. With more than three, "y {n} más".
+- "Ver presupuesto" is a ghost small link, as "Ver recurrentes". It opens Presupuesto on the same month.
+- **No budget in the month:** "Aún no hay presupuesto para {mes}." and the same link. Other states follow MASTER §7.2.
+- **Focus:** the card never takes it; its links follow R13. **Scrolling:** window scroll. **Late results:** a step or a lens
+  switch swaps the body to "Cargando…" (R9 c); a refetch keeps the data.
+
+| Key | es-CL | en |
+|---|---|---|
+| title | Presupuesto del mes | This month's budget |
+| left | Quedan {resto} de {planificado} | {left} left of {planned} |
+| over | Excedido en {monto} de {planificado} | Over by {amount} of {planned} |
+| unplanned | {monto} en categorías sin presupuesto | {amount} in categories with no budget |
+| more | y {n} más | and {n} more |
+| see budget | Ver presupuesto | See budget |
+| empty | Aún no hay presupuesto para {mes}. | There is no budget for {month} yet. |
+
+**Data:** a report for one month and one view, not written yet: the planned total, what is left or exceeded, the percentage
+used, the spending with no budget, and the categories over budget, sorted and counted. It never counts a group and its
+children twice.
 
 ## Cash flow chart
 
@@ -166,11 +237,11 @@ exact, "≈ … ± …", "{mín} – {máx}", all Rust `display`).
 └────────────────────────────────────────────────────────────────────┘
 ```
 
-- A `Card` placed **after the stat tiles and before the cash-flow chart** (it is about what to do
+- A `Card` placed **after Presupuesto del mes and before the cash-flow chart** (it is about what to do
   now) *(approved, M4/DEC-115)*. Title "Próximos" + `text-sm text-muted-foreground` "· {n} días".
 - `days` = 30 *(approved, M4/DEC-115)*; the card does not follow the period stepper
   (it is always "from today"), and says so by its title.
-- Rows (36px, or at least 52px when a Cuota row has its second line, MASTER §4; `text-[13px]`), in Rust's order (overdue first, then by date, DEC-103 Q7): date
+- Rows (36px, or at least 52px when a Cuota row has its second line, MASTER §4; `text-table`), in Rust's order (overdue first, then by date, DEC-103 Q7): date
   (a window shows "{d1}–{d2} {mes}", or "{d1} {mes1}–{d2} {mes2}" across months). An occurrence
   whose date has passed but whose window is still open is **due**, not overdue: it is listed with
   its window, after the overdue rows (a requirement on P1's `report_upcoming`, matching

@@ -15,6 +15,15 @@ Part of [MASTER.md](../MASTER.md), §5.1. "§" numbers are MASTER's, and `pages/
   4. Inversiones — investment
   5. Otros — other_asset, other_liability
   Within a group, rows keep the order `account_list` returns.
+- **Folding a group** *(not built)*: each group's caption is a button with a `ChevronDown` (12px; `ChevronRight` when folded)
+  and `aria-expanded`, the full row wide and 28px high. Folded, the group shows only its caption with the number of
+  accounts after it: "Inversiones · 3" (accessible name "Inversiones, 3 cuentas"). It shows no total: balances can be
+  in several currencies.
+  - Every group starts open. What is folded is kept on this Mac, as the lens is, and never synced.
+  - A group opens by itself when its card's page is opened or an account is created in it, so the active row and a
+    saved account are always seen.
+  - **Focus:** folding keeps focus on the caption. **Scrolling:** nothing scrolls by itself. **Late results:** a refetch
+    doesn't fold or open a group.
 - Row (32px): name left (`text-sm`, truncate), balance right (`MoneyDto.display`
   as received, `tabular-nums`, `foreground`; no sign styling — a balance is not an expense).
   A personal account shows the `User` icon in `scope-personal` with a visually hidden
@@ -53,6 +62,13 @@ Part of [MASTER.md](../MASTER.md), §5.1. "§" numbers are MASTER's, and `pages/
   are the same, both rows show the first two letters. With one member there is no mark. Receivable
   accounts ("Por cobrar", `AccountDto.systemRole = receivable`) are listed under Otros like any
   `other_asset` and have no edit button (core creates and names them).
+
+**Copy**
+
+| Key | es-CL | en |
+|---|---|---|
+| folded group, accessible name one | {grupo}, {n} cuenta | {group}, {n} account |
+| folded group, accessible name other | {grupo}, {n} cuentas | {group}, {n} accounts |
 
 ## Account dialog: Ámbito and Visibilidad (M3)
 
@@ -161,3 +177,4 @@ The decision behind each rule above, by section. Rules with no row came with M1.
 | Account dialog: Dueño (M3) | Edit | DEC-203 Q11.4 |
 | Account dialog: Dueño (M3) | As Ámbito and Visibilidad above.… | DEC-222 |
 | Account dialog: Dueño (M3) | Accessibility (axe) | M9/DEC-903 Q8 |
+| The list | Folding a group | Owner, 2026-12-31 |
