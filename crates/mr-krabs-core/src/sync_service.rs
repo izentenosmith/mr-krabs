@@ -53,7 +53,7 @@ const RENEW_AFTER: Duration = Duration::from_secs(15 * 60);
 pub trait Joining: Send + Sync {
     /// The word there is to say now. Asked until there is one, about once a second.
     fn to_say(&self, peer: &PeerId) -> Option<JoinWord>;
-    /// Whether it is stored: only then does the other Mac hear so.
+    /// Only stores it; whether it did. End the pairing only after "heard" and "closing" are sent.
     fn heard(&self, peer: &PeerId, word: JoinWord) -> bool;
     /// The other Mac has stored this one's.
     fn confirmed(&self, peer: &PeerId, word: JoinWord);
