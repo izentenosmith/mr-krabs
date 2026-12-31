@@ -59,6 +59,11 @@ fn push_twice(from: &Mac, to: &Mac) {
 /// Exchanges in this order until neither has anything left. Both copies must be equal, conflicts
 /// included, and every entry balanced after every batch.
 fn exchange(a: &Mac, b: &Mac, order: Order) {
+    exchange_but(a, b, order, &[]);
+}
+
+/// For an account that its owner hid after sending it: see [`Mac::shared_but`]. TAKE OUT WITH 2A.
+fn exchange_but(a: &Mac, b: &Mac, order: Order, hidden_later: &[&str]) {
     match order {
         Order::FirstSends => drop(push(a, b)),
         Order::SecondSends => drop(push(b, a)),
@@ -77,10 +82,13 @@ fn exchange(a: &Mac, b: &Mac, order: Order) {
             push_twice(b, a);
         }
     }
-    settle(&[a, b]);
+    settle_but(&[a, b], hidden_later);
 }
 
 fn settle(macs: &[&Mac]) {
+    settle_but(macs, &[]);
+}
+fn settle_but(macs: &[&Mac], hidden_later: &[&str]) {
     for _ in 0..6 {
         let mut batches = 0;
         for from in macs {
@@ -89,10 +97,13 @@ fn settle(macs: &[&Mac]) {
             }
         }
         if batches == 0 {
-            let hidden = hidden_since(macs);
             for mac in &macs[1..] {
-                assert_eq!(shared_by(mac, &hidden), shared_by(macs[0], &hidden));
-                assert_eq!(open_to_both(mac, &hidden), open_to_both(macs[0], &hidden));
+                let first = macs[0];
+                assert_eq!(mac.shared_but(hidden_later), first.shared_but(hidden_later));
+                assert_eq!(
+                    open_to_both(mac, hidden_later),
+                    open_to_both(first, hidden_later)
+                );
             }
             return;
         }
@@ -100,45 +111,15 @@ fn settle(macs: &[&Mac]) {
     panic!("the copies never finish");
 }
 
-/// The accounts that one of them doesn't show the other, and the deleted entries on them. Of one hidden after it was sent, the other
-/// Mac keeps its copy until part 2 of slice 5 removes it (docs/05).
-fn hidden_since(macs: &[&Mac]) -> BTreeSet<String> {
-    let hidden = "SELECT id FROM account WHERE system_role = 'receivable' \
-                  OR visibility <> 'shared_full'";
-    let mut all: BTreeSet<String> = macs.iter().flat_map(|mac| mac.lines(hidden)).collect();
-    all.extend(macs.iter().flat_map(|mac| mac.deleted_out_of_sight()));
-    let gone: Vec<String> = all.iter().map(|id| format!("'{id}'")).collect();
-    let about = format!(
-        "SELECT id FROM sync_conflict WHERE entry_id IN ({})",
-        gone.join(", ")
-    );
-    all.extend(macs.iter().flat_map(|mac| mac.lines(&about)));
-    all
-}
-/// What both hold, without those accounts; of the parts on them, only how much they are.
-fn shared_by(mac: &Mac, hidden: &BTreeSet<String>) -> Vec<String> {
-    let of_them: Vec<String> = hidden.iter().map(|id| format!("'{id}'")).collect();
-    let parts = format!(
-        "FROM posting WHERE (leg = 'hidden' OR account_id IN ({}))",
-        of_them.join(", ")
-    );
-    let mut out = hidden.clone();
-    out.extend(mac.lines(&format!("SELECT id {parts}")));
-    let mut lines = mac.shared();
-    lines.retain(|line| !line.split(['|', ' ']).any(|word| out.contains(word)));
-    let amounts = "SELECT id || ' ' || amount_minor || ' ' || currency_code";
-    lines.extend(mac.lines(&format!(
-        "{amounts} {parts} AND deleted = 0 \
-         AND entry_id IN (SELECT entry_id FROM entry_share WHERE deleted = 0) ORDER BY id"
-    )));
-    lines
-}
-
 fn open(mac: &Mac) -> Vec<EntryConflict> {
     mac.app.lock().unwrap().open_conflicts().unwrap()
 }
 /// The same, with the accounts that only their owner sees left out.
-fn open_to_both(mac: &Mac, unseen: &BTreeSet<String>) -> Vec<EntryConflict> {
+fn open_to_both(mac: &Mac, hidden_later: &[&str]) -> Vec<EntryConflict> {
+    let mut unseen = mac.lines(
+        "SELECT id FROM account WHERE system_role = 'receivable' OR visibility <> 'shared_full'",
+    );
+    unseen.extend(hidden_later.iter().map(|id| (*id).to_owned()));
     let mut all = open(mac);
     for conflict in &mut all {
         // Each person's Mac may do other things with the same conflict.
@@ -1052,8 +1033,14 @@ fn an_amount_over_the_limit_is_refused_also_when_it_would_wait() {
 /// The third copy has this Mac's edit, which lost here meanwhile, and edits on top of it.
 #[test]
 fn a_stamp_of_this_mac_is_accepted_when_its_log_has_it_and_not_otherwise() {
-    let (mut a, mut b) = couple("own-stamp");
-    let mut c = Mac::new("own-stamp", 3);
+    for is_forged_first in [false, true] {
+        a_third_copy_sends_a_stamp_of_this_mac(is_forged_first);
+    }
+}
+fn a_third_copy_sends_a_stamp_of_this_mac(is_forged_first: bool) {
+    let test = format!("own-stamp-{is_forged_first}");
+    let (mut a, mut b) = couple(&test);
+    let mut c = Mac::new(&test, 3);
     pair(&a, &c);
     pair(&b, &c);
     let account = a.account("Corriente", "shared_full");
@@ -1072,6 +1059,14 @@ fn a_stamp_of_this_mac_is_accepted_when_its_log_has_it_and_not_otherwise() {
     c.set_now(b.now() + 60_000);
     c.edit(&entry, json!({ "split": c.halves() }));
     let good = c.batch_for(&a, &a.hello_for(&c)).unwrap().bytes;
+    if !is_forged_first {
+        assert!(a.engine.apply(&c.peer(), &good).unwrap().changed > 0);
+        assert_eq!(
+            (amount(&a, &entry), is_split(&a, &entry)),
+            ("2000".into(), true)
+        );
+        return;
+    }
     // The same batch, with a change of this Mac that it never made.
     let mut batch: Value = serde_json::from_slice(&good).unwrap();
     let groups = batch["groups"].as_array_mut().unwrap().iter_mut();
@@ -1679,7 +1674,7 @@ fn what_the_partner_changed_on_an_account_hidden_meanwhile_waits_and_can_be_used
                     _ => b.delete(&entry),
                 }
                 set_visibility(&a, &account, "private");
-                exchange(&a, &b, order);
+                exchange_but(&a, &b, order, &[&account]);
                 for mac in [&a, &b] {
                     assert!(!is_deleted(mac, &entry), "{what}");
                     assert_eq!(amount(mac, &entry), "6000", "{what}");
@@ -1694,7 +1689,7 @@ fn what_the_partner_changed_on_an_account_hidden_meanwhile_waits_and_can_be_used
                 later(&mut a, &mut b);
                 if ["amount", "deletion"].contains(&what) {
                     answer(&a, UseOther);
-                    exchange(&a, &b, order);
+                    exchange_but(&a, &b, order, &[&account]);
                     for mac in [&a, &b] {
                         assert_eq!(is_deleted(mac, &entry), what == "deletion");
                         assert!(what == "deletion" || amount(mac, &entry) == "8000");
@@ -1717,12 +1712,13 @@ fn the_owners_own_correction_passes_after_the_partners_was_left_waiting() {
             mac.edit(&entry, whole);
         };
         halves(&b, "8000");
-        set_visibility(&a, &account_of(&a, &entry), "private");
+        let account = account_of(&a, &entry);
+        set_visibility(&a, &account, "private");
         push(&b, &a);
         assert_eq!(amount(&a, &entry), "6000");
         later(&mut a, &mut b);
         halves(&a, "7000");
-        exchange(&a, &b, order);
+        exchange_but(&a, &b, order, &[&account]);
         for mac in [&a, &b] {
             assert_eq!(amount(mac, &entry), "7000");
             assert_eq!(amount_of_hidden(&the_conflict(mac).lost), 8000);
@@ -1937,6 +1933,7 @@ fn keeping_the_owners_version_from_the_mac_without_the_account_closes_the_confli
         for what in ["amount", "deletion", "friend"] {
             for is_changed_since in [false, true] {
                 let test = format!("x-755-{what}-{order:?}-{is_changed_since}");
+                let mut hidden_later = None;
                 let (mut a, mut b, entry) = if what == "friend" {
                     with_an_edit_that_waits(&test, Order::FirstSends)
                 } else {
@@ -1949,8 +1946,10 @@ fn keeping_the_owners_version_from_the_mac_without_the_account_closes_the_confli
                     } else {
                         b.delete(&entry);
                     }
-                    set_visibility(&a, &account_of(&a, &entry), "private");
-                    exchange(&a, &b, Order::FirstSends);
+                    let account = account_of(&a, &entry);
+                    set_visibility(&a, &account, "private");
+                    exchange_but(&a, &b, Order::FirstSends, &[&account]);
+                    hidden_later = Some(account);
                     (a, b, entry)
                 };
                 later(&mut a, &mut b);
@@ -1972,7 +1971,8 @@ fn keeping_the_owners_version_from_the_mac_without_the_account_closes_the_confli
                 b.tick();
                 answer(&b, Keep);
                 assert_eq!(open(&b), []);
-                exchange(&a, &b, order);
+                let hidden_later: Vec<&str> = hidden_later.as_deref().into_iter().collect();
+                exchange_but(&a, &b, order, &hidden_later);
                 for mac in [&a, &b] {
                     let expected = if is_changed_since { "7000" } else { "6000" };
                     assert!(!is_deleted(mac, &entry), "{what}");
@@ -1999,10 +1999,11 @@ fn a_conflict_says_who_made_each_version_and_when() {
         &entry,
         json!({ "amount": clp("8000")["amount"], "split": b.halves() }),
     );
-    set_visibility(&a, &account_of(&a, &entry), "private");
+    let account = account_of(&a, &entry);
+    set_visibility(&a, &account, "private");
     later(&mut a, &mut b);
     // Her money is stamped again here, a minute later.
-    exchange(&a, &b, Order::SecondSends);
+    exchange_but(&a, &b, Order::SecondSends, &[&account]);
     for mac in [&a, &b] {
         let conflict = the_conflict(mac);
         assert_eq!(

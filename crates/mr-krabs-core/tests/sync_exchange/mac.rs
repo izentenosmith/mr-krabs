@@ -389,7 +389,22 @@ impl Mac {
 
     /// The rows both members may see, their stamps, and the clock of each of their fields.
     pub fn shared(&self) -> Vec<String> {
+        self.shared_but(&[])
+    }
+
+    /// The same, with this Mac's old copy of `hidden_later` read as private, which its owner made
+    /// each of these accounts after sending it. TAKE OUT WITH 2A: part 2 of slice 5 removes the copy
+    /// (docs/05).
+    pub fn shared_but(&self, hidden_later: &[&str]) -> Vec<String> {
         let raw = self.raw();
+        // It goes before the real table by its name.
+        let ids: Vec<String> = hidden_later.iter().map(|id| format!("'{id}'")).collect();
+        let as_private = format!(
+            "CREATE TEMP TABLE account AS SELECT * FROM main.account; \
+             UPDATE temp.account SET visibility = 'private' WHERE id IN ({});",
+            ids.join(", ")
+        );
+        raw.connection().execute_batch(&as_private).unwrap();
         raw.connection().execute_batch(HIDDEN).unwrap();
         let tables = SHARED.iter();
         let mut out: Vec<String> = tables
