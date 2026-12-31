@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { DateInput } from "@/components/form/DateInput";
 import { controlClass, Field } from "@/components/form/Field";
 import { MoneyInput } from "@/components/form/MoneyInput";
 
@@ -33,7 +34,7 @@ export function CellFields({
     <div data-cells className="flex flex-col gap-4">
       {has.date && (
         <Field label={t("import.review.row.date")} error={problems.date}>
-          <input type="date" value={form.date} onChange={(e) => onChange({ date: e.target.value })} className={controlClass} />
+          <DateInput value={form.date} onChange={(e) => onChange({ date: e.target.value })} />
         </Field>
       )}
       {has.amount && (

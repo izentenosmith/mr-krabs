@@ -14,6 +14,7 @@ export function Group({ label, isLabelShown, error, isScrolled, children }: { la
         {label}
       </p>
       <div
+        id={`${id}-group`}
         role="radiogroup"
         aria-labelledby={id}
         aria-invalid={error ? true : undefined}
@@ -23,7 +24,7 @@ export function Group({ label, isLabelShown, error, isScrolled, children }: { la
       >
         {children}
       </div>
-      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      {error && <FieldError key={error} id={`${id}-error`} controlId={`${id}-group`}>{error}</FieldError>}
     </div>
   );
 }
@@ -35,6 +36,7 @@ export function Option({
   isChosen,
   reason,
   extra,
+  amount,
   onChoose,
   children,
 }: {
@@ -43,6 +45,8 @@ export function Option({
   isChosen: boolean;
   reason?: string;
   extra?: ReactNode;
+  /** After its name, in one piece: a line may break after the minus sign. */
+  amount?: string;
   onChoose: () => void;
   children: string;
 }) {
@@ -60,7 +64,15 @@ export function Option({
           aria-describedby={reason && id}
           className="accent-primary mt-1 shrink-0"
         />
-        <span className="min-w-0 flex-1 break-words">{children}</span>
+        <span className="min-w-0 flex-1 break-words">
+          {children}
+          {amount && (
+            <>
+              {" · "}
+              <span className="whitespace-nowrap">{amount}</span>
+            </>
+          )}
+        </span>
         {extra}
       </label>
       {reason && (

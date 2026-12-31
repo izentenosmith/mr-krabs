@@ -191,6 +191,44 @@ describe("C44: while Revisar movimientos waits for what is being saved", () => {
     expect(at()).toBe(BOOK);
   });
 
+  it("the button pressed with the mouse keeps focus, which WebKit gives to none", async () => {
+    loadBook({ labels: [label("Feria"), label("Bencina")] });
+    await openBook();
+    const answer = holdUpdate();
+    await pickTarget("Va a de Bencina", "Salud");
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.click(await primary());
+    await isWaiting();
+    expect(await primary()).toHaveFocus();
+    await act(async () => answer());
+    await title(REVIEW);
+  });
+
+  it("ends too when this version can't save the change", async () => {
+    loadBook({ labels: [label("Feria"), label("Bencina")] });
+    await openBook();
+    const refuse = holdRefusal(reject("NOT_IMPLEMENTED"));
+    await pickTarget("Va a de Bencina", "Salud");
+    await press("Revisar movimientos");
+    await isWaiting();
+    await refuse();
+    await expectFreePage();
+  });
+
+  it("and when the review is gone, which leaves for Importar", async () => {
+    loadBook({ labels: [label("Feria"), label("Bencina")] });
+    const { at } = await openBook();
+    const refuse = holdRefusal(reject("NOT_FOUND"));
+    await pickTarget("Va a de Bencina", "Salud");
+    await press("Revisar movimientos");
+    await isWaiting();
+    api.import.get.mockRejectedValue(reject("NOT_FOUND"));
+    api.importWorkbook.get.mockRejectedValue(reject("NOT_FOUND"));
+    await refuse();
+    await title("Importar");
+    expect(at()).toBe("/import");
+  });
+
   it("a change that is never answered doesn't trap: Importar can still discard the review", async () => {
     loadBook({ labels: [label("Feria"), label("Bencina")] });
     const { at } = await openBook();
