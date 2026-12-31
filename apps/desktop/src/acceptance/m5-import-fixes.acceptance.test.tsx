@@ -130,6 +130,57 @@ describe("C33: a saved format", () => {
   });
 });
 
+describe("C64: closing a dialog whose row is gone", () => {
+  it.each(["Guardar", "Cancelar"])("%s, of a saved format, goes to the next one, else to Elegir archivo", async (name) => {
+    db.profiles = [profile("p-1", "Banco Prueba"), profile("p-2", "Banco Segundo")];
+    const { qc } = await openImport();
+    for (const [format, next] of [["Banco Prueba", "Más acciones para Banco Segundo"], ["Banco Segundo", "Elegir archivo"]] as const) {
+      await choose(format, EDIT);
+      const d = await dialog("Cambiar formato");
+      db.profiles = db.profiles.slice(1);
+      await act(() => qc.invalidateQueries());
+      click(d, name);
+      await dialogGone();
+      await focused(() => screen.getByRole("button", { name: next }));
+    }
+  });
+
+  it("of a remembered category, goes to the one before", async () => {
+    db.profiles = [profile("p-1", "Banco Prueba")];
+    db.mappings = [remembered("m-1", "Farmacias", "p-1"), remembered("m-2", "Tiendas", "p-1")];
+    const qc = testQueryClient();
+    renderApp("/rules?section=mappings", qc);
+    const opener = await screen.findByRole("button", { name: "Cambiar la categoría de Tiendas" });
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    const d = within(await screen.findByRole("dialog", { name: "Cambiar «Tiendas»" }));
+    db.mappings = db.mappings.slice(0, 1);
+    await act(() => qc.invalidateQueries());
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    await dialogGone();
+    await focused(() => screen.getByRole("button", { name: "Cambiar la categoría de Farmacias" }));
+  });
+});
+
+it("C65: a row whose list went away is forgotten once focus is somewhere else", async () => {
+  db.batches = [batch("b-1", "uno.csv"), batch("b-2", "dos.csv")];
+  const { qc } = await openImport();
+  const one = await button("Continuar con uno.csv");
+  act(() => one.focus());
+  await act(async () => report(step({ step: "reading" })));
+  await waitFor(() => expect(screen.queryByText("uno.csv")).not.toBeInTheDocument());
+  const link = screen.getByRole("link", { name: "Categorías" });
+  act(() => link.focus());
+  await act(async () => report(null));
+  await button("Continuar con uno.csv");
+  act(() => link.blur());
+  db.batches = db.batches.slice(1);
+  await act(() => qc.invalidateQueries());
+  await waitFor(() => expect(screen.queryByText("uno.csv")).not.toBeInTheDocument());
+  await settle30();
+  expect(document.body).toHaveFocus();
+});
+
 describe("C41: Enter on a refused group of radios says why at once", () => {
   const enter = (el: HTMLElement) => {
     act(() => el.focus());
