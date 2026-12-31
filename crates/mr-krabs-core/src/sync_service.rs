@@ -178,21 +178,12 @@ impl SyncService {
     /// A paired app begins to read its key, and one that isn't touches neither the key store nor the
     /// network. Don't call it while holding the app.
     pub fn new(app: Arc<Mutex<App>>, machine: Machine, network: SyncNetwork) -> Self {
-        Self::start(app, machine, network, None, None)
+        Self::with_engine(app, machine, network, None, None)
     }
 
-    /// As [`SyncService::new`], and it syncs with the paired Mac once their pairing counts.
+    /// As [`SyncService::new`], and with an engine it syncs with the paired Mac once their pairing
+    /// counts.
     pub fn with_engine(
-        app: Arc<Mutex<App>>,
-        machine: Machine,
-        network: SyncNetwork,
-        engine: Arc<dyn SyncEngine>,
-        joining: Option<Arc<dyn Joining>>,
-    ) -> Self {
-        Self::start(app, machine, network, Some(engine), joining)
-    }
-
-    fn start(
         app: Arc<Mutex<App>>,
         machine: Machine,
         network: SyncNetwork,

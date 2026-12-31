@@ -269,7 +269,7 @@ fn open(
         .renewing_after(setup.renews_after);
     let service = if setup.has_engine {
         let joining = setup.joining.clone().map(|words| words as _);
-        SyncService::with_engine(app.clone(), machine, network, engine.clone(), joining)
+        SyncService::with_engine(app.clone(), machine, network, Some(engine.clone()), joining)
     } else {
         SyncService::new(app.clone(), machine, network)
     };
