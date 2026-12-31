@@ -201,6 +201,8 @@ function Steps({ step, onCancel }: { step: BookStep; onCancel: () => void }) {
             isReading={isReading}
             onReading={setReading}
             onBack={() => {
+              if (isReading) cancel();
+              setReading(false);
               setErrors({});
               setAsks("start");
             }}

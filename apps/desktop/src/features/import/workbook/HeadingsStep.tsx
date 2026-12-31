@@ -5,7 +5,6 @@ import { ApiError, type ImportHeadingAnswer, type ImportHeadingDto, type ImportW
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { controlClass } from "@/components/form/Field";
-import { LockedButton } from "@/components/LockedButton";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -39,6 +38,7 @@ export function HeadingsStep({
   onChanged: (form: BookForm) => void;
   onError: (error: ApiError) => void;
   readList: (answers: Answers) => Promise<ImportWorkbookHeadingsDto | null>;
+  /** Also while it reads, which it cancels. */
   onBack: () => void;
   onConfirm: () => void;
 }) {
@@ -67,6 +67,8 @@ export function HeadingsStep({
 
   /** The answers of the last list asked for; one at a time, and only the last one shows. */
   const wanted = useRef<Pick<BookForm, "answers" | "made"> | null>(null);
+  /** "Volver" was pressed: what is still being read is for nobody. */
+  const hasLeft = useRef(false);
   /** The names whose answers asked for it: if it can't be read, those alone go back. */
   const askers = useRef<string[]>([]);
   const askAgain = async (next: Pick<BookForm, "answers" | "made">, key: string) => {
@@ -90,6 +92,7 @@ export function HeadingsStep({
       for (;;) {
         const mine: Pick<BookForm, "answers" | "made"> = wanted.current;
         const read = await readList(mine.answers);
+        if (hasLeft.current) return;
         if (!read) return goBack();
         if (read.fingerprint !== list.fingerprint) {
           const now = await readList(new Map());
@@ -100,12 +103,13 @@ export function HeadingsStep({
         return onChange({ list: read });
       }
     } catch (raw) {
+      if (hasLeft.current) return;
       goBack();
       onError(ApiError.from(raw));
     } finally {
       wanted.current = null;
       askers.current = [];
-      onReading(false);
+      if (!hasLeft.current) onReading(false);
     }
   };
 
@@ -163,9 +167,16 @@ export function HeadingsStep({
         )}
       </DialogBody>
       <DialogFooter>
-        <LockedButton type="button" variant="outline" locked={isReading} onClick={onBack}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            hasLeft.current = true;
+            onBack();
+          }}
+        >
           {t("import.workbook.headings.back")}
-        </LockedButton>
+        </Button>
         {/* Not a `LockedButton` while an answer is missing: a press goes to it. */}
         <Button
           ref={confirm}

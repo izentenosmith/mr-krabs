@@ -279,6 +279,51 @@ describe("C6: Volver", () => {
     expect(askedWith().at(-1)).toEqual({ path: BOOK_PATH, year: 2025, answers: [] });
   });
 
+  /** The headings on screen, and the list being read again because PLANTA was said to be none. */
+  const readingAgain = async () => {
+    book.headings = [income, expenses, plant];
+    const { d } = await atHeadings();
+    choose(combo(d, /^GASTOS FIJOS/), "Ahorro");
+    const slow = deferred<unknown>();
+    api.importWorkbook.headings.mockReturnValueOnce(slow.promise);
+    choose(combo(d, /^PLANTA/), "No es un encabezado");
+    await waitFor(() => expect(d.getByRole("button", { name: "Confirmar" })).toHaveAttribute("aria-busy", "true"));
+    return { d, slow };
+  };
+
+  it("C61: while the list is read again it cancels that and shows Año at once", async () => {
+    const { d } = await readingAgain();
+    expect(d.getByRole("button", { name: "Volver" })).not.toHaveAttribute("aria-disabled");
+    click(d, "Volver");
+    await focused(() => d.getByLabelText("Año"));
+    expect(d.getByLabelText("Año")).not.toHaveAttribute("readonly");
+    expect(api.import.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["its answer, too late", (slow: { resolve: (v: unknown) => void }) => slow.resolve({ fingerprint: "f-other", headings: [income], unused: [] })],
+    ["its cancellation", (slow: { reject: (e: unknown) => void }) => slow.reject(reject("IMPORT_CANCELLED"))],
+    ["its failure", (slow: { reject: (e: unknown) => void }) => slow.reject(reject("INTERNAL"))],
+  ])("C62: keeps every answer; %s changes nothing", async (_, end) => {
+    const { d, slow } = await readingAgain();
+    click(d, "Volver");
+    const year = d.getByLabelText("Año");
+    await focused(() => year);
+    const asked = askedWith().length;
+    await act(async () => end(slow as never));
+    expect(year).toHaveFocus();
+    expect(d.queryByRole("alert")).not.toBeInTheDocument();
+    expect(askedWith()).toHaveLength(asked);
+    await waitFor(() => expect(d.getByRole("button", { name: "Continuar" })).not.toHaveAttribute("aria-disabled", "true"));
+    click(d, "Continuar");
+    await d.findByText(LEAD);
+    expect(askedWith().at(-1)).toMatchObject({ answers: expect.arrayContaining([{ key: plant.key, answer: "not_heading" }, { key: "GASTOS FIJOS", answer: "savings" }]) as unknown });
+    expect(shown(combo(d, /^GASTOS FIJOS/))).toBe("Ahorro");
+    click(d, "Confirmar");
+    await title(TITLE);
+    expect(stagedWith().at(-1)).toMatchObject({ answers: expect.arrayContaining([{ key: plant.key, answer: "not_heading" }, { key: "GASTOS FIJOS", answer: "savings" }]) as unknown });
+  });
+
   it("closing loses them", async () => {
     const { d } = await atHeadings();
     choose(combo(d, /^GASTOS FIJOS/), "Ahorro");
