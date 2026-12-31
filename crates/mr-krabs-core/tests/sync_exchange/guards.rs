@@ -3146,6 +3146,154 @@ fn a_link_to_nowhere_doesnt_tell_whether_a_card_has_a_hidden_one() {
     }
 }
 
+/// A card of the household, or the section of one, with `more` of its fields.
+fn joint_card(mac: &Mac, name: &str, more: Value) -> String {
+    let mut all = json!({ "kind": "credit_card", "scope": "household", "ownerMemberId": null });
+    for (key, value) in more.as_object().unwrap() {
+        all[key] = value.clone();
+    }
+    account_of(mac, &mac.me(), name, "shared_full", all)
+}
+fn set_link(mac: &Mac, card: &str, link: Option<&str>) {
+    let link = link.map_or_else(|| "NULL".to_owned(), |l| format!("'{l}'"));
+    let sql = format!("UPDATE account SET linked_account_id = {link} WHERE id = '{card}'");
+    mac.forge("account", card, &sql);
+}
+fn link_of(mac: &Mac, card: &str) -> Value {
+    mac.ok("account_get", json!({ "id": card }))["account"]["linkedAccountId"].clone()
+}
+/// The link of `card`, with its stamp, as `from` tells it to whoever asks from the start.
+fn told_link(from: &Mac, to: &Mac, card: &str) -> Value {
+    let mut state: Value = serde_json::from_slice(&to.hello_for(from)).unwrap();
+    state["position"] = json!({});
+    let state = serde_json::to_vec(&state).unwrap();
+    let mut batch = serde_json::from_slice(&from.batch_for(to, &state).unwrap().bytes).unwrap();
+    row(&mut batch, card)["fields"]["linked_account_id"].clone()
+}
+
+/// F131, DEC-793. Beto gives a card a link, earlier than what Ana did there out of his sight. He
+/// hears the same, and reads the same afterwards, whether she did nothing, linked it or unlinked it.
+#[test]
+fn a_link_from_the_partner_doesnt_tell_whether_a_card_had_a_hidden_one() {
+    let (mut a, b) = home("f131");
+    let usd = json!({ "currency": "USD" });
+    let dollars = joint_card(&a, "Dólares", usd);
+    let secrets = ["SECRETA", "SECRETA dos"].map(|name| {
+        let usd = json!({ "kind": "credit_card", "currency": "USD" });
+        account_of(&a, &a.me(), name, "private", usd)
+    });
+    let none = joint_card(&a, "Tarjeta 0", json!({}));
+    let hidden = joint_card(&a, "Tarjeta 1", json!({}));
+    let ended = joint_card(&a, "Tarjeta 2", json!({ "linkedAccountId": secrets[1] }));
+    exchange(&a, &b);
+    a.set_now(a.now() + 5_000);
+    set_link(&a, &hidden, Some(&secrets[0]));
+    set_link(&a, &ended, None);
+    assert_eq!(super::push(&a, &b), 0);
+
+    let mut answers = Vec::new();
+    for (n, card) in [none, hidden, ended].iter().enumerate() {
+        let (mut hers, his) = (
+            a.twin(&format!("f131-{n}-a")),
+            b.twin(&format!("f131-{n}-b")),
+        );
+        set_link(&his, card, Some(&dollars));
+        let given = json!([dollars, hlc_of(&his, card, "linked_account_id"), his.device]);
+        if n > 0 {
+            let hidden_change = hlc_of(&hers, card, "linked_account_id");
+            assert!(given[1].as_u64().unwrap() < hidden_change, "his is earlier");
+        }
+        let (batch, _) = next(&his, &hers);
+        answers.push(heard(&hers, &his, &batch));
+        assert_eq!(link_of(&hers, card), json!(dollars), "{n}");
+        assert_eq!(told_link(&hers, &his, card), given, "{n}");
+        assert_eq!(super::push(&hers, &his), 0, "{n}");
+
+        // She ends the one both see: he is told that, with its own date.
+        hers.set_now(hers.now() + 9_000);
+        set_link(&hers, card, None);
+        let end = json!([null, hlc_of(&hers, card, "linked_account_id"), hers.device]);
+        assert_eq!(told_link(&hers, &his, card), end, "{n}");
+        exchange(&hers, &his);
+        assert_eq!(link_of(&his, card), Value::Null, "{n}");
+    }
+    assert!(answers[0].is_ok(), "{:?}", answers[0]);
+    assert_eq!(answers[1], answers[0]);
+    assert_eq!(answers[2], answers[0]);
+}
+
+/// F95, DEC-793. By the app's own commands: Ana sees that hers was replaced and can put it back.
+/// Beto's other changes of the card leave hers as it is.
+#[test]
+fn a_card_that_both_link_ends_with_the_partners_link_on_both() {
+    let (mut a, mut b) = home("f95");
+    let dollars = joint_card(&a, "Dólares", json!({ "currency": "USD" }));
+    let usd = json!({ "kind": "credit_card", "currency": "USD" });
+    let secret = account_of(&a, &a.me(), "SECRETA", "private", usd);
+    let card = joint_card(&a, "Tarjeta", json!({ "linkedAccountId": secret }));
+    exchange(&a, &b);
+    b.tick();
+    change(&b, &card, json!({ "name": "Visa" })).unwrap();
+    exchange(&a, &b);
+    assert_eq!(link_of(&a, &card), json!(secret), "he only renamed it");
+    b.tick();
+    change(
+        &b,
+        &card,
+        json!({ "name": "Visa", "linkedAccountId": dollars }),
+    )
+    .unwrap();
+    exchange(&a, &b);
+    assert_eq!(
+        [link_of(&a, &card), link_of(&b, &card)],
+        [json!(dollars), json!(dollars)]
+    );
+    a.set_now(b.now() + 5_000);
+    change(
+        &a,
+        &card,
+        json!({ "name": "Visa", "linkedAccountId": secret }),
+    )
+    .unwrap();
+    exchange(&a, &b);
+    assert_eq!(
+        [link_of(&a, &card), link_of(&b, &card)],
+        [json!(secret), Value::Null]
+    );
+}
+
+/// F131. A row goes whole: Beto's Mac repeats a link that Ana replaced, or ended, where he can't
+/// see. It isn't a new one.
+#[test]
+fn a_link_that_comes_again_with_another_change_doesnt_replace_a_later_one() {
+    for (n, ends) in [false, true].into_iter().enumerate() {
+        let (mut a, mut b) = home(&format!("f131-again-{n}"));
+        let usd = || json!({ "kind": "credit_card", "currency": "USD" });
+        let dollars = account_of(&a, &a.me(), "Dólares", "shared_full", usd());
+        let secret = account_of(&a, &a.me(), "SECRETA", "private", usd());
+        let card = joint_card(&a, "Tarjeta", json!({}));
+        exchange(&a, &b);
+        b.tick();
+        set_link(&b, &card, Some(&dollars));
+        exchange(&a, &b);
+        assert_eq!(link_of(&a, &card), json!(dollars));
+        a.set_now(b.now() + 5_000);
+        change(&a, &dollars, json!({ "visibility": "private" })).unwrap();
+        let later = (!ends).then_some(secret.as_str());
+        set_link(&a, &card, later);
+        exchange(&a, &b);
+        b.set_now(a.now() + 5_000);
+        let sql = format!("UPDATE account SET name = 'Visa' WHERE id = '{card}'");
+        b.forge("account", &card, &sql);
+        exchange(&a, &b);
+        let kept = a.ok("account_get", json!({ "id": card }))["account"].clone();
+        assert_eq!(
+            (&kept["name"], &kept["linkedAccountId"]),
+            (&json!("Visa"), &json!(later))
+        );
+    }
+}
+
 /// F99, DEC-771. Every amount that is received has the limit, not only an entry's.
 #[test]
 fn a_budget_or_a_card_limit_over_the_limit_is_malformed() {

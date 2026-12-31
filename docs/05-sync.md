@@ -181,7 +181,7 @@ sequenceDiagram
 | Rows | Sent when |
 |---|---|
 | `household`, `member`, `category`, `fx_rate` | always |
-| `account` | the other member may see it whole ([ADR-0023](adr/0023-what-each-member-may-see.md)): the household's, their own, or one that is `shared_full`; never the "Por cobrar" of the other. Its link to a card's section goes only when they may see both. One to a section they may not see, there or ended, looks like none; one they saw ends there with the stamp of when it did |
+| `account` | the other member may see it whole ([ADR-0023](adr/0023-what-each-member-may-see.md)): the household's, their own, or one that is `shared_full`; never the "Por cobrar" of the other. Its link to a card's section goes only when they may see both. One to a section they may not see, there or ended, looks like none; one they saw ends there with the stamp of when it did. A link that the partner gives a card replaces one they aren't told of, also a later one, and takes the date of theirs: nothing they hear or read afterwards says that there was one (DEC-793). The card's owner sees the new link and can put theirs back |
 | `journal_entry` with its `posting`, `entry_share` and, in *cuotas*, `installment_plan` and `installment` | they may see one of its accounts whole, or it has shares, is a payment between members or a friend's reimbursement; nothing is reconciled, and no live amount is over the limit |
 | `external_participant` | an entry or a usual split that is sent names that friend. A new name is taken from either Mac that has them (N-723). Nothing deletes a friend, so one that comes deleted is `Malformed` |
 | `budget_line` | `scope = household`, or it is that member's own |
@@ -244,7 +244,6 @@ Each stops that direction until the data changes and the two Macs connect again,
 - A private account entered for the other person while this Mac doesn't know whose the other Mac is: the account isn't sent, and its opening balance and entries aren't either (part 2 of slice 5). Pairing is to say whose it is before the first batch.
 - A modified app can count how many changes this Mac made between two of its questions, private ones included, for a day at a time; never what they were (its own change, before anything syncs for real).
 - What a friend owed for an expense that one person recorded on the other's account: once it is collected, the Mac that recorded it still shows the debt on a "Por cobrar" of its own (part 3 of slice 5).
-- The link that the partner gives a household card which already has one they can't see: it stays on their Mac only (part 2 of slice 5). **A modified app can tell from it that the hidden link is there,** and when it ended: it gives the card a link and asks for the whole catalogue again. With no hidden link its own comes back, with one it doesn't. It never learns to which account (F131).
 - By crafted bytes only: a household card linked to a private account whose id the other Mac knows. It is shown on the owner's Mac, with that account's debt added to the card, and the other Mac learns nothing (F136, part 2 of slice 5).
 - By crafted bytes only: a household budget line in another currency. It stops counting in the total until the budget is set again (F135, part 2 of slice 5).
 - By crafted bytes only, and in the moment between deleting an entry and undoing it: an amount over the limit that comes with the deleted entry is live once it is restored, because restoring doesn't ask for the limit (F137, part 2 of slice 5). It isn't sent.
@@ -282,6 +281,7 @@ Each stops that direction until the data changes and the two Macs connect again,
 - A deleted `hidden` part is ignored by a Mac that never had it, so that Mac doesn't pass the deletion on: the third one keeps the part, and refuses the entry until it hears from its author (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
 - An expense that has or had a friend's part comes deleted to a Mac that never had it. That Mac ignores it, and its next batch claims the deletion all the same, so the third one keeps the expense alive (part 2 of slice 5 of M7, before a third Mac is allowed or a Mac is replaced; the three-copy simulation leaves it out, DEC-778).
 - Two Macs of one person don't know they are one person's: when the type of one of that person's accounts changes on one of them, each keeps its own value and the exchange never ends (before a third Mac is allowed, DEC-730; the three-copy simulation leaves it out, DEC-754).
+- A card's link that one person's two Macs see and the partner doesn't: a link the partner gives it at an earlier date replaces it on the Mac that got it from the partner, and not on the other one, so the two may differ (before a third Mac is allowed, DEC-730).
 - Two changes made in turn can look like changes made at once (slice 6).
 - A database put back is not noticed when a change relayed by another Mac hides the gap (slice 11).
 

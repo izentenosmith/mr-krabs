@@ -857,7 +857,9 @@ fn left_what_they_see(conn: &Connection, row: &Row, viewer: Viewer<'_>) -> Resul
     };
     let (mut leg, mut account_id): (Option<String>, Option<String>) = (None, None);
     let (mut was_seen, mut left) = (false, None);
-    for (stamp, fields) in logged_changes(conn, &row.table, &row.id)? {
+    // A link may have replaced one of a later date: see `only_told`.
+    let order = if is_posting { BY_DATE } else { "seq" };
+    for (stamp, fields) in logged_changes(conn, &row.table, &row.id, order)? {
         let new = |f: &str| fields.get(f).map(|c| c["new"].as_str().map(str::to_owned));
         let (new_leg, new_account) = (new("leg"), new(column));
         if new_leg.is_none() && new_account.is_none() {
@@ -1218,6 +1220,9 @@ impl Write<'_> {
                 let told = mine.as_ref().zip(shown.as_ref());
                 let told = told.map(|(mine, shown)| only_told(mine, shown, theirs, me));
                 let mut won = winners(told.as_ref(), theirs, me, self.store().now_ms())?;
+                if mine.is_some() && has_had_link(conn, theirs)? {
+                    won.retain(|f| *f != "linked_account_id");
+                }
                 let is_moved = mine
                     .as_ref()
                     .is_some_and(|mine| take_move_whole(mine, theirs, &mut won));
@@ -1511,6 +1516,23 @@ impl Write<'_> {
             };
             self.store().log(self.tx(), &stamp, change)?;
         }
+        // The link may have replaced a later one that the other Mac isn't told of, and a clock never
+        // goes back by itself: the date of that one would go with theirs.
+        let link = c.theirs.fields.get("linked_account_id");
+        if c.won.contains(&"linked_account_id")
+            && let Some(stamp) = link.and_then(|f| f.stamp.as_ref())
+        {
+            self.tx()
+                .prepare_cached(
+                    "UPDATE field_clock SET hlc = ?1, device_id = ?2 \
+                     WHERE entity = ?3 AND entity_id = ?4 AND field = 'linked_account_id'",
+                )
+                .and_then(|mut s| {
+                    let (hlc, device) = (column_hlc(stamp.hlc), &stamp.device);
+                    s.execute(params![hlc, device, c.table.name, c.theirs.id])
+                })
+                .map_err(StoreError::from)?;
+        }
         Ok(())
     }
 
@@ -1640,16 +1662,20 @@ fn is_of(row: &Row, member: Viewer<'_>, sender: Viewer<'_>) -> bool {
     row.table == "account" && member != sender && Account::of_row(row).belongs_to(member)
 }
 
-/// The logged changes of a row, oldest first.
+/// [`logged_changes`] in the order they were made.
+const BY_DATE: &str = "hlc, device_id";
+
+/// The logged changes of a row in `order`: [`BY_DATE`], or "seq", as this Mac took them.
 fn logged_changes(
     conn: &Connection,
     entity: &str,
     id: &str,
+    order: &'static str,
 ) -> Result<Vec<(Stamp, Map<String, Json>)>> {
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT hlc, device_id, fields_json FROM change_log \
-         WHERE entity = ?1 AND entity_id = ?2 ORDER BY hlc, device_id",
-    )?;
+         WHERE entity = ?1 AND entity_id = ?2 ORDER BY {order}"
+    ))?;
     let found = stmt.query_map([entity, id], |r| {
         let stamp = Stamp {
             hlc: stored_hlc(r.get(0)?),
@@ -1717,7 +1743,8 @@ fn opens_hidden_account(conn: &Connection, rows: &[Row], sender: Viewer<'_>) -> 
 
 /// This Mac's row as it is compared with `theirs`. What the other Mac isn't told never loses to it,
 /// and never answers for the date it came with: two answers would tell when it changed. A value
-/// they were told, such as no link, loses as they were told it.
+/// they were told, such as no link, loses as they were told it. So does a card's link that they
+/// aren't told of, to one they give it: it is replaced, as if there had been none (DEC-793).
 fn only_told(mine: &Row, shown: &Row, theirs: &Row, me: &str) -> Row {
     let mut told = mine.clone();
     for (name, field) in &mut told.fields {
@@ -1726,13 +1753,29 @@ fn only_told(mine: &Row, shown: &Row, theirs: &Row, me: &str) -> Row {
         };
         let their = theirs.fields.get(name).and_then(|f| f.stamp.clone());
         let is_from_here = their.as_ref().is_some_and(|s| s.device == me);
-        field.stamp = if shown.value == field.value && !is_from_here {
+        let is_as_told = shown.value == field.value
+            || (name == "linked_account_id" && text(theirs, name).is_some());
+        field.stamp = if is_as_told && !is_from_here {
             shown.stamp.clone()
         } else {
             their
         };
     }
     told
+}
+
+/// This Mac took the link that an account comes with before. A row goes whole, so the other Mac
+/// repeats it with any other change, also once it was replaced here by one they aren't told of.
+fn has_had_link(conn: &Connection, theirs: &Row) -> Result<bool> {
+    let link = theirs.fields.get("linked_account_id");
+    let Some(stamp) = link.and_then(|f| f.stamp.as_ref()) else {
+        return Ok(false);
+    };
+    let changes = logged_changes(conn, &theirs.table, &theirs.id, "seq")?;
+    let is_this = |(s, fields): &(Stamp, Map<String, Json>)| {
+        s == stamp && fields.contains_key("linked_account_id")
+    };
+    Ok(changes.iter().any(is_this))
 }
 
 /// An account that stops being a card with `won`, while it has a link here that the other Mac isn't
@@ -1779,7 +1822,7 @@ fn was_claimed_here(conn: &Connection, mine: &Row, me: &str) -> Result<bool> {
     if text(mine, "created_by_member_id") == text(mine, "owner_member_id") {
         return Ok(false);
     }
-    let changes = logged_changes(conn, "account", &mine.id)?;
+    let changes = logged_changes(conn, "account", &mine.id, BY_DATE)?;
     let claim = changes.iter().rev().find(|(_, fields)| {
         let scope = fields.get("scope");
         scope.is_some_and(|c| c["old"] == "household" && c["new"] == "personal")
@@ -1926,7 +1969,10 @@ fn was_taken_here(conn: &Connection, mine: &Row, theirs: &Row, me: &str) -> Resu
     let member = text(mine, "owner_member_id");
     // The last owner before this one, perhaps by way of the household.
     let mut last = None;
-    for (stamp, fields) in logged_changes(conn, "account", &mine.id)?.into_iter().rev() {
+    for (stamp, fields) in logged_changes(conn, "account", &mine.id, BY_DATE)?
+        .into_iter()
+        .rev()
+    {
         let Some(change) = fields.get("owner_member_id") else {
             continue;
         };
