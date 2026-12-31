@@ -3182,7 +3182,7 @@ fn told_link(from: &Mac, to: &Mac, card: &str) -> Value {
     row(&mut batch, card)["fields"]["linked_account_id"].clone()
 }
 
-/// F131, DEC-793. Beto gives a card a link, earlier than what Ana did there out of his sight. He
+/// F131, DEC-1700. Beto gives a card a link, earlier than what Ana did there out of his sight. He
 /// hears the same, and reads the same afterwards, whether she did nothing, linked it or unlinked it.
 #[test]
 fn a_link_from_the_partner_doesnt_tell_whether_a_card_had_a_hidden_one() {
