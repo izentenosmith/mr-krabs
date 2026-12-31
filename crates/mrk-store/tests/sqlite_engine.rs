@@ -1,6 +1,6 @@
 //! The SQLite that the app builds in: its version, and the disk settings of a database file (X-925).
-//! The app asks for WAL and `secure_delete`; the other settings are SQLite's defaults, so an update
-//! of `rusqlite` that changes one of them fails here.
+//! The app asks for WAL, `secure_delete` and `checkpoint_fullfsync`; the other settings are SQLite's
+//! defaults, so an update of `rusqlite` that changes one of them fails here.
 
 use mrk_store::Store;
 
@@ -29,11 +29,12 @@ fn a_database_file_keeps_the_disk_settings_the_app_relies_on() {
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mode, "wal");
-    // FULL: every commit is synced. The two `fullfsync` settings are off until somebody asks.
+    // FULL: every commit is synced. `fullfsync` is off until `Store::write_to_disk` asks for it; the
+    // app keeps `checkpoint_fullfsync` on, so that a checkpoint doesn't undo what that one waited for.
     for (pragma, expected) in [
         ("synchronous", 2),
         ("fullfsync", 0),
-        ("checkpoint_fullfsync", 0),
+        ("checkpoint_fullfsync", 1),
         ("secure_delete", 1),
     ] {
         let value: i64 = store

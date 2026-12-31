@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
@@ -17,10 +17,11 @@ import { rulesQuery, useRuleData } from "@/features/rules/queries";
 import { ruleStartOf, type RuleStart } from "@/features/rules/ruleForm";
 import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { focusPressed } from "@/lib/focusPressed";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
-import { workbookQuery } from "../queries";
+import { bookChangesKey, workbookQuery } from "../queries";
 import { QueryNote } from "../QueryNote";
 import { RetryArea } from "../RetryArea";
 import { AccountDialog } from "./AccountDialog";
@@ -130,8 +131,10 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     setSelection((s) => without(s, before.ids.filter((row) => !now.has(row))));
   }, [rows, filter]);
 
-  // A change that leaves the filter empty takes the row, and the table, that had focus.
+  const isBookChanging = useIsMutating({ mutationKey: bookChangesKey(batchId) }) > 0;
+  // A change that leaves the filter empty takes the row, and the table, that had focus: also one made on the workbook's page.
   useEffect(() => {
+    if (isBookChanging) hasChanged.current = true;
     if (!hasChanged.current || query.isFetching) return;
     hasChanged.current = false;
     if (rows.length === 0 && document.activeElement === document.body && !dialog) focusPrimary();
@@ -316,7 +319,8 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
   const ids = { stale: `${id}-stale`, left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account`, empty: `${id}-empty` };
   const { unresolved } = batch.counts;
   const isMissing = query.isError && query.data === undefined && isNotImplemented(query.error);
-  const waits = lock.locked || isMissing || (!account && !isWorkbook) || review.isError; // Commit names the account it writes to
+  // The last change of its page is still being saved: what is recorded is what that leaves.
+  const waits = lock.locked || isBookChanging || isMissing || (!account && !isWorkbook) || review.isError; // Commit names the account it writes to
   /** No month ticked, or nothing to import in them: the workbook's page is the way out. */
   const isEmpty = isWorkbook && batch.counts.all === 0;
   const isStopped = unresolved > 0 || isArchived || isEmpty || !batch.canCommit;
@@ -326,7 +330,10 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     if (unresolved > 0) void goToUnresolved();
     else if (isArchived) focusArchived();
     else if (isEmpty) change.current?.focus();
-    else if (batch.canCommit) commit();
+    else if (batch.canCommit) {
+      focusPressed(primary.current!);
+      commit();
+    }
   };
 
   const isOwn = running.batchId === batchId;
@@ -411,7 +418,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
           transactions={batch.transactionCount}
           unresolved={unresolved}
           isStopped={isStopped || waits}
-          isBusy={isOwn && running.isCommitting}
+          isBusy={(isOwn && running.isCommitting) || isBookChanging}
           aria-describedby={reasons.filter(Boolean).join(" ") || undefined}
           onClick={press}
         />,

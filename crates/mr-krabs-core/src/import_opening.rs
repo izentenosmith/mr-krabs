@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mrk_domain::recurring::Date;
 use mrk_domain::{OpeningBalance, OpeningMove, opening_after, opening_without};
-use mrk_money::Money;
+use mrk_money::{Money, is_within_limit};
 use mrk_store::{ImportChangeRow, OpeningChangeRow};
 
 use crate::api::{ImportBalanceDto, ImportDecision, MoneyDto};
@@ -113,7 +113,7 @@ impl App {
         changes.collect()
     }
 
-    /// `None` when its amounts are too large to add.
+    /// `None` when its amounts are too large to add, or add up to over the limit of one.
     fn opening_change(
         &self,
         account_id: &str,
@@ -121,6 +121,7 @@ impl App {
     ) -> Result<Option<OpeningChange>, ApiError> {
         let before = self.opening_of(account_id)?;
         let after = opening_after(before, movements).ok().flatten();
+        let after = after.filter(|after| is_within_limit(after.amount.minor));
         let first = movements.iter().map(|(date, _)| *date).min();
         Ok(after.zip(first).map(|(after, first)| OpeningChange {
             account_id: account_id.to_owned(),

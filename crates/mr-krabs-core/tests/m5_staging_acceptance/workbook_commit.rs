@@ -1000,3 +1000,84 @@ impl Env {
         count
     }
 }
+
+impl Env {
+    /// An account of the partner's of which this person sees only the balance.
+    fn partners(&mut self) -> String {
+        let partner = json!({ "input": { "displayName": "Pareja", "color": "member_b" } });
+        let partner = text(&self.ok("member_add", partner)["id"]);
+        let theirs = json!({ "kind": "checking", "scope": "personal", "ownerMemberId": partner,
+            "visibility": "shared_summary" });
+        self.account("theirs", theirs);
+        partner
+    }
+    /// Their Mac is paired: what is on that account is theirs to correct (DEC-759).
+    fn paired(&self, partner: &str) {
+        self.sql(&format!(
+            "INSERT INTO device (id, member_id, name, is_local, paired_at) VALUES
+                 ('0190d000-0000-7000-8000-0000000000b2', '{partner}', 'otro Mac', 0,
+                  '2026-01-01T00:00:00Z')"
+        ));
+    }
+}
+
+/// X-768. Each row has its own account, so what counts is that one, not the review's.
+#[test]
+fn workbook_a_row_doesnt_change_what_is_on_an_account_only_its_owner_corrects() {
+    let year = household_mixed(3);
+    let first = year.rows.iter().find(|r| r.label == MARKET).unwrap();
+    let date = format!("2026-{:02}-{:02}", first.month, first.day);
+    for joins in [true, false] {
+        let mut env = Env::new(&format!("wb-closed-{joins}"));
+        let partner = env.partners();
+        let entry = env.spend("theirs", &date, MARKET, first.amount_minor);
+        env.sql("UPDATE posting SET status = 'pending' WHERE account_id IS NOT NULL");
+        let book = env.opened_whole(&year, all_labels());
+        let row = env.first_of(&book, MARKET);
+        env.patch(&book, &row, json!({ "accountId": env.accounts["theirs"] }));
+        let choice = match joins {
+            true => json!({ "type": "merge", "entryId": entry }),
+            // A new one moves the account's opening balance.
+            false => json!({ "type": "create" }),
+        };
+        env.patch(&book, &row, json!({ "choice": choice }));
+        env.paired(&partner);
+        let before = env.ledger();
+        let answer = env.call("import_commit", json!({ "id": book["batch"]["id"] }));
+        match joins {
+            true => assert_eq!(answer.unwrap()["type"], "needs_review"),
+            false => assert_eq!(answer.unwrap_err().code, ErrorCode::Conflict),
+        }
+        assert_eq!(env.ledger(), before, "{joins}");
+    }
+}
+
+/// X-768. Recorded before their Mac was paired, with nothing left on the account but its opening
+/// balance: the undo doesn't move it either.
+#[test]
+fn workbook_an_undo_doesnt_move_the_opening_balance_of_an_account_only_its_owner_corrects() {
+    for is_deleted in [false, true] {
+        let mut env = Env::new(&format!("wb-closed-undo-{is_deleted}"));
+        let partner = env.partners();
+        let book = env.opened_whole(&household_mixed(3), all_labels());
+        let row = env.first_of(&book, MARKET);
+        env.patch(&book, &row, json!({ "accountId": env.accounts["theirs"] }));
+        env.record(&book["batch"]);
+        if is_deleted {
+            let on_it = env.lines(&format!(
+                "SELECT e.id FROM journal_entry e JOIN posting p ON p.entry_id = e.id
+                     WHERE e.kind = 'regular' AND p.account_id = '{}'",
+                env.accounts["theirs"]
+            ));
+            assert_eq!(on_it.len(), 1);
+            env.ok("tx_delete", json!({ "id": on_it[0] }));
+        }
+        env.paired(&partner);
+        let preview = env.ok("import_undo_preview", json!({ "id": book["batch"]["id"] }));
+        assert_eq!(array(&preview["blockers"]).is_empty(), is_deleted);
+        let before = env.ledger();
+        let answer = env.call("import_undo", super::undo::with(&preview));
+        assert_eq!(answer.unwrap_err().code, ErrorCode::Conflict);
+        assert_eq!(env.ledger(), before, "{is_deleted}");
+    }
+}

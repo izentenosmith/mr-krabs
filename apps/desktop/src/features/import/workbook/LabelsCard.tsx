@@ -17,10 +17,10 @@ import { focusPressed } from "@/lib/focusPressed";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
-import { controlOf, gapOf, isArchivedAccount, type LabelField, labelKey, labelNames, partName } from "./labels";
+import { archivedOf, controlOf, gapOf, isArchivedAccount, type LabelField, labelKey, labelNames, partName } from "./labels";
 import type { BookChanges } from "./useBookChanges";
 
-const COLUMNS = "grid grid-cols-[minmax(9rem,1fr)_7rem_13rem_11rem] gap-3 px-2";
+const COLUMNS = "grid grid-cols-[minmax(9rem,1fr)_8rem_12rem_11rem] gap-3 px-2";
 const ROW_HEIGHT = 53;
 const KINDS = ["expense", "income", "skip"] as const satisfies readonly ImportLabelKind[];
 /** An option of Va a that is no category. */
@@ -37,6 +37,7 @@ export function LabelsCard({
   accounts,
   lock,
   lists,
+  isArchivedFirst,
   onChange,
   onCreated,
 }: {
@@ -48,6 +49,8 @@ export function LabelsCard({
   accounts: AccountDto[];
   lock: Lock;
   lists: RevealRef;
+  /** Focus on a row goes to what was archived, before what is empty. */
+  isArchivedFirst: boolean;
   onChange: SetLabel;
   /** A category was created for a row. */
   onCreated: (label: string, categoryId: string) => void;
@@ -87,6 +90,7 @@ export function LabelsCard({
               lock={lock}
               busy={busy}
               refused={refused}
+              isArchivedFirst={isArchivedFirst}
               onChange={onChange}
               onCreate={(kind, opener) => setCreating({ label: id, kind, opener })}
             />
@@ -121,6 +125,7 @@ function LabelRow({
   lock,
   busy,
   refused,
+  isArchivedFirst,
   onChange,
   onCreate,
 }: {
@@ -132,17 +137,19 @@ function LabelRow({
   choices: Record<CategoryKind, SearchSelectOption[]>;
   accounts: AccountDto[];
   lock: Lock;
+  isArchivedFirst: boolean;
   onChange: SetLabel;
   onCreate: (kind: CategoryKind, opener: HTMLElement | null) => void;
 } & Pick<BookChanges, "busy" | "refused">) {
   const { t } = useTranslation();
   const dom = useId();
   const { kind, categoryId, accountId } = label;
-  const gap = gapOf(label, names);
+  const gap = (isArchivedFirst ? archivedOf(label, names) : null) ?? gapOf(label, names);
   const errorOf = (field: LabelField) => {
     const error = refused.get(controlOf(id, field));
-    if (error) return fieldMessage(t, error.fields?.[`labels.0.${field}`]) ?? t(answerCopyKey(error));
-    const isArchived = field === "categoryId" ? categoryId !== null && names.category(categoryId).archived : field === "accountId" && isArchivedAccount(accountId, names);
+    const refusal = error?.fields?.[`labels.0.${field}`];
+    if (error && refusal !== "errors.field.archived") return fieldMessage(t, refusal) ?? t(answerCopyKey(error));
+    const isArchived = error || (field === "categoryId" ? categoryId !== null && names.category(categoryId).archived : field === "accountId" && isArchivedAccount(accountId, names));
     return isArchived ? t("import.workbook.rows.archived") : undefined;
   };
   const isOnlyHere = kind !== "skip" && categoryId !== null && !label.isRemembered;

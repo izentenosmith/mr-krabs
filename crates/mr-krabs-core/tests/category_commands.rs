@@ -845,6 +845,26 @@ fn req19_merge_moves_postings_and_sums_colliding_budget_lines() {
     assert!(find(&env.tree(), &sup).is_none());
 }
 
+/// DEC-771: each is within the limit and their sum isn't. The other Mac would take no such line.
+#[test]
+fn a_merge_whose_budgets_add_up_to_over_the_limit_is_refused() {
+    let mut env = Env::new("merge-limit");
+    let sup = seed_id("expense.food.supermarket");
+    let del = seed_id("expense.food.delivery");
+    env.exec(&format!(
+        "INSERT INTO budget_line (id, period, category_id, scope, amount_minor, currency_code, hlc, hlc_device) VALUES
+           ('b1', '2026-11', '{sup}', 'household', 1000000000000000, 'CLP', 1, 'x'),
+           ('b2', '2026-11', '{del}', 'household', 1, 'CLP', 1, 'x');"
+    ));
+    let refused = env.app.cat_delete(&sup, Some(&del)).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Validation);
+    assert_eq!(
+        env.int("SELECT count(*) FROM budget_line WHERE deleted = 0"),
+        2
+    );
+    assert!(find(&env.tree(), &sup).is_some());
+}
+
 /// Behaviour change (X-16, `sibling_key`): with no kind filter, income roots come before
 /// expense roots, and siblings with the same sort order are ordered by accent-insensitive name.
 #[test]

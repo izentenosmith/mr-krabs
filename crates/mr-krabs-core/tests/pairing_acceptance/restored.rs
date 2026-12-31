@@ -5,7 +5,7 @@ use std::thread;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use crate::air::{Air, ms, soon};
+use crate::air::{Air, ms, quick, soon};
 use crate::mac::*;
 use crate::peer::*;
 
@@ -98,10 +98,19 @@ fn ac08_another_key_of_this_mac_says_pair_again() {
 #[test]
 fn ac15_a_restore_while_it_confirms_does_not_end_as_paired() {
     let air = Air::new();
-    let new = Mac::new("ac15-late", "Mac Segundo", &air);
+    // The new Mac waits for the answer while it restores, which on a busy Mac takes seconds.
+    let limits = mrk_net::Limits {
+        answer: ms(60_000),
+        ..quick()
+    };
+    let new = Mac::with_limits("ac15-late", "Mac Segundo", &air, limits.clone());
     new.has_household();
     let backup = new.backup();
-    let (_host, pairing) = is_joined_by(&peer(7), &new, &air);
+    let host = mrk_net::PairingHost::start(([127, 0, 0, 1], 0).into(), &peer(7), limits).unwrap();
+    let id = finds(&new, &host, &air);
+    new.types(&id, host.code().digits());
+    let pairing = proved(&host);
+    new.at("confirm");
     new.ok("sync_join_confirm", json!({}));
     let confirmed = pairing.next(PATIENCE).unwrap().unwrap();
     new.restore(&backup);

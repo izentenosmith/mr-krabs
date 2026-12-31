@@ -6,7 +6,7 @@ The authoritative schema is the migrations in [`crates/mrk-store/migrations/`](.
 
 1. **Ledger is the source of truth.** Balances, budget actuals, net worth and cash flow are **derived** in Rust from postings; nothing derived is stored as truth (caches, if ever added, are disposable).
 2. **Double entry.** A user-facing *transaction* is a `journal_entry` with ≥ 2 `posting`s. Category legs act as nominal (income/expense) accounts. Per currency, postings sum to **zero** — enforced in Rust before every write.
-3. **Integer money.** `amount_minor: i64` + `currency_code`. CLP has 0 minor units, USD 2, UF (`CLF`) 4.
+3. **Integer money.** `amount_minor: i64` + `currency_code`. CLP has 0 minor units, USD 2, UF (`CLF`) 4. What is typed or imported is at most 10^15 minor units on either side of zero (M7/DEC-771), but a row from before that limit may hold more.
 4. **SQLite is dumb storage.** Only `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL` and simple `CHECK` guards. No triggers/views/procedures.
 5. **Sync-ready from day one.** UUIDv7 IDs (UUIDv5 for seeded rows and remembered category names, [ADR-0008](adr/0008-deterministic-ids-for-seeded-rows.md)), `hlc`/`hlc_device`/`deleted` on every replicated row, append-only `change_log`.
 6. **User data vs code-owned lists.** Categories, tags, payees and rules are user data (synced tables). Account kinds and entry kinds are code-owned lists stored in `account_kind` / `entry_kind`: installed by migrations, identical on every device at the same schema version, never synced. Closed domains (leg type, statuses, sources) are `CHECK` lists.
@@ -249,6 +249,8 @@ Migrations:
 - `0010_import_row_item`: what a row took from the recurring item it pays (`item_json`).
 - `0011_hidden_leg`: a posting on an account this Mac doesn't have, and a purchase in *cuotas* with no card here (M7, REQ-704).
 - `0012_import_label_asks`: a workbook's label can wait for its type, have no part of the sheet, and keeps the file's order; how many rows of sums were left out (`sums_left_out`).
+- `0013_account_creator` (M7, DEC-766): `account.created_by_member_id`, the member who created the
+  account, written once.
 
 "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504). What is deleted is overwritten with zeros in the database file (`secure_delete`), and the write-ahead log is emptied after a review is discarded, so its texts don't stay behind; copies made before, such as backups, keep them (DEC-549).
 
