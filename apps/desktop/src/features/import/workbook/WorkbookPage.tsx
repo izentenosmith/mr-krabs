@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError, type ImportLabelKind } from "@mr-krabs/api-client";
 
@@ -19,7 +19,7 @@ import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { useLockedWhileRunning, useRunningImport, workbookPath } from "../ImportProvider";
 import { inLine } from "../inLine";
 import "../history";
-import { workbookQuery } from "../queries";
+import { rowChangesKey, workbookQuery } from "../queries";
 import { ProgressBlock, StepAnnouncer } from "../ProgressBlock";
 import { RetryArea } from "../RetryArea";
 import { StaleNote } from "../review/StaleNote";
@@ -79,16 +79,19 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   useEffect(() => {
     if (!ready || hasArrived.current) return;
     hasArrived.current = true;
+    // Coming back to this entry later isn't arriving from the review.
+    if (isFromReview) void navigate({ to: ".", replace: true, state: (state) => ({ ...state, isFromReview: undefined }) });
     const active = document.activeElement;
     if (!isFromReview || (active !== document.body && !active?.hasAttribute("data-page-title"))) return;
     const archived = ready.labels.find((l) => l.kind !== null && (l.categoryId !== null || isArchivedAccount(l.accountId, names)) && gapOf(l, names) !== null);
     if (archived) focusRow(labelKey(archived));
-  }, [ready, isFromReview, names, focusRow]);
+  }, [ready, isFromReview, names, focusRow, navigate]);
 
+  const isChoosing = useIsMutating({ mutationKey: rowChangesKey(batchId) }) > 0;
   const change = (next: BookChange) => {
     if (lock.locked || !ready) return;
     setFailure(null);
-    if (!ready.batch.hasChoices || !losesChoices(ready, next)) return void changes.change(next);
+    if (!(ready.batch.hasChoices || isChoosing) || !losesChoices(ready, next)) return void changes.change(next);
     const name = next.of === "month" ? months.monthOnly(next.period) : labelNames(t, ready.labels).get(next.label)!;
     setAsked({ change: next, name, opener: document.activeElement });
   };

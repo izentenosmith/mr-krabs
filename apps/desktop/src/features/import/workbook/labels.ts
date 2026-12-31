@@ -24,6 +24,10 @@ export const labelKey = ({ name, part }: Pick<ImportLabelDto, "name" | "part">) 
 export const controlOf = (label: string, field: LabelField) => `${field} ${label}`;
 export const controlOfChange = (c: BookChange) => (c.of === "label" ? controlOf(c.label, c.field) : c.period);
 
+/** The controls that a change answers for: Tipo decides what the rest of its row can be. */
+export const controlsOf = (c: BookChange) =>
+  c.of === "label" && c.field === "kind" ? (["kind", "categoryId", "accountId"] as const).map((field) => controlOf(c.label, field)) : [controlOfChange(c)];
+
 /** What Rust is sent of a change: the whole label, as `now` has the rest of it. */
 export function inputOf(now: ImportWorkbookDto, change: BookChange): Omit<ImportWorkbookUpdateInput, "batchId"> {
   if (change.of === "month") return { months: [{ period: change.period, isIncluded: change.isIncluded }] };

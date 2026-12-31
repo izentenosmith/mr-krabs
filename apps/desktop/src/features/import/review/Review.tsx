@@ -309,8 +309,9 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
 
   // What is on screen and couldn't be read again: it may be old by now. And the balances, which nothing else says are missing.
   const unknowns = useQuery({ ...unknownQuery(batchId), enabled: !isWorkbook }); // its page matches every name
-  const book = useQuery({ ...workbookQuery(batchId), enabled: batch.warnings.some((w) => w.code === "opening_balance_changes" && w.accountIds.length === 1) });
-  const stale = [review, query, unknowns, book].filter((q) => q.isError && (q.data !== undefined || q === book) && !(q === query && query.isFetchNextPageError));
+  const tellsAmounts = batch.warnings.some((w) => w.code === "opening_balance_changes" && w.accountIds.length === 1);
+  const book = useQuery({ ...workbookQuery(batchId), enabled: tellsAmounts });
+  const stale = [review, query, unknowns, ...(tellsAmounts ? [book] : [])].filter((q) => q.isError && (q.data !== undefined || q === book) && !(q === query && query.isFetchNextPageError));
 
   const ids = { stale: `${id}-stale`, left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account`, empty: `${id}-empty` };
   const { unresolved } = batch.counts;
@@ -430,7 +431,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
           <p>{commitRefusalText(t, refusal)}</p>
         </ErrorAlert>
       )}
-      <StaleNote queries={stale} id={ids.stale} primary={primary} />
+      <StaleNote queries={stale} isBusy={tellsAmounts && book.isFetching} id={ids.stale} primary={primary} />
       <Notices
         batch={batch}
         balances={book.data?.balances}

@@ -59,6 +59,7 @@ export function AlreadyOpenNote({ batchId }: { batchId: string }) {
 /** "Descartar…" of the page it is on; cancelled, focus goes back to its menu. */
 export function DiscardReview({ discard, hasEnded, menu, onClose }: { discard: () => Promise<void>; hasEnded: RefObject<boolean>; menu: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
   const { t } = useTranslation();
+  const lock = useLockedWhileRunning();
   return (
     <ConfirmDialog
       title={t("import.discard.title")}
@@ -66,6 +67,7 @@ export function DiscardReview({ discard, hasEnded, menu, onClose }: { discard: (
       cancelLabel={t("import.cancel")}
       submitLabel={t("import.discard.submit")}
       destructive
+      lock={lock}
       onCancel={onClose}
       onConfirm={async () => {
         await discard();

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import { type Mutation, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { api, ApiError, type ImportWorkbookDto, type ImportWorkbookUpdateInput } from "@mr-krabs/api-client";
@@ -10,12 +10,15 @@ import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { importsQuery, keepBatch, workbookQuery } from "../queries";
 import { forgetRows } from "../review/queries";
 import { useIsGone } from "../review/useIsGone";
-import { type BookChange, controlOf, controlOfChange, inputOf, type LabelField, withChanges } from "./labels";
+import { type BookChange, controlOf, controlOfChange, controlsOf, inputOf, type LabelField, withChanges } from "./labels";
 
 type Update = Omit<ImportWorkbookUpdateInput, "batchId">;
 /** What waits its turn: a change, the rest of what the page sets, or nothing, which ends when those before it have. */
 type Step = { change: BookChange } | { update: Update } | "wait";
 const WAIT = "wait" satisfies Step;
+
+/** Why a change was refused: `at` the control that says so, `of` the one that asked. */
+type Refusal = { at: string; of: string; error: ApiError };
 
 const LABEL_FIELDS: readonly LabelField[] = ["categoryId", "accountId"];
 /** The control that shows why a change was refused: the one Rust names, else the one that asked. */
@@ -40,7 +43,7 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
   const mutationKey = ["import_workbook_update", batchId];
   /** Not the page's own: they go on after it closes, and are there when the user comes back. */
   const steps = useMutationState({ filters: { mutationKey, status: "pending" }, select: (m) => m.state.variables as Step });
-  const [refused, setRefused] = useState<ReadonlyMap<string, ApiError>>(new Map());
+  const [refusals, setRefusals] = useState<readonly Refusal[]>([]);
 
   const { mutateAsync } = useMutation({
     mutationKey,
@@ -78,27 +81,48 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
 
   const change = async (next: BookChange) => {
     /** What an earlier one there was refused for is no longer about what the user chose. */
-    const forget = () => setRefused((all) => new Map([...all].filter(([control]) => (next.of === "month" ? control !== next.period : !control.endsWith(` ${next.label}`)))));
+    const controls = controlsOf(next);
+    const forget = () => setRefusals((all) => all.filter((r) => !controls.includes(r.at) && !controls.includes(r.of)));
     forget();
     try {
       await mutateAsync({ change: next });
       forget();
     } catch (raw) {
       const error = await explain(raw);
-      if (error) setRefused((all) => new Map(all).set(refusedControl(next, error), error));
+      if (!error) return;
+      const at = refusedControl(next, error);
+      setRefusals((all) => [...all.filter((r) => r.at !== at), { at, of: controlOfChange(next), error }]);
     }
   };
 
-  /** Once every change made so far has its answer: the workbook as it is then, or `null` when one of them wasn't saved. */
+  /**
+   * Once every change has its answer, those made meanwhile too: the workbook as it is then, or `null` when one wasn't saved
+   * and nothing saved after it took its place.
+   */
   const settled = async (): Promise<ImportWorkbookDto | null> => {
-    const before = qc.getMutationCache().findAll({ mutationKey, status: "pending" });
-    if (before.length > 0) await mutateAsync(WAIT);
-    if (before.some((m) => m.state.status === "error")) return null;
+    const cache = qc.getMutationCache();
+    const made = new Set<Mutation>();
+    for (;;) {
+      const pending = cache.findAll({ mutationKey, status: "pending" });
+      if (pending.length === 0) break;
+      pending.forEach((m) => made.add(m));
+      await mutateAsync(WAIT);
+    }
+    /** The controls whose last change was refused. */
+    const left = new Set<string>();
+    for (const { state } of made) {
+      const step = state.variables as Step;
+      if (step === "wait" || !("change" in step)) continue;
+      if (state.status === "error") left.add(controlOfChange(step.change));
+      else controlsOf(step.change).forEach((control) => left.delete(control));
+    }
+    if (left.size > 0) return null;
     return qc.getQueryData<ImportWorkbookDto>(workbookQuery(batchId).queryKey) ?? null;
   };
 
   const waiting = useMemo(() => steps.flatMap((s) => (s !== "wait" && "change" in s ? [s.change] : [])), [steps]);
   const busy = useMemo(() => new Set(waiting.map(controlOfChange)), [waiting]);
+  const refused = useMemo(() => new Map(refusals.map((r) => [r.at, r.error])), [refusals]);
   const shown = useMemo(() => saved && withChanges(saved, waiting), [saved, waiting]);
   return {
     /** The workbook as the user left it, with what isn't saved yet. */

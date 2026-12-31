@@ -5,7 +5,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, balance, book, clp, db, FILE, holdUpdate, ID, label, loadBook, loose, month, report, resetBook, step, year } from "./m5-workbook-fixtures";
+import { api, balance, book, clp, db, deferred, FILE, holdUpdate, ID, label, loadBook, loose, month, report, resetBook, step, year } from "./m5-workbook-fixtures";
 import { tree } from "./m5-rules-fixtures";
 import {
   absent, accountIn, action, actions, button, card, checkbox, choose, click, combo, control, dialog, dialogGone, expectLocked, expectOrder, focused, go, LEAD, LOSES, open, openBook, optionsOf, pick, pickTarget, press, saved, sent, shown, targets, text, title, TITLE, type,
@@ -149,7 +149,14 @@ describe("C12: Crear categoría… from Va a", () => {
     expect(d.queryByRole("radio")).not.toBeInTheDocument();
     expect(d.getByText(/Ingreso/)).toBeInTheDocument();
     type(d, "Nombre", "Bonos");
+    const read = deferred<typeof tree>();
+    api.category.tree.mockReturnValueOnce(read.promise);
     click(d, "Crear");
+    // It is chosen by its name: not before the categories have it.
+    await waitFor(() => expect(api.category.create).toHaveBeenCalled());
+    await act(async () => {});
+    expect(api.importWorkbook.update).not.toHaveBeenCalled();
+    await act(async () => read.resolve([...tree]));
     await dialogGone();
     expect(api.category.create).toHaveBeenCalledExactlyOnceWith({ name: "Bonos", kind: "income", parentId: null });
     await saved();

@@ -63,6 +63,34 @@ describe("Revisar movimientos pressed with changes still being saved", () => {
     expect(at()).toBe(`/import/${ID}`);
   });
 
+  it("stays when one made while it waited is refused", async () => {
+    loadBook({ labels: [label("Feria"), label("Bencina")] });
+    const { at } = await openBook();
+    const answer = holdUpdate();
+    await pickTarget("Va a de Bencina", "Salud");
+    await press("Revisar movimientos");
+    const refuse = holdRefusal();
+    const target = await pickTarget("Va a de Feria", "Salud");
+    await act(async () => answer());
+    await refuse();
+    await waitFor(() => expect(target).toHaveAttribute("aria-invalid", "true"));
+    await act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    expect(at()).toBe(`/import/${ID}/workbook`);
+    expect(sent()).not.toContainEqual({ isPrepared: true });
+  });
+
+  it("goes on when the refused one was already chosen again", async () => {
+    loadBook();
+    const { at } = await openBook();
+    const refuse = holdRefusal();
+    await pickTarget("Va a de Feria", "Salud");
+    await pickTarget("Va a de Feria", "Ropa");
+    await press("Revisar movimientos");
+    await refuse();
+    await title(REVIEW);
+    expect(at()).toBe(`/import/${ID}`);
+  });
+
   it("goes to the row that the change left without a target", async () => {
     loadBook();
     await openBook();
@@ -96,6 +124,18 @@ describe("changes that cross", () => {
     await waitFor(() => expect(target).not.toHaveAttribute("aria-busy", "true"));
     expect(shown(target)).toBe("Ropa");
     expect(target).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("why one was refused stays when another control of its row is saved", async () => {
+    loadBook();
+    await openBook();
+    const refuse = holdRefusal();
+    const target = await pickTarget("Va a de Feria", "Salud");
+    await pick("Cuenta de Feria", "Cuenta propia");
+    await refuse();
+    await saved(2);
+    await waitFor(() => expect(combo(screen, "Cuenta de Feria")).not.toHaveAttribute("aria-busy", "true"));
+    expect(target).toHaveAttribute("aria-invalid", "true");
   });
 
   it("two of the same row are both kept", async () => {
@@ -160,6 +200,19 @@ describe("what the review changed is known on the page", () => {
     expect(sent()).toEqual([{ isPrepared: true }]);
     await waitFor(() => expect(screen.getByRole("table").closest("[aria-busy=true]")).toBeInTheDocument());
   });
+
+  it("asks too while the choice is still being saved", async () => {
+    loadBook({ isPrepared: true });
+    await openTable();
+    await check("Feria");
+    api.import.updateRows.mockReturnValueOnce(new Promise(() => {}));
+    await press("Omitir");
+    await press("Ver planilla");
+    await title(TITLE);
+    await pick("Tipo de Feria", "No importar");
+    expect(await screen.findByRole("alertdialog", { name: "¿Cambiar «Feria»?" })).toBeInTheDocument();
+    expect(sent()).toEqual([]);
+  });
 });
 
 describe("another import starts with something open on the page", () => {
@@ -178,6 +231,18 @@ describe("another import starts with something open on the page", () => {
     await waitFor(() => expect(d.getByRole("button", { name: "Cambiar" })).not.toHaveAttribute("aria-disabled", "true"));
     click(d, "Cambiar");
     await saved();
+  });
+
+  it("Descartar waits too, and says why", async () => {
+    loadBook();
+    await openBook();
+    await action("Descartar…");
+    const d = await dialog("¿Descartar esta revisión?");
+    await act(async () => report(step({ step: "matching" })));
+    await expectLocked("Descartar", "Buscando duplicados…");
+    click(d, "Descartar");
+    await act(async () => {});
+    expect(api.import.discard).not.toHaveBeenCalled();
   });
 
   it("the category just created is chosen once that one ends", async () => {
@@ -245,6 +310,23 @@ describe("focus with the mouse in the Mac's engine, which gives a pressed contro
 });
 
 describe("arriving at the page", () => {
+  it("with Atrás from another page, after the review sent there: its title", async () => {
+    loadBook({ isPrepared: true });
+    const { back } = await openTable();
+    book.labels = [label("Bencina"), label("Perro", { categoryId: "c-old" })];
+    settle();
+    await press("Ver planilla");
+    await focused(() => combo(screen, "Va a de Perro"));
+    go("Categorías");
+    await title("Categorías");
+    act(() => (document.activeElement as HTMLElement).blur());
+    back();
+    await title(TITLE);
+    await control("Va a de Perro");
+    await act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    expect(heading1(TITLE)).toHaveFocus();
+  });
+
   it("by its file, with something archived: its title", async () => {
     loadBook({ labels: [label("Bencina"), label("Perro", { categoryId: "c-old" })] });
     await openImport();
@@ -276,7 +358,9 @@ describe("the headings or the year of an open review", () => {
   it("another year opens the new review's page on its title, and the old one is never missed", async () => {
     book.years = [2025, 2026];
     loadBook();
-    const { at } = await openBook();
+    const { at, back } = await openImport();
+    await press(/^Continuar con /);
+    await control("Tipo de Feria");
     const d = await again("Cambiar año…");
     type(d, "Año", "2025");
     click(d, "Elegir archivo");
@@ -286,6 +370,8 @@ describe("the headings or the year of an open review", () => {
     await title("Planilla 2025");
     expect(at()).toBe("/import/b-2/workbook");
     await focused(() => heading1("Planilla 2025"));
+    back();
+    await title("Importar");
     absent("Esa revisión ya no existe.");
   });
 
@@ -396,6 +482,34 @@ describe("the balances the review tells of", () => {
     absent(line);
     await press("Reintentar");
     await text(line);
+  });
+
+  it("read again in vain, focus goes back to Reintentar", async () => {
+    loadBook({ isPrepared: true, balances: [balance()] }, one, [row(9, "Feria")]);
+    api.importWorkbook.get.mockRejectedValue(reject("INTERNAL"));
+    await openTable();
+    const retry = await button("Reintentar");
+    retry.focus();
+    const late = deferred<never>();
+    api.importWorkbook.get.mockReturnValueOnce(late.promise);
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    await act(async () => late.reject(reject("INTERNAL")));
+    const again = await button("Reintentar");
+    await focused(() => again);
+  });
+
+  it("aren't asked for, nor missed, when the review tells of none", async () => {
+    loadBook({ isPrepared: true });
+    api.importWorkbook.get.mockRejectedValue(reject("INTERNAL"));
+    // A page that couldn't be read, and then its review.
+    const { back } = await openTable();
+    await press("Ver planilla");
+    await button("Reintentar");
+    back();
+    await title(REVIEW);
+    await rowOf("Feria");
+    absent("Reintentar");
   });
 
   it("are busy until the new ones arrive", async () => {
