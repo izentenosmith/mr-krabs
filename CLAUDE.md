@@ -74,7 +74,7 @@ Run fmt, clippy and the tests for anything you touch before committing.
 1. Domain logic + unit tests in the right `mrk-*` crate (pure functions where possible).
 2. Method on `mr_krabs_core::App`, plus DTOs in `api.rs` (`#[serde(rename_all = "camelCase")]`).
 3. Register it in `commands.rs` (`dispatch` and `COMMANDS`); the catalogue test checks every listed command dispatches.
-4. Add a `#[tauri::command(async)]` in `apps/desktop/src-tauri/src/lib.rs` and list it in `generate_handler!`.
+4. Add a `#[tauri::command]` in `apps/desktop/src-tauri/src/lib.rs` and list it in `generate_handler!`.
 5. Regenerate `packages/api-client/src/bindings.ts` (`MRK_UPDATE_BINDINGS=1 cargo test -p mr-krabs-core bindings_are_fresh`; never edit it by hand) and add a method to `createApi` in `index.ts`.
 6. UI: presentational component taking DTOs/callbacks, plus a container using TanStack Query. Strings go in both `src/i18n/es-CL.ts` and `en.ts`. Add Vitest + Testing Library tests.
 
