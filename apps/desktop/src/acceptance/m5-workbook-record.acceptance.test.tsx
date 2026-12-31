@@ -52,8 +52,9 @@ describe("C28: recording", () => {
     const { at } = await openReview();
     const answer = deferred<unknown>();
     api.import.commit.mockReturnValueOnce(answer.promise);
-    await press("Importar 2 movimientos");
     fireEvent.click(await button("Importar 2 movimientos"));
+    fireEvent.click(await button("Importar 2 movimientos"));
+    expect(await button("Importar 2 movimientos")).toHaveFocus(); // C43: a mouse press gives none in WebKit, nor here
     await act(async () => answer.resolve(recorded()));
     await title("Importar");
     expect(at()).toBe("/import");
