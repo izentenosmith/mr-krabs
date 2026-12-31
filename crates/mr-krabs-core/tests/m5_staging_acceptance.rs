@@ -36,6 +36,8 @@ mod undo_orders;
 mod workbook;
 #[path = "m5_staging_acceptance/workbook_commit.rs"]
 mod workbook_commit;
+#[path = "m5_staging_acceptance/workbook_opening_limit.rs"]
+mod workbook_opening_limit;
 #[path = "m5_staging_acceptance/workbook_undo.rs"]
 mod workbook_undo;
 
