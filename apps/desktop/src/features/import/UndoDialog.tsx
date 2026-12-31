@@ -134,11 +134,11 @@ function Effects({ preview: p }: { preview: ImportUndoPreviewDto }) {
     p.editedCount > 0 && t("import.undoing.edited", { count: p.editedCount }),
     p.restoredCount > 0 && t("import.undoing.restored", { count: p.restoredCount }),
     p.unpaidRecurring.count > 0 && t("import.undoing.recurring", { count: p.unpaidRecurring.count, names: inLine(p.unpaidRecurring.names.join(", ")) }),
+    p.openingBalanceCount > 0 && t("import.undoing.openings", { count: p.openingBalanceCount }),
   ].filter((line) => line !== false);
-  const isNothing = lines.length === 0 && p.openingBalanceCount === 0;
   return (
     <>
-      {isNothing && <p>{t("import.undoing.nothing")}</p>}
+      {lines.length === 0 && <p>{t("import.undoing.nothing")}</p>}
       {lines.length > 0 && (
         <ul className="flex list-disc flex-col gap-1 pl-5">
           {lines.map((line) => (
