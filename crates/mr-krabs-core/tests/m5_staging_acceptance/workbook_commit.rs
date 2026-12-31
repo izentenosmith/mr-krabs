@@ -255,7 +255,7 @@ fn workbook_ac34_a_row_that_waits_is_not_recorded() {
     let row = env.first_of(&book, MARKET);
     env.sql(&format!(
         "UPDATE import_row SET decision = 'pending', decided_by = 'user',
-             pending_reason = 'several_matches' WHERE id = '{}'",
+             pending_reason = 'choose_match' WHERE id = '{}'",
         text(&row["id"])
     ));
     let ledger = env.ledger();

@@ -57,6 +57,9 @@ const MINOR: &str = "opening_minor";
 const DATE: &str = "opening_date";
 const FIRST: &str = "first_movement";
 
+/// What each account receives, by its id.
+type Movements<'a> = BTreeMap<&'a str, Vec<(Date, Money)>>;
+
 /// The opening balance of an account once an import is undone.
 pub(crate) struct OpeningUndo {
     pub account_id: String,
@@ -132,8 +135,8 @@ impl App {
         &self,
         context: &'a Context,
         rows: &'a [Shown<'_>],
-    ) -> Result<BTreeMap<&'a str, Vec<(Date, Money)>>, ApiError> {
-        let mut movements: BTreeMap<&str, Vec<(Date, Money)>> = BTreeMap::new();
+    ) -> Result<Movements<'a>, ApiError> {
+        let mut movements = Movements::new();
         let dates: HashMap<&str, &str> = rows
             .iter()
             .filter_map(|s| Some((s.row.id.as_str(), s.row.txn_date.as_deref()?)))
