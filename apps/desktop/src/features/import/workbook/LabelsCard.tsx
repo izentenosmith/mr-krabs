@@ -20,7 +20,7 @@ import type { Lock } from "../ImportProvider";
 import { controlOf, gapOf, isArchivedAccount, type LabelField, labelKey, labelNames, partName } from "./labels";
 import type { BookChanges } from "./useBookChanges";
 
-const COLUMNS = "grid grid-cols-[minmax(9rem,1fr)_7rem_13rem_11rem] gap-3 px-2";
+const COLUMNS = "grid grid-cols-[minmax(9rem,1fr)_8rem_12rem_11rem] gap-3 px-2";
 const ROW_HEIGHT = 53;
 const KINDS = ["expense", "income", "skip"] as const satisfies readonly ImportLabelKind[];
 /** An option of Va a that is no category. */
