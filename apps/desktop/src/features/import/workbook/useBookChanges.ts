@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import { type Mutation, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { api, ApiError, type ImportWorkbookDto, type ImportWorkbookUpdateInput } from "@mr-krabs/api-client";
@@ -7,8 +7,8 @@ import { api, ApiError, type ImportWorkbookDto, type ImportWorkbookUpdateInput }
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-import { importsQuery, keepBatch, workbookQuery } from "../queries";
-import { forgetRows } from "../review/queries";
+import { bookChangesKey, importsQuery, keepBatch, workbookQuery } from "../queries";
+import { refreshRows } from "../review/queries";
 import { useIsGone } from "../review/useIsGone";
 import { type BookChange, controlOf, controlOfChange, controlsOf, inputOf, type LabelField, withChanges } from "./labels";
 
@@ -20,6 +20,8 @@ const WAIT = "wait" satisfies Step;
 /** Why a change was refused: `at` the control that says so, `of` the one that asked. */
 type Refusal = { at: string; of: string; error: ApiError };
 
+/** The default account, among the controls. */
+const ACCOUNT = "account";
 const LABEL_FIELDS: readonly LabelField[] = ["categoryId", "accountId"];
 /** The control that shows why a change was refused: the one Rust names, else the one that asked. */
 function refusedControl(change: BookChange, error: ApiError) {
@@ -40,7 +42,7 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
     isHere.current = true;
     return () => void (isHere.current = false);
   }, []);
-  const mutationKey = ["import_workbook_update", batchId];
+  const mutationKey = bookChangesKey(batchId);
   /** Not the page's own: they go on after it closes, and are there when the user comes back. */
   const steps = useMutationState({ filters: { mutationKey, status: "pending" }, select: (m) => m.state.variables as Step });
   const [refusals, setRefusals] = useState<readonly Refusal[]>([]);
@@ -59,12 +61,13 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
         await qc.cancelQueries({ queryKey: query.queryKey });
         qc.setQueryData(query.queryKey, answer);
         await keepBatch(qc, answer.batch);
-        forgetRows(qc, batchId);
         void qc.invalidateQueries({ queryKey: importsQuery.queryKey });
+        await refreshRows(qc, batchId); // the user may be on the review by now: it waits for the rows this leaves
       } catch (raw) {
         // What it was refused for may have changed, or only its answer failed: the next one starts from what there is.
         await qc.cancelQueries({ queryKey: query.queryKey });
-        await read().catch(() => {});
+        await read().then((now) => keepBatch(qc, now.batch)).catch(() => {});
+        await refreshRows(qc, batchId);
         throw raw;
       }
     },
@@ -97,18 +100,26 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
 
   /**
    * Once every change made so far has its answer: the workbook as it is then, or `null` when one wasn't saved and nothing
-   * saved after it took its place. Nothing is added meanwhile: the page is locked, or behind a dialog.
+   * saved after it took its place. The page is locked meanwhile, but a category created from one the user left may still
+   * arrive: its change is waited for too.
    */
   const settled = async (): Promise<ImportWorkbookDto | null> => {
-    const made = qc.getMutationCache().findAll({ mutationKey, status: "pending" });
-    if (made.length > 0) await mutateAsync(WAIT);
-    /** The controls whose last change was refused. */
+    const made: Mutation[] = [];
+    for (;;) {
+      // Another wait isn't waited for: two would wait for each other.
+      const pending = qc.getMutationCache().findAll({ mutationKey, status: "pending", predicate: (m) => m.state.variables !== WAIT });
+      if (pending.length === 0) break;
+      made.push(...pending);
+      await mutateAsync(WAIT);
+    }
+    /** What was last refused: a control, or the default account. */
     const left = new Set<string>();
     for (const { state } of made) {
       const step = state.variables as Step;
-      if (step === "wait" || !("change" in step)) continue;
-      if (state.status === "error") left.add(controlOfChange(step.change));
-      else controlsOf(step.change).forEach((control) => left.delete(control));
+      if (step === "wait") continue;
+      const [of, settles] = "change" in step ? [controlOfChange(step.change), controlsOf(step.change)] : step.update.accountId ? [ACCOUNT, [ACCOUNT]] : [null, []];
+      if (of !== null && state.status === "error") left.add(of);
+      else settles.forEach((control) => left.delete(control));
     }
     if (left.size > 0) return null;
     return qc.getQueryData<ImportWorkbookDto>(workbookQuery(batchId).queryKey) ?? null;

@@ -17,6 +17,7 @@ function Locked({ saving }: { saving: boolean }) {
         </DropdownMenuContent>
       </DropdownMenu>
       <button type="button">Otro</button>
+      <input aria-label="Texto" />
     </div>
   );
 }
@@ -42,4 +43,12 @@ it("other presses are still heard outside, where a dialog looks for them, and no
   expect(pointerDown(screen.getByRole("button", { name: "Más" }))).toBe(true);
   expect(fireEvent.mouseDown(screen.getByRole("button", { name: "Más" }))).toBe(false);
   document.removeEventListener("pointerdown", heard);
+});
+
+it("what a toast offers to undo passes, but not from a text field, which has its own, nor to redo", () => {
+  render(<Locked saving />);
+  const other = screen.getByRole("button", { name: "Otro" });
+  expect(fireEvent.keyDown(other, { key: "z", metaKey: true })).toBe(true);
+  expect(fireEvent.keyDown(other, { key: "z", metaKey: true, shiftKey: true })).toBe(false);
+  expect(fireEvent.keyDown(screen.getByRole("textbox", { name: "Texto" }), { key: "z", metaKey: true })).toBe(false);
 });

@@ -33,11 +33,15 @@ export const resolveName = (batchId: string, name: string, appliesTo: ImportSide
 /** The rows of the filters that aren't on screen: another one never shows old ones. */
 export const forgetRows = (qc: QueryClient, batchId: string) => qc.removeQueries({ queryKey: rowsKey(batchId), type: "inactive" });
 
-/** After a change to its rows. The filter on screen keeps its rows until the new ones arrive. */
-export function refreshReview(qc: QueryClient, batchId: string) {
+/** The filter on screen keeps its rows until the new ones arrive. */
+export function refreshRows(qc: QueryClient, batchId: string) {
   forgetRows(qc, batchId);
-  return Promise.all([rowsKey(batchId), unknownQuery(batchId).queryKey, workbookQuery(batchId).queryKey].map((queryKey) => qc.invalidateQueries({ queryKey })));
+  return Promise.all([rowsKey(batchId), unknownQuery(batchId).queryKey].map((queryKey) => qc.invalidateQueries({ queryKey })));
 }
+
+/** After a change to its rows. */
+export const refreshReview = (qc: QueryClient, batchId: string) =>
+  Promise.all([refreshRows(qc, batchId), qc.invalidateQueries({ queryKey: workbookQuery(batchId).queryKey })]);
 
 /** The first unresolved row of the file after `line`, going back to the start; `undefined` with none. */
 export async function nextUnresolved(batchId: string, line = 0): Promise<ImportRowDto | undefined> {

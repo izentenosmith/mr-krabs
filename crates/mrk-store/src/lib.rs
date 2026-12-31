@@ -107,6 +107,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0012_import_label_asks",
         include_str!("../migrations/0012_import_label_asks.sql"),
     ),
+    (
+        "0013_account_creator",
+        include_str!("../migrations/0013_account_creator.sql"),
+    ),
 ];
 
 #[derive(Debug)]
@@ -214,8 +218,11 @@ impl Store {
 
     fn configure(conn: Connection, path: Option<PathBuf>) -> Result<Self> {
         conn.busy_timeout(Duration::from_secs(5))?;
-        // Deleted text is written over with zeros (DEC-549).
-        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
+        // Deleted text is written over with zeros (DEC-549). What `write_to_disk` left on the disk
+        // is still there after a checkpoint moves it and starts the log again (DEC-772).
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; PRAGMA checkpoint_fullfsync = ON;",
+        )?;
         Ok(Self {
             conn,
             path,

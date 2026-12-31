@@ -90,6 +90,17 @@ impl LocalClock {
 }
 
 impl Store {
+    pub(crate) fn last_tick(&self) -> Option<Hlc> {
+        self.local.as_ref().map(|l| l.last.get())
+    }
+
+    /// Takes the clock back to what [`Self::last_tick`] said. Only for stamps that nothing kept.
+    pub(crate) fn set_last_tick(&self, last: Option<Hlc>) {
+        if let (Some(local), Some(last)) = (&self.local, last) {
+            local.last.set(last);
+        }
+    }
+
     /// Creates the local device (UUIDv7, no key, no member yet) unless one exists, and
     /// restores the clock from the log. Returns the local device id.
     ///
@@ -254,6 +265,39 @@ impl Store {
         };
         self.log(tx, &stamp, change)?;
         Ok(Some(stamp))
+    }
+
+    /// Logs these fields of a row as changed now to the values they have, so that they win over a
+    /// change that another Mac made of them at `after` or before.
+    pub(crate) fn restamp(
+        &self,
+        tx: &Transaction<'_>,
+        entity: &str,
+        id: &str,
+        fields: &[&str],
+        after: Hlc,
+    ) -> Result<()> {
+        let local = self.local.as_ref().ok_or(StoreError::NoLocalDevice)?;
+        local.last.set(local.last.get().max(after));
+        let row = Self::row(tx, entity, id)?.unwrap_or_default();
+        let mut kept = Map::new();
+        for (field, value) in row.iter().filter(|(f, _)| fields.contains(&f.as_str())) {
+            let value = to_json(value, entity, field)?;
+            kept.insert(field.clone(), json!({ "old": value.clone(), "new": value }));
+        }
+        let stamp = local.tick(tx, self.now_ms())?;
+        tx.execute(
+            &format!("UPDATE {entity} SET hlc = ?1, hlc_device = ?2 WHERE id = ?3"),
+            params![stamp.hlc, stamp.device, id],
+        )?;
+        let change = LoggedChange {
+            entity,
+            id,
+            is_delete: false,
+            fields: kept,
+            visibility: Visibility::Household,
+        };
+        self.log(tx, &stamp, change)
     }
 
     /// Writes one `change_log` row, and moves the clock of each of its fields to `stamp` unless it

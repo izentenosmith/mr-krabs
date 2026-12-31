@@ -50,7 +50,7 @@ export function PrimaryButton({
         inBook()
       ) : (
         <>
-          <span className="shrink-0">{nameFor("").trimEnd()}</span>
+          <span className="shrink-0">{nameFor("").trimEnd()}</span>{" "}
           <CutText className="min-w-0">{account}</CutText>
         </>
       )}

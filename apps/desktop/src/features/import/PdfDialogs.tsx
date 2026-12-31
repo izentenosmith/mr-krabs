@@ -144,6 +144,7 @@ function StepDialog({
   return (
     <Dialog open onOpenChange={(open) => open || isBusy || onCancel()}>
       <DialogContent
+        saving={isBusy}
         showCloseButton={false}
         className="sm:max-w-md"
         {...(!body && { "aria-describedby": undefined })}
