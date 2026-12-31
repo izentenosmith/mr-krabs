@@ -171,6 +171,12 @@ function Steps({ step, onCancel }: { step: BookStep; onCancel: () => void }) {
         showCloseButton={false}
         className="sm:max-w-xl"
         {...(asks === "start" && !isAgain && { "aria-describedby": undefined })}
+        onOpenAutoFocus={(e) => {
+          // The menu that opened it still held focus when the step asked for it: here the year is first, or "Elegir archivo".
+          if (!isAgain || asksYear) return;
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).querySelector<HTMLElement>("[type=submit]")?.focus();
+        }}
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
         <DialogHeader>
