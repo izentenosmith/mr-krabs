@@ -141,6 +141,24 @@ fn a_friend_renamed_after_leaving_a_usual_split_can_be_used_again() {
     assert_eq!(friends(&b), ["Carolina"]);
 }
 
+/// Nothing says so to a Mac that has every change since: its position is past the friend's.
+#[test]
+fn a_friend_from_before_goes_with_the_usual_split_that_names_them() {
+    let (mut a, b) = home("f45-before");
+    let open = a.account("Corriente", "shared_full");
+    plant_friend(&a, FRIEND);
+    a.tick();
+    a.spend(&open, &food(), "1000", "pan");
+    exchange(&a, &b);
+    assert_eq!(friends(&b), Vec::<String>::new());
+    a.tick();
+    let usual = format!(r#"{{"mode":"equal","parts":[{{"participantId":"{FRIEND}"}}]}}"#);
+    let sql = format!("UPDATE account SET usual_split_json = '{usual}' WHERE id = '{open}'");
+    a.forge("account", &open, &sql);
+    assert_eq!(try_push(&a, &b).err(), None);
+    assert_eq!(friends(&b), ["Caro"]);
+}
+
 #[test]
 fn the_partner_renames_a_friend_whose_split_was_undone() {
     let (a, b) = home("f03b");
@@ -340,8 +358,10 @@ fn no_answer_confirms_the_account_behind_a_hidden_part() {
     assert_eq!(ask(1, &secret), ask(2, &other));
 }
 
+/// The stamp of a hidden part, asked with an entry that brings something and with one this Mac has
+/// whole. The second is left out before anything here is compared, so alone it proves nothing.
 #[test]
-fn a_probe_that_changes_nothing_else_gets_one_answer() {
+fn a_probe_of_a_hidden_part_gets_one_answer() {
     let (a, mut b) = home("h08");
     let secret = a.account("SECRETA", "private");
     let entry = split_expense(&a, &secret, "20000", &a.halves());
@@ -356,35 +376,48 @@ fn a_probe_that_changes_nothing_else_gets_one_answer() {
         details(&b, &entry, json!({ "description": "x" })),
     );
     let good = b.batch_for(&a, &a.hello_for(&b)).unwrap().bytes;
-    super::push(&b, &a);
-    let mut all = Vec::new();
-    for column in ["account_id", "status"] {
-        let ask = |n: usize, stamp: i64| {
-            let mut batch: Value = serde_json::from_slice(&good).unwrap();
-            let fields = &mut row(&mut batch, &hidden)["fields"];
-            fields["leg"] = json!(["account"]);
-            fields["account_id"] = json!(["0190d000-0000-7000-8000-00000000dead"]);
-            fields["status"] = json!(["cleared"]);
-            if column == "status" {
-                fields["status"] = json!([null, stamp, b.device]);
-            } else {
-                fields["account_id"] =
-                    json!(["0190d000-0000-7000-8000-00000000dead", stamp, b.device]);
-            }
-            let to = a.twin(&format!("h08-{column}-{n}"));
-            heard(&to, &b, &batch)
-        };
-        let answers: Vec<_> = [real - 100_000, real - 1, real + 1, real + 100_000]
-            .into_iter()
-            .enumerate()
-            .map(|(n, stamp)| ask(n, stamp))
-            .collect();
-        all.push((column, answers));
+    for is_known in [false, true] {
+        if is_known {
+            super::push(&b, &a);
+        }
+        for column in ["account_id", "status"] {
+            let ask = |n: usize, stamp: i64| {
+                let mut batch: Value = serde_json::from_slice(&good).unwrap();
+                let fields = &mut row(&mut batch, &hidden)["fields"];
+                fields["leg"] = json!(["account"]);
+                fields["account_id"] = json!(["0190d000-0000-7000-8000-00000000dead"]);
+                fields["status"] = json!(["cleared"]);
+                if column == "status" {
+                    fields["status"] = json!([null, stamp, b.device]);
+                } else {
+                    fields["account_id"] =
+                        json!(["0190d000-0000-7000-8000-00000000dead", stamp, b.device]);
+                }
+                let to = a.twin(&format!("h08-{is_known}-{column}-{n}"));
+                let answer = heard(&to, &b, &batch);
+                assert_eq!(
+                    get(&to, &entry)["accountId"],
+                    json!(secret),
+                    "it stays where it is"
+                );
+                answer
+            };
+            let answers: Vec<_> = [real - 100_000, real - 1, real + 1, real + 100_000]
+                .into_iter()
+                .enumerate()
+                .map(|(n, stamp)| ask(n, stamp))
+                .collect();
+            let case = format!("{column}, known: {is_known}");
+            assert!(
+                answers.iter().all(|x| *x == answers[0]),
+                "{case}: {answers:?}"
+            );
+            assert!(
+                answers[0].is_ok(),
+                "{case}: it gets as far as the comparison"
+            );
+        }
     }
-    assert!(
-        all.iter().all(|(_, x)| x.iter().all(|y| *y == x[0])),
-        "{all:?}"
-    );
 }
 
 #[test]
@@ -2831,6 +2864,36 @@ fn a_budget_or_a_card_limit_over_the_limit_is_malformed() {
             );
         }
     }
+}
+
+/// The account of a part decides for its leg and status: here a hidden part comes back with the
+/// account it had before the move, beside a new description. By parts it would be on no account and
+/// still confirmed.
+#[test]
+fn a_hidden_part_stays_whole_when_its_account_is_from_before_the_move() {
+    let (mut a, b) = home("f01-before");
+    let open = a.account("Corriente", "shared_full");
+    let secret = a.account("SECRETA", "private");
+    let entry = split_expense(&a, &open, "20000", &a.halves());
+    let moved = part(&a, &entry, "account");
+    let (mut before, _) = next(&a, &b);
+    let before = row(&mut before, &moved)["fields"].clone();
+    a.tick();
+    a.edit(&entry, json!({ "accountId": secret }));
+    exchange(&a, &b);
+    let hidden = format!("SELECT leg, account_id, status FROM posting WHERE id = '{moved}'");
+    let as_told = b.lines(&hidden);
+    assert_eq!(get(&b, &entry)["isAccountHidden"], true);
+    a.tick();
+    a.edit(&entry, json!({ "description": "feria" }));
+    let answer = craft(&a, &b, |batch, _| {
+        for field in ["leg", "account_id", "status"] {
+            row(batch, &moved)["fields"][field] = before[field].clone();
+        }
+    });
+    assert_eq!(answer.err(), None);
+    assert_eq!(b.lines(&hidden), as_told);
+    assert_eq!(get(&b, &entry)["description"], "feria");
 }
 
 /// F92, left for part 2 (DEC-782, docs/05): the other Mac isn't told that an expense left an account
