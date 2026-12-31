@@ -19,6 +19,8 @@ const ROWS: &str = r#"
         VALUES ('b','2026-01',1,5000), ('b','2026-02',0,7000);
     INSERT INTO import_row (id,batch_id,row_no,description,amount_minor,currency_code,decision)
         VALUES ('r1','b',1,'Otros',5000,'CLP','create'), ('r2','b',2,'Afuera',7000,'CLP','create');
+    INSERT INTO import_row_candidate (row_id,position,kind,staged_row_id,taken_by_row_id)
+        VALUES ('r1',0,'staged_row','r2',NULL), ('r1',1,'staged_row','r1','r2'), ('r2',0,'staged_row','r1',NULL);
     INSERT INTO import_row_share (row_id,position,member_id,participant_id,new_participant_name,value)
         VALUES ('r2',0,NULL,NULL,'Amistad','1');
 "#;

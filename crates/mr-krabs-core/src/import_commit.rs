@@ -93,9 +93,15 @@ impl App {
             let message = "the workbook's page still needs the user";
             return Err(ApiError::new(ErrorCode::Validation, message));
         }
-        let lost = lost_since(&show_all(&review.rows, &review.context)?)?;
+        let rows = show_all(&review.rows, &review.context)?;
+        let lost = lost_since(&rows)?;
+        // Of any account that receives rows: the review says which, and its rows stay as they are.
+        let mut is_archived = review.default_account.is_archived;
+        for shown in rows.iter().filter(|s| s.is_written()) {
+            is_archived |= review.account_of(shown.row)?.is_archived;
+        }
         let shown = self.candidates_of(&review.rows)?;
-        let saved = if review.default_account.is_archived {
+        let saved = if is_archived {
             Err(Stop::NeedsReview(lost))
         } else {
             self.store.write(|w| {

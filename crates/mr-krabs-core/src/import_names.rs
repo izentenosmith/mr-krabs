@@ -12,9 +12,10 @@ use crate::api::{
     ImportSides, ImportTarget, UnknownCategoryDto,
 };
 use crate::import_edit::{OpenReview, refused};
+use crate::import_places::key_of;
 use crate::import_prepare::side_of;
 use crate::import_review_read::show_all;
-use crate::import_workbook::is_remembered;
+use crate::import_workbook::{is_remembered, is_shared, labels_out_of_sight};
 use crate::seed::seed_id;
 use crate::support::{from_wire, wire};
 use crate::{ApiError, App};
@@ -90,13 +91,15 @@ impl App {
             }
         };
         let categories = self.categories()?;
+        let hidden = labels_out_of_sight(&review.rows, |id| review.accounts.get(id));
         for label in self.store.import_labels(&review.batch.id)? {
             let account = label
                 .account_id
                 .as_ref()
                 .or(review.batch.account_id.as_ref());
             let account = account.and_then(|id| review.accounts.get(id));
-            let is_kept = is_remembered(&label, &profile.scope, account)?;
+            let is_shared = is_shared(account) && !hidden.contains(&key_of(&label));
+            let is_kept = is_remembered(&label, &profile.scope, is_shared)?;
             let category = label
                 .category_id
                 .filter(|id| categories.refusal(id).is_none());

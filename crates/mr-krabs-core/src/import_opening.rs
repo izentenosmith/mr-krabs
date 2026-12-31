@@ -142,6 +142,7 @@ impl App {
             .filter_map(|s| Some((s.row.id.as_str(), s.row.txn_date.as_deref()?)))
             .collect();
         let brought = self.sides_in_statements(rows)?;
+        let converted = self.days_of_converted(rows)?;
         for shown in rows {
             let Some((mut date, amount)) = shown.movement()? else {
                 continue;
@@ -155,6 +156,11 @@ impl App {
                 // one, on the day of either.
                 date = date.min(of_pair.parse().map_err(ApiError::internal)?);
                 other = None;
+            }
+            let entry = shown.row.outcome.matched_entry_id.as_ref();
+            if let Some(recorded) = entry.and_then(|id| converted.get(id)) {
+                // It keeps the day it was recorded with.
+                date = date.min(*recorded);
             }
             if let Some(account) = context.places.account_of(shown.row) {
                 movements.entry(account).or_default().push((date, amount));
@@ -218,6 +224,19 @@ impl App {
             recorded_at: minor.recorded_hlc,
             undone_at: minor.undone_hlc,
         })
+    }
+
+    /// The day of each recorded transaction that a row turns into a transfer.
+    fn days_of_converted(&self, rows: &[Shown<'_>]) -> Result<HashMap<String, Date>, ApiError> {
+        let converting = rows
+            .iter()
+            .filter(|s| s.decision == ImportDecision::Convert);
+        let ids: Vec<String> = converting
+            .filter_map(|s| s.row.outcome.matched_entry_id.clone())
+            .collect();
+        let entries = self.store.entries_of(&ids)?.into_iter();
+        let days = entries.map(|e| Ok((e.id, stored_date(&e.entry_date)?)));
+        days.collect()
     }
 
     /// The rows whose other side is a row of an open statement, which says so too. Another workbook

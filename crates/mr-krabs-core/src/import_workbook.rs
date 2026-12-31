@@ -78,15 +78,30 @@ fn starting_scope(default_account: Option<&AccountRow>) -> String {
     }
 }
 
-/// Whether a format with this scope keeps what a label means when its rows go to `account`: not
-/// "No importar", nor without its part of the sheet, nor from an account that the household doesn't
-/// see whole (DEC-509).
+pub(crate) fn is_shared(account: Option<&AccountRow>) -> bool {
+    account.is_some_and(|a| a.visibility == wire(Visibility::SharedFull))
+}
+
+/// The labels with a row that the user sent, by itself, to an account that isn't shared.
+pub(crate) fn labels_out_of_sight<'a>(
+    rows: &[ImportRowRow],
+    account: impl Fn(&str) -> Option<&'a AccountRow>,
+) -> HashSet<LabelKey> {
+    let is_hidden = |row: &&ImportRowRow| {
+        let own = row.account_id.as_deref();
+        own.is_some_and(|id| !is_shared(account(id)))
+    };
+    rows.iter().filter(is_hidden).map(key_of_row).collect()
+}
+
+/// Whether a format with this scope keeps what a label means: not "No importar", nor without its
+/// part of the sheet, nor, for the household, when any of its rows goes to an account that the
+/// household doesn't see whole (DEC-509).
 pub(crate) fn is_remembered(
     label: &ImportLabelRow,
     scope: &str,
-    account: Option<&AccountRow>,
+    is_shared: bool,
 ) -> Result<bool, ApiError> {
-    let is_shared = account.is_some_and(|a| a.visibility == wire(Visibility::SharedFull));
     Ok(!label.sheet_part.is_empty()
         && kind_of(label)? != Some(ImportLabelKind::Skip)
         && (scope != wire(ShareScope::Household) || is_shared))
@@ -537,6 +552,7 @@ impl App {
             Some(profile) => profile.scope,
             None => starting_scope(default),
         };
+        let hidden = labels_out_of_sight(rows, |id| targets.accounts.get(id));
         let mut out = Vec::new();
         for label in &prepared.labels {
             let goes_to = account(label.account_id.as_ref()).or(default);
@@ -551,7 +567,11 @@ impl App {
                 account_id: label.account_id.clone(),
                 row_count: counts.get(&key).copied().unwrap_or_default(),
                 is_missing: missing.contains(&key),
-                is_remembered: is_remembered(label, &scope, goes_to)?,
+                is_remembered: is_remembered(
+                    label,
+                    &scope,
+                    is_shared(goes_to) && !hidden.contains(&key),
+                )?,
             });
         }
         // It keeps the file's order otherwise.

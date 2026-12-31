@@ -244,3 +244,26 @@ fn workbook_ac37_an_opening_balance_that_stayed_is_not_counted() {
     assert_eq!(preview["openingBalanceCount"], 1);
     assert_eq!(env.held("wallet"), before);
 }
+
+/// A conversion that a later import joined stays (DEC-553), and the opening balance goes back all
+/// the same (DEC-509): what is left is what the later import says.
+#[test]
+fn workbook_ac37_a_conversion_that_stays_leaves_what_the_later_statement_says() {
+    let mut env = Env::new("wb-37i");
+    let (book, entry) = env.converting("2026-01-05", "2026-01-05");
+    let amount = env.first_of(&book, SALARY)["amount"]["minor"].clone();
+    let amount: i64 = text(&amount).parse().unwrap();
+    env.record(&book["batch"]);
+    assert_eq!(env.held("savings").0, 0);
+    let csv = format!("Fecha;Detalle;Monto\n05/01/2026;Abono inventado;{amount}\n");
+    let statement = env.stage_csv("a.csv", "savings", &csv);
+    assert_eq!(env.rows(&statement)[0]["decision"], "merge");
+    env.record(&statement);
+    assert_eq!(env.held("savings").0, 0);
+    let preview = env.undo_workbook(&book);
+    assert_eq!(preview["restoredCount"], 0);
+    assert_eq!(env.held("savings"), (amount, None));
+    let legs =
+        format!("SELECT leg FROM posting WHERE entry_id = '{entry}' AND deleted = 0 ORDER BY leg");
+    assert_eq!(env.lines(&legs), ["account", "account"]);
+}

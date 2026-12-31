@@ -130,7 +130,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   none. What Va a says is remembered at Commit for next year's file, and with it Tipo; "No importar" and Cuenta are not. It is kept in a saved
   format named "Planilla del hogar" that Importar lists with the others *(DEC-513)*. It starts as "Hogar", or as "Solo en este Mac" when
   Cuenta por defecto is personal (DEC-504 Q11), and its scope is changed there.
-  While it is "Hogar", a label is not remembered when its Cuenta is not fully shared (`shared_full`): the
+  While it is "Hogar", a label is not remembered when its Cuenta, or the account of one of its rows, is not fully shared (`shared_full`): the
   choice serves this import only (DEC-509), and "Solo en esta importación" shows under Va a (`text-xs text-muted-foreground`).
 - **Cuenta** is "Por defecto" or another account in the same currency (DEC-503: changeable per row). It applies to
   every movement of that label; a single movement's account is changed in the review (below).

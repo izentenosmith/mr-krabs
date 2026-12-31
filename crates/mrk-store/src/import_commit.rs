@@ -102,10 +102,12 @@ impl Write<'_> {
     }
 
     /// Deletes the rows of a workbook that its review left out: they are no part of the import, and
-    /// hold the file's text. No other row is paired with one. Local-only: not logged.
+    /// hold the file's text. No other row is paired with one, but one of a review that is closed may
+    /// still have it among its candidates. Local-only: not logged.
     pub fn delete_import_rows(&self, ids: &[String]) -> Result<()> {
         for sql in [
-            "DELETE FROM import_row_candidate WHERE row_id = ?1",
+            "DELETE FROM import_row_candidate \
+                 WHERE row_id = ?1 OR staged_row_id = ?1 OR taken_by_row_id = ?1",
             "DELETE FROM import_row_share WHERE row_id = ?1",
             "DELETE FROM import_row WHERE id = ?1",
         ] {
