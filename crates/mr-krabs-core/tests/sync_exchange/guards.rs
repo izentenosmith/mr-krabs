@@ -3418,6 +3418,7 @@ fn a_change_of_a_field_that_no_command_changes_is_malformed() {
     let open = b.account("De Beto", "shared_full");
     let halves = split_expense(&b, &open, "9000", &b.halves());
     let with_friend = split_expense(&b, &open, "8000", &b.with_a_friend());
+    let pets = b.category("Mascotas");
     b.budget("2026-11", &food(), "household", "50000");
     let rate = b.rate("2026-11-05", "950,12");
     plant_friend(&b, FRIEND);
@@ -3471,6 +3472,15 @@ fn a_change_of_a_field_that_no_command_changes_is_malformed() {
         (
             "budget-month",
             vec![set("budget_line", &line, "period = '2026-12'")],
+        ),
+        (
+            // The category may change (a merge of two moves it), and takes nothing else with it.
+            "budget-month-and-category",
+            vec![set(
+                "budget_line",
+                &line,
+                &format!("period = '2026-12', category_id = '{pets}'"),
+            )],
         ),
         (
             "budget-currency",
