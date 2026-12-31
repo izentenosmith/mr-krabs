@@ -8,6 +8,7 @@ import type { TxRowDto } from "@mr-krabs/api-client";
 
 import { Dialog, DialogBody, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { RulesTable } from "@/features/recurring/RulesTable";
+import { SplitEditor } from "@/features/transactions/SplitEditor";
 import { TransactionsTable } from "@/features/transactions/TransactionsTable";
 
 const noop = () => {};
@@ -52,4 +53,24 @@ it("Transacciones: a focused row stops below the sticky header", () => {
   } as TxRowDto;
   render(<TransactionsTable rows={[row]} hasMore={false} loadingMore={false} onLoadMore={noop} onOpen={noop} />);
   expect(screen.getByRole("row", { name: /Feria Prueba/ })).toHaveClass("scroll-mt-10");
+});
+
+it("Partes: past six people the list that scrolls leaves room on its four sides", () => {
+  const rows = Array.from({ length: 7 }, (_, i) => ({ key: `p${i}`, name: `Persona ${i}`, included: true, value: "" }));
+  render(
+    <SplitEditor
+      state={{ on: true, mode: "equal", rows }}
+      onChange={noop}
+      members={[]}
+      participants={[]}
+      payerId={null}
+      currency="CLP"
+      noPreview
+      waitingInstallments={false}
+      preview={{ status: "empty" }}
+    />,
+  );
+  // The margin gives the padding back and the height counts it: the rows stay where they were.
+  const list = screen.getByRole("group", { name: "Persona 0" }).parentElement;
+  expect(list).toHaveClass("overflow-y-auto", "-m-1", "p-1", "max-h-66", "scroll-py-3");
 });
