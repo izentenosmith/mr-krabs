@@ -52,7 +52,12 @@ export function useFocusAfterRefetch(
     setTimeout(() => {
       if (userMoved(el)) return;
       if (el instanceof HTMLElement && el.isConnected) el.focus();
-      else if (gone && !focusNear(order, gone.target, latest.current.ids, latest.current.focusId)) gone.fallback();
+      else if (gone) {
+        const { ids, focusId } = latest.current;
+        // Another list of the page may show it now: focus stays in this one.
+        const focusHere = (id: string) => ids.includes(id) && focusId(id);
+        if (!focusNear(order, gone.target, ids, focusHere)) gone.fallback();
+      }
     }, 0);
   }, []);
 

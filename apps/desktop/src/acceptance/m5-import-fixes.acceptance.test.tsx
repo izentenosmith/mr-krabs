@@ -159,6 +159,18 @@ describe("C64: closing a dialog whose row is gone", () => {
     await focused(() => screen.getByRole("button", { name: "Más acciones para Banco Prueba" }));
   });
 
+  it("of a review recorded meanwhile, stays in its list", async () => {
+    db.batches = [batch("b-1", "uno.csv"), batch("b-2", "dos.csv")];
+    const { qc } = await openImport();
+    await choose("uno.csv", "Descartar…");
+    const d = await dialog("¿Descartar esta revisión?");
+    db.batches = [committed("b-1", "uno.csv"), db.batches[1]!];
+    await act(() => qc.invalidateQueries());
+    click(d, "Cancelar");
+    await dialogGone();
+    await focused(() => screen.getByRole("button", { name: "Continuar con dos.csv" }));
+  });
+
   it("saved or discarded too late, goes to the next one", async () => {
     db.profiles = [profile("p-1", "Banco Prueba"), profile("p-2", "Banco Segundo")];
     db.batches = [batch("b-1", "uno.csv"), batch("b-2", "dos.csv")];
