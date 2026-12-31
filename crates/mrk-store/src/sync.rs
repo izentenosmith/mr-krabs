@@ -146,6 +146,9 @@ const JOINED: &str = "sync.join_final.";
 /// `local_setting` key of the latest change of a device of this Mac's that it ever sent, by that
 /// device's id: a Mac with a new id has sent nothing yet.
 const SENT: &str = "sync.sent.";
+/// `local_setting` key of a device that had nothing when this Mac first sent to it: whatever
+/// `sync_sent` doesn't have was never sent there.
+const FROM_NOTHING: &str = "sync.from_nothing.";
 
 /// Who gets a row: the member a Mac belongs to, `None` while it has none. Always read from this
 /// Mac's list of devices, never from what the other one sends.
@@ -296,6 +299,28 @@ impl Store {
         Ok(held.get(me) > self.last_sent(me)?)
     }
 
+    /// `peer` may have this row, whole: it was sent, `peer` made a change of it, or this Mac can't
+    /// tell. It can only of a Mac that joined with nothing: after a restore or a new pairing no
+    /// record doesn't mean that it was never sent (N-724).
+    pub fn may_have(&self, peer: &str, entity: &str, id: &str) -> Result<bool> {
+        let key = format!("{FROM_NOTHING}{peer}");
+        let Some(table) = Table::named(entity) else {
+            return Ok(true);
+        };
+        if self.local_setting(&key)?.is_none() {
+            return Ok(true);
+        }
+        let row = read(&self.conn, table, id)?;
+        if row.is_some_and(|r| r.stamps().any(|s| s.device == peer)) {
+            return Ok(true);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM sync_sent \
+             WHERE device_id = ?1 AND entity = ?2 AND entity_id = ?3)",
+        )?;
+        Ok(stmt.query_row([peer, entity, id], |r| r.get(0))?)
+    }
+
     /// The latest change of `me`, this Mac, that ever went in a row. `None` before the first.
     fn last_sent(&self, me: &str) -> Result<Option<Hlc>> {
         let sent = self.local_setting(&format!("{SENT}{me}"))?;
@@ -421,6 +446,7 @@ impl Store {
         {
             w.set_local_setting(&format!("{SENT}{me}"), &last.as_u64().to_string())?;
         }
+        w.note_sent(peer, filling.rows(), is_joining)?;
         filling.finish()
     }
 }
@@ -1206,6 +1232,46 @@ struct Kept<'p> {
 }
 
 impl Write<'_> {
+    /// Notes the rows that go whole to `peer`. The bytes may arrive though nothing says so, so it is
+    /// noted when they leave. A hidden part that goes as a deletion only isn't whole.
+    fn note_sent<'r>(
+        &self,
+        peer: &str,
+        rows: impl Iterator<Item = &'r Row>,
+        is_joining: bool,
+    ) -> Result<()> {
+        if is_joining {
+            self.set_local_setting(&format!("{FROM_NOTHING}{peer}"), "1")?;
+        }
+        let mut stmt = self.tx().prepare_cached(
+            "INSERT OR IGNORE INTO sync_sent (device_id, entity, entity_id) VALUES (?1, ?2, ?3)",
+        )?;
+        for row in rows.filter(|r| !is_deleted_hidden(r)) {
+            stmt.execute([peer, &row.table, &row.id])?;
+        }
+        Ok(())
+    }
+
+    /// Forgets what was sent to `peer`. What this Mac holds of the others stays.
+    pub(crate) fn forget_sent(&self, peer: &str) -> Result<()> {
+        let tx = self.tx();
+        tx.execute("DELETE FROM sync_sent WHERE device_id = ?1", [peer])?;
+        let key = format!("{FROM_NOTHING}{peer}");
+        tx.execute("DELETE FROM local_setting WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    /// [`Self::forget_sent`] of every Mac: also when this one takes a new identity.
+    pub fn forget_all_sent(&self) -> Result<()> {
+        let tx = self.tx();
+        tx.execute("DELETE FROM sync_sent", [])?;
+        tx.execute(
+            "DELETE FROM local_setting WHERE substr(key, 1, length(?1)) = ?1",
+            [FROM_NOTHING],
+        )?;
+        Ok(())
+    }
+
     /// Merges a batch of `peer` that leaves no gap, and moves what this Mac holds. The caller checks
     /// who sent it and for which household.
     pub fn merge(&self, payload: &Payload, peer: &str) -> SyncResult<Merged> {

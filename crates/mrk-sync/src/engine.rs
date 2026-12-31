@@ -166,8 +166,9 @@ pub enum SyncError {
 /// What the network needs from the engine of one Mac.
 ///
 /// Except for [`position`](Self::position), calls block, and each is one database transaction.
-/// Any call may follow any other. The engine remembers one thing between them, in the database: the
-/// latest change of its own that it ever sent, for [`SyncError::IdentityReset`].
+/// Any call may follow any other. The engine remembers two things between them, in the database: the
+/// latest change of its own that it ever sent, for [`SyncError::IdentityReset`], and the ids of the
+/// rows that it sent to each Mac. The second never changes what the same `peer_state` is given.
 ///
 /// The other Mac is always the `peer` given. The engine trusts nothing the bytes say about who sent
 /// them.

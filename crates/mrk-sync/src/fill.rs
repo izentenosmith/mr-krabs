@@ -137,6 +137,11 @@ impl Filling {
         }
     }
 
+    /// The rows added so far.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.payload.rows()
+    }
+
     /// The latest change of `device` in the rows added so far, or that they count as sent.
     /// [`Payload::to`] may be lower, never higher: it stops before the first change left out.
     pub fn last_of(&self, device: &str) -> Option<Hlc> {

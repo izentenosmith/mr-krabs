@@ -212,6 +212,8 @@ sequenceDiagram
 
 **The other Mac hears one word, "refused",** for `ClockAhead`, `Malformed` and `Storage` (DEC-772), and that direction stops until the next connection. The kind stays on this Mac. Two answers that differ would tell what is private.
 
+**What was sent to each Mac** is kept in `sync_sent`: the ids of the rows that went whole, noted when they leave (N-724). It answers one question, whether that Mac may have a row. It does when the row is there, when that Mac made a change of it, or when this Mac can't tell. Only of a Mac that joined with nothing does no record mean never sent: after a restore or a new pairing it may have anything. Forgetting a Mac clears its record, and ending every pairing clears all. No rule uses it yet (slice 5, part 2).
+
 **The latest change of its own that a Mac ever sent** is kept in `local_setting`, under its device id. A later one that comes back, in a hello, a receipt or a row, was sent by a database this Mac no longer has: `IdentityReset`. It is compared with nothing else, so no answer says when a private change was made. It is on the disk before the bytes leave, as what a receipt says and the final mark of a join are before they are answered (N-728, DEC-1704): `fullfsync` is on during every call of the engine, and `checkpoint_fullfsync` always. On a disk that doesn't support the full sync SQLite does the ordinary one without a word. All this was checked on SQLite 3.50.2 and 3.55.0, in their source and by a test of the settings; a newer version has to be checked again.
 
 **`mark_join_final`** records that the other Mac can no longer cancel its first sync. It is this Mac's own note and is never sent.

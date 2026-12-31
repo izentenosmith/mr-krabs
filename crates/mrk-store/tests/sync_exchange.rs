@@ -709,3 +709,127 @@ fn a_change_is_stamped_with_the_time_of_this_mac() {
     let stamp = Hlc::from_u64(mac.int("SELECT max(hlc) FROM change_log") as u64);
     assert!((before..=after).contains(&stamp.millis()), "{stamp:?}");
 }
+
+/// The first batches of a Mac that has nothing, each of at most `rows` rows in its groups.
+fn join(from: &Mac, to: &Mac, rows: usize) -> Option<Batch> {
+    let held = to.store.held().unwrap();
+    from.store
+        .write(|w| from.store.next_batch(w, &to.device, "h", held, true, rows))
+        .unwrap()
+}
+
+fn may_have(mac: &Mac, peer: &Mac, ids: &[(&str, &str)]) -> Vec<bool> {
+    let ask = |(entity, id): &(&str, &str)| mac.store.may_have(&peer.device, entity, id).unwrap();
+    ids.iter().map(ask).collect()
+}
+
+/// N-724. Of a Mac that joined with nothing, what isn't in the record was never sent.
+#[test]
+fn what_was_sent_to_a_mac_that_joined_is_known_row_by_row() {
+    let (a, b) = pair();
+    let third = Mac::new(3);
+    a.expense("e1", "open");
+    a.expense("e2", "open");
+    let rows = [
+        ("account", "open"),
+        ("journal_entry", "e1"),
+        ("posting", "e1-a"),
+        ("posting", "e1-c"),
+        ("journal_entry", "e2"),
+        ("posting", "e2-a"),
+        ("account", "closed"),
+    ];
+    let first = join(&a, &b, 1).unwrap();
+    assert_eq!(first.remaining, 3);
+    let sent = [true, true, true, true, false, false, false];
+    assert_eq!(may_have(&a, &b, &rows), sent);
+    // Asked again, as when the batch was lost: the record changes nothing of what goes.
+    assert_eq!(join(&a, &b, 1).unwrap(), first);
+    assert_eq!(may_have(&a, &b, &rows), sent);
+    // Nothing is known of another Mac.
+    assert_eq!(may_have(&a, &third, &rows), [true; 7]);
+}
+
+/// After a restore or a new pairing the other Mac has the household, and nobody knows how much.
+#[test]
+fn no_record_says_nothing_of_a_mac_that_had_the_household() {
+    let (a, b) = pair();
+    a.expense("e1", "open");
+    a.batch(&b).unwrap();
+    a.expense("e2", "open");
+    assert_eq!(
+        may_have(&a, &b, &[("journal_entry", "e1"), ("journal_entry", "e2")]),
+        [true, true]
+    );
+}
+
+#[test]
+fn a_mac_has_what_it_made() {
+    let (a, b) = pair();
+    join(&a, &b, MAX_BATCH_ROWS).unwrap();
+    b.expense("theirs", "open");
+    a.expense("mine", "open");
+    a.merge(&b.payload(&a)).unwrap();
+    a.set("journal_entry", "theirs", "description = 'queso'");
+    assert_eq!(
+        may_have(
+            &a,
+            &b,
+            &[("journal_entry", "theirs"), ("journal_entry", "mine")]
+        ),
+        [true, false]
+    );
+}
+
+#[test]
+fn a_hidden_part_that_goes_as_a_deletion_only_was_not_sent() {
+    let (a, b) = pair();
+    a.expense("e", "closed");
+    a.leg("gone", "e", Some("closed"), -500);
+    a.set("posting", "gone", "deleted = 1");
+    a.write(
+        "entry_share",
+        "s",
+        "INSERT INTO entry_share (id,entry_id,member_id,amount_minor,currency_code,hlc,hlc_device) \
+         VALUES ('s','e','m1',1000,'CLP',0,'')",
+    );
+    join(&a, &b, MAX_BATCH_ROWS).unwrap();
+    let rows = [
+        ("posting", "e-a"),
+        ("entry_share", "s"),
+        ("posting", "gone"),
+    ];
+    assert_eq!(may_have(&a, &b, &rows), [true, true, false]);
+}
+
+#[test]
+fn what_was_sent_is_forgotten_with_the_mac_or_with_every_pairing() {
+    let (a, b) = pair();
+    let third = Mac::new(3);
+    for mac in [&b, &third] {
+        join(&a, mac, MAX_BATCH_ROWS).unwrap();
+    }
+    a.expense("e", "open");
+    let unsent = [("journal_entry", "e")];
+    let held = a.store.held().unwrap();
+    let known = |mac: &Mac| may_have(&a, mac, &unsent) == [false];
+    assert_eq!((known(&b), known(&third)), (true, true));
+
+    let run = |f: &dyn Fn(&mrk_store::Write<'_>) -> mrk_store::Result<()>| {
+        a.store.write::<_, mrk_store::StoreError>(|w| f(w)).unwrap();
+    };
+    run(&|w| w.delete_other_device(&b.device));
+    assert_eq!((known(&b), known(&third)), (false, true));
+    let of = |mac: &Mac| {
+        a.int(&format!(
+            "SELECT count(*) FROM sync_sent WHERE device_id = '{}'",
+            mac.device
+        ))
+    };
+    assert_eq!(of(&b), 0);
+    assert!(of(&third) > 0);
+
+    run(&|w| w.revoke_other_devices("2026-12-31T00:00:00Z"));
+    assert_eq!((known(&third), of(&third)), (false, 0));
+    assert_eq!(a.store.held().unwrap(), held);
+}

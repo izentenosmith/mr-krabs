@@ -111,6 +111,11 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0013_account_creator",
         include_str!("../migrations/0013_account_creator.sql"),
     ),
+    // Gets its number when it lands.
+    (
+        "pending_sync-visibility__sync_sent",
+        include_str!("../migrations/pending_sync-visibility__sync_sent.sql"),
+    ),
 ];
 
 #[derive(Debug)]

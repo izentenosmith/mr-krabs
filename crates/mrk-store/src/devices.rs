@@ -85,14 +85,17 @@ impl Write<'_> {
         Ok(())
     }
 
+    /// Forgets it, and what was sent to it.
     pub fn delete_other_device(&self, id: &str) -> Result<()> {
+        self.forget_sent(id)?;
         let sql = "DELETE FROM device WHERE id = ?1 AND is_local = 0";
         self.tx().execute(sql, [id])?;
         Ok(())
     }
 
-    /// Trusts no other Mac from `now` on.
+    /// Trusts no other Mac from `now` on, and forgets what was sent to each.
     pub fn revoke_other_devices(&self, now: &str) -> Result<()> {
+        self.forget_all_sent()?;
         self.tx().execute(
             "UPDATE device SET revoked_at = ?1 WHERE is_local = 0 AND revoked_at IS NULL",
             [now],
