@@ -34,7 +34,7 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
 | M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
-| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; the workbook is read and prepared by the commands, and recording it and its screens are to come |
+| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; a bank month and a card's statement are proved end to end over HTTP; the workbook is read and prepared by the commands, and recording it and its screens are to come |
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
@@ -159,7 +159,8 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
   - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); the review page shows them.
   - K2, Commit and undo, answers `import_commit`, `import_undo_preview` and `import_undo`. Undoing opening balances comes with W1.
   - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Then its commands: the headings, preparing the review and its page. Recording and undoing it come next.
-  - Not started: U4 and J1. Only `import_commit` of a workbook's review still answers `NOT_IMPLEMENTED`.
+  - J1, the journeys, in three PRs. The first: JRN-500, a bank month with its transfer in two files, and JRN-502, a card's statement with cuotas and payments, each recorded and undone over HTTP with sums worked out by hand (`apps/devserver/src/journey_m5.rs`); and a test of a bank file's times that counts only in a release build (`journey_m5_times.rs`, REQ-519). Then the desktop's commands off the window's thread, and JRN-501 with the workbook's times once W1 can record it.
+  - Not started: U4. Only `import_commit` of a workbook's review still answers `NOT_IMPLEMENTED`.
 
 ### Reconciliation (after M5, not scheduled)
 - FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).
