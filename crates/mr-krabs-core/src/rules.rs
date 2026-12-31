@@ -89,7 +89,13 @@ impl App {
         command("rule_save", || {
             let book = self.rule_book()?;
             let old = input.id.as_deref().map(|id| book.find(id)).transpose()?;
-            let sent = input;
+            let (sent, opened) = match opened {
+                Some(opened) => (
+                    opened::normalized(input),
+                    Some(opened::normalized(opened)),
+                ),
+                None => (input, None),
+            };
             let input = match (old, &opened) {
                 (Some(old), Some(opened)) => {
                     let rule = self.stored_rule_dto(old)?;

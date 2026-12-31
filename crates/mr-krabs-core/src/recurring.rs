@@ -519,11 +519,14 @@ impl App {
                 Some(id) => Some(self.live_rule(id, "id")?),
                 None => None,
             };
-            let input = match (&existing, &opened) {
-                (Some(rule), Some(opened)) if input == *opened => {
-                    return self.rule_dto(rule, &self.names()?);
+            let input = match (&existing, opened) {
+                (Some(rule), Some(opened)) => {
+                    let (input, opened) = (opened::normalized(input), opened::normalized(opened));
+                    if input == opened {
+                        return self.rule_dto(rule, &self.names()?);
+                    }
+                    self.with_only_edits(rule, input, &opened)?
                 }
-                (Some(rule), Some(opened)) => self.with_only_edits(rule, input, opened)?,
                 _ => input,
             };
             let mut fields = checked_fields(&input)?;

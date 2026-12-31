@@ -173,6 +173,13 @@ struct Edit<T> {
 }
 
 #[derive(serde::Deserialize)]
+struct IdEdit<T> {
+    id: String,
+    input: T,
+    opened: Option<T>,
+}
+
+#[derive(serde::Deserialize)]
 struct Id {
     id: String,
 }
@@ -216,8 +223,8 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
             to_value(app.account_create(a.input)?)
         }
         "account_update" => {
-            let a: IdInput<AccountInput> = from_args(args)?;
-            to_value(app.account_update(a.id, a.input)?)
+            let a: IdEdit<AccountInput> = from_args(args)?;
+            to_value(app.account_update(a.id, a.input, a.opened)?)
         }
         "account_archive" => {
             let a: Id = from_args(args)?;
@@ -244,12 +251,12 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
             to_value(app.tx_list(a.query)?)
         }
         "tx_update" => {
-            let a: IdInput<NewTxInput> = from_args(args)?;
-            to_value(app.tx_update(a.id, a.input)?)
+            let a: IdEdit<NewTxInput> = from_args(args)?;
+            to_value(app.tx_update(a.id, a.input, a.opened)?)
         }
         "tx_edit_details" => {
-            let a: Input<TxEditDetailsInput> = from_args(args)?;
-            to_value(app.tx_edit_details(a.input)?)
+            let a: Edit<TxEditDetailsInput> = from_args(args)?;
+            to_value(app.tx_edit_details(a.input, a.opened)?)
         }
         "tx_delete" => {
             let a: Id = from_args(args)?;
@@ -922,7 +929,13 @@ mod tests {
     ];
 
     /// The commands of an edit form, which also take `opened` (REQ-720).
-    const M7_EDITS: [&str; 2] = ["recurring_upsert", "rule_save"];
+    const M7_EDITS: [&str; 5] = [
+        "account_update",
+        "tx_update",
+        "tx_edit_details",
+        "recurring_upsert",
+        "rule_save",
+    ];
 
     /// The M3 commands that take no arguments.
     const M3_NO_ARGS: [&str; 2] = ["participant_list", "settle_up_summary"];

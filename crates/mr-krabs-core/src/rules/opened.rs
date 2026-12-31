@@ -9,9 +9,21 @@ use crate::api::{
     MoneyInput, RuleActionDto, RuleActionInput, RuleConditionDto, RuleConditionInput, RuleDto,
     RuleInput,
 };
-use crate::recurring::opened::keep;
+use crate::support::{as_shown, keep};
 
-/// The input that saves what was edited and leaves the rest as it is stored.
+/// `input` with its amounts as Rust shows them.
+pub(super) fn normalized(mut input: RuleInput) -> RuleInput {
+    for condition in &mut input.conditions {
+        if let RuleConditionInput::Amount { from, to } = condition {
+            as_shown(from);
+            as_shown(to);
+        }
+    }
+    input
+}
+
+/// The input that saves what was edited and leaves the rest as it is stored. `input` and `opened`
+/// are [`normalized`].
 pub(super) fn with_only_edits(input: &RuleInput, opened: &RuleInput, stored: RuleDto) -> RuleInput {
     let conditions = stored.conditions.into_iter().map(condition).collect();
     let actions: Vec<_> = stored.actions.into_iter().map(action).collect();
@@ -103,10 +115,7 @@ fn condition(c: RuleConditionDto) -> RuleConditionInput {
         }
         RuleConditionDto::Amount { from, to } => {
             // Rust reads its own text back to the same amount.
-            let [from, to] = [from, to].map(|m| MoneyInput {
-                amount: m.display,
-                currency: m.currency,
-            });
+            let [from, to] = [from, to].map(MoneyInput::from);
             RuleConditionInput::Amount { from, to }
         }
         RuleConditionDto::Account { account_id } => RuleConditionInput::Account { account_id },
@@ -127,7 +136,7 @@ fn action(a: RuleActionDto) -> RuleActionInput {
 
 #[cfg(test)]
 mod tests {
-    use pretty_assertions::assert_eq;
+    use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Value, json};
 
     use super::*;
@@ -177,6 +186,19 @@ mod tests {
         let saved = with_only_edits(&input, &opened, stored(&now));
         let expected = json!([memo("nota"), { "type": "status", "status": "cleared" }]);
         assert_eq!(json_of(&saved)["actions"], expected);
+    }
+
+    #[test]
+    fn a_range_typed_another_way_is_not_an_edit_and_another_sign_is() {
+        let range = |from: &str| {
+            let mut rule = json_of(&rule(&[], json!([category("c")])));
+            rule["conditions"] = json!([{ "type": "amount",
+                "from": { "amount": from, "currency": "CLP" },
+                "to": { "amount": "$9.000", "currency": "CLP" } }]);
+            json_of(&normalized(serde_json::from_value(rule).unwrap()))
+        };
+        assert_eq!(range("-5000"), range("\u{2212}$5.000"));
+        assert_ne!(range("-5000"), range("$5.000"));
     }
 
     #[test]

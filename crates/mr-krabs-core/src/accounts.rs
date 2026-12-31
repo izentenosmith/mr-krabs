@@ -13,6 +13,8 @@ use mrk_domain::{
 use mrk_money::{Currency, Money};
 use mrk_store::{AccountRow, EntryRow, PostingRow, Write};
 
+mod opened;
+
 use crate::FieldReason;
 use crate::api::{
     AccountDetailDto, AccountDto, AccountInput, AccountKind, AccountListQuery, AccountScope,
@@ -86,13 +88,30 @@ impl App {
         })
     }
 
+    /// An edit form also sends the account as it was when it opened: only what differs is saved
+    /// (REQ-720).
     pub fn account_update(
         &mut self,
         id: String,
         input: AccountInput,
+        opened: Option<AccountInput>,
     ) -> Result<AccountDto, ApiError> {
         command("account_update", || {
             let me = self.me()?;
+            let input = match opened {
+                None => input,
+                Some(opened) => {
+                    let stored = account_dto(&self.live_account(&id)?)?;
+                    let opening = self.opening_of(&id)?;
+                    let opening =
+                        opening.map(|o| (MoneyDto::from_money(o.amount), o.date.to_string()));
+                    let now = opened::as_input(stored.clone(), opening);
+                    match opened::with_only_edits(input, opened, now) {
+                        Some(input) => input,
+                        None => return Ok(stored),
+                    }
+                }
+            };
             self.check_owner(&input)?;
             let existing = self.live_account(&id)?;
             // "Por cobrar" is core's (Q-household-commands-4 A): archived, never edited.

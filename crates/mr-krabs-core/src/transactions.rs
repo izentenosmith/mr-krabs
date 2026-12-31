@@ -12,6 +12,8 @@ use mrk_domain::{
 use mrk_money::{Currency, Money};
 use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility, Write};
 
+mod opened;
+
 use crate::FieldReason;
 use crate::accounts::{OPENING_BALANCE, closed_to_me};
 use crate::api::{
@@ -230,8 +232,29 @@ impl App {
         Ok(Page { items, next_cursor })
     }
 
-    pub fn tx_update(&mut self, id: String, input: NewTxInput) -> Result<TxDetailDto, ApiError> {
+    /// An edit form also sends the entry as it was when it opened: only what differs is saved
+    /// (REQ-720).
+    pub fn tx_update(
+        &mut self,
+        id: String,
+        input: NewTxInput,
+        opened: Option<NewTxInput>,
+    ) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
+            let (input, opened) = match opened {
+                Some(opened) => (
+                    opened::normalized(input),
+                    Some(opened::normalized(opened)),
+                ),
+                None => (input, None),
+            };
+            if opened.as_ref() == Some(&input) {
+                let (entry, _) = self.editable(&id)?;
+                if entry.deleted {
+                    return Err(not_found(&id));
+                }
+                return self.detail(&id);
+            }
             // DEC-109: an installment purchase is read-only; delete and re-enter it (C0b F1).
             // Any id answers the same, unknown ones too (C0b F11), but an entry with a hidden
             // part, which refuses every input alike (REQ-705).
@@ -269,6 +292,10 @@ impl App {
             if entry.kind == SETTLEMENT || self.is_reimbursement(&entry, &stored)? {
                 return Err(recorded_again());
             }
+            let input = match opened {
+                Some(opened) => opened::with_only_edits(input, opened, self.detail(&id)?),
+                None => input,
+            };
             // The header is checked even when the legs don't change (X-6 F15).
             let c = check_input(&input)?;
             let ctx = self.ledger_context(&c.entry.postings())?;
@@ -478,12 +505,25 @@ impl App {
 
     /// Changes what a member may change of an entry whose account is hidden from them: its date,
     /// texts and category (REQ-705). Its amounts, accounts and shares are not in the input.
-    pub fn tx_edit_details(&mut self, input: TxEditDetailsInput) -> Result<TxDetailDto, ApiError> {
+    /// `opened` as in [`App::tx_update`].
+    pub fn tx_edit_details(
+        &mut self,
+        input: TxEditDetailsInput,
+        opened: Option<TxEditDetailsInput>,
+    ) -> Result<TxDetailDto, ApiError> {
         command("tx_edit_details", || {
             let (entry, stored) = self.editable(&input.id)?;
             if entry.deleted {
                 return Err(not_found(&input.id));
             }
+            let input = match opened {
+                Some(opened) if input == opened => return self.detail(&input.id),
+                Some(opened) => {
+                    let now = self.detail(&input.id)?;
+                    opened::details_with_only_edits(input, &opened, now)
+                }
+                None => input,
+            };
             if !stored.iter().any(is_hidden) {
                 return Err(ApiError::new(
                     ErrorCode::Validation,

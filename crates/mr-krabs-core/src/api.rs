@@ -165,6 +165,16 @@ pub struct MoneyInput {
     pub currency: String,
 }
 
+/// Money as a form that shows it sends it back.
+impl From<MoneyDto> for MoneyInput {
+    fn from(money: MoneyDto) -> Self {
+        Self {
+            amount: money.display,
+            currency: money.currency,
+        }
+    }
+}
+
 // ───────────────────────────── household ─────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

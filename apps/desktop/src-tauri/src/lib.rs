@@ -118,8 +118,9 @@ fn account_update(
     core: State<'_, Core>,
     id: String,
     input: AccountInput,
+    opened: Option<AccountInput>,
 ) -> Result<AccountDto, ApiError> {
-    with_core_mut(&core, |app| app.account_update(id, input))
+    with_core_mut(&core, |app| app.account_update(id, input, opened))
 }
 
 #[tauri::command]
@@ -160,16 +161,18 @@ fn tx_update(
     core: State<'_, Core>,
     id: String,
     input: NewTxInput,
+    opened: Option<NewTxInput>,
 ) -> Result<TxDetailDto, ApiError> {
-    with_core_mut(&core, |app| app.tx_update(id, input))
+    with_core_mut(&core, |app| app.tx_update(id, input, opened))
 }
 
 #[tauri::command]
 fn tx_edit_details(
     core: State<'_, Core>,
     input: TxEditDetailsInput,
+    opened: Option<TxEditDetailsInput>,
 ) -> Result<TxDetailDto, ApiError> {
-    with_core_mut(&core, |app| app.tx_edit_details(input))
+    with_core_mut(&core, |app| app.tx_edit_details(input, opened))
 }
 
 #[tauri::command]

@@ -191,7 +191,8 @@ M1/DEC-6 from C0's brief.)*
 
 `account_update`, `tx_update`, `tx_edit_details`, `recurring_upsert` and `rule_save` also take `opened`, optional: the same
 input made from the item as it was when the form opened. What is equal in `input` and `opened` keeps the value stored now,
-so a newer change to it stays; what differs is saved, and an emptied field is cleared. This comes before every other
+so a newer change to it stays; what differs is saved, and an emptied field is cleared. Amounts are compared as amounts, not
+as text: `-5000`, `−$5.000` and `(5.000)` are the same. This comes before every other
 check, which then judge the resulting item. With nothing edited, nothing is written and the item is answered as stored,
 whoever may edit it; one that is gone is `NOT_FOUND`. Without `opened`, the whole input is saved.
 

@@ -6,12 +6,15 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use mrk_domain::{DomainError, Leg, LegStatus, Posting, StoredLeg};
-use mrk_money::{Currency, CurrencyCode, Money, MoneyError, is_within_limit, parse_new_amount};
+use mrk_money::{
+    Currency, CurrencyCode, Money, MoneyError, is_within_limit, parse_es_cl, parse_new_amount,
+};
 use mrk_store::{PostingRow, StoreError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::FieldReason;
+use crate::api::MoneyInput;
 use crate::{ApiError, ErrorCode};
 
 impl From<StoreError> for ApiError {
@@ -146,6 +149,26 @@ pub(crate) fn check_sum(field: &str, sum: Money) -> Result<(), ApiError> {
         FieldReason::OutOfRange,
         MoneyError::OverLimit,
     ))
+}
+
+/// `input` where the person edited it since the form opened, else what is stored (REQ-720).
+pub(crate) fn keep<T: PartialEq>(input: T, opened: &T, stored: T) -> T {
+    if input == *opened { stored } else { input }
+}
+
+/// Writes typed money as Rust shows it, so that two texts of one amount are equal, whichever minus
+/// sign (`-` or `−`) they have. One it can't read stays as it came, for the command to refuse.
+pub(crate) fn as_shown(money: &mut MoneyInput) {
+    text_as_shown(&mut money.amount, &money.currency);
+}
+
+/// [`as_shown`] of a text whose currency is given elsewhere.
+pub(crate) fn text_as_shown(text: &mut String, currency: &str) {
+    if let Some(c) = Currency::built_in(currency)
+        && let Ok(minor) = parse_es_cl(&text.replace('\u{2212}', "-"), c)
+    {
+        *text = Money::new(minor, c.code).display_es_cl();
+    }
 }
 
 pub(crate) fn field_error(

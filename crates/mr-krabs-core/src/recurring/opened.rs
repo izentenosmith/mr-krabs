@@ -9,14 +9,24 @@ use crate::api::{
     MoneyInput, RangeAmountInput, RecurringRuleDto, RecurringRuleInput, RecurringTemplateInput,
     SplitInput, TemplateCategoryInput, TemplateTransferInput,
 };
-use crate::{ApiError, App, MoneyDto};
+use crate::support::{as_shown, keep};
+use crate::{ApiError, App};
 
 use super::Rule;
 use crate::shares::posting_split;
 
-/// `input` where the person edited it, else what is stored.
-pub(crate) fn keep<T: PartialEq>(input: T, opened: &T, stored: T) -> T {
-    if input == *opened { stored } else { input }
+/// `input` with its amounts as Rust shows them.
+pub(super) fn normalized(mut input: RecurringRuleInput) -> RecurringRuleInput {
+    match &mut input.amount {
+        Some(AmountExpectationInput::Exact(a)) => as_shown(&mut a.amount),
+        Some(AmountExpectationInput::Approximate(a)) => as_shown(&mut a.amount),
+        Some(AmountExpectationInput::Range(a)) => {
+            as_shown(&mut a.min);
+            as_shown(&mut a.max);
+        }
+        None => {}
+    }
+    input
 }
 
 /// A template's accounts (the one paid from, and a transfer's other one) and its category.
@@ -137,13 +147,6 @@ fn resolved(
     }
 }
 
-fn typed(money: MoneyDto) -> MoneyInput {
-    MoneyInput {
-        amount: money.display,
-        currency: money.currency,
-    }
-}
-
 /// The stored rule as the form sends it: Rust reads its own text back to the same amount.
 fn as_input(
     rule: RecurringRuleDto,
@@ -152,17 +155,17 @@ fn as_input(
 ) -> RecurringRuleInput {
     let amount = rule.amount.map(|a| match a {
         AmountExpectationDto::Exact(a) => AmountExpectationInput::Exact(ExactAmountInput {
-            amount: typed(a.amount),
+            amount: MoneyInput::from(a.amount),
         }),
         AmountExpectationDto::Approximate(a) => {
             AmountExpectationInput::Approximate(ApproximateAmountInput {
-                amount: typed(a.amount),
+                amount: MoneyInput::from(a.amount),
                 tolerance_pct: a.tolerance_pct,
             })
         }
         AmountExpectationDto::Range(a) => AmountExpectationInput::Range(RangeAmountInput {
-            min: typed(a.min),
-            max: typed(a.max),
+            min: MoneyInput::from(a.min),
+            max: MoneyInput::from(a.max),
         }),
     });
     RecurringRuleInput {
@@ -180,7 +183,8 @@ fn as_input(
 }
 
 impl App {
-    /// The input that saves what was edited of `rule` and leaves the rest as it is stored.
+    /// The input that saves what was edited of `rule` and leaves the rest as it is stored. `input`
+    /// and `opened` are [`normalized`].
     pub(super) fn with_only_edits(
         &self,
         rule: &Rule,
@@ -216,7 +220,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use pretty_assertions::assert_eq;
+    use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Value, json};
 
     use super::*;
@@ -256,6 +260,23 @@ mod tests {
         let expected = rule(json!({ "name": "Casa", "template": expense("b", "c2"),
             "amount": exact("700", "CLP"), "windowDays": 3, "description": "otro" }));
         assert_eq!(saved, expected);
+    }
+
+    #[test]
+    fn an_amount_typed_another_way_is_not_an_edit() {
+        for (typed, shown) in [("650.000", "$650.000"), ("-650000", "\u{2212}$650.000")] {
+            let [typed, shown] =
+                [typed, shown].map(|a| normalized(rule(json!({ "amount": exact(a, "CLP") }))));
+            assert_eq!(typed, shown);
+        }
+        let range = |min: &str| {
+            json!({ "mode": "range", "min": { "amount": min, "currency": "CLP" },
+                    "max": { "amount": "$9.000", "currency": "CLP" } })
+        };
+        let [typed, shown, other] = ["5000", "$5.000", "-$5.000"]
+            .map(|min| normalized(rule(json!({ "amount": range(min) }))));
+        assert_eq!(typed, shown);
+        assert_ne!(typed, other);
     }
 
     #[test]

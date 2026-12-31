@@ -7,7 +7,8 @@ use mr_krabs_core::{ApiError, ErrorCode};
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::{Value, json};
 
-use super::mac::{Mac, couple, food, sync};
+use super::mac::{Mac, food, sync};
+use super::visibility::home;
 use super::{delivery, info_log, seed_id};
 
 // ── Forms ──
@@ -129,18 +130,6 @@ fn alone(test: &str) -> Mac {
     mac.tick();
     mac
 }
-/// Two Macs in sync, each knowing whose the other is, as pairing leaves them.
-fn home(test: &str) -> (Mac, Mac) {
-    let (a, b) = couple(test);
-    for (mac, other) in [(&a, &b), (&b, &a)] {
-        let member = other.me();
-        mac.exec(&format!(
-            "UPDATE device SET member_id = '{member}' WHERE is_local = 0"
-        ));
-    }
-    (a, b)
-}
-
 fn joint(name: &str) -> Value {
     json!({ "name": name, "kind": "checking", "currency": "CLP", "scope": "household",
             "visibility": "shared_full", "institution": "Banco Uno" })
@@ -373,6 +362,41 @@ fn c05_an_untouched_owner_scope_or_visibility_stays_as_stored_and_is_not_refused
     let now = read(&a, "account_update", &account);
     assert_eq!(now["name"], "Otro nombre");
     assert_eq!(now["visibility"], "private");
+}
+
+/// The form sends an amount as it is shown or as it was typed: both are the same one.
+#[test]
+fn c19_a_negative_balance_written_another_way_is_not_an_edit_and_another_sign_is() {
+    let mac = alone("form-negative");
+    let opening = |amount: &str, date: &str| json!({ "openingBalance": { "amount": clp(amount), "date": date } });
+    let balance = |account: &str| {
+        let now = mac.ok("account_get", json!({ "id": account }));
+        now["openingBalance"]["amount"]["minor"].clone()
+    };
+    let opened = with(&joint("Conjunta"), opening("-$5.000", "2026-01-01"));
+    for (n, same) in ["-5000", "\u{2212}5.000", "\u{2212}$5.000", "(5.000)"]
+        .into_iter()
+        .enumerate()
+    {
+        let name = json!({ "name": format!("Cuenta {n}") });
+        let opened = with(&opened, name);
+        let account = open_account(&mac, &opened);
+        let newer = with(&opened, opening("-7.000", "2026-01-01"));
+        save(&mac, "account_update", &account, &newer, &opened);
+
+        let typed = with(&opened, opening(same, "2026-01-01"));
+        let before = logged(&mac);
+        save(&mac, "account_update", &account, &typed, &opened);
+        assert_eq!(logged(&mac), before, "{same}");
+        let ours = with(&typed, json!({ "institution": "Banco Dos" }));
+        save(&mac, "account_update", &account, &ours, &opened);
+        assert_eq!(balance(&account), "-7000", "{same}");
+
+        // Contrast: the sign is part of the amount.
+        let positive = with(&opened, opening("5.000", "2026-01-01"));
+        save(&mac, "account_update", &account, &positive, &opened);
+        assert_eq!(balance(&account), "5000", "{same}");
+    }
 }
 
 // ── A transaction ──
@@ -689,6 +713,49 @@ fn c16_the_partners_closed_account_saved_as_it_was_writes_nothing_and_is_not_ref
         assert_eq!(answer, stored, "{visibility}");
         assert_eq!(a.everything(), before, "{visibility}");
     }
+}
+
+/// An entry on the partner's closed account that this member still sees: its words are theirs to
+/// change and its money isn't, as without `opened`.
+#[test]
+fn c27_the_words_of_an_entry_whose_money_is_closed_are_saved_and_its_money_is_refused() {
+    let (a, b) = home("form-closed-money");
+    let closed = open_account(
+        &a,
+        &with(
+            &mine("De Beto"),
+            json!({ "visibility": "shared_summary", "ownerMemberId": b.me() }),
+        ),
+    );
+    let opened = with(&expense(&closed), json!({ "split": a.halves() }));
+    let form = Form {
+        command: "tx_update",
+        id: enter(&a, &opened),
+        opened: opened.clone(),
+        edited: text("description", "feria", "/description"),
+        newer: text("memo", "nota nueva", "/memo"),
+    };
+    let money = |now: &Value| [now["amount"].clone(), now["accountId"].clone()];
+    let before = (money(&form.read(&a)), shares(&form.read(&a)));
+    form.keeps_what_changed_meanwhile(&a);
+    let now = form.read(&a);
+    assert_eq!((money(&now), shares(&now)), before);
+
+    let own = open_account(&a, &mine("De Ana"));
+    let kept = a.everything();
+    for change in [
+        json!({ "amount": clp("30.000") }),
+        json!({ "accountId": own }),
+        json!({ "split": null }),
+    ] {
+        let input = with(&opened, change.clone());
+        for opened in [None, Some(&opened)] {
+            let e = form.send(&a, &input, opened).unwrap_err();
+            assert_eq!(e.code, ErrorCode::Conflict, "{change}");
+        }
+    }
+    form.send(&a, &opened, Some(&opened)).unwrap();
+    assert_eq!(a.everything(), kept);
 }
 
 #[test]
