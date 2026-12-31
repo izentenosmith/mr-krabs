@@ -69,6 +69,7 @@ purpose: a warning must not read as good or bad, and series and members must sta
 | `scope-household` | `#036958` | `#79D1BE` | Household scope badge |
 | `member-a` | `#AC40AB` | `#B94DB8` | First member's mark (dot, bar). **Marks only, never text** — see Member colours |
 | `member-b` | `#3A4278` | `#8F9EEF` | Second member's mark. **Marks only, never text** |
+| `overlay` *(not built)* | black at 50% | black at 50% | Behind a dialog. Nothing else |
 
 Each fill token has a `-foreground` pair for text placed on it (white in light,
 `#0F1A1C` in dark).
@@ -92,6 +93,10 @@ enforces it.
 | Out-of-range bill | `warning` + alert icon + "Fuera de rango" |
 | Report grids and tiles (M2) | `foreground` for every plain amount, `display` as received (state cells keep their state color: `VarianceCell`, "déficit"): the row's section or the tile's caption names the kind, so income is not `success` there. A credit (a negative actual in an expense category, or a negative expense total; never a Planificado or Diferencia cell) adds a visible `text-xs text-muted-foreground` "crédito" (`pages/budget.md`). |
 
+**One minus sign** *(not built)*: every negative number on screen, money or percentage, leads with `−` (U+2212), before the currency
+symbol: `−$45.990`, `−US$12,50`, `−12,8 %`. Rust writes it; the UI never adds, changes or removes a
+sign to fix one. A field that takes an amount accepts both `−` and `-`, so a copied amount can be pasted.
+
 ### Status & scope badges (icon + label, always)
 
 | Status | Icon (Lucide) | Color |
@@ -105,6 +110,9 @@ enforces it.
 |---|---|---|
 | Personal | `User` | `scope-personal` |
 | Hogar | `House` | `scope-household` |
+
+Liquidado is shown only where a status is being chosen or compared (rules, import review); a list of movements leaves
+it out *(not built)*.
 
 "Hogar" keeps this icon and colour wherever it names a scope, the scope of a rule (Reglas) and of a
 saved format (Importar) included. Their other scope, "Solo en este
@@ -137,11 +145,11 @@ What was measured, and the test that guards it:
 | Role | Size / line-height | Weight | Tailwind |
 |---|---|---|---|
 | Caption, column headers | 12 / 16 | 500 | `text-xs` |
-| Table cell | 13 / 18.57 (`text-sm`'s ratio) | 400 | `text-[13px]` |
+| Table cell | 13 / 18.57 (`text-sm`'s ratio) | 400 | `text-table` *(not built: `text-[13px]`)* |
 | Body (default) | 14 / 20 | 400 | `text-sm` |
 | Section title, dialog title (§7.4) | 16 / 24 | 600 | `text-base font-semibold` |
 | Page title | 20 / 28 | 600 | `text-xl font-semibold` |
-| Hero figure (net worth, cash flow; the pairing code, `pages/vincular.md`) | 28 / 36 | 600 | `text-[28px] font-semibold tabular-nums` |
+| Hero figure (net worth, cash flow; the pairing code, `pages/vincular.md`) | 28 / 36 | 600 | `text-hero font-semibold tabular-nums` *(not built: `text-[28px]`)* |
 
 A name inside a sentence sits on the sentence's baseline, with or without a member dot.
 
@@ -180,11 +188,13 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 │ Transacciones        │                                          │
 │ Presupuesto          │                                          │
 │ Calendario           │                                          │
-│ Categorías           │                                          │
+│                      │                                          │
 │ Importar             │                                          │
 │ Recurrentes          │                                          │
-│ Patrimonio           │                                          │
 │ Liquidar cuentas     │                                          │
+│ Patrimonio           │                                          │
+│                      │                                          │
+│ Categorías           │                                          │
 │ Tasas de cambio      │                                          │
 │ ─ Cuentas ──────  +  │                                          │
 │ accounts, balances   │                                          │
@@ -208,17 +218,16 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
   keeps window scroll.
 - **The sidebar never leaves the window**, on any page: the brand and lens switcher stay at its top
   and the footer (Ajustes, ES/EN) at its bottom. Between them the menu and the accounts scroll
-  together, as one block. The sketch's two rules mark where that
-  block starts and ends; they are not drawn.
+  together, as one block. The sketch's upper rule marks where
+  that block starts and is not drawn. The lower one is a 1px `border` line above the footer, drawn while there is more
+  to scroll under it, and gone at the end *(not built)*.
 
 ### Keyboard (NFR-11)
 
 | Shortcut | Action |
 |---|---|
-| ⌘K | Command palette. **Not built**, no milestone |
 | ⌘N | New transaction. In Transacciones, what "Nuevo" does; from another page it goes to Transacciones, with no filter added, and opens the dialog there |
 | ⌘1 / ⌘2 / ⌘3 | Lens: Personal / Household / Combined |
-| ⌘F | Focus search. **Not built**, no milestone: no view has a search yet |
 | ↑ ↓ / Enter / Esc | Move in tables / open / close |
 | ⌘Z | Undo: runs the `Deshacer` of the most recent undo toast still showing (a delete, import or archive, FR-TX-08, FR-IM-05); with none showing it does nothing. For an import, that action opens its undo preview and undoes nothing by itself (§7.2). Actions that show no undo toast (a category delete) are not undoable and leave an earlier toast's undo in place |
 
@@ -239,7 +248,7 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
 ### 5.1 Accounts sidebar, account dialog and lens
 
 - **Accounts** ([patterns/accounts.md](patterns/accounts.md)): under the menu, grouped by kind, each with its balance as
-  Rust sends it. The list follows the lens.
+  Rust sends it. The list follows the lens, and each group folds *(not built)*.
 - **Lens** ([patterns/lens.md](patterns/lens.md)): Mío, Hogar or Todo, at the top of the sidebar. It is the view every report
   and list reads, it isn't a filter, and switching it moves no focus unless the focused element goes.
 
@@ -293,10 +302,14 @@ These hold on every page.
 - Not in the page header row.
 
 ### 5.4 Pages and period stepper (M2)
-- **Sidebar order** (Lucide icon): Resumen (`LayoutDashboard`) · Transacciones
-  (`ArrowLeftRight`) · Presupuesto (`Table2`) · Calendario (`CalendarDays`) · Categorías
-  (`FolderTree`) · Importar (`FileInput`) · Recurrentes (`Repeat`) · Patrimonio (`Landmark`) ·
-  Liquidar cuentas (`HandCoins`) · Tasas de cambio (`Coins`). Items use §5's active style. Reglas (`pages/reglas.md`) has no item: it opens
+- **Sidebar order** (Lucide icon), in three groups, 8px apart, with no captions or lines *(not built: one
+  list, with Categorías after Calendario and Patrimonio before Liquidar cuentas)*:
+  1. Day to day: Resumen (`LayoutDashboard`) · Transacciones (`ArrowLeftRight`) · Presupuesto (`Table2`) ·
+     Calendario (`CalendarDays`)
+  2. Routine: Importar (`FileInput`) · Recurrentes (`Repeat`) · Liquidar cuentas (`HandCoins`) · Patrimonio (`Landmark`)
+  3. Lists behind them: Categorías (`FolderTree`) · Tasas de cambio (`Coins`), and Conflictos while there is one (§5.5)
+
+  The menu is one list for screen readers. Items use §5's active style. Reglas (`pages/reglas.md`) has no item: it opens
   from Importar and Categorías. There is no Reportes page.
 - **Sidebar footer:** Ajustes (`Settings`), a ghost icon button with `aria-label` "Ajustes", then the
   language toggle (§5.3). While its page is shown, Ajustes takes §5's active style as far as an icon
@@ -382,7 +395,14 @@ writing another:
 | `LoadError` / `ErrorAlert` | A failed load with "Reintentar" / a form-level error (§7.1). |
 | `NotAvailable` | §7.2's not-yet-available block. |
 | `LockedButton` | A button whose write is in flight (§7.3 R4). It lives in `src/components/`. |
+| `SectionCard` *(not built)* | Every titled block of a page: `bg-card`, border, `rounded-lg`, `p-4`, 12px between parts, no shadow. Its title is an `h2` (§3 section title), with an optional muted detail after it ("· 30 días") and an optional control at the right end. It can hold its content's loading, not-available and error states (§7.2), and keeps the data it has through a refetch. |
+| `Select` *(not built)* | The native `<select>` with §7.1's look, in two heights: 36px in forms and page headers, 32px in a card's header. |
+| `LoadingLine` *(not built)* | §7.2's "Cargando…" line with `aria-busy`. |
+| `EmptyState` *(not built)* | §7.2's empty block. Inside a card it has no border. |
 | `Field`, `FormError`, `MoneyInput`, `SearchSelect`, `MemberOptions` | Form fields (§7.1). |
+
+A page doesn't draw its own card, select, loading line or empty block. When one of these doesn't fit, the
+component gets a variant, written here first. Tables and grids keep their own frame (`ReportGrid`, lists).
 
 Not built: the import row suggested by AI (`Sparkles` + "Propuesto", §2), which comes with M6.
 
@@ -399,6 +419,8 @@ Lists over 50 rows are virtualized (NFR-05).
   the macOS popup menu is the native feel (§1.4). Searchable or
   long lists use `SearchSelect` (a `Popover` with a `Command` inside). Its popover is named by the
   field's label, and "Sin resultados" is announced outside the list.
+  A category is always chosen with `SearchSelect`, on every page *(not built)*. Accounts, members, currencies and other
+  short lists stay native.
 - `MoneyInput`: text input, `inputMode="decimal"`, right-aligned `tabular-nums`, the currency
   as text names it ("CLP"; "UF", never "CLF") as a `muted-foreground` suffix. Text goes to Rust as typed.
 - Field error: `text-xs text-destructive` line under the control with the `CircleAlert` icon;
@@ -527,6 +549,20 @@ the app's dark mode is `prefers-color-scheme`). Tailwind utilities are `fill-cha
 - Every text a person reads or hears, `aria-label` and the like included, comes from the i18n catalogues, in es-CL and en. Lint rejects hard-coded text.
 - Counts are grouped for the active language (1.234 in es-CL, 1,234 in en): write `{{count, number}}`, never a bare `{{count}}`. Money arrives formatted from Rust.
 - Calculated percentages always show one decimal, written for the active language: 12,5 % in es-CL (no-break space before the sign), 12.5% in en (no space). Rust sends both texts and the UI picks one.
+- **Dates** *(not built)* are written in words, in the active language, from the i18n catalogue. An ISO date
+  (`2026-12-28`) is never shown.
+
+  | Where | es-CL | en |
+  |---|---|---|
+  | Lists, tables, cards, menus and labels, in the current year | 28 dic | Dec 28 |
+  | The same, in any other year | 28 dic 2025 | Dec 28, 2025 |
+  | Inside a sentence, in the current year | 28 de diciembre | December 28 |
+  | Inside a sentence, in any other year | 28 de diciembre de 2025 | December 28, 2025 |
+
+  The current year is today's, not the shown period's. When the day changes, dates follow it (§7.3 R9).
+  Three cases always write the year: Tasas de cambio, Importar, and a filter or caption that names a period.
+  A date field shows what macOS shows, and files the app writes keep ISO dates.
+- A column of dates is left-aligned with `tabular-nums`, and as wide as a date with its year.
 
 ---
 
@@ -537,6 +573,7 @@ the app's dark mode is `prefers-color-scheme`). Tailwind utilities are `fill-cha
 - Remote fonts/CDNs; raw hex in components; money math in React.
 - Pastel anchors as text, icons or marks on white; gradients; decorative shadows on in-flow cards.
 - More than one primary button per view.
+- A Tailwind palette colour (`bg-black/50`, `text-gray-500`) or a text size in brackets in a component. Lint rejects both *(not built)*.
 
 ## Pre-delivery checklist
 
@@ -572,9 +609,7 @@ The decision behind each rule above, by section. Rules with no row came with M1.
 | 4. Space, shape, elevation | Z-index | DEC-274 |
 | 5. Layout & navigation | Grid pages scroll inside their grid | DEC-48, DEC-505 |
 | 5. Layout & navigation | The sidebar never leaves the window | Design/DEC-1036 |
-| Keyboard (NFR-11) | ⌘K | Design/DEC-1003 |
 | Keyboard (NFR-11) | ⌘N | Design/DEC-1003, Design/DEC-1035 |
-| Keyboard (NFR-11) | ⌘F | Design/DEC-1003 |
 | Keyboard (NFR-11) | ⌘Z | Design/DEC-1003, DEC-502 Q4 |
 | Keyboard (NFR-11) | Focus ring always visible on controls: `ring-[3px] ring-focus-ring`… | Design/DEC-1056, M9/DEC-967, Design/DEC-1064, Design/DEC-1070, Design/DEC-1055, DEC-66 |
 | 5.1 Text, hints and disabled controls | Text that does not fit | DEC-247, Design/DEC-1071, DEC-250 |
@@ -609,3 +644,14 @@ The decision behind each rule above, by section. Rules with no row came with M1.
 | 7.4 Dialogs | One style for every dialog, the backup dialogs… | Design/DEC-1006 |
 | 8. Charts | Series values arrive pre-computed from Rust; the UI… | X-17 |
 | 8. Charts | Tooltip size and placement | DEC-127, X-106 |
+| 9. Copy | Dates | Owner, 2026-12-31 |
+| Money semantics | One minus sign | Owner, 2026-12-31 |
+| 7.1 Form fields | A category is always chosen with `SearchSelect` (replaces the native list of DEC-55) | Owner, 2026-12-31 |
+| 7. Components | `SectionCard`, `Select`, `LoadingLine`, `EmptyState`; a page doesn't draw its own | Owner, 2026-12-31 |
+| Tokens | `overlay` | Owner, 2026-12-31 |
+| 3. Typography | `text-table`, `text-hero` | Owner, 2026-12-31 |
+| 10. Anti-patterns | Palette colours and bracketed text sizes | Owner, 2026-12-31 |
+| 5.4 Pages and period stepper (M2) | Sidebar order, in three groups | Owner, 2026-12-31 |
+| 5. Layout & navigation | The line above the footer | Owner, 2026-12-31 |
+| Status & scope badges (icon + label, always) | Liquidado only where a status is chosen or compared | Owner, 2026-12-31 |
+| Keyboard (NFR-11) | Only shortcuts that work are listed (⌘K and ⌘F left the table, replacing Design/DEC-1003 for them) | Owner, 2026-12-31 |

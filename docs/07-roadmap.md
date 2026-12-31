@@ -199,6 +199,11 @@ Makes the docs, the [design system](../design-system/mr-krabs/MASTER.md) and the
   - Accessibility: headings, focus and announcements of the frame and shared pieces (#167); forms, lists and grids for screen readers and the keyboard (#168). ✅
   - Two faults found on the way: an archived "Por cobrar" comes back when its reimbursement is deleted (#135), and the app reads everything again when the day changes (#160). ✅
 - Next: the fixes from the final check of 2026-12-30; the same check for Importar, once M5's pages are in; and the owner's checks, with VoiceOver and in the Mac app.
+- Approved by the owner on 2026-12-31 and not built, in this order (each is marked *not built* in the design system):
+  1. One date rule, Calendario opening on today, and one category picker; one minus sign, which also needs Rust to write and accept it.
+  2. Shared section card, select, loading line and empty block; tokens for the dialog overlay and two text sizes, with lint.
+  3. The menu in three groups, account groups that fold, and no Estado column in Transacciones.
+  4. Resumen's main figure with the change from last month, and "Presupuesto del mes". Both need Rust first.
 
 ## After v1
 Wanted, but not in v1 (Design/DEC-1013):
@@ -207,6 +212,8 @@ Wanted, but not in v1 (Design/DEC-1013):
 - Spending by payee (FR-RP-09).
 - Adding currencies to the built-in ones (FR-CU-06).
 - Larger text in the app, at 125% and 150%, with layouts that fit it (Design/DEC-1059).
+- Search in Transacciones, with ⌘F. Its [design is proposed](../design-system/mr-krabs/proposals/transactions-search.md); it needs a requirement and a milestone first.
+- Command palette (⌘K).
 
 ## Later, not scheduled
 "Should" and "could" requirements that no milestone has:
