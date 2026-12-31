@@ -14,7 +14,9 @@ use axum::http::StatusCode;
 use mrk_store::Store;
 use serde_json::{Value, json};
 
-use super::{KEY, OTHER_KEY, files, has, is_plain, key, open, power_cut, serve, text};
+use super::{
+    FIRST_ENTRIES, KEY, OTHER_KEY, files, has, is_plain, key, open, power_cut, serve, text,
+};
 use crate::backup_acceptance::{
     FORGED_COST, Fixture, MARKER, PASS, REFUSALS, SQLITE_MAGIC, age_decrypt, backup, backups_dir,
     call, descriptions, edited_copy, expense, fixture_with, forge_at, older_schema_db,
@@ -69,7 +71,10 @@ async fn a_backup_of_an_encrypted_database_is_format_1_with_its_day_and_restores
         read("SELECT value FROM local_setting WHERE key = 'backup.last_day'"),
         "2026-11-21"
     );
-    assert_eq!(read("SELECT description FROM journal_entry"), MARKER);
+    assert_eq!(
+        read("SELECT description FROM journal_entry WHERE description <> ''"),
+        MARKER
+    );
     let version: u32 = outside
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
@@ -77,7 +82,7 @@ async fn a_backup_of_an_encrypted_database_is_format_1_with_its_day_and_restores
 
     expense(&f, LATER, "1.000").await;
     post(&f.app, "backup_restore", restore_args(&file, PASS)).await;
-    assert_eq!(descriptions(&f.app).await, [MARKER]);
+    assert_eq!(descriptions(&f.app).await, FIRST_ENTRIES);
 }
 
 /// Criterion 6.
@@ -90,10 +95,10 @@ async fn a_restore_into_an_encrypted_database_stays_encrypted_and_the_app_goes_o
     let dto = post(&f.app, "backup_restore", restore_args(&file, PASS)).await;
 
     // It reads and writes with the key it had.
-    assert_eq!(descriptions(&f.app).await, [MARKER]);
+    assert_eq!(descriptions(&f.app).await, FIRST_ENTRIES);
     expense(&f, "Despues-de-restaurar-E1", "2.000").await;
     let restored = descriptions(&f.app).await;
-    assert_eq!(restored.len(), 2);
+    assert_eq!(restored.len(), 3);
 
     assert_eq!(strays(data_of(&f)), Vec::<String>::new());
     for (name, bytes) in files(data_of(&f)) {
@@ -119,7 +124,7 @@ async fn a_restore_into_a_database_without_a_key_is_as_before() {
         expense(&f, LATER, "1.000").await;
         let live = descriptions(&f.app).await;
         let dto = post(&f.app, "backup_restore", restore_args(&file, PASS)).await;
-        assert_eq!(descriptions(&f.app).await, [MARKER]);
+        assert_eq!(descriptions(&f.app).await, FIRST_ENTRIES);
         assert_eq!(dto["schemaVersion"], dto["backupSchemaVersion"]);
         let name = str_of(&dto, "preRestoreFileName");
         assert_eq!(pre_restore_files(data_of(&f)), [name]);
@@ -324,14 +329,14 @@ async fn a_database_or_a_backup_over_1_gib_is_refused_and_the_live_file_stays() 
         .set_len(size)
         .unwrap();
     let app = serve(&db, None);
-    assert_eq!(descriptions(&app).await, [MARKER]);
+    assert_eq!(descriptions(&app).await, FIRST_ENTRIES);
     let folder = dir.0.join("none");
     std::fs::create_dir(&folder).unwrap();
     let input = json!({ "folder": folder.display().to_string(), "passphrase": PASS });
     fails(&app, "backup_create", json!({ "input": input })).await;
     assert_eq!(files(&folder).len(), 0);
     assert_eq!(std::fs::metadata(&db).unwrap().len(), size);
-    assert_eq!(descriptions(&app).await, [MARKER]);
+    assert_eq!(descriptions(&app).await, FIRST_ENTRIES);
 }
 
 /// A copy of `file` that asks for a scrypt cost of 2^`cost`.
@@ -522,7 +527,7 @@ async fn a_restore_over_a_damaged_page_is_refused_and_the_live_file_stays() {
     std::fs::write(&db, whole).unwrap();
     let app = serve(&db, Some(KEY));
     post(&app, "backup_restore", args).await;
-    assert_eq!(descriptions(&app).await, [MARKER]);
+    assert_eq!(descriptions(&app).await, FIRST_ENTRIES);
 }
 
 /// Criterion 25 (N-917). The check reads the file and not its log, so while a reader keeps the log

@@ -17,12 +17,15 @@ use axum::Router;
 use mr_krabs_core::{App, DatabaseKey};
 use mrk_store::Store;
 
-use crate::backup_acceptance::SQLITE_MAGIC;
+use crate::backup_acceptance::{MARKER, SQLITE_MAGIC};
 use crate::router;
 
 /// Made up, like everything here.
 const KEY: [u8; 32] = *b"llave-sintetica-de-prueba-E1-000";
 const OTHER_KEY: [u8; 32] = *b"otra-llave-sintetica-de-E1-00000";
+
+/// What the list shows of a new fixture: the opening balance, which has no text, and an expense.
+const FIRST_ENTRIES: [&str; 2] = ["", MARKER];
 
 fn key(bytes: [u8; 32]) -> DatabaseKey {
     DatabaseKey::new(&bytes).unwrap()

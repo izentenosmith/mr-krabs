@@ -5,8 +5,8 @@ use std::path::{Path as FsPath, PathBuf};
 use mr_krabs_core::App;
 use mrk_store::{Store, StoreError};
 
-use super::{KEY, OTHER_KEY, files, is_plain, key, open, power_cut, serve, text};
-use crate::backup_acceptance::{MARKER, SQLITE_MAGIC, descriptions, fixture_with};
+use super::{FIRST_ENTRIES, KEY, OTHER_KEY, files, is_plain, key, open, power_cut, serve, text};
+use crate::backup_acceptance::{SQLITE_MAGIC, descriptions, fixture_with};
 use crate::journey_support::TempDir;
 
 const SECRET: &str = "Marcador-sintetico-E1-almacen";
@@ -68,7 +68,7 @@ async fn a_database_of_the_version_before_opens_without_a_key_as_before() {
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
 
-    assert_eq!(descriptions(&serve(&path, None)).await, [MARKER]);
+    assert_eq!(descriptions(&serve(&path, None)).await, FIRST_ENTRIES);
     let store = open(&path, None).unwrap();
     assert_eq!(text(&store, "SELECT name FROM household"), "Casa");
     assert_eq!(store.schema_version().unwrap(), Store::latest_version());
