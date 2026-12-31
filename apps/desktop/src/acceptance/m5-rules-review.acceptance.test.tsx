@@ -165,7 +165,9 @@ describe("links and Back", () => {
     api.importMapping.update.mockReturnValueOnce(late.promise);
     const history = at("/rules", "/rules?section=mappings");
     fireEvent.click(await screen.findByRole("button", { name: "Cambiar la categoría de Tiendas" }));
-    save(within(await screen.findByRole("dialog")));
+    const d = within(await screen.findByRole("dialog"));
+    await pickCategory(d, "Salud"); // unchanged, it would send nothing
+    save(d);
     await back(history);
     await dialogGone();
     await act(async () => late.reject(invalid({ "target.categoryId": "errors.field.archived" })));
@@ -383,7 +385,9 @@ describe("F12: what was deleted elsewhere leaves the list", () => {
     });
     await openRules("/rules?section=mappings");
     fireEvent.click(await screen.findByRole("button", { name: "Cambiar la categoría de Tiendas" }));
-    save(within(await screen.findByRole("dialog")));
+    const d = within(await screen.findByRole("dialog"));
+    await pickCategory(d, "Salud"); // unchanged, it would send nothing
+    save(d);
     expect(await screen.findByText("Aquí quedan las categorías que asocies al importar.")).toBeInTheDocument();
   });
 
@@ -633,6 +637,8 @@ describe("F20: what the first tests let through", () => {
     await openRules("/rules?section=mappings");
     fireEvent.click(await screen.findByRole("button", { name: "Cambiar la categoría de Vacaciones (Ahorro)" }));
     const d = within(await screen.findByRole("dialog"));
+    fireEvent.click(d.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: "Fondo casa" })); // unchanged, it would send nothing
     save(d);
     expect(await d.findByText("Está archivada; elige otra opción")).toBeInTheDocument();
     expect(d.getByRole("combobox")).toHaveFocus();
