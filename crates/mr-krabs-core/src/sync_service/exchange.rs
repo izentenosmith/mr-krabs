@@ -107,7 +107,7 @@ pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver
         Err(end @ (End::Told(_) | End::Lost)) => Err(side.hear_the_last(end)),
         end => end,
     };
-    let ([taken, sent], is_dialer) = (side.batches, line.is_dialer);
+    let ([taken, sent], seconds) = (side.batches, since.elapsed().as_secs());
     // Whoever unpaired it cuts it, once the other Mac has been told.
     if !line.talk.is_unpaired() {
         line.cut();
@@ -125,8 +125,7 @@ pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver
         health.failed_whole(problem);
     }
     drop(health);
-    let seconds = since.elapsed().as_secs();
-    tracing::info!(?end, is_dialer, seconds, taken, sent, "exchange ended");
+    tracing::info!(?end, line.is_dialer, seconds, taken, sent, "exchange ended");
 }
 
 /// What the other Mac's last message means here.
