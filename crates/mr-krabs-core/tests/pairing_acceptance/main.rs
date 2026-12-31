@@ -17,3 +17,6 @@ mod pairing;
 mod peer;
 mod privacy;
 mod restored;
+
+/// Each test takes one for itself.
+const PORTS: std::ops::RangeInclusive<u16> = 8230..=8236;

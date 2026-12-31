@@ -28,9 +28,7 @@ fn ac10_without_its_key_a_paired_mac_says_why_and_the_ledger_works() {
     let entry = first.keys.entry();
     // Whatever the store answers, the Mac stays listed: refusing deletes nothing.
     let has_problem = |mac: &Mac, problem: &str| {
-        let mut status = listed(&new);
-        status["problem"] = json!(problem);
-        mac.has_status(status);
+        mac.has_status(listed_with(&new.name, problem));
         works(mac);
         thread::sleep(ms(300));
         assert_eq!(air.said_in(ms(500)), Vec::<Vec<u8>>::new());
@@ -78,8 +76,7 @@ fn ac27_a_mac_whose_key_cannot_be_read_is_listed_and_trusted_by_nobody_until_it_
             let sql = format!("UPDATE device SET public_key = {damaged} WHERE is_local = 0");
             store.connection().execute(&sql, []).unwrap();
         });
-        let mut status = listed(&new);
-        status["problem"] = json!("keyMissing");
+        let status = listed_with(&new.name, "keyMissing");
         first.has_status(status.clone());
         works(&first);
         assert!(
@@ -118,7 +115,7 @@ fn ac27_a_damaged_name_hides_no_pairing_and_stops_no_unpairing_and_no_restore() 
             let third = Mac::new("ac27-name", "Mac Tercero", &air);
             pair(&first, &third);
             first.restore(&backup);
-            first.has_status(json!({ "pairedMac": null, "problem": "pairAgain" }));
+            first.has_status(pair_again());
         } else {
             let is_listed = |now: &Value| now["pairedMac"].is_object() && now["problem"].is_null();
             first.until("sync_status", "the Mac in the list", is_listed);
@@ -303,7 +300,7 @@ fn ac12_what_cannot_be_undone_is_listed_without_a_key_until_it_is_unpaired() {
     assert_eq!(end["why"], "cancelledThere");
     soon("the key's end", || new.keys.entry().is_none());
 
-    let expected = json!({ "pairedMac": { "computerName": "Mac Ajeno" }, "problem": "keyMissing" });
+    let expected = listed_with("Mac Ajeno", "keyMissing");
     for is_open_again in [false, true] {
         if is_open_again {
             new.reopen(|_| {});
@@ -338,7 +335,7 @@ fn ac12_a_key_that_cannot_be_deleted_is_tried_again() {
     new.keys.refuse(false);
     soon("the key's end", || new.keys.entry().is_none());
 
-    let expected = json!({ "pairedMac": { "computerName": "Mac Ajeno" }, "problem": "keyMissing" });
+    let expected = listed_with("Mac Ajeno", "keyMissing");
     new.reopen(|_| {});
     new.has_status(expected);
     assert_eq!(new.ok("sync_unpair", json!({})), alone());

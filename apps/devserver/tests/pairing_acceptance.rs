@@ -129,7 +129,8 @@ fn ac26_two_devservers_pair_over_http() {
     for (one, other) in [(&first, "Mac Segundo"), (&new, "Mac Primero")] {
         assert_eq!(
             one.ok("sync_status", json!({})),
-            json!({ "pairedMac": { "computerName": other }, "problem": null })
+            json!({ "pairedMac": { "computerName": other }, "state": "unreachable",
+                    "problem": null, "tooLarge": null, "lastSyncAt": null })
         );
     }
     // The shell gives each refusal its status.
