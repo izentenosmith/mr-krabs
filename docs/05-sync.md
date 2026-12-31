@@ -2,7 +2,7 @@
 
 Two Mr Krabs instances in the same household converge over the home LAN — no server, no cloud relay.
 
-**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; `mrk-net`, which finds, pairs and connects two Macs; and pairing by commands ([04](04-command-boundary.md#pairing-m8)), which no screen uses yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; exchanging anything between paired Macs is M8.
+**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; `mrk-net`, which finds, pairs and connects two Macs, and has the messages of a session with the rules on their order, which nothing uses yet; and pairing by commands ([04](04-command-boundary.md#pairing-m8)), which no screen uses yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; exchanging anything between paired Macs is M8.
 
 ## Goals & non-goals
 - ✅ Offline-first: each device is fully functional alone; sync is opportunistic.
@@ -81,7 +81,7 @@ sequenceDiagram
 
 ## Transport
 - **Noise_XX_25519_ChaChaPoly_BLAKE2s** (`snow` crate) over TCP; after the handshake each side checks the peer static key against its trust store.
-- Framing: length-prefixed messages, **CBOR** (`ciborium`) payloads, `zstd` for batches > 4 KB.
+- Framing: length-prefixed messages, whose bytes are the engine's. Nothing is compressed (M8/DEC-814).
 - Rationale vs. TLS: no certificates or CA to manage; pinned raw keys fit a two-device trust model (see [ADR-0004](adr/0004-noise-protocol-for-lan.md)).
 
 ## Clocks: Hybrid Logical Clock
@@ -123,6 +123,30 @@ The same write updates `field_clock(entity, entity_id, field) = (hlc, device)` f
 - **Purchases in *cuotas* and reimbursements** are read-only, and are deleted on the Mac that has the account. A friend's share of the partner's expense is reimbursed there too.
 - **A payment between members** may be deleted on either Mac that has one of its two accounts. It is recorded again, never restored.
 - **An import** whose transaction now has a hidden account can't be undone. Merging categories still moves these entries.
+
+## The messages of a session
+Two paired Macs exchange these once the handshake is done. `mrk-net` has them (`Frame`) and judges what may come when (`Talk`). What a Mac does with each is the core's, and isn't built yet: what is said of it here is the agreed design (M8, REQ-807).
+
+| Kind | Message | Body | Largest | When | Answered by |
+|---|---|---|---|---|---|
+| 1 | **Hello** | the engine's | 64 KiB | first, by the Mac that dialled; then the other's. One each | the other's hello |
+| 2 | **Batch**, and how many rows are left | the engine's | 4 MiB | after both hellos. One unanswered at a time each way | a receipt, or "stopped" |
+| 3 | **Receipt** | the engine's | 64 KiB | once the batch is on the disk | — |
+| 4 | Ping | — | 0 | after 15 s of saying nothing | — |
+| 8 | **Nothing more to send** | — | 0 | when the engine has nothing for what the other said last that it holds. Never twice in a row | — |
+| 9 | **Stopped** | 1 byte | 1 | 1, "I don't take what you send", in the place of a receipt or of the hello; 2, "I can't go on sending". Each once | — |
+| 10 | **Closing** | 1 byte | 1 | the last message: 1, no longer paired; 2, you have to update; 3, I have to update; 4, another household; 5, I went back to an earlier copy and must pair again | the other closes |
+| 11 | **Word about joining** | 1 byte | 1 | at any time, also before the hello. One each: 1, "I have everything and I'm staying"; 2, "I'm not joining after all" | "heard" |
+| 12 | **Heard** | the same byte | 1 | once what the word says is stored | — |
+
+Kinds 5 to 7 are pairing's and never come here.
+
+- **Up to date** is both having said "nothing more to send", with no batch in hand. A later batch takes it back.
+- **A change that the other Mac may not see sends nothing at all**, so it can't tell that there was one.
+- **"Stopped" is for one direction** and lasts until the next connection. The other direction goes on. It never says why, and its two values are as long as any other one-byte message.
+- **After "I'm not joining"** its sender says nothing but "heard" and "closing".
+- **What breaks the rules ends the connection**, with no word: a message over its limit, by the length it claims; an unknown kind or byte; one out of turn. So this Mac never keeps more than one message of each kind, whatever the other sends.
+- **The last message** waits 1 s at most for the other Mac to close. Closing at once could destroy it on its way.
 
 ## Sync protocol
 
