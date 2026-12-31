@@ -188,6 +188,20 @@ M1/DEC-6 from C0's brief.)*
 | | `tx_export_csv` | `{ input: { query: TxQuery, path } }` (path from `dialog_save_file`; no `cursor` or `limit`) | `TxExportCsvDto { rows }` ([CSV export](#csv-export-m9)) |
 | **Shell-only** | `dialog_open_file` / `dialog_open_folder` / `dialog_save_file` | filters | `string \| null` |
 
+### What an edit form changes (M7, REQ-720)
+
+`account_update`, `tx_update`, `tx_edit_details`, `recurring_upsert` and `rule_save` also take `opened`, optional: the same
+input made from the item as it was when the form opened. What is equal in `input` and `opened` keeps the value stored now,
+so a newer change to it stays; what differs is saved, and an emptied field is cleared. This comes before every other
+check, which then judge the resulting item. With nothing edited, nothing is written and the item is answered as stored,
+whoever may edit it; one that is gone is `NOT_FOUND`. Without `opened`, the whole input is saved.
+
+Some values only make sense together. When either side changed what ties them, all come from the form if the person edited
+any of them, and all stay as stored if not: what a type brings (accounts, amount, category, split), an amount and its
+account in another currency, a split in fixed amounts and its amount, a repetition and the date that gives its day. A
+rule's conditions are one value; each of its results is another. A refused condition or result is named by its place in
+`input`, past the end of the list when it isn't there.
+
 ### Rules (M5)
 
 Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.md).

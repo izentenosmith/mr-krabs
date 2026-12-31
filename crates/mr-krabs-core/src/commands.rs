@@ -163,6 +163,14 @@ pub(crate) struct Input<T> {
     pub(crate) input: T,
 }
 
+/// What an edit form saves, and the same input from the item as it was when the form opened
+/// (REQ-720).
+#[derive(serde::Deserialize)]
+struct Edit<T> {
+    input: T,
+    opened: Option<T>,
+}
+
 #[derive(serde::Deserialize)]
 struct Id {
     id: String,
@@ -308,8 +316,8 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         }
         "recurring_list" => to_value(app.recurring_list()?),
         "recurring_upsert" => {
-            let a: Input<RecurringRuleInput> = from_args(args)?;
-            to_value(app.recurring_upsert(a.input)?)
+            let a: Edit<RecurringRuleInput> = from_args(args)?;
+            to_value(app.recurring_upsert(a.input, a.opened)?)
         }
         "recurring_delete" => {
             let a: Id = from_args(args)?;
@@ -492,8 +500,8 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         }
         "rule_list" => to_value(app.rule_list()?),
         "rule_save" => {
-            let a: Input<RuleInput> = from_args(args)?;
-            to_value(app.rule_save(a.input)?)
+            let a: Edit<RuleInput> = from_args(args)?;
+            to_value(app.rule_save(a.input, a.opened)?)
         }
         "rule_move" => {
             let a: Input<RuleMoveInput> = from_args(args)?;
@@ -906,6 +914,9 @@ mod tests {
         ("sync_pair_cancel", ""),
         ("sync_unpair", ""),
     ];
+
+    /// The commands of an edit form, which also take `opened` (REQ-720).
+    const M7_EDITS: [&str; 2] = ["recurring_upsert", "rule_save"];
 
     /// The M3 commands that take no arguments.
     const M3_NO_ARGS: [&str; 2] = ["participant_list", "settle_up_summary"];
@@ -1903,6 +1914,9 @@ mod tests {
                 .keys()
                 .map(String::as_str)
                 .collect();
+            if M7_EDITS.contains(&name) {
+                keys.push("opened");
+            }
             keys.sort_unstable();
             assert_eq!(params, keys, "{name}: Tauri parameters vs dispatch keys");
         }

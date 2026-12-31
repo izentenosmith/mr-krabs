@@ -22,6 +22,8 @@ use mrk_store::{
     Visibility,
 };
 
+pub(crate) mod opened;
+
 use crate::FieldReason;
 use crate::api::{
     AmountExpectationDto, AmountExpectationInput, ApproximateAmountDto, CategoryTxInput,
@@ -505,14 +507,24 @@ impl App {
         })
     }
 
+    /// An edit form also sends the rule as it was when it opened: only what differs is saved
+    /// (REQ-720).
     pub fn recurring_upsert(
         &mut self,
         input: RecurringRuleInput,
+        opened: Option<RecurringRuleInput>,
     ) -> Result<RecurringRuleDto, ApiError> {
         command("recurring_upsert", || {
             let existing = match &input.id {
                 Some(id) => Some(self.live_rule(id, "id")?),
                 None => None,
+            };
+            let input = match (&existing, &opened) {
+                (Some(rule), Some(opened)) if input == *opened => {
+                    return self.rule_dto(rule, &self.names()?);
+                }
+                (Some(rule), Some(opened)) => self.with_only_edits(rule, input, opened)?,
+                _ => input,
             };
             let mut fields = checked_fields(&input)?;
             if let Some(rule) = &existing {

@@ -288,8 +288,9 @@ fn recurring_list(core: State<'_, Core>) -> Result<Vec<RecurringRuleDto>, ApiErr
 fn recurring_upsert(
     core: State<'_, Core>,
     input: RecurringRuleInput,
+    opened: Option<RecurringRuleInput>,
 ) -> Result<RecurringRuleDto, ApiError> {
-    with_core_mut(&core, |app| app.recurring_upsert(input))
+    with_core_mut(&core, |app| app.recurring_upsert(input, opened))
 }
 
 #[tauri::command]
@@ -634,8 +635,12 @@ fn rule_list(core: State<'_, Core>) -> Result<Vec<RuleDto>, ApiError> {
 }
 
 #[tauri::command(async)]
-fn rule_save(core: State<'_, Core>, input: RuleInput) -> Result<RuleSaveDto, ApiError> {
-    with_core_mut(&core, |app| app.rule_save(input))
+fn rule_save(
+    core: State<'_, Core>,
+    input: RuleInput,
+    opened: Option<RuleInput>,
+) -> Result<RuleSaveDto, ApiError> {
+    with_core_mut(&core, |app| app.rule_save(input, opened))
 }
 
 #[tauri::command(async)]

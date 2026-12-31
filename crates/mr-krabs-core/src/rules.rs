@@ -13,6 +13,8 @@ use mrk_domain::{CategoryTree, normalize_name, rules};
 use mrk_money::Money;
 use mrk_store::{LabelAccountRow, ReviewRow, RuleActionRow, RuleConditionRow, RuleRow, Write};
 
+mod opened;
+
 use crate::FieldReason;
 use crate::api::{
     CategorySource, Locale, RuleActionDto, RuleActionInput, RuleConditionInput, RuleDto, RuleInput,
@@ -77,11 +79,30 @@ impl App {
     }
 
     /// Creates a rule, first in the order, or edits one in its place. With `reviewId`, the new
-    /// rule is used at once on that review.
-    pub fn rule_save(&mut self, input: RuleInput) -> Result<RuleSaveDto, ApiError> {
+    /// rule is used at once on that review. An edit form also sends the rule as it was when it
+    /// opened: only what differs is saved (REQ-720).
+    pub fn rule_save(
+        &mut self,
+        input: RuleInput,
+        opened: Option<RuleInput>,
+    ) -> Result<RuleSaveDto, ApiError> {
         command("rule_save", || {
             let book = self.rule_book()?;
             let old = input.id.as_deref().map(|id| book.find(id)).transpose()?;
+            let sent = input;
+            let input = match (old, &opened) {
+                (Some(old), Some(opened)) => {
+                    let rule = self.stored_rule_dto(old)?;
+                    if sent == *opened {
+                        return Ok(RuleSaveDto {
+                            rule,
+                            review_rows_changed: None,
+                        });
+                    }
+                    opened::with_only_edits(&sent, opened, rule)
+                }
+                _ => sent.clone(),
+            };
             let mut f = Fields::default();
             if old.is_some() && input.review_id.is_some() {
                 f.add("reviewId", FieldReason::NotAllowed);
@@ -103,7 +124,8 @@ impl App {
             if !is_same {
                 self.check_rule(&mut f, &book, &input)?;
             }
-            f.finish()?;
+            f.finish()
+                .map_err(|e| opened::in_the_forms_places(e, &input, &sent))?;
             let review = input
                 .review_id
                 .as_deref()
