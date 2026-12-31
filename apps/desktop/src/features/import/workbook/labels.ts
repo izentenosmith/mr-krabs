@@ -15,9 +15,9 @@ export type BookChange =
 /** A workbook whose page isn't done: Rust gives its review no rows yet. */
 export const isUnprepared = (batch: ImportBatchDto) => batch.kind === "workbook" && !batch.isPrepared;
 
-/** The accounts a row of the workbook can go to: live ones in its currency, without "Por cobrar", which keeps itself. */
+/** The accounts a row of the workbook can go to: live ones in its currency, fully shared with the user, without "Por cobrar", which keeps itself. */
 export const rowAccounts = (accounts: readonly AccountDto[], currency: string | undefined) =>
-  accounts.filter((a) => !a.isArchived && a.systemRole === null && a.currency === currency);
+  accounts.filter((a) => !a.isArchived && !a.ownerOnly && a.systemRole === null && a.currency === currency);
 
 /** A label is its name and its part of the sheet (DEC-511). */
 export const labelKey = ({ name, part }: Pick<ImportLabelDto, "name" | "part">) => JSON.stringify([name, part]);
@@ -53,19 +53,18 @@ export function losesChoices(book: ImportWorkbookDto, change: BookChange) {
   return change.field !== "categoryId" && !!kind && kind !== "skip";
 }
 
-/** What a label still needs, or names that was archived since; `null` with nothing. */
+/** What a label still needs, or names that can't be used since; `null` with nothing. */
 export function gapOf({ kind, categoryId, accountId }: ImportLabelDto, names: RuleNames): LabelField | null {
   if (kind === null) return "kind";
   if (kind === "skip") return null;
   return categoryId === null ? "categoryId" : archivedOf({ kind, categoryId, accountId }, names);
 }
-/** The first of its choices that was archived since. */
+/** The first of its choices that was archived since, or whose account stopped being fully shared. */
 export function archivedOf({ kind, categoryId, accountId }: Pick<ImportLabelDto, LabelField>, names: RuleNames): LabelField | null {
   if (kind === null || kind === "skip") return null;
   if (categoryId !== null && names.category(categoryId).archived) return "categoryId";
-  return isArchivedAccount(accountId, names) ? "accountId" : null;
+  return accountId !== null && (names.account(accountId).archived || names.account(accountId).ownerOnly) ? "accountId" : null;
 }
-export const isArchivedAccount = (id: string | null, names: RuleNames) => id !== null && names.account(id).archived;
 
 export const partName = (t: TFunction, part: ImportSheetPart | null) => t(`import.workbook.headings.${part ?? "depends_on_row"}`);
 

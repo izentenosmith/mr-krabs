@@ -17,7 +17,7 @@ import { focusPressed } from "@/lib/focusPressed";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
-import { archivedOf, controlOf, gapOf, isArchivedAccount, type LabelField, labelKey, labelNames, partName } from "./labels";
+import { archivedOf, controlOf, gapOf, type LabelField, labelKey, labelNames, partName } from "./labels";
 import type { BookChanges } from "./useBookChanges";
 
 const COLUMNS = "grid grid-cols-[minmax(9rem,1fr)_8rem_12rem_11rem] gap-3 px-2";
@@ -149,8 +149,9 @@ function LabelRow({
     const error = refused.get(controlOf(id, field));
     const refusal = error?.fields?.[`labels.0.${field}`];
     if (error && refusal !== "errors.field.archived") return fieldMessage(t, refusal) ?? t(answerCopyKey(error));
-    const isArchived = error || (field === "categoryId" ? categoryId !== null && names.category(categoryId).archived : field === "accountId" && isArchivedAccount(accountId, names));
-    return isArchived ? t("import.workbook.rows.archived") : undefined;
+    const chosen = field === "categoryId" && categoryId !== null ? names.category(categoryId) : field === "accountId" && accountId !== null ? names.account(accountId) : undefined;
+    if (!error && chosen?.ownerOnly) return t("errors.field.ownerOnly");
+    return error || chosen?.archived ? t("import.workbook.rows.archived") : undefined;
   };
   const isOnlyHere = kind !== "skip" && categoryId !== null && !label.isRemembered;
   /** What the three controls of the row have in common. */

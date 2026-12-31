@@ -8,13 +8,16 @@ import { accountsListQuery } from "@/features/accounts/queries";
 
 import { QueryNote } from "./QueryNote";
 
-/** The accounts a file can be of, those of one `currency` when it is given, and the chosen one while it is still live. */
-export function useFileAccounts(accountId: string, currency?: string) {
+/**
+ * The accounts a file can be of, those of one `currency` when it is given, and the chosen one while it is still live.
+ * A workbook's have to be fully shared with the user.
+ */
+export function useFileAccounts(accountId: string, currency?: string, isWorkbook = false) {
   const accounts = useQuery(accountsListQuery("combined"));
   // "Por cobrar" keeps itself; no file is of it.
   const offered = useMemo(
-    () => accounts.data?.filter(({ account }) => account.systemRole === null && (currency === undefined || account.currency === currency)) ?? [],
-    [accounts.data, currency],
+    () => accounts.data?.filter(({ account }) => account.systemRole === null && (currency === undefined || account.currency === currency) && !(isWorkbook && account.ownerOnly)) ?? [],
+    [accounts.data, currency, isWorkbook],
   );
   return {
     query: accounts,

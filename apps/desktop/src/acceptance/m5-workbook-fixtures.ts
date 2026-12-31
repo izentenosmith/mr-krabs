@@ -103,10 +103,12 @@ export const api = {
 };
 
 const accountOf = (id: string | null) => accounts.find((a) => a.account.id === id)?.account;
+/** Archived, not fully shared or not there any more. */
+const isClosed = (id: string | null) => id !== null && (!accountOf(id) || accountOf(id)!.isArchived || accountOf(id)!.ownerOnly === true);
 const categoryOf = (id: string | null | undefined) => tree.find((c) => c.id === id);
 const isTicked = () => book.months.some((m) => m.isIncluded && m.rowCount > 0);
 const missing = (l: Label) =>
-  l.rowCount > 0 && isTicked() && l.kind !== "skip" && (l.kind === null || !categoryOf(l.categoryId) || categoryOf(l.categoryId)!.isArchived || accountOf(l.accountId)?.isArchived === true);
+  l.rowCount > 0 && isTicked() && l.kind !== "skip" && (l.kind === null || !categoryOf(l.categoryId) || categoryOf(l.categoryId)!.isArchived || isClosed(l.accountId));
 
 /** Brings the batch and the labels up to date with what is kept, as every answer of Rust does. */
 export function settle(): ImportWorkbookDto {
@@ -158,6 +160,7 @@ function refusedLabel(l: ImportLabelInput): [field: string, reason: string] | nu
   if (l.accountId && l.accountId !== old.accountId) {
     const account = accountOf(l.accountId);
     if (!account || account.systemRole) return ["accountId", "notFound"];
+    if (account.ownerOnly) return ["accountId", "ownerOnly"];
     if (account.isArchived) return ["accountId", "archived"];
   }
   return null;

@@ -20,6 +20,7 @@ import { focusPressed } from "@/lib/focusPressed";
 
 import { useLockedWhileRunning, useRunningImport, workbookPath } from "../ImportProvider";
 import { inLine } from "../inLine";
+import { ownerOnlyText } from "../ownerOnly";
 import "../history";
 import { rowChangesKey, workbookQuery } from "../queries";
 import { ProgressBlock, StepAnnouncer } from "../ProgressBlock";
@@ -230,7 +231,8 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
       )}
       <StepAnnouncer step={isOwn ? running.shown?.step : undefined} />
       <AlreadyOpenNote batchId={batchId} />
-      {account?.isArchived && ready && <ErrorAlert>{t("import.workbook.archivedDefault", { account: inLine(account.name) })}</ErrorAlert>}
+      {ready && (!account || account.ownerOnly) && <ErrorAlert>{ownerOnlyText(t, "default", account?.name)}</ErrorAlert>}
+      {account?.isArchived && !account.ownerOnly && ready && <ErrorAlert>{t("import.workbook.archivedDefault", { account: inLine(account.name) })}</ErrorAlert>}
       {failure && <ErrorAlert>{t(answerCopyKey(failure))}</ErrorAlert>}
       <StaleNote queries={stale} id={`${id}-stale`} primary={primary} />
       <RetryArea isBusy={isRefreshing || review.isFetching} primary={primary}>

@@ -178,7 +178,7 @@ function sync(): ImportBatchDto {
   const count = (f: ImportFilter) => review.rows.filter(FITS[f]).length;
   const now = batch(ID, FILE, {
     counts: { unresolved: count("unresolved"), duplicates: count("duplicates"), transfers: count("transfers"), errors: count("errors"), all: count("all") },
-    canCommit: count("unresolved") === 0 && !review.batch.warnings?.some((w) => w.code === "account_archived"),
+    canCommit: count("unresolved") === 0 && !review.batch.warnings?.some((w) => w.code === "account_archived" || w.code === "account_owner_only"),
     transactionCount: review.rows.filter((r) => WRITTEN.includes(r.decision)).length,
     ...review.batch,
   });

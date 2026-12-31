@@ -15,6 +15,7 @@ import { fieldMessage } from "@/lib/api-errors";
 import { AccountField, useFileAccounts } from "../AccountField";
 import { useLockedWhileRunning, useRunningImport } from "../ImportProvider";
 import { inLine } from "../inLine";
+import { ownerOnlyText } from "../ownerOnly";
 import { refusalKey } from "../refusal";
 import { type Answers, type BookForm, type BookStep, given } from "./bookStep";
 import { HeadingsStep } from "./HeadingsStep";
@@ -139,13 +140,15 @@ function Steps({ step, onCancel }: { step: BookStep; onCancel: () => void }) {
 
   const isAgain = asks === "start" && replaces !== undefined;
   // That step doesn't ask for the account: it says what is wrong with it, and where it is changed.
-  const { names } = useRuleData();
-  const isArchived = step.refusal?.fields?.accountId === "errors.field.archived";
-  const accountName = inLine(names.account(batch?.accountId ?? "").name);
+  const { accounts } = useRuleData();
+  const refusedFor = step.refusal?.fields?.accountId;
+  const accountName = accounts.find((a) => a.id === batch?.accountId)?.name;
   const againErrors = useMemo<Errors>(() => {
     const { year, account, form } = errors;
-    return { year, form: form ?? (account && (isArchived ? t("import.workbook.archivedDefault", { account: accountName }) : account)) };
-  }, [errors, isArchived, accountName, t]);
+    if (form || !account) return { year, form };
+    if (refusedFor === "errors.field.ownerOnly") return { year, form: ownerOnlyText(t, "default", accountName) };
+    return { year, form: refusedFor === "errors.field.archived" ? t("import.workbook.archivedDefault", { account: inLine(accountName ?? "—") }) : account };
+  }, [errors, refusedFor, accountName, t]);
   const start = {
     form,
     errors,
@@ -281,7 +284,7 @@ function StartStep({ yearError, onErrors, onSubmit, ...props }: StartProps & { y
   const { t } = useTranslation();
   const { form, errors, set, actions, lock } = props;
   const base = useSettings();
-  const accounts = useFileAccounts(form.accountId, base.data?.baseCurrency);
+  const accounts = useFileAccounts(form.accountId, base.data?.baseCurrency, true);
   const noneId = useId();
   const submit = useRef<HTMLButtonElement>(null);
   // Back from the headings, Año too.

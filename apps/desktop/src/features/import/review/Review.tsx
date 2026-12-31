@@ -28,7 +28,7 @@ import { AccountDialog } from "./AccountDialog";
 import { CategoryDialog } from "./CategoryDialog";
 import { Filters, SelectionBar } from "./FilterBar";
 import { focusGuard, isFocusFree } from "./focusGuard";
-import { archivedNotice, Notices } from "./Notices";
+import { closedAccounts, closedNotice, Notices } from "./Notices";
 import { PrimaryButton } from "./PrimaryButton";
 import { nextUnresolved, refreshReview, unknownQuery } from "./queries";
 import { ReviewTable, type ReviewTableHandle, type RowAction, type Target } from "./ReviewTable";
@@ -81,7 +81,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
   const table = useRef<ReviewTableHandle>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const change = useRef<HTMLButtonElement>(null);
-  const seeArchived = useRef<HTMLButtonElement>(null);
+  const seeClosed = useRef<HTMLButtonElement>(null);
   const setCategory = useRef<HTMLButtonElement>(null);
   const shareButton = useRef<HTMLButtonElement>(null);
   const filters = useRef<HTMLDivElement>(null);
@@ -262,10 +262,10 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     setDialog(null);
   };
 
-  const archived = batch.warnings.filter((w) => w.code === "account_archived").flatMap((w) => w.accountIds);
-  const isArchived = archived.length > 0;
-  /** To the way out of an archived account: another one for the review, or its transfers. */
-  const focusArchived = () => (archived.includes(batch.accountId ?? "") ? change : seeArchived).current?.focus();
+  const closed = closedAccounts(batch);
+  const isClosed = closed.length > 0;
+  /** To the way out of an account that can't be used: another one for the review, or its rows. */
+  const focusClosed = () => (closed.some((c) => c.isOwn) ? change : seeClosed).current?.focus();
   const goToUnresolved = async () => {
     const mayMove = focusGuard();
     const isPending = (r: ImportRowDto) => r.decision === "pending";
@@ -306,7 +306,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
       setSelection(picked(filter));
       goTo(why.rowIds, "unresolved", mayMove);
     } else if (!mayMove()) return;
-    else if (isArchived) focusArchived();
+    else if (isClosed) focusClosed();
     else primary.current?.focus();
   }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each refusal
 
@@ -316,19 +316,19 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
   const book = useQuery({ ...workbookQuery(batchId), enabled: tellsAmounts });
   const stale = [review, query, unknowns, ...(tellsAmounts ? [book] : [])].filter((q) => q.isError && (q.data !== undefined || q === book) && !(q === query && query.isFetchNextPageError));
 
-  const ids = { stale: `${id}-stale`, left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account`, empty: `${id}-empty` };
+  const ids = { stale: `${id}-stale`, left: `${id}-left`, closed: `${id}-closed`, none: `${id}-none`, account: `${id}-account`, empty: `${id}-empty` };
   const { unresolved } = batch.counts;
   const isMissing = query.isError && query.data === undefined && isNotImplemented(query.error);
   // The last change of its page is still being saved: what is recorded is what that leaves.
   const waits = lock.locked || isBookChanging || isMissing || (!account && !isWorkbook) || review.isError; // Commit names the account it writes to
   /** No month ticked, or nothing to import in them: the workbook's page is the way out. */
   const isEmpty = isWorkbook && batch.counts.all === 0;
-  const isStopped = unresolved > 0 || isArchived || isEmpty || !batch.canCommit;
-  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, review.isError && ids.stale, !account && !isWorkbook && ids.account, isEmpty && ids.empty, unresolved > 0 && ids.left, ...archived.map((accountId) => archivedNotice(ids.archived, accountId))];
+  const isStopped = unresolved > 0 || isClosed || isEmpty || !batch.canCommit;
+  const reasons = [whileRunning["aria-describedby"], isMissing && ids.none, review.isError && ids.stale, !account && !isWorkbook && ids.account, isEmpty && ids.empty, unresolved > 0 && ids.left, ...closed.map((c) => closedNotice(ids.closed, c))];
   const press = () => {
     if (waits) return;
     if (unresolved > 0) void goToUnresolved();
-    else if (isArchived) focusArchived();
+    else if (isClosed) focusClosed();
     else if (isEmpty) change.current?.focus();
     else if (batch.canCommit) {
       focusPressed(primary.current!);
@@ -368,7 +368,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
       return (
         <p className="text-muted-foreground flex items-center gap-2 text-sm">
           {filter === "unresolved" && <Check aria-hidden className="size-4 shrink-0" />}
-          <span>{t(filter !== "unresolved" ? "import.review.emptyFilter" : isArchived ? "import.review.allResolvedBlocked" : "import.review.allResolved")}</span>
+          <span>{t(filter !== "unresolved" ? "import.review.emptyFilter" : isClosed ? "import.review.allResolvedBlocked" : "import.review.allResolved")}</span>
         </p>
       );
     return (
@@ -435,7 +435,10 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
       <QueryNote query={accountList} id={ids.account} primary={primary} />
       {refusal && (
         <ErrorAlert>
-          <p>{commitRefusalText(t, refusal)}</p>
+          <p>
+            {commitRefusalText(t, refusal)}
+            {refusal.type === "owner_only" && ` ${t("import.ownerOnly.refusedHelp")}`}
+          </p>
         </ErrorAlert>
       )}
       <StaleNote queries={stale} isBusy={tellsAmounts && book.isFetching} id={ids.stale} primary={primary} />
@@ -444,10 +447,10 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
         balances={book.data?.balances}
         isReadingBalances={book.isFetching}
         names={names}
-        archivedId={ids.archived}
+        closedId={ids.closed}
         isBusy={isSaving}
         lock={whileRunning}
-        seeArchived={seeArchived}
+        seeClosed={seeClosed}
         onSee={(rowIds) => {
           goTo(rowIds, "all", focusGuard());
           setSelection(picked("all", rowIds));

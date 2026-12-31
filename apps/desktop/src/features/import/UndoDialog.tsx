@@ -3,20 +3,23 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { TriangleAlert } from "lucide-react";
-import { api, ApiError, type ImportBatchDto, type ImportUndoDto, type ImportUndoInput, type ImportUndoPreviewDto } from "@mr-krabs/api-client";
+import { api, ApiError, type ImportBatchDto, type ImportUndoDto, type ImportUndoInput, type ImportUndoPreviewDto, type UndoBlockerDto } from "@mr-krabs/api-client";
 
+import { ErrorAlert } from "@/components/ErrorAlert";
 import { FormError } from "@/components/form/FormError";
 import { LoadError } from "@/components/LoadError";
 import { NotAvailable } from "@/components/NotAvailable";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
+import { useRuleData } from "@/features/rules/queries";
 import { usePeople } from "@/features/shell/bootstrap";
 import { LockedButton } from "@/components/LockedButton";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 
 import { inLine } from "./inLine";
+import { ownerOnlyOf, ownerOnlyText } from "./ownerOnly";
 import { importsKey } from "./queries";
 
 export interface UndoDialogProps {
@@ -37,6 +40,8 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onClosed, onLateE
   const { t } = useTranslation();
   const names = usePeriodNames();
   const title = useRef<HTMLHeadingElement>(null);
+  const { accounts } = useRuleData();
+  const nameOf = (accountId: string | null | undefined) => accounts.find((a) => a.id === accountId)?.name;
   const loaded = useQuery({
     queryKey: [...importsKey, "undo", batch.id],
     queryFn: () => api.import.undoPreview(batch.id),
@@ -49,6 +54,7 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onClosed, onLateE
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ApiError | null>(null);
   const preview = changed ?? loaded.data;
+  const ownerOnly = failure && ownerOnlyOf(failure);
   const isBlocked = !!preview && preview.blockers.length > 0;
 
   const isOpen = useRef(true);
@@ -106,9 +112,9 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onClosed, onLateE
           <p role="status" className="font-medium empty:hidden">
             {changed && t("import.undoing.changed")}
           </p>
-          {preview && (isBlocked ? <Blockers preview={preview} onLeave={() => close("cancelled")} /> : <Effects preview={preview} />)}
+          {preview && (isBlocked ? <Blockers preview={preview} nameOf={nameOf} onLeave={() => close("cancelled")} /> : <Effects preview={preview} />)}
         </div>
-        <FormError code={failure?.code} messageKey={failure ? answerCopyKey(failure) : undefined} />
+        {ownerOnly ? <ErrorAlert>{ownerOnlyText(t, "undo", nameOf(ownerOnly.accountId))}</ErrorAlert> : <FormError code={failure?.code} messageKey={failure ? answerCopyKey(failure) : undefined} />}
         <DialogFooter>
           {isBlocked ? (
             <Button variant="outline" onClick={() => close("cancelled")}>
@@ -169,22 +175,28 @@ function Warning({ children }: { children: ReactNode }) {
   );
 }
 
-function Blockers({ preview, onLeave }: { preview: ImportUndoPreviewDto; onLeave: () => void }) {
+type NameOf = (accountId: string | null | undefined) => string | undefined;
+
+function Blockers({ preview, nameOf, onLeave }: { preview: ImportUndoPreviewDto; nameOf: NameOf; onLeave: () => void }) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   // A hidden account is always the other member's (M7/DEC-713); `usePeople` lists me first.
   const partner = usePeople()?.members[1]?.displayName ?? "";
+  // What stops it is the account, so it is said once, not for each of its transactions.
+  const isRepeated = (b: UndoBlockerDto, at: number) => b.reason === "owner_only" && preview.blockers.findIndex((o) => o.reason === b.reason && o.accountId === b.accountId) < at;
   return (
     <>
       <p>{t("import.undoing.blocked")}</p>
       <ul className="flex list-disc flex-col gap-1 pl-5">
-        {preview.blockers.map((b) => {
+        {preview.blockers.filter((b, at) => !isRepeated(b, at)).map((b) => {
           const what = { description: inLine(b.description), date: names.dayShortYear(b.date) };
           return (
             <li key={`${b.entryId} ${b.reason}`}>
               <Link to="/transactions" search={{ entryId: b.entryId }} onClick={onLeave} className="underline underline-offset-4">
                 {b.reason === "reconciled"
                   ? t("import.undoing.reconciled", what)
+                  : b.reason === "owner_only"
+                    ? ownerOnlyText(t, "undo", nameOf(b.accountId))
                   : b.reason === "account_hidden"
                     ? t("import.undoing.accountHidden", { ...what, name: inLine(partner) })
                     : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}

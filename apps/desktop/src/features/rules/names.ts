@@ -6,6 +6,8 @@ import { parentOptions } from "@/features/categories/tree";
 export interface Named {
   name: string;
   archived: boolean;
+  /** An account that isn't fully shared with the user, or that this Mac doesn't have any more: a workbook doesn't take it. */
+  ownerOnly?: boolean;
 }
 
 export interface RuleNames {
@@ -15,7 +17,7 @@ export interface RuleNames {
 
 /** Names by id. A category under an archived one counts as archived, as in the pickers. */
 export function ruleNames(t: TFunction, accounts: AccountDto[], tree: CategoryNodeDto[]): RuleNames {
-  const byAccount = new Map(accounts.map((a) => [a.id, { name: a.name, archived: a.isArchived }]));
+  const byAccount = new Map(accounts.map((a) => [a.id, { name: a.name, archived: a.isArchived, ownerOnly: a.ownerOnly }]));
   const byCategory = new Map<string, Named>();
   const walk = (nodes: CategoryNodeDto[], above: boolean) => {
     for (const n of nodes) {
@@ -26,7 +28,7 @@ export function ruleNames(t: TFunction, accounts: AccountDto[], tree: CategoryNo
   };
   walk(tree, false);
   return {
-    account: (id) => byAccount.get(id) ?? { name: "—", archived: false },
+    account: (id) => byAccount.get(id) ?? { name: "—", archived: false, ownerOnly: byAccount.size > 0 },
     category: (id) => byCategory.get(id) ?? { name: t("tx.unknownCategory"), archived: false },
   };
 }

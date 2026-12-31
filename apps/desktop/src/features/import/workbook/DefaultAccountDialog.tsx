@@ -36,7 +36,7 @@ export function DefaultAccountDialog({
   const [error, setError] = useState<string>();
   const [failure, setFailure] = useState<Failure>();
   const [isSaving, setSaving] = useState(false);
-  const accounts = useFileAccounts(accountId, currency);
+  const accounts = useFileAccounts(accountId, currency, true);
   const refuse = (text: string) => {
     setError(text);
     form.current?.querySelector("select")?.focus();

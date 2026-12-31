@@ -143,8 +143,10 @@ function RowFields({
   const isRefund = isIncoming && spending.some((o) => o.value === form.categoryId);
   const later = laterCuota(row);
   const isUnusable = (field: FormField) => {
-    if (field === "accountId") return names.account(form.accountId).archived;
-    if (field === "ownAccountId") return names.account(form.ownAccountId ?? "").archived;
+    if (field === "accountId" || field === "ownAccountId") {
+      const chosen = names.account(form[field] ?? "");
+      return chosen.archived || (isWorkbook && chosen.ownerOnly === true);
+    }
     if (field === "categoryId") return names.category(form.categoryId).archived || (paysItem && isRefund);
     return field === "interestCategoryId" && names.category(form.interestCategoryId).archived;
   };
@@ -153,7 +155,11 @@ function RowFields({
     if (isSaving || lock.locked) return;
     setFormError(undefined);
     const missing = missingIn(row, form, isUnusable);
-    if (missing.length > 0) return refuse(Object.fromEntries(missing.map(([field, key]) => [field, field === "firstDueMonth" && later ? t("import.review.row.pickLaterDue", { n: later }) : t(key)])));
+    const said = ([field, key]: (typeof missing)[number]) => {
+      if (field === "firstDueMonth" && later) return t("import.review.row.pickLaterDue", { n: later });
+      return field === "ownAccountId" && form.ownAccountId && names.account(form.ownAccountId).ownerOnly ? t("errors.field.ownerOnly") : t(key);
+    };
+    if (missing.length > 0) return refuse(Object.fromEntries(missing.map((m) => [m[0], said(m)])));
     setProblems({});
     setSaving(goesOn ? "rowAndNext" : "row");
     try {
@@ -237,6 +243,7 @@ function RowFields({
             accountLabel={t(isPayment ? "import.review.row.payingAccount" : "import.review.row.otherAccount")}
             group={`${id}-side`}
             currency={account?.currency}
+            isWorkbook={isWorkbook}
             words={words}
             set={set}
           />

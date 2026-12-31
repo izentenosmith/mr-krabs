@@ -20,6 +20,7 @@ import {
 
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
+import { allAccountsQuery } from "@/features/rules/queries";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 import { leaveToast, undoToast } from "@/lib/undoToast";
 
@@ -27,6 +28,7 @@ import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { inLine } from "./inLine";
 import { useKeptStep } from "./keptStep";
+import { ownerOnlyOf, ownerOnlyText } from "./ownerOnly";
 import { importQuery, keepBatch, readAgain, refreshImports, refreshReviews, workbookQuery } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
@@ -71,7 +73,11 @@ interface Run {
 }
 
 /** Why Commit recorded nothing, for the review to say. */
-export type CommitRefusal = { type: "needs_review"; rowIds: string[] } | { type: "failed"; messageKey: string };
+export type CommitRefusal =
+  | { type: "needs_review"; rowIds: string[] }
+  | { type: "failed"; messageKey: string }
+  /** It would change an account that isn't fully shared with the user; its name, while this Mac has it. */
+  | { type: "owner_only"; account: string | undefined };
 
 /** What a review's page has to say of what it asked for, also when the user left it and came back. */
 export type ReviewRefusal = { batchId: string } & ({ of: "commit"; why: CommitRefusal } | { of: "account"; accountId: string; error: ApiError });
@@ -371,8 +377,15 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  /** Why, when an account isn't fully shared with the user. */
+  const ownerOnly = async (raw: unknown): Promise<CommitRefusal | null> => {
+    const refusal = ownerOnlyOf(raw);
+    if (!refusal) return null;
+    const accounts = await qc.fetchQuery({ ...allAccountsQuery, staleTime: 0, retry: false }).catch(() => []);
+    return { type: "owner_only", account: accounts.find((a) => a.account.id === refusal.accountId)?.account.name };
+  };
   /** Why it recorded nothing: `reopened`, its workbook's page needs the user again. `null` when it recorded it, or the review is gone. */
-  const refusalOfCommit = async (raw: unknown, { id, kind }: ImportBatchDto): Promise<CommitRefusal | "reopened" | null> => {
+  const refusalOfCommit = async (raw: unknown, { id, kind }: ImportBatchDto): Promise<CommitRefusal | { type: "reopened"; why: CommitRefusal } | null> => {
     if (ApiError.from(raw).code === "IMPORT_CANCELLED") {
       toast(t("import.cancelled"));
       return null;
@@ -387,9 +400,10 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       // Only its answer may have failed: the review says whether it was recorded.
       const now = await readAgain(qc, id);
       if (now.status === "staged") {
-        if (!isUnprepared(now)) return { type: "failed", messageKey: "import.review.failed" };
+        const why = await ownerOnly(raw);
+        if (!isUnprepared(now)) return why ?? { type: "failed", messageKey: "import.review.failed" };
         void qc.invalidateQueries(); // what it lost isn't known here
-        return "reopened";
+        return { type: "reopened", why: why ?? { type: "needs_review", rowIds: [] } };
       }
     } catch (again) {
       // Nobody knows whether it was: say only that something failed.
@@ -417,7 +431,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     });
     const answer = done?.result;
     if (!answer) return;
-    if (answer === "reopened") return void toast.error(t("import.review.nothingImported"));
+    if (answer.type === "reopened") return void toast.error(commitRefusalText(t, answer.why));
     if (answer.type === "committed") {
       const n = answer.batch.transactionCount;
       if (isOnIt()) void navigate({ to: IMPORT });
@@ -621,12 +635,11 @@ export function ImportProvider({ children }: { children: ReactNode }) {
 }
 
 /** What a review says when Commit recorded nothing. */
-export const commitRefusalText = (t: TFunction, refusal: CommitRefusal) =>
-  refusal.type === "failed"
-    ? t(refusal.messageKey as "import.review.failed")
-    : refusal.rowIds.length === 0
-      ? t("import.review.nothingImported")
-      : t("import.review.changed", { count: refusal.rowIds.length });
+export function commitRefusalText(t: TFunction, refusal: CommitRefusal) {
+  if (refusal.type === "failed") return t(refusal.messageKey as "import.review.failed");
+  if (refusal.type === "owner_only") return ownerOnlyText(t, "refused", refusal.account);
+  return refusal.rowIds.length === 0 ? t("import.review.nothingImported") : t("import.review.changed", { count: refusal.rowIds.length });
+}
 
 /** The element with the running step's name. */
 export const RUNNING_STEP_ID = "running-import-step";

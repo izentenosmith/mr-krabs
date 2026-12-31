@@ -2,7 +2,7 @@
 import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Info, TriangleAlert } from "lucide-react";
-import type { ImportBalanceDto, ImportBatchDto } from "@mr-krabs/api-client";
+import type { ImportBalanceDto, ImportBatchDto, ImportWarningDto } from "@mr-krabs/api-client";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 
 import { inLine } from "../inLine";
 import type { Lock } from "../ImportProvider";
+import { ownerOnlyText } from "../ownerOnly";
 
 const ICONS = { ok: Check, info: Info, warning: TriangleAlert } as const;
 
@@ -25,22 +26,36 @@ function Notice({ tone, isBusy, children, action }: { tone: keyof typeof ICONS; 
   );
 }
 
-/** The id of an archived account's notice, a reason the primary can't be used. */
-export const archivedNotice = (prefix: string, accountId: string) => `${prefix}-${accountId}`;
+/** An account that Commit waits for: archived, or not fully shared with the user. */
+interface Closed {
+  /** `undefined` when this Mac doesn't have it any more. */
+  accountId?: string;
+  /** The review's own, which isn't changed on the rows. */
+  isOwn: boolean;
+}
+const closedIn = ({ code, accountIds, rowIds }: ImportWarningDto, batch: ImportBatchDto): Closed[] => {
+  if (code !== "account_archived" && code !== "account_owner_only") return [];
+  if (accountIds.length === 0) return [{ isOwn: rowIds.length === 0 }];
+  return accountIds.map((accountId) => ({ accountId, isOwn: accountId === batch.accountId }));
+};
+export const closedAccounts = (batch: ImportBatchDto) => batch.warnings.flatMap((w) => closedIn(w, batch));
+
+/** The id of such an account's notice, a reason the primary can't be used. */
+export const closedNotice = (prefix: string, { accountId }: Closed) => `${prefix}-${accountId ?? "unnamed"}`;
 
 const archivedKey = (isOwn: boolean, isWorkbook: boolean) =>
   isOwn ? (isWorkbook ? "import.review.archivedBook" : "import.review.archived") : isWorkbook ? "import.review.archivedRows" : "import.review.archivedTransfers";
 
-/** What the user should know before importing (pages/importar.md); only an archived account stops them. */
+/** What the user should know before importing (pages/importar.md); only an account that can't be used stops them. */
 export function Notices({
   batch,
   balances,
   isReadingBalances,
   names,
-  archivedId,
+  closedId,
   isBusy,
   lock,
-  seeArchived,
+  seeClosed,
   onSee,
   onSeeBook,
 }: {
@@ -50,13 +65,13 @@ export function Notices({
   /** They are about to be others (R9 a). */
   isReadingBalances: boolean;
   names: RuleNames;
-  /** Of `archivedNotice`. */
-  archivedId: string;
+  /** Of `closedNotice`. */
+  closedId: string;
   /** A row is being changed: the closing balance is about to be another. */
   isBusy: boolean;
   lock: Lock;
-  /** "Ver" of the transfers to an archived account, their way out. */
-  seeArchived: Ref<HTMLButtonElement>;
+  /** "Ver" of the rows that go to an account that can't be used, their way out. */
+  seeClosed: Ref<HTMLButtonElement>;
   onSee: (rowIds: string[]) => void;
   /** Goes to the workbook's page. */
   onSeeBook: () => void;
@@ -123,12 +138,15 @@ export function Notices({
               </Notice>
             );
           case "account_archived":
-            return w.accountIds.map((accountId) => {
-              const isOwn = accountId === batch.accountId;
+          case "account_owner_only":
+            return closedIn(w, batch).map((closed) => {
+              const { accountId, isOwn } = closed;
               return (
-                <div key={accountId} role="alert" id={archivedNotice(archivedId, accountId)}>
-                  <Notice tone="warning" action={!isOwn && see(w.rowIds, seeArchived)}>
-                    {t(archivedKey(isOwn, isWorkbook), { account: account(accountId) })}
+                <div key={accountId ?? "unnamed"} role="alert" id={closedNotice(closedId, closed)}>
+                  <Notice tone="warning" action={!isOwn && see(w.rowIds, seeClosed)}>
+                    {w.code === "account_archived"
+                      ? t(archivedKey(isOwn, isWorkbook), { account: account(accountId) })
+                      : ownerOnlyText(t, isOwn ? "book" : "rows", accountId && names.account(accountId).name)}
                   </Notice>
                 </div>
               );

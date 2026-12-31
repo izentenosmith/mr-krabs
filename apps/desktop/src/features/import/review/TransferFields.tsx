@@ -19,6 +19,7 @@ export function TransferFields({
   accountLabel,
   group,
   currency,
+  isWorkbook,
   words,
   set,
 }: {
@@ -29,12 +30,13 @@ export function TransferFields({
   accountLabel: string;
   group: string;
   currency?: string;
+  isWorkbook: boolean;
   words: AnswerWords;
   set: (patch: Partial<RowForm>) => void;
 }) {
   const { t } = useTranslation();
   const people = usePeople();
-  const { offered } = useFileAccounts(form.accountId);
+  const { offered } = useFileAccounts(form.accountId, undefined, isWorkbook);
   const live = offered.filter((a) => a.account.currency === currency && a.account.id !== row.accountId);
   const chosen = live.find((a) => a.account.id === form.accountId)?.account;
   const isPartners = !!people && !!chosen?.ownerMemberId && chosen.ownerMemberId !== people.meId;
