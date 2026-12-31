@@ -195,14 +195,15 @@ impl App {
             row.category_id = row
                 .category_id
                 .filter(|id| categories.refusal(id).is_none());
+            // Of a workbook, whose lines always have a part, empty when it depends on the row.
             let label = match (&row.sheet_part, &row.source_category) {
                 (Some(part), Some(name)) => {
                     labels.get(&(row.batch_id.clone(), part.clone(), normalize_name(name)))
                 }
                 _ => None,
             };
-            // A label of the workbook that is not imported.
-            if label.is_some_and(|l| l.kind == "skip") {
+            // A label of the workbook that is not imported, or not said yet.
+            if label.is_some_and(|l| l.kind.as_deref().is_none_or(|k| k == "skip")) {
                 continue;
             }
             let account = row
@@ -213,7 +214,7 @@ impl App {
             let Some(account) = account.filter(|a| accounts.contains_key(a)) else {
                 continue;
             };
-            let is_savings = label.is_some_and(|l| l.kind == "savings");
+            let is_savings = label.is_some_and(|l| l.kind.as_deref() == Some("savings"));
             // One date that can't be read doesn't stop the other rows. It is not repeated: it may
             // come from the file.
             if let Ok(date) = row.txn_date.parse() {

@@ -145,7 +145,6 @@ impl App {
             edited_count: count(created.iter().filter(|t| edited.contains(t.id())).count())?,
             restored_count: count(restored.len())?,
             opening_balance_count: 0,
-            budget_count: 0,
             unpaid_recurring: UnpaidRecurringDto {
                 count: count(unpaid.len())?,
                 names: unpaid.iter().map(|i| i.rule.name.clone()).collect(),

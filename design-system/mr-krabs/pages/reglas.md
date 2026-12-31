@@ -248,7 +248,7 @@ one "Descripción contiene «{texto}»" condition for each text and the category
 | archived | Archivada | Archived |
 | archived rule | No se aplica hasta que la edites. | It isn't applied until you edit it. |
 | rule gone | Esa regla ya no existe. | That rule no longer exists. |
-| archived value | Está archivada; elige otra opción | It is archived; choose another option |
+| archived value | Está archivada; elige otra opción | It's archived; choose another option |
 | status values | Liquidado / Pendiente | Cleared / Pending |
 | apply installments | {n} compras en cuotas no se pueden cambiar. | {n} purchases in installments can't be changed. |
 | apply note / status | Nota: {antes} → {después} / Estado: {antes} → {después} | Note: {before} → {after} / Status: {before} → {after} |

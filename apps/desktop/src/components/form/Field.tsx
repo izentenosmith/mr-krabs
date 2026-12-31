@@ -52,10 +52,11 @@ export function Field({ label, error, hint, describedBy: line, children }: Field
 
 /**
  * A field's error line (MASTER §7.1), for a control Field does not wrap (a radio group). When the
- * control has focus as its error appears, no focus will come to read it: the line is an alert.
+ * control, or anything in the group `controlId` names, has focus as its error appears, no focus
+ * will come in to read it: the line is an alert.
  */
 export function FieldError({ id, controlId, children }: { id: string; controlId?: string; children: string }) {
-  const [isAlert] = useState(() => controlId !== undefined && document.activeElement?.id === controlId);
+  const [isAlert] = useState(() => controlId !== undefined && !!document.getElementById(controlId)?.contains(document.activeElement));
   return (
     <p id={id} role={isAlert ? "alert" : undefined} className="text-destructive flex items-center gap-1 text-xs">
       <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden />

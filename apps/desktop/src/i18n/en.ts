@@ -3,9 +3,6 @@ import type { esCL } from "./es-CL";
 type Messages<T> = { [K in keyof T]: T[K] extends string ? string : Messages<T[K]> };
 
 export const en: Messages<typeof esCL> = {
-  app: {
-    tagline: "Personal and household finances · local-first",
-  },
   lens: {
     label: "View",
     personal: "Mine",
@@ -128,7 +125,6 @@ export const en: Messages<typeof esCL> = {
     inText: "{{month}} {{year}}",
     shortWithYear: "{{month}} {{year}}",
     range: "{{from}} – {{to}}",
-    rangeInText: "{{from}} to {{to}}",
     dayShort: "{{month}} {{day}}",
     dayOfMonth: "{{month}} {{day}}",
     dayInText: "{{month}} {{day}}, {{year}}",
@@ -412,6 +408,8 @@ export const en: Messages<typeof esCL> = {
       sheetsMissing: "We couldn't find the twelve monthly sheets. Check that it is the household workbook.",
       daysUnreadable: "We couldn't read the workbook's days. Each month needs a row with the days 1, 2, 3… and a name on every row with amounts.",
       headingsChanged: "The workbook changed. Confirm the headings again.",
+      headingsMissing: "Say what is under each heading.",
+      yearEmpty: "The workbook has no data for that year.",
       oldExcel: "The file is from a very old version of Excel. Open it and save it as .xlsx.",
       notATable: "The file doesn't look like a list of transactions. Check that it's the right one.",
       noDates: "We couldn't read any date. Check the date column and its format.",
@@ -832,7 +830,6 @@ export const en: Messages<typeof esCL> = {
       editItem: "Edit…",
       deleteItem: "Delete…",
       empty: "No rules yet. Create one with “New rule” or find patterns in your transactions.",
-      refetchFailed: "We couldn't update the list.",
     },
     editor: {
       // M3 R1: a rule's split is weights (pages/recurring.md "Split rules").

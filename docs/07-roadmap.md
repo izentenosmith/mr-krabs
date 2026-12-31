@@ -25,7 +25,7 @@ gantt
 
 ## Status
 
-As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone.
+As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone.
 
 | Milestone | Status |
 |---|---|
@@ -34,13 +34,13 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
 | M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
-| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; the workbook's reader is built, and its commands and screens are to come |
+| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; the workbook is read and prepared by the commands, and recording it and its screens are to come |
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
 | M8 Sync network | In progress: two Macs can be paired and unpaired by commands; the app's key store, the sync loop and the screens are to come |
-| M9 Hardening and release | In progress: encrypted backup and restore, CSV export and the `.dmg` build merged |
-| Design alignment | In progress: the docs, the design system and the app are being made to agree |
+| M9 Hardening and release | In progress: encrypted backup and restore with a reminder, CSV export, the `.dmg` build, the translations and most of the accessibility pass are merged; encryption at rest is to come |
+| Design alignment | In progress: the docs, the design system and every page but Importar were brought into line and checked; the fixes from that check, Importar's own check and two checks by the owner are to come |
 
 `main` received M2, M3, M4, M9's backup and M5's merged slices on 2026-12-24 (#57). No version has been tagged yet.
 
@@ -117,8 +117,8 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
   - **Journey (#101):** `apps/devserver/src/journey_m3.rs` (`jrn200_m3_household_month_over_http_on_a_file_db`) runs a two-member November over HTTP on a file-backed database — rent 50/50, a 60/40 bill the partner paid, a fixed split, two 3-way splits with a friend, one attributed and one unshared expense → the partner owes 275.502; spending is 784.828 in Todo, 772.828 in Hogar and 390.665 in Mío; the settlement brings the balance to 0 without changing any spending; the friend's reimbursement closes their share; the same numbers after reopening the file.
 - **Follow-ups (open):**
   - Re-saving a percent rule unchanged after a member joins writes a 0 % share row; needs a design ruling (X-216).
-  - No page has an `h1`: the shared header uses `h2` (X-215). At 1024 px, Transacciones is wider than the window (X-217). A failed bootstrap refetch replaces the app with the error screen even when data is cached (X-207).
   - For M7: the visibility label written on split rows is not ADR-0016's rule, so the sender must derive it (X-209).
+  - Closed since: Transacciones fits the window at 1024 px (#157; X-217), a failed re-read keeps the app on screen (#159; X-207), and each page's title is its `h1` (#167; X-215).
 
 ### M4 · Credit cards & recurring ✅
 - Card accounts (limit, cycle, due day, national/international sections), installment plans + schedule, budget mode.
@@ -145,7 +145,8 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 - **Household workbook import** (FR-IM-06): bring the spreadsheet's history in through staging, without its planned budgets (DEC-559) or savings transfers (DEC-565).
 - Rules engine with one ordered list (stages stored, not shown; DEC-508) + "create rule" learning (FR-TX-10), local learned categorizer (FR-TX-12), learned-mappings screen (FR-IM-08). The Reglas page (rules, remembered categories, ignored suggestions; REQ-517) ✅
 - Synthetic fixtures generator (statements and a synthetic workbook).
-- The Importar page: choosing a CSV, Excel or PDF file, matching its columns beside a preview, a PDF's password and account, past and unfinished imports, saved formats and the undo dialog (REQ-515) ✅. A review opens but shows "Aún no disponible" until its own page lands.
+- The Importar page: choosing a CSV, Excel or PDF file, matching its columns beside a preview, a PDF's password and account, past and unfinished imports, saved formats and the undo dialog (REQ-515) ✅.
+- The review page of a bank file: its rows, transfers and unknown categories, up to recording it (U2) ✅
 - Refunds: worked out from the entry and shown as "Devolución", `+` in the normal text color, created and edited by hand (DEC-501; F1, closes X-30). ✅
 - **Not in M5:** reconciliation (its own item below, DEC-503), payees and tags in rules (DEC-503), a file whose amounts have no sign and whose own column says "Cargo" or "Abono" (DEC-501 has two ways of giving amounts), AI (M6), sync (M7).
 - **Done when:** a month is imported from a file, reviewed, committed and undone end to end through the devserver, with no movement counted twice and nothing written before the user confirms it.
@@ -157,8 +158,8 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
   - K1, staging and the review, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows`, `import_rows_update`, `import_rows_share`, `import_unknown_categories`, `import_category_resolve` and `import_discard`.
   - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); the review page shows them.
   - K2, Commit and undo, answers `import_commit`, `import_undo_preview` and `import_undo`. Undoing opening balances comes with W1.
-  - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Its commands, one more to list the headings among them, and recording and undoing it, come next.
-  - Not started: U4 and J1. Only the three `import_workbook_*` commands still answer `NOT_IMPLEMENTED`.
+  - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Then its commands: the headings, preparing the review and its page. Recording and undoing it come next.
+  - Not started: U4 and J1. Only `import_commit` of a workbook's review still answers `NOT_IMPLEMENTED`.
 
 ### Reconciliation (after M5, not scheduled)
 - FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).
@@ -179,18 +180,25 @@ As of 2026-12-28, on `dev`. Details and open follow-ups are under each milestone
 - Encrypted backups/restore, CSV export, optional SQLCipher at rest, Touch ID app lock.
 - Signed & notarized `.dmg` (needs an Apple Developer account — the only potential cost, **optional**: unsigned builds work locally), GitHub Releases for distribution (free).
 - es-CL / en translations, accessibility pass.
-- **Progress (2026-12-28):** started before M5–M8 because these parts don't depend on them.
+- **Progress (2026-12-30):** started before M5–M8 because these parts don't depend on them.
   - Merged: encrypted backup and restore from Ajustes → Respaldo (#88, [ADR-0017](adr/0017-backup-file-format.md)); refusing a restored database whose schema is not the app's (#109); "Exportar CSV…" in Transacciones (#112, [format](04-command-boundary.md#csv-export-m9)). ✅
   - Merged: the universal `.dmg` release build, ad-hoc signed until Developer ID secrets exist (#86, [ADR-0018](adr/0018-release-signing.md)). No tagged release has been run yet.
-  - Built (REQ-910): a notice when the last backup is over 30 days old, and its date in Ajustes → Respaldo.
-  - In progress on its branch: the translations pass (`feat/i18n-pass`).
-  - Not started: the accessibility pass; encryption at rest with Touch ID, which waits for M5's schema.
-  - Owner checks on a real Mac are still open: the app window and file picker, and a backup and restore round trip.
+  - Merged: a notice when the last backup is over 30 days old, and its date in Ajustes → Respaldo (REQ-910, #166); a fixed scrypt cost for backup passwords (#164). ✅
+  - Merged: the translations pass. The app checks its own copy in es-CL and en (REQ-907, #137), Respaldo says what a backup keeps of an import under review (#144), and percentages follow the active language (#149). ✅
+  - Merged, from the accessibility pass: axe tests on the pages and dialogs that had none (REQ-908, #165), and fixes for screen readers and the keyboard in the frame, forms, lists and grids (REQ-1010, #167, #168). Importar's own check is still to come.
+  - Not built: encryption at rest with Touch ID. Its engine's plan is approved, and it waits for M5's last migration.
+  - Owner checks on a real Mac are still open: the app window and file picker, a backup and restore round trip, and VoiceOver.
 
 ### Design alignment (alongside M5 and M9)
 Makes the docs, the [design system](../design-system/mr-krabs/MASTER.md) and the app agree.
-- Merged: the palette, aqua, celadon, rose and orchid on a white base (#113, [MASTER.md §2](../design-system/mr-krabs/MASTER.md#2-color)); the design system brought up to date with the owner's rulings (#133). ✅
-- Next: these docs, then the app: shared components, the sidebar, each page and its texts.
+- Merged: the palette, aqua, celadon, rose and orchid on a white base (#113, [MASTER.md §2](../design-system/mr-krabs/MASTER.md#2-color)); the design system brought up to date with the owner's rulings (#133); the docs and ADRs, with the code and the rulings (#134). ✅
+- Merged, in the app (between #135 and #168; the other numbers in that range are other milestones'):
+  - Shared pieces: buttons, dialogs, toasts, form controls and the report grid (#148). The sidebar stays in view, the open card is marked and ⌘N opens a new transaction (#152). ✅
+  - Pages that follow their specs: Presupuesto, Calendario and Categorías (#154); Resumen, Patrimonio, Tasas de cambio, Ajustes and the first screen (#155); Transacciones and its dialog (#157); card pages, Recurrentes, Liquidar cuentas and Reglas (#159). ✅
+  - Texts that match their copy tables (#162). ✅
+  - Accessibility: headings, focus and announcements of the frame and shared pieces (#167); forms, lists and grids for screen readers and the keyboard (#168). ✅
+  - Two faults found on the way: an archived "Por cobrar" comes back when its reimbursement is deleted (#135), and the app reads everything again when the day changes (#160). ✅
+- Next: the fixes from the final check of 2026-12-30; the same check for Importar, once M5's pages are in; and the owner's checks, with VoiceOver and in the Mac app.
 
 ## After v1
 Wanted, but not in v1 (Design/DEC-1013):
