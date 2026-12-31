@@ -1493,6 +1493,7 @@ export const esCL = {
       cantShare: "Solo se comparten gastos nuevos de una cuenta personal.",
       stopSharing: "Dejar de compartir",
       usualSplit: "Usar siempre para {{account}}",
+      usualNotFixed: "No se puede con montos fijos: cambian en cada movimiento.",
       payerByRow: "Según la cuenta de cada fila",
       sharedCount_one: "Compartido {{count, number}}.",
       sharedCount_other: "Compartidos {{count, number}}.",

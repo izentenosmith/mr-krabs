@@ -389,6 +389,24 @@ describe("C32: the usual split of an account", () => {
     expect("isUsual" in sent()).toBe(isUsual !== undefined);
   });
 
+  it.each([
+    ["es-CL", "Montos fijos", "No se puede con montos fijos: cambian en cada movimiento."],
+    ["en", "Fixed amounts", "Not with fixed amounts: they change with each transaction."],
+  ])("C63: with fixed amounts it says why, in %s", async (language, fixed, why) => {
+    onTestFinished(async () => void (await i18n.changeLanguage("es-CL")));
+    review([mine(9, "CINE", { split: both })], { hasUsualSplit: true });
+    const d = await shareOne();
+    await act(async () => void (await i18n.changeLanguage(language)));
+    const tick = d.getByRole("checkbox", { name: /^(Usar siempre para|Always use for) / });
+    expect(tick).not.toHaveAccessibleDescription();
+    fireEvent.click(mode(d, fixed));
+    expect(d.getByText(why)).toBeVisible();
+    expect(tick).toHaveAccessibleDescription(why);
+    fireEvent.click(d.getAllByRole("radio")[0]!);
+    expect(d.queryByText(why)).not.toBeInTheDocument();
+    expect(tick).not.toHaveAccessibleDescription();
+  });
+
   it("never with fixed amounts, a name just typed, or on stopping to share", async () => {
     review([mine(9, "CINE", { split: both })], { hasUsualSplit: true });
     let d = await shareOne();
@@ -408,6 +426,7 @@ describe("C32: the usual split of an account", () => {
     fireEvent.click(d.getByRole("button", { name: "Agregar a alguien" }));
     fireEvent.change(d.getByRole("combobox", { name: "Nombre" }), { target: { value: "Vecino Prueba" } });
     expect(usual(d)).not.toBeChecked();
+    expect(usual(d)).not.toHaveAccessibleDescription();
     fireEvent.click(d.getByRole("button", { name: "Dejar de compartir" }));
     await shared(2);
     expect("isUsual" in sent()).toBe(false);

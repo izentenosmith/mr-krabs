@@ -89,6 +89,7 @@ function ShareForm({
 }: ShareDialogProps & { members: MemberDto[]; participants: ParticipantDto[] }) {
   const { t } = useTranslation();
   const usualId = useId();
+  const fixedId = useId();
   const isForSeveral = rows.length > 1;
   const row = isForSeveral ? undefined : rows[0];
   const accountOf = (r: ImportRowDto | undefined) => accounts.find((a) => a.id === (r?.accountId ?? batch.accountId));
@@ -177,18 +178,26 @@ function ShareForm({
               membersOnly={rows.some(isPurchase)}
             />
             {accountName && (
-              <div className={cn("flex items-center gap-2 text-sm", !canBeUsual && "opacity-50")}>
-                <input
-                  id={usualId}
-                  type="checkbox"
-                  checked={isUsual && canBeUsual}
-                  aria-disabled={!canBeUsual || undefined}
-                  onChange={(e) => canBeUsual && !isSaving && setUsual(e.target.checked)}
-                  className="accent-primary size-4"
-                />
-                <label htmlFor={usualId} className="min-w-0 break-words">
-                  {t("import.review.usualSplit", { account: inLine(accountName) })}
-                </label>
+              <div className="flex flex-col gap-1.5">
+                <div className={cn("flex items-center gap-2 text-sm", !canBeUsual && "opacity-50")}>
+                  <input
+                    id={usualId}
+                    type="checkbox"
+                    checked={isUsual && canBeUsual}
+                    aria-disabled={!canBeUsual || undefined}
+                    aria-describedby={split.mode === "fixed" ? fixedId : undefined}
+                    onChange={(e) => canBeUsual && !isSaving && setUsual(e.target.checked)}
+                    className="accent-primary size-4"
+                  />
+                  <label htmlFor={usualId} className="min-w-0 break-words">
+                    {t("import.review.usualSplit", { account: inLine(accountName) })}
+                  </label>
+                </div>
+                {split.mode === "fixed" && (
+                  <p id={fixedId} className="text-muted-foreground text-xs">
+                    {t("import.review.usualNotFixed")}
+                  </p>
+                )}
               </div>
             )}
           </DialogBody>
