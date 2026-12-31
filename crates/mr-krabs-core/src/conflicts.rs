@@ -1,10 +1,11 @@
 //! The conflicts left by a sync (docs/05): an entry changed on both Macs, and what the user keeps.
 
+use mrk_domain::ensure_unlocked;
 use mrk_store::{EntryConflictRow, StoreError, Visibility};
 use mrk_sync::entry::EntryVersion;
 
 use crate::cards::INSTALLMENT_PURCHASE;
-use crate::support::command;
+use crate::support::{check_sum, command, domain_error};
 use crate::{ApiError, App, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +177,8 @@ impl App {
     ) -> Result<(), ApiError> {
         let id = &conflict.entry_id;
         let changed = |why: &str| ApiError::new(ErrorCode::Conflict, why);
+        // What a statement confirmed stays, as in an edit.
+        ensure_unlocked(&self.stored_entry(id)?.1).map_err(domain_error)?;
         for part in &conflict.lost.parts {
             if let Some(account) = &part.account_id
                 && !self
@@ -197,6 +200,10 @@ impl App {
             self.check_installment_restorable(id)?;
         } else {
             let (entry, legs) = self.stored_entry(id)?;
+            // One of this Mac from before the limit (F137).
+            for leg in &legs {
+                check_sum("amount", leg.posting.amount)?;
+            }
             self.ensure_writable(&entry, &legs)?;
         }
         self.ensure_balances(false)

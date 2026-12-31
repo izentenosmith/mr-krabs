@@ -1327,6 +1327,7 @@ impl Write<'_> {
 
         for (group, meeting, taken) in &met {
             if taken.is_held {
+                tracing::warn!("only the Mac with the account changes its money");
                 let after = group.rows.iter().flat_map(Row::stamps).map(|s| s.hlc).max();
                 self.hold_money(meeting, after.unwrap_or_default())?;
             }

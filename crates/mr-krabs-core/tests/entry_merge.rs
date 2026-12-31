@@ -745,6 +745,34 @@ fn a_version_that_cannot_be_written_today_is_refused_and_nothing_is_written() {
     }
 }
 
+/// What a statement confirmed isn't edited, and nothing over the limit is written (DEC-771), though
+/// this Mac had that version from before.
+#[test]
+fn a_version_is_not_used_over_a_reconciled_side_nor_over_the_limit() {
+    let (a, _b, entry) = with_a_money_conflict("reconciled");
+    assert_eq!(the_conflict(&a).cannot_use, None);
+    let account = account_of(&a, &entry);
+    a.exec(&format!(
+        "INSERT INTO reconciliation (id, account_id, statement_date, statement_balance_minor, \
+             status, hlc, hlc_device) VALUES ('r', '{account}', '2026-11-30', 0, 'balanced', 0, ''); \
+         UPDATE posting SET status = 'reconciled', reconciliation_id = 'r' \
+             WHERE entry_id = '{entry}' AND account_id = '{account}';"
+    ));
+    refuses_the_other(&a, CannotUse::Changed);
+
+    for (over, refusal) in [(0, None), (1, Some(CannotUse::Changed))] {
+        let (a, _b, _) = with_a_money_conflict(&format!("limit-{over}"));
+        let mut lost: Value =
+            serde_json::from_str(&a.text("SELECT lost_json FROM sync_conflict")).unwrap();
+        for part in lost["parts"].as_array_mut().unwrap() {
+            let sign = part["amount_minor"].as_i64().unwrap().signum();
+            part["amount_minor"] = json!(sign * (MAX_AMOUNT_MINOR + over));
+        }
+        a.exec(&format!("UPDATE sync_conflict SET lost_json = '{lost}'"));
+        assert_eq!(the_conflict(&a).cannot_use, refusal);
+    }
+}
+
 // ── What is no new conflict ──
 
 #[test]
@@ -1115,7 +1143,7 @@ fn info_log(thread: &str, f: impl FnOnce() + Send) -> String {
 
 #[test]
 fn a_conflict_is_logged_without_names_or_amounts() {
-    let mut errors = Vec::new();
+    let (mut errors, mut ids) = (Vec::new(), Vec::new());
     let log = info_log("conflict-info-capture", || {
         let (mut a, b) = couple("conflict-log");
         let account = a.account("RESERVADO cuenta", "shared_full");
@@ -1130,9 +1158,12 @@ fn a_conflict_is_logged_without_names_or_amounts() {
         // It is closed by now.
         let again = a.app.lock().unwrap().answer_conflict(&id, UseOther);
         errors.push(again.unwrap_err());
+        ids.extend([entry, id]);
     });
     assert_eq!(errors[0].code, ErrorCode::Conflict);
     assert!(log.contains("conflict"), "{log}");
+    // X-772.
+    assert!(ids.iter().all(|id| !log.contains(id)), "{log}");
     for text in errors.iter().map(|e| format!("{e} {e:?}")).chain([log]) {
         for secret in ["RESERVADO", "765432"] {
             assert!(!text.contains(secret), "{text}");

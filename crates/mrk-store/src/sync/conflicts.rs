@@ -130,7 +130,7 @@ impl<'p> Meeting<'p> {
     /// that is there may come from any copy, also after it lost here.
     pub(super) fn merge(&self, conn: &Connection, me: &str) -> SyncResult<Option<Taken>> {
         let Some(theirs) = &self.theirs else {
-            tracing::warn!(entry = self.entry, "a hidden part in another currency");
+            tracing::warn!("a hidden part in another currency");
             return Ok(None);
         };
         let mut logged = conn
@@ -146,7 +146,7 @@ impl<'p> Meeting<'p> {
                     .query_row(change, |r| r.get(0))
                     .map_err(StoreError::from)?;
                 if !is_logged {
-                    tracing::warn!(entry = self.entry, "a change that this Mac never made");
+                    tracing::warn!("a change that this Mac never made");
                     return Ok(None);
                 }
             }
@@ -358,7 +358,7 @@ impl Write<'_> {
                 ],
             )?;
         }
-        tracing::info!(entry, kind, "an entry changed on both Macs has a conflict");
+        tracing::info!(kind, "an entry changed on both Macs has a conflict");
         Ok(())
     }
 
