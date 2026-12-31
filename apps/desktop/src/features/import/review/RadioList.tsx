@@ -14,6 +14,7 @@ export function Group({ label, isLabelShown, error, isScrolled, children }: { la
         {label}
       </p>
       <div
+        id={`${id}-group`}
         role="radiogroup"
         aria-labelledby={id}
         aria-invalid={error ? true : undefined}
@@ -23,7 +24,7 @@ export function Group({ label, isLabelShown, error, isScrolled, children }: { la
       >
         {children}
       </div>
-      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      {error && <FieldError key={error} id={`${id}-error`} controlId={`${id}-group`}>{error}</FieldError>}
     </div>
   );
 }
