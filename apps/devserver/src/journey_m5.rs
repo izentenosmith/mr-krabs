@@ -122,7 +122,7 @@ async fn read_known(app: &Router, path: &str, account: &str, format: &Value) -> 
     input(app, "import_stage", stage).await
 }
 
-async fn rows(app: &Router, batch: &Value) -> Vec<Value> {
+pub async fn rows(app: &Router, batch: &Value) -> Vec<Value> {
     let all = json!({ "batchId": batch["id"], "filter": "all", "limit": 500 });
     let page = query(app, "import_rows", all).await;
     assert!(page["nextCursor"].is_null());
@@ -176,7 +176,7 @@ pub async fn commit(app: &Router, batch: &Value) -> Value {
 }
 
 /// Undoes an import as the dialog does, and gives how many transactions it said it would delete.
-async fn undo(app: &Router, batch: &Value) -> u64 {
+pub async fn undo(app: &Router, batch: &Value) -> u64 {
     let preview = post(app, "import_undo_preview", json!({ "id": batch["id"] })).await;
     assert_eq!(preview["blockers"], json!([]));
     let token = json!({ "batchId": batch["id"], "token": preview["token"] });
@@ -187,7 +187,7 @@ async fn undo(app: &Router, batch: &Value) -> u64 {
 }
 
 /// Everything the user sees of their money, by the command that gives it.
-async fn seen(app: &Router, cards: &[&str]) -> BTreeMap<String, Value> {
+pub async fn seen(app: &Router, cards: &[&str]) -> BTreeMap<String, Value> {
     let months = json!({ "from": "2026-08", "to": "2026-12", "view": "combined" });
     let mut seen = BTreeMap::new();
     for (command, asked) in [
@@ -215,7 +215,7 @@ async fn seen(app: &Router, cards: &[&str]) -> BTreeMap<String, Value> {
     seen
 }
 
-fn balance(seen: &BTreeMap<String, Value>, account: &str) -> i64 {
+pub fn balance(seen: &BTreeMap<String, Value>, account: &str) -> i64 {
     let accounts = list(&seen["account_list"]);
     let found = accounts.iter().find(|a| a["account"]["id"] == account);
     minor(&found.expect("an account")["balance"])
@@ -232,7 +232,7 @@ fn transaction<'a>(seen: &'a BTreeMap<String, Value>, id: &Value) -> &'a Value {
 }
 
 /// `[date, text, kind, category, amount]` of what an import added, by date.
-fn added(now: &BTreeMap<String, Value>, before: &BTreeMap<String, Value>) -> Vec<Value> {
+pub fn added(now: &BTreeMap<String, Value>, before: &BTreeMap<String, Value>) -> Vec<Value> {
     let mut new: Vec<&Value> = transactions(now)
         .iter()
         .filter(|t| transactions(before).iter().all(|b| b["id"] != t["id"]))
@@ -257,7 +257,7 @@ fn entry(date: &str, text: &str, kind: &str, category: Option<&str>, amount: i64
 }
 
 /// The amounts of categories in a report's rows, 0 for one that has none.
-fn by_category(rows: &Value, wanted: &[&str], amount: impl Fn(&Value) -> i64) -> Vec<i64> {
+pub fn by_category(rows: &Value, wanted: &[&str], amount: impl Fn(&Value) -> i64) -> Vec<i64> {
     let of = |key: &&str| {
         let id = json!(seed_id(key));
         let row = list(rows).iter().find(|r| r["category"]["id"] == id);

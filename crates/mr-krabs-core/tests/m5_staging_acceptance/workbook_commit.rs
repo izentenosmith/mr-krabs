@@ -223,6 +223,44 @@ fn workbook_ac33_commit_does_what_the_card_showed() {
     }
 }
 
+/// X-564: what the page counts is of the workbook, not of every open review. None of its rows are
+/// matched until its page is done, so they count at Commit.
+#[test]
+fn workbook_ac28_the_rows_of_another_open_review_are_not_counted() {
+    let mut env = Env::new("wb-28c");
+    let year = household_mixed(3);
+    let control = env.app.import_control();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    control.on_progress(move |p| {
+        if let Some(p) = p.filter(|p| json!(p.step) == "preparing") {
+            sink.lock().unwrap().push((p.done, p.total));
+        }
+    });
+    let preparing = || std::mem::take(&mut *heard.lock().unwrap());
+
+    // One open before it, and one after.
+    let other = "Fecha;Detalle;Monto\n01/11/2025;KIOSCO;-991\n02/11/2025;KIOSCO;-992\n";
+    env.stage_csv("antes.csv", "savings", other);
+    preparing();
+    let book = env.stage_workbook(&year);
+    let staged = preparing();
+    assert!(!staged.is_empty());
+    assert!(staged.iter().all(|p| *p == (0, Some(0))), "{staged:?}");
+
+    let changes = json!({ "labels": all_labels(), "isPrepared": true });
+    let book = env.update(&book, changes);
+    env.stage_csv("despues.csv", "card", other);
+    preparing();
+    env.record(&book["batch"]);
+    let committed = preparing();
+    let own = u32::try_from(coming(&year).len()).unwrap();
+    assert_eq!(committed.first(), Some(&(0, Some(own))));
+    assert!(committed.iter().any(|(done, _)| *done > 2), "{committed:?}");
+    let is_own = |(done, total): &(u32, Option<u32>)| *total == Some(own) && *done <= own;
+    assert!(committed.iter().all(is_own), "{committed:?}");
+}
+
 #[test]
 fn workbook_ac34_a_label_that_lost_its_target_opens_its_page_again() {
     let mut env = Env::new("wb-34");

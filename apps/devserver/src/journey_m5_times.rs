@@ -1,5 +1,5 @@
-//! REQ-519: a bank's file within DEC-505's times, as the user meets them: over HTTP, on a database
-//! file, with 20,000 transactions that an import recorded. One request at a time and nothing else
+//! REQ-519: a bank's file and the household's workbook within DEC-505's times, as the user meets
+//! them: over HTTP, on a database file, with 20,000 transactions that an import recorded. One request at a time and nothing else
 //! running. A time says nothing in a debug build, so it only counts with `--release`:
 //!
 //! `cargo test --release -p mrk-devserver journey_m5_times -- --nocapture`
@@ -8,10 +8,11 @@ use std::time::Instant;
 
 use axum::Router;
 use mr_krabs_core::seed::seed_id;
-use mrk_fixtures::sized;
+use mrk_fixtures::{household_year, sized};
 use serde_json::{Value, json};
 
 use crate::journey_m5::{commit, with_amount};
+use crate::journey_m5_workbook::{headings, open, stage};
 use crate::journey_support::{TempDir, create, input, list, onboard, post, query, serve_on, write};
 
 const FILTERS: [&str; 5] = ["unresolved", "duplicates", "transfers", "errors", "all"];
@@ -138,4 +139,59 @@ async fn req_519_a_bank_file_goes_in_and_comes_back_out_in_time() {
         missed.append(&mut clock.missed);
     }
     assert!(missed.is_empty(), "{missed:#?}");
+}
+
+/// The workbook has a few hundred rows, so its limits are those of 500.
+#[tokio::test]
+#[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
+async fn req_519_the_workbook_goes_in_and_comes_back_out_in_time() {
+    let dir = TempDir::new("req-519-workbook");
+    let app = serve_on(&dir.0.join("mrkrabs.sqlite"), "2027-01-04");
+    onboard(&app).await;
+    let account = |name: &str, kind: &str| json!({ "name": name, "kind": kind, "currency": "CLP" });
+    let bank = create(&app, "account_create", account("Corriente", "checking")).await;
+    // Away from what is recorded, so that every row is new.
+    let home = create(&app, "account_create", account("Hogar", "checking")).await;
+    let wallet = create(&app, "account_create", account("Efectivo", "cash")).await;
+    record_20_000(&app, &dir, &bank).await;
+    let year = household_year(1);
+    let path = write(&dir, "planilla.xlsx", &year.bytes);
+    let mut clock = Clock {
+        rows: year.rows.len(),
+        missed: Vec::new(),
+    };
+
+    let start = Instant::now();
+    input(&app, "import_detect", json!({ "path": path })).await;
+    let confirmed = headings(&app, &path).await;
+    clock.stop("list the headings", start, 1_000);
+
+    // From the file to its rows in the review: both steps in one limit.
+    let start = Instant::now();
+    let book = stage(&app, confirmed, &home).await;
+    let book = open(&app, &book, &wallet).await;
+    clock.stop("read and prepare", start, 1_000);
+    let batch = &book["batch"];
+    assert_eq!(batch["counts"]["all"], year.rows.len());
+
+    let id = json!({ "id": batch["id"] });
+    let start = Instant::now();
+    post(&app, "import_workbook_get", id.clone()).await;
+    query(&app, "import_rows", page(batch, "all")).await;
+    clock.stop("open the review", start, 1_000);
+
+    let start = Instant::now();
+    let done = commit(&app, batch).await;
+    clock.stop("commit", start, 2_000);
+    assert_eq!(done["createdCount"], year.rows.len());
+
+    let start = Instant::now();
+    let preview = post(&app, "import_undo_preview", id).await;
+    clock.stop("undo preview", start, 2_000);
+    let token = json!({ "batchId": batch["id"], "token": preview["token"] });
+    let start = Instant::now();
+    let answer = input(&app, "import_undo", token).await;
+    clock.stop("undo", start, 2_000);
+    assert_eq!(answer["type"], "undone");
+    assert!(clock.missed.is_empty(), "{:#?}", clock.missed);
 }

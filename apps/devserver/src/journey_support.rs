@@ -1,4 +1,4 @@
-//! What the journeys (JRN-1, JRN-2, JRN-3, JRN-200, JRN-500, JRN-502) share: a database file in a
+//! What the journeys (JRN-1, JRN-2, JRN-3, JRN-200, JRN-500 to JRN-502) share: a database file in a
 //! temp directory, the devserver as `main` builds it on that file, and `POST /api/invoke/<command>`
 //! over the router.
 
