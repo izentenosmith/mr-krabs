@@ -272,7 +272,9 @@ follow-up for the nexus.
 - **`VALIDATION`:** the input stays open with the typed text and has focus (it gets focus back
   after a blur commit), `aria-invalid`, `border-destructive`, and MASTER §7.2's cell error
   popover. Committing the same text again sends nothing and leaves the input, its error and
-  the popover as they are; editing the text clears the error and closes the popover.
+  the popover as they are; editing the text clears the error and closes the popover. Raising an archived
+  category's plan says "Está archivada; reactívala para subir su plan." / "It's archived; reactivate it to
+  raise its plan." *(approved, Design/DEC-1071)*.
 - **`NOT_IMPLEMENTED`:** the cell returns to its old value and MASTER §7.2's not-available
   toast shows; never `toast.error`.
 - **Any other error:** the cell returns to its old value and `toast.error` (MASTER §7.2).

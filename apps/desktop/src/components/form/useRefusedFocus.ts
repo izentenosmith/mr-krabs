@@ -37,7 +37,11 @@ export function useRefusedFocus(isSaving: boolean) {
     const field = element.current?.querySelector<HTMLElement>('[data-field] [aria-invalid="true"]');
     field?.focus();
     // Its message too, which focus alone may leave under the edge (pages/recurring.md, X-113).
-    field?.closest("[data-field]")?.scrollIntoView?.({ block: "nearest" });
+    const box = field?.closest("[data-field]");
+    box?.scrollIntoView?.({ block: "nearest" });
+    // The error is the last of its descriptions, and can show outside the field (`Field`'s `errorId`).
+    const message = document.getElementById(field?.getAttribute("aria-describedby")?.split(" ").at(-1) ?? "");
+    if (message && !box?.contains(message)) message.scrollIntoView?.({ block: "nearest" });
   }, [refusals, isSaving]);
 
   const refused = useCallback(() => {

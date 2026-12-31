@@ -106,6 +106,7 @@ export function SplitEditor(props: SplitEditorProps) {
       .map((selector) => el?.querySelector<HTMLElement>(selector))
       .find(Boolean);
     target?.focus();
+    el?.scrollIntoView?.({ block: "nearest" }); // the row's message too (MASTER §7.1)
     // Only a new refusal moves focus, not a row or value change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusError]);
@@ -181,7 +182,8 @@ export function SplitEditor(props: SplitEditorProps) {
         </p>
       )}
 
-      <div className={cn("grid gap-2", rows.length > ROWS_BEFORE_SCROLL && "max-h-64 overflow-y-auto")}>
+      {/* The padding, outside the height and given back by the margin, keeps their focus rings whole. */}
+      <div className={cn("grid gap-2", rows.length > ROWS_BEFORE_SCROLL && "-m-1 box-content max-h-64 scroll-py-3 overflow-y-auto p-1")}>
         {rows.map((r) => (
           <div
             key={r.key}
@@ -386,6 +388,10 @@ function ParticipantName({
   const typed = fold(row.name.trim());
   const matches = typed === "" || row.participantId ? [] : options.filter((p) => fold(p.name).includes(typed));
   const expanded = open && matches.length > 0;
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (expanded) list.current?.scrollIntoView?.({ block: "nearest" });
+  }, [expanded, matches.length]);
   const pick = (p: ParticipantDto) => {
     setOpen(false);
     setActive(-1);
@@ -429,6 +435,7 @@ function ParticipantName({
         className={controlClass}
       />
       <ul
+        ref={list}
         id={listId}
         role="listbox"
         aria-label={t("tx.split.name")}

@@ -135,7 +135,7 @@ export function DashboardPage() {
   // Data first: a failed refetch keeps what is on screen (F4) and says so above it (F49).
   const cashFlowAlert =
     cashFlow.isError && !cashFlowNotAvailable ? (
-      <LoadError error={cashFlow.error} onRetry={() => void cashFlow.refetch()} retryRef={retry} />
+      <LoadError focusTitle error={cashFlow.error} onRetry={() => void cashFlow.refetch()} retryRef={retry} />
     ) : null;
   const spendingNotAvailable = spending.isError && isNotImplemented(spending.error);
   const cashFlowHeading = (
@@ -230,7 +230,7 @@ export function DashboardPage() {
           )}
         </div>
         {spending.isError && !spendingNotAvailable && (
-          <LoadError error={spending.error} onRetry={() => void spending.refetch()} />
+          <LoadError focusTitle error={spending.error} onRetry={() => void spending.refetch()} />
         )}
         {spending.data ? (
           <>
