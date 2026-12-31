@@ -117,7 +117,7 @@ fn fails_late(path: &Path) -> io::Result<()> {
     }
     assert_eq!(
         fs::read(path).unwrap(),
-        [],
+        b"",
         "written before it was excluded"
     );
     let live = path.with_extension("");

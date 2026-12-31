@@ -1954,6 +1954,8 @@ isChecking: boolean; lastTry: LastTry | null } |
 { step: "ended"; why: PairingEnd };
 
 export type PairingEnd = "cancelled" | "cancelledThere" | "connectionLost" | "noAnswer" | "updateHere" | "updateThere" | "keyRefused" | 
+/**  This Mac has no security chip, so it can never pair. */
+"noChip" | 
 /**  The database can't be written, as with a full disk. */
 "notSavedHere" | "notSavedThere" | 
 /**  Both have the same device id: the data of one was copied from the other. */
