@@ -128,6 +128,7 @@ export function PaymentDialog({ people, accounts, prefill, watched, today, onOpe
   return (
     <Dialog open onOpenChange={(open) => busy || onOpenChange(open)}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         onCloseAutoFocus={onCloseAutoFocus}

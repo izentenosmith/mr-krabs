@@ -181,6 +181,7 @@ export function TxDialog(props: TxDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(next) => (next || !busy) && onOpenChange(next)}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         // Wide enough for the five type labels at 1024×700 (#30, DEC-115).

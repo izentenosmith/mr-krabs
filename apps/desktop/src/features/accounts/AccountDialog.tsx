@@ -85,7 +85,7 @@ export function AccountDialog({
   return (
     <Dialog open onOpenChange={(open) => (open || !busy) && onOpenChange(open)}>
       {/* Bounded to the window: the fields scroll between header and footer (cards.md Scrolling). */}
-      <DialogContent showCloseButton={false} className="flex max-h-[calc(100vh-4rem)] flex-col" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={busy} showCloseButton={false} className="flex max-h-[calc(100vh-4rem)] flex-col" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{edit ? t("accounts.editTitle") : t("accounts.new")}</DialogTitle>
           <DialogDescription>{t("accounts.dialogDescription")}</DialogDescription>

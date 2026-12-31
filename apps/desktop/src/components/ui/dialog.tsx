@@ -7,6 +7,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
+import { useSavingLock } from "@/components/ui/useSavingLock"
 
 function Dialog({
   ...props
@@ -51,27 +52,33 @@ function DialogOverlay({
 /**
  * MASTER §6: enters with motion, closes at once (DEC-1031). §7.4: bounded to the window. The fields go in
  * a `DialogBody`, which scrolls between the header and the footer; a form around it is
- * `flex min-h-0 flex-col gap-4`. Without one the whole dialog scrolls.
+ * `flex min-h-0 flex-col gap-4`. Without one the whole dialog scrolls. While `saving`, its fields can't be
+ * changed (§7.3 R4): every dialog with fields passes it.
  */
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  saving = false,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content> & {
+}: Omit<React.ComponentProps<typeof DialogPrimitive.Content>, "ref"> & {
   showCloseButton?: boolean
+  saving?: boolean
 }) {
   const { t } = useTranslation()
+  const lock = useSavingLock<HTMLDivElement>(saving)
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
       <DialogPrimitive.Content
+        ref={lock.ref}
         data-slot="dialog-content"
         className={cn(
           "fixed top-[50%] left-[50%] z-50 flex max-h-[calc(100vh-4rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col gap-4 not-has-[[data-slot=dialog-body]]:overflow-y-auto rounded-lg border bg-popover p-6 text-popover-foreground shadow-lg outline-none data-[state=open]:animate-pop-in sm:max-w-lg",
           className
         )}
         {...props}
+        {...lock.handlers}
       >
         {children}
         {showCloseButton && (
