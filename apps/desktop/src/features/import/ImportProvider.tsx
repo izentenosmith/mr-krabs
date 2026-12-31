@@ -87,6 +87,8 @@ interface RunningImport {
   batchId: string | null;
   /** That review is being recorded. */
   isCommitting: boolean;
+  /** The page the user was on before this one. */
+  previousPath: RefObject<string | null>;
   /** For the review's page, which takes it once it has said it. */
   refused: ReviewRefusal | null;
   takeRefused: () => void;
@@ -158,6 +160,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const at = useRef(path);
+  const previous = useRef<string | null>(null);
+  if (at.current !== path) previous.current = at.current;
   at.current = path;
 
   const [run, setRun] = useState<Run | null>(null);
@@ -525,6 +529,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     progress: stable,
     batchId: run?.batchId ?? null,
     isCommitting: run?.kind === "commit",
+    previousPath: previous,
     refused,
     takeRefused,
     committed,

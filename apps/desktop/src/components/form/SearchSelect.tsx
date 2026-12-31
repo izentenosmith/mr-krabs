@@ -34,7 +34,8 @@ const byLabel = (_id: string, search: string, [label = ""]: string[] = []) =>
 
 /**
  * Searchable select for long lists (MASTER §7.1): shadcn's combobox, a Popover + Command.
- * The trigger takes `Field`'s `id` and aria props, so the label names it.
+ * The trigger takes `Field`'s `id` and aria props, so the label names it. While it is `aria-disabled` it keeps
+ * focus and doesn't open (MASTER "Disabled with a reason").
  */
 export function SearchSelect({
   value,
@@ -47,6 +48,8 @@ export function SearchSelect({
   ...trigger
 }: SearchSelectProps) {
   const [open, setOpen] = useState(false);
+  const isLocked = trigger["aria-disabled"] === true || trigger["aria-disabled"] === "true";
+  if (isLocked && open) setOpen(false);
   const label = trigger["aria-label"];
   // The popover and its list have the trigger's name: its own, or its `Field` label's.
   const named = label ? { "aria-label": label } : { "aria-labelledby": trigger.id && fieldLabelId(trigger.id) };
@@ -68,14 +71,14 @@ export function SearchSelect({
   );
   const groups = [...new Set(options.flatMap((o) => o.group ?? []))];
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={(next) => setOpen(next && !isLocked)}>
       <PopoverTrigger asChild>
         <button
           type="button"
           role="combobox"
           aria-expanded={open}
           {...CUT_ROW}
-          className={cn(controlClass, "flex items-center justify-between gap-2 text-left", className)}
+          className={cn(controlClass, "flex items-center justify-between gap-2 text-left aria-disabled:opacity-50", className)}
           {...trigger}
         >
           <CutText className={cn(!selected && "text-muted-foreground")}>{selected?.label ?? placeholder}</CutText>

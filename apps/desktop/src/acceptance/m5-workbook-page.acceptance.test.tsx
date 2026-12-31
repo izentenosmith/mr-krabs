@@ -34,7 +34,7 @@ describe("C10: the page as it opens", () => {
     loadBook({ labels: [label("Arriendo"), loose("Feria"), label("Bencina")] });
     await openBook();
     expect(screen.getByRole("main")).toHaveTextContent(FILE);
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Filas de la planilla", "Meses", "Saldos"]);
+    expect(within(screen.getByRole("main")).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Filas de la planilla", "Meses", "Saldos"]);
     expectOrder("Feria", "Arriendo", "Bencina");
     expect((await actions()).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Cambiar cuenta…", "Cambiar encabezados…", "Cambiar año…", "Descartar…"]);
   });
@@ -602,6 +602,7 @@ describe("C21: a long list", () => {
     const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     loadBook({ labels: sixty });
     await openBook();
+    scroll.mockClear(); // opening a page starts it at the top
     const kinds = () => screen.getAllByRole("combobox", { name: /^Tipo de / });
     expect(kinds().length).toBeLessThan(60);
     const first = await pickTarget("Va a de Fila 1", "Salud");

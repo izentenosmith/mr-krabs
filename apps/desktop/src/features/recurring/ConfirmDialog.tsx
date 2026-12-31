@@ -13,6 +13,8 @@ export interface ConfirmDialogProps {
   cancelLabel: string;
   submitLabel: string;
   destructive?: boolean;
+  /** "alertdialog" when it interrupts what the user was doing with what they would lose. */
+  role?: "alertdialog";
   onCancel: () => void;
   /**
    * Resolves when the caller has handled the answer (it closes the dialog); rejects with an
@@ -33,6 +35,7 @@ export function ConfirmDialog({
   cancelLabel,
   submitLabel,
   destructive,
+  role,
   onCancel,
   onConfirm,
   onCloseAutoFocus,
@@ -55,6 +58,7 @@ export function ConfirmDialog({
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
       <DialogContent
+        {...(role && { role })}
         showCloseButton={false}
         onCloseAutoFocus={onCloseAutoFocus}
         onOpenAutoFocus={(e) => {
