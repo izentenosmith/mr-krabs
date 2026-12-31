@@ -936,6 +936,19 @@ fn parts(conn: &Connection, entry: &Row) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+/// A row and, of an entry, its parts, as they are here.
+fn whole(conn: &Connection, table: &Table, id: &str) -> Result<Vec<Row>> {
+    let Some(root) = read(conn, table, id)? else {
+        return Ok(Vec::new());
+    };
+    let mut rows = Vec::new();
+    if table.place == Place::Entry {
+        rows = parts(conn, &root)?;
+    }
+    rows.insert(0, root);
+    Ok(rows)
+}
+
 /// A row with the stamp of each field, without the columns that are never sent.
 fn read(conn: &Connection, table: &Table, id: &str) -> Result<Option<Row>> {
     let mut stmt = conn.prepare_cached(&format!("SELECT * FROM {} WHERE id = ?1", table.name))?;
@@ -1039,6 +1052,9 @@ fn text<'r>(row: &'r Row, field: &str) -> Option<&'r str> {
 
 /// A live entry or budget line with an amount over the limit (DEC-771): one from before there was a
 /// limit. It isn't sent, and the other Mac takes none. A deleted one adds nothing, so it goes.
+///
+/// Asked of rows as a database has them. Bytes may bring an amount, or say that it is deleted, with
+/// a stamp that loses to the one here.
 fn is_over_limit(rows: &[Row]) -> bool {
     let is_large = |r: &Row| {
         let amount = r.fields.get("amount_minor").map(|f| &f.value);
@@ -1106,11 +1122,6 @@ impl Write<'_> {
             .local_device_id()
             .ok_or(StoreError::NoLocalDevice)?;
         check_shape(conn, payload)?;
-        // Of the bytes alone, before anything here is looked at: near the edge of a balance the
-        // answer would tell how much a hidden account has.
-        if payload.groups.iter().any(|g| is_over_limit(&g.rows)) {
-            return Err(SyncError::Malformed);
-        }
         // Asked of every row before this Mac looks at its own: see `has_lost_changes`.
         let sent = self.store().last_sent(me)?;
         let mut stamps = payload.rows().flat_map(Row::stamps);
@@ -2080,8 +2091,12 @@ fn touches(group: &Group, changed: &HashSet<(&str, &str)>) -> bool {
     group.rows.iter().any(is_changed)
 }
 
-/// What changed is something this Mac's `member` may see, the categories still form a tree and none
-/// was merged into itself by way of others, and no account has two opening balances.
+/// What changed is something this Mac's `member` may see and holds no amount over the limit, the
+/// categories still form a tree and none was merged into itself by way of others, and no account has
+/// two opening balances.
+///
+/// The limit is judged here and nowhere else, before any balance is looked at: near the edge of one,
+/// the answer would tell how much a hidden account has.
 fn check_result(
     conn: &Connection,
     payload: &Payload,
@@ -2101,7 +2116,12 @@ fn check_result(
         if table.name == "external_participant" {
             continue;
         }
-        if member.is_some() && shared_rows(conn, table, id, member)?.is_none() {
+        let rows = if member.is_some() {
+            shared_rows(conn, table, id, member)?.ok_or(SyncError::Malformed)?
+        } else {
+            whole(conn, table, id)?
+        };
+        if is_over_limit(&rows) {
             return Err(SyncError::Malformed);
         }
     }

@@ -2214,6 +2214,83 @@ fn a_live_amount_over_the_limit_is_refused_and_a_deleted_one_is_taken() {
     }
 }
 
+/// F109. The bytes say that the entry is deleted, or how much it is, with a stamp that loses: what
+/// counts is what would be left here.
+#[test]
+fn a_field_that_loses_doesnt_let_an_amount_over_the_limit_in() {
+    let (a, mut b) = home("f109");
+    let theirs = b.account("De Beto", "shared_full");
+    let secret = a.account("SECRETA", "private");
+    let income = |account: &str, amount: &str| {
+        json!({ "type": "income", "accountId": account, "amount": clp(amount),
+            "categoryId": seed_id("income.salary"), "date": "2026-11-05", "description": "x" })
+    };
+    a.ok("tx_create", json!({ "input": income(&secret, "1000") }));
+    let entry = id(&b.ok("tx_create", json!({ "input": income(&theirs, "5") })));
+    b.budget("2026-11", &food(), "household", "50000");
+    let line = b.text("SELECT id FROM budget_line");
+    exchange(&a, &b);
+    let (paid, category) = (part(&b, &entry, "account"), part(&b, &entry, "category"));
+    b.tick();
+    b.ok(
+        "tx_update",
+        json!({ "id": entry, "input": income(&theirs, "7") }),
+    );
+    b.budget("2026-11", &food(), "household", "60000");
+
+    let mut answers = Vec::new();
+    for more in [None, Some("4000")] {
+        for amount in [MAX_AMOUNT_MINOR + 1, i64::MAX - 1000, i64::MAX - 999] {
+            let to = a.twin(&format!("f109-{}-{amount}", more.is_some()));
+            if let Some(more) = more {
+                to.ok("tx_create", json!({ "input": income(&secret, more) }));
+            }
+            let before = to.everything();
+            let (mut batch, late) = next(&b, &to);
+            let stamped = |value: Value| json!([value, late, b.device]);
+            let fields = &mut row(&mut batch, &paid)["fields"];
+            fields["account_id"] = stamped(json!(secret));
+            fields["amount_minor"] = stamped(json!(amount));
+            row(&mut batch, &category)["fields"]["amount_minor"] = stamped(json!(-amount));
+            row(&mut batch, &entry)["fields"]["deleted"] = json!([1]);
+            answers.push(heard(&to, &b, &batch));
+            assert_eq!(to.everything(), before);
+        }
+    }
+    let refused = vec![Err("refused".to_owned()); 6];
+    assert_eq!(answers, refused);
+
+    let answer = craft(&b, &a.twin("f109-budget"), |batch, late| {
+        let fields = &mut row(batch, &line)["fields"];
+        fields["amount_minor"] = json!([MAX_AMOUNT_MINOR + 1, late, b.device]);
+        fields["deleted"] = json!([1]);
+    });
+    assert_eq!(answer, Err(SyncError::Malformed));
+}
+
+/// F109. Deleted, it was taken. It doesn't come back to life with bytes that say less.
+#[test]
+fn a_deleted_amount_over_the_limit_is_not_restored() {
+    let (a, mut b) = home("f109-back");
+    let account = b.account("Corriente", "shared_full");
+    let entry = b.spend(&account, &food(), "1000", "pan");
+    let (paid, category) = (part(&b, &entry, "account"), part(&b, &entry, "category"));
+    let answer = craft(&b, &a, |batch, late| {
+        row(batch, &paid)["fields"]["amount_minor"][0] = json!(-MAX_AMOUNT_MINOR - 1);
+        row(batch, &category)["fields"]["amount_minor"][0] = json!(MAX_AMOUNT_MINOR + 1);
+        row(batch, &entry)["fields"]["deleted"] = json!([1, late, b.device]);
+    });
+    assert_eq!(answer.err(), None);
+    b.tick();
+    b.edit(&entry, json!({ "description": "feria" }));
+    let answer = craft(&b, &a, |batch, late| {
+        row(batch, &entry)["fields"]["deleted"] = json!([0, late, b.device]);
+    });
+    assert_eq!(answer, Err(SyncError::Malformed));
+    let deleted = format!("SELECT deleted FROM journal_entry WHERE id = '{entry}'");
+    assert_eq!(a.int(&deleted), 1);
+}
+
 /// The latest change of this Mac that it says it ever sent.
 fn last_sent(mac: &Mac) -> u64 {
     let sql = format!(
