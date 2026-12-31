@@ -47,7 +47,8 @@ struct Side {
     has_greeted: bool,
     /// Its batch has no answer yet.
     awaits: bool,
-    /// Its last word on what it sends: a batch, or that it can't go on, takes it back.
+    /// Its last word on what it sends: a batch takes it back, and so does saying
+    /// that it can't go on or isn't joining.
     has_nothing_more: bool,
     stopped_taking: bool,
     stopped_sending: bool,
@@ -84,7 +85,10 @@ impl Side {
                 !std::mem::replace(&mut self.stopped_sending, true) && !self.awaits
             }
             Frame::Closing(_) => true,
-            Frame::Word(word) => self.word.replace(*word).is_none(),
+            Frame::Word(word) => {
+                self.has_nothing_more &= *word == JoinWord::Staying;
+                self.word.replace(*word).is_none()
+            }
             Frame::Heard(word) => {
                 other.word == Some(*word) && !std::mem::replace(&mut self.has_heard, true)
             }
@@ -147,7 +151,8 @@ impl Talk {
     }
 
     /// Before sending `frame`, and noted before it can be answered. An error says not to send it:
-    /// it has ended, or `frame` would break the rules, and that ends it.
+    /// it has ended, or `frame` would break the rules, and that ends it. What waits is still given
+    /// by [`next`](Self::next).
     pub fn begin(&self, frame: &Frame) -> Result<(), End> {
         let mut state = lock(&self.state);
         if let Some(end) = state.end {
@@ -286,7 +291,8 @@ mod tests {
         assert!(!after(&done[1..]).is_up_to_date());
         assert!(after(&done).is_up_to_date());
         for is_ours in [true, false] {
-            for more in [BATCH, Frame::Stopped(Stop::Sending)] {
+            let leaving = Frame::Word(JoinWord::Leaving);
+            for more in [BATCH, Frame::Stopped(Stop::Sending), leaving] {
                 let talk = after(&[&done[..], &[(is_ours, more.clone())]].concat());
                 assert!(!talk.is_up_to_date(), "{is_ours} {more:?}");
             }
@@ -422,7 +428,7 @@ mod tests {
         let none: &[Frame] = &[];
         let greeted = &[HELLO][..];
         let sent = &[HELLO, BATCH][..];
-        let cases: [(&[Frame], &[Frame], Frame); 19] = [
+        let cases: [(&[Frame], &[Frame], Frame); 20] = [
             (greeted, &[HELLO], HELLO),
             (greeted, &[HELLO, BATCH], BATCH),
             (greeted, &[HELLO, BATCH], NothingMore),
@@ -432,6 +438,8 @@ mod tests {
             (greeted, &[HELLO, Stopped(Stop::Sending)], NothingMore),
             (greeted, &[Stopped(Stop::Taking)], Stopped(Stop::Taking)),
             (greeted, &[HELLO], Stopped(Stop::Taking)),
+            // It takes nothing, and may still send.
+            (greeted, &[Stopped(Stop::Taking), HELLO, BATCH], BATCH),
             (
                 greeted,
                 &[HELLO, Stopped(Stop::Sending)],
@@ -602,8 +610,6 @@ mod tests {
         may_not_send: bool,
         word: Option<JoinWord>,
         was_heard: bool,
-        /// It knows that the other isn't joining, and that is the end of it.
-        is_left: bool,
         end: Option<End>,
     }
 
@@ -667,8 +673,8 @@ mod tests {
                     self.say(Frame::Heard(word));
                     if word == JoinWord::Leaving {
                         self.say(Frame::Closing(Farewell::Unpaired));
-                        self.end = lock(&self.talk.state).end;
-                        self.is_left = true;
+                        // Told, it goes on taking what came before that.
+                        self.end = lock(&self.talk.state).end.filter(|end| *end == End::Closed);
                     }
                 }
                 Frame::Heard(word) => {
@@ -767,7 +773,8 @@ mod tests {
             let is_stopped = macs.iter().any(|mac| mac.is_stopped);
             for mac in &macs {
                 prop_assert_eq!(mac.talk.is_up_to_date(), !has_ended && !is_stopped);
-                prop_assert!(mac.word.is_none() || mac.was_heard || mac.is_left);
+                let has_closed = mac.end == Some(End::Closed);
+                prop_assert!(mac.word.is_none() || mac.was_heard || has_closed);
             }
         }
     }

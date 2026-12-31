@@ -141,14 +141,14 @@ Two paired Macs exchange these once the handshake is done. `mrk-net` has them (`
 
 Kinds 5 to 7 are pairing's and never come here.
 
-- **Up to date** is both having said "nothing more to send", with no batch in hand. A later batch takes it back, and so does "I can't go on sending".
+- **Up to date** is both having said "nothing more to send", with no batch in hand. A later batch takes it back, and so do "I can't go on sending" and "I'm not joining".
 - **A change that the other Mac may not see sends nothing at all**, so it can't tell that there was one.
 - **"Stopped" is for one direction** and lasts until the next connection, whatever changes meanwhile. The Mac closes such a connection after 15 minutes, to try again. The other direction goes on. It never says why, and its two values are as long as any other one-byte message.
 - **After "I'm not joining"** its sender says nothing but "heard" and "closing".
 - **What breaks the rules ends the connection**, with no word: a message over its limit, by the length it claims; an unknown kind or byte; one out of turn. So this Mac never keeps two equal ones waiting, whatever the other sends, nor more than one batch besides the one it is reading. Which Mac greets first is not judged: nothing depends on it.
 - **What this Mac may not say** isn't sent, and ends the connection too: it would be a fault here.
-- **The last message** has 1 s to be written, and waits 1 s at most for the other Mac to close. Closing at once could destroy it on its way. A slow network may lose it all the same, and then the other Mac only sees that the connection dropped.
-- **A word, or its "heard", that came before the end** is still seen to, but not from a Mac that broke the rules.
+- **The last message** waits for a ping being sent, is written, and waits for the other Mac to close, each for 1 s at most. Closing at once could destroy it on its way. A slow network may lose it all the same, and then the other Mac only sees that the connection dropped.
+- **A word, or its "heard", that came before the other Mac closed or the connection dropped** is still seen to. When this Mac ends it, or the other broke the rules, what waits is dropped.
 
 ## Sync protocol
 

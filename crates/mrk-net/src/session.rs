@@ -85,14 +85,10 @@ impl Link {
     /// Someone must be reading meanwhile. Fails only if the message could not be written.
     pub(crate) fn write_last(&self, message: &Message) -> Result<(), NetError> {
         let most = self.limits.farewell;
-        // Held until the end, so that no ping comes after it.
-        let _last_sent = self.in_time(most, || {
-            // A ping that is stuck lets go of it only when the time is over.
-            let last_sent = lock(&self.last_sent);
-            self.check_open()?;
-            self.write_records(message)?;
-            Ok(last_sent)
-        })?;
+        // Held until the end, so that no ping comes after it. One that is stuck lets go of it only
+        // when the connection ends.
+        let mut last_sent = self.in_time(most, || Ok(lock(&self.last_sent)))?;
+        self.write_within(most, &mut last_sent, message)?;
         // It fails only when the other Mac has closed it already.
         let _ = self.stream.shutdown(Shutdown::Write);
         drop(wait_while(&self.has_ended, &self.ended, most, |ended| {
@@ -114,11 +110,11 @@ impl Link {
         Ok(())
     }
 
-    /// Ends the connection if `write` takes longer.
+    /// Ends the connection if `work` takes longer.
     fn in_time<T>(
         &self,
         most: Duration,
-        write: impl FnOnce() -> Result<T, NetError>,
+        work: impl FnOnce() -> Result<T, NetError>,
     ) -> Result<T, NetError> {
         // Not the socket's own timeout, which macOS starts again whenever the peer takes a little.
         thread::scope(|scope| {
@@ -130,9 +126,9 @@ impl Link {
                 }
             });
             watching.map_err(NetError::no_thread)?;
-            let written = write();
+            let worked = work();
             drop(done);
-            written
+            worked
         })
     }
 
@@ -287,8 +283,9 @@ impl Sender {
     /// applied it. A frame over its cap is refused before any byte leaves, and the session goes
     /// on; any other error is its end.
     ///
-    /// [`Frame::Closing`] ends it: this takes [`Limits::farewell`] at most to write it and as long
-    /// again to wait for the other Mac to close, and closes. Keep reading meanwhile, so that what crosses it doesn't destroy it.
+    /// [`Frame::Closing`] ends it: this waits for a ping being sent, writes it, waits for the other
+    /// Mac to close, each for [`Limits::farewell`] at most, and closes. Keep
+    /// reading meanwhile, so that what crosses it doesn't destroy it.
     pub fn send(&mut self, frame: Frame) -> Result<(), NetError> {
         let link = &self.0.0;
         link.check_open()?;
@@ -421,6 +418,31 @@ pub(crate) mod tests {
         assert!(start.elapsed() < Duration::from_secs(3));
         assert_eq!(ended, Err(NetError::TimedOut));
         pinging.join().unwrap();
+    }
+
+    #[test]
+    fn the_last_message_has_its_whole_time_after_a_slow_ping() {
+        let limits = Limits {
+            farewell: Duration::from_millis(1_000),
+            ..Limits::default()
+        };
+        let (_listener, near, far) = pair(&limits);
+        let link = near.open.0.clone();
+        let (mut sender, mut receiver) = near.split();
+        let (_far_sender, mut far_receiver) = far.split();
+        let reading = thread::spawn(move || receiver.recv());
+        let ping = lock(&link.last_sent);
+        let writes = link.hold_sends();
+        let closing = Frame::Closing(crate::Farewell::Unpaired);
+        let last = closing.clone();
+        let sending = thread::spawn(move || sender.send(last));
+        thread::sleep(Duration::from_millis(600));
+        drop(ping);
+        thread::sleep(Duration::from_millis(600));
+        drop(writes);
+        assert_eq!(far_receiver.recv(), Ok(closing));
+        assert_eq!(sending.join().unwrap(), Ok(()));
+        assert!(reading.join().unwrap().is_err());
     }
 
     #[test]
