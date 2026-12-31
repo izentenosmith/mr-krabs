@@ -89,6 +89,7 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
   return (
     <Dialog open onOpenChange={(open) => busy || onOpenChange(open)}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         onCloseAutoFocus={onCloseAutoFocus}

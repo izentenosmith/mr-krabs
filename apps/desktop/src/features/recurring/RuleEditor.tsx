@@ -402,6 +402,7 @@ export function RuleEditor({
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         onCloseAutoFocus={onCloseAutoFocus}

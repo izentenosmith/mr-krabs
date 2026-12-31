@@ -894,7 +894,8 @@ these rules apply. R4's rule for a button that started a write holds on every pa
   drops focus). *(approved, M4/DEC-115)*: a control that cannot be made
   read-only natively (a radio group) ignores its change and arrow keys instead. *(approved,
   M4/DEC-115, from `TxDialog` #31 F42)*: a dialog whose write is in flight cannot be closed by Esc,
-  its overlay or "Cancelar". Other parts of the page stay usable.
+  its overlay or "Cancelar". Its fields can't be changed until the answer arrives *(approved, Design/DEC-1071)*.
+  Other parts of the page stay usable.
 - **R5 — One write of a kind at a time (categories.md "Saving", from M2/DEC-57).** categories.md
   rules that no rename starts on any row while one is in flight. *(approved, M4/DEC-115)*: on a page specified from M4 on, while one inline edit or row action is in flight,
   no other that sends **the same command** can start on that page (its triggers do nothing,

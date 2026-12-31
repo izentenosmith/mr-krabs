@@ -81,7 +81,7 @@ export function RateDialog({
   return (
     // A write in flight cannot be closed (MASTER §7.3 R4).
     <Dialog open onOpenChange={(open) => busy || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={busy} showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>
             {edit
