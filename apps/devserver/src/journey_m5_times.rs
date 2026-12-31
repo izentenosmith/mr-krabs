@@ -11,8 +11,8 @@ use mr_krabs_core::seed::seed_id;
 use mrk_fixtures::sized;
 use serde_json::{Value, json};
 
-use crate::journey_m5::{commit, create, input, list, onboard, query, with_amount, write};
-use crate::journey_support::{TempDir, post, serve_on};
+use crate::journey_m5::{commit, with_amount};
+use crate::journey_support::{TempDir, create, input, list, onboard, post, query, serve_on, write};
 
 const FILTERS: [&str; 5] = ["unresolved", "duplicates", "transfers", "errors", "all"];
 
@@ -116,6 +116,7 @@ async fn req_519_a_bank_file_goes_in_and_comes_back_out_in_time() {
             let start = Instant::now();
             let answer = input(&app, "import_rows_update", change).await;
             clock.stop(what, start, open);
+            println!("{what}: {} changed", answer["changed"]);
             assert_ne!(answer["changed"], 0, "{what}");
         }
 

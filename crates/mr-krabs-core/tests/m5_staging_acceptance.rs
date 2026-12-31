@@ -2223,6 +2223,10 @@ fn c16_the_rows_of_another_open_review_are_not_counted() {
     for steps in [staged, committed] {
         assert_eq!(steps.first(), Some(&(0, Some(3))));
         assert!(
+            steps.contains(&(2, Some(3))),
+            "it counts its own: {steps:?}"
+        );
+        assert!(
             steps
                 .iter()
                 .all(|(done, total)| *total == Some(3) && *done <= 3)

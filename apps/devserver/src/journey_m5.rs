@@ -23,7 +23,9 @@ use mrk_fixtures::{
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::{Value, json};
 
-use crate::journey_support::{TempDir, clp, minor, post, serve_on, str_of};
+use crate::journey_support::{
+    TempDir, clp, create, input, list, minor, onboard, post, query, serve_on, str_of, write,
+};
 
 /// November in `budget_matrix`.
 const NOV: usize = 10;
@@ -69,7 +71,7 @@ static WITH_CATEGORIES: StatementLayout = StatementLayout {
 
 // ───────────────────────────── what both journeys do ─────────────────────────────
 
-pub fn layout(name: &str) -> &'static StatementLayout {
+fn layout(name: &str) -> &'static StatementLayout {
     let found = layouts::STATEMENTS.iter().find(|(n, _)| *n == name);
     found.unwrap_or_else(|| panic!("no layout {name}")).1
 }
@@ -84,34 +86,6 @@ fn movement(date: &str, text: &str, amount: i64, balance: i64) -> Movement {
         installment: None,
         category: None,
     }
-}
-
-pub fn list(v: &Value) -> &Vec<Value> {
-    v.as_array().unwrap_or_else(|| panic!("no list: {v}"))
-}
-
-pub async fn input(app: &Router, command: &str, input: Value) -> Value {
-    post(app, command, json!({ "input": input })).await
-}
-
-pub async fn query(app: &Router, command: &str, query: Value) -> Value {
-    post(app, command, json!({ "query": query })).await
-}
-
-/// Creates what `command` creates, and gives its id.
-pub async fn create(app: &Router, command: &str, fields: Value) -> String {
-    str_of(&input(app, command, fields).await, "id").to_owned()
-}
-
-pub async fn onboard(app: &Router) {
-    let home = json!({ "name": "Casa", "myName": "Yo", "baseCurrency": "CLP" });
-    input(app, "household_create", home).await;
-}
-
-pub fn write(dir: &TempDir, name: &str, bytes: &[u8]) -> String {
-    let path = dir.0.join(name);
-    std::fs::write(&path, bytes).unwrap();
-    path.to_str().unwrap().to_owned()
 }
 
 /// What the user adds to the columns that the app found: where the amounts are, and their sign.
@@ -255,6 +229,31 @@ fn transactions(seen: &BTreeMap<String, Value>) -> &Vec<Value> {
 fn transaction<'a>(seen: &'a BTreeMap<String, Value>, id: &Value) -> &'a Value {
     let found = transactions(seen).iter().find(|t| t["id"] == *id);
     found.unwrap_or_else(|| panic!("no transaction {id}"))
+}
+
+/// `[date, text, kind, category, amount]` of what an import added, by date.
+fn added(now: &BTreeMap<String, Value>, before: &BTreeMap<String, Value>) -> Vec<Value> {
+    let mut new: Vec<&Value> = transactions(now)
+        .iter()
+        .filter(|t| transactions(before).iter().all(|b| b["id"] != t["id"]))
+        .collect();
+    new.sort_by_key(|t| t["date"].to_string());
+    new.iter()
+        .map(|t| {
+            json!([
+                t["date"],
+                t["description"],
+                t["kind"],
+                t["categoryId"],
+                minor(&t["amount"])
+            ])
+        })
+        .collect()
+}
+
+/// One of [`added`], as it is worked out by hand.
+fn entry(date: &str, text: &str, kind: &str, category: Option<&str>, amount: i64) -> Value {
+    json!([date, text, kind, category.map(seed_id), amount])
 }
 
 /// The amounts of categories in a report's rows, 0 for one that has none.
@@ -440,6 +439,66 @@ fn check_november(
     // Eight new ones from the checking account's nine lines, and the interest: the groceries and
     // the savings side of the transfer were there.
     assert_eq!(transactions(now).len(), transactions(before).len() + 9);
+    let pet = Some("expense.variable.household");
+    let tolls = Some("expense.transport.parking_tolls");
+    let dinner = Some("expense.food.restaurants");
+    let cinema = Some("expense.leisure.cinema");
+    let (salary, other) = (Some("income.salary"), Some("income.other"));
+    let expected = [
+        entry(
+            "2026-11-03",
+            "SUELDO EMPRESA FICTICIA",
+            "income",
+            salary,
+            1_200_000,
+        ),
+        // On the day that the checking account's file says: it was recorded first.
+        entry(
+            "2026-11-07",
+            "TRASPASO A AHORRO",
+            "transfer",
+            None,
+            -100_000,
+        ),
+        entry(
+            "2026-11-10",
+            "TIENDA PATITAS FELICES",
+            "expense",
+            pet,
+            -24_000,
+        ),
+        entry(
+            "2026-11-12",
+            "DEVOLUCION PATITAS FELICES",
+            "refund",
+            pet,
+            6_000,
+        ),
+        entry(
+            "2026-11-14",
+            "PEAJE AUTOPISTA FICTICIA 0412",
+            "expense",
+            tolls,
+            -9_990,
+        ),
+        entry(
+            "2026-11-20",
+            "PEAJE AUTOPISTA FICTICIA 0987",
+            "expense",
+            tolls,
+            -5_010,
+        ),
+        entry(
+            "2026-11-22",
+            "CENA RESTAURANTE INVENTADO",
+            "expense",
+            dinner,
+            -40_000,
+        ),
+        entry("2026-11-25", "CINE IMAGINARIO", "expense", cinema, -12_500),
+        entry("2026-11-30", "INTERESES GANADOS", "income", other, 1_250),
+    ];
+    assert_eq!(added(now, before), expected);
     let kept = transaction(now, &json!(by_hand));
     let mut cleared = transaction(before, &json!(by_hand)).clone();
     assert_eq!(cleared["status"], "pending");
@@ -592,6 +651,7 @@ async fn jrn_500_a_bank_month_goes_in_and_comes_back_out() {
 
     // ── 5. Undone, the later one first ──
     assert_eq!(undo(&app, &savings).await, 1);
+    assert_eq!(seen(&app, &[]).await, half);
     assert_eq!(undo(&app, &checking).await, 8);
     let undone = seen(&app, &[]).await;
     assert_ne!(undone, now);
@@ -785,6 +845,37 @@ async fn jrn_502_a_card_statement_goes_in_and_comes_back_out() {
     let now = seen(&app, &cards).await;
     // The subscription, the television, the trip, the second payment and the supermarket.
     assert_eq!(transactions(&now).len(), transactions(&before).len() + 5);
+    let streaming = Some("expense.subscriptions.streaming");
+    let home = Some("expense.variable.household");
+    let travel = Some("expense.leisure.travel");
+    let food = Some("expense.food.supermarket");
+    let expected = [
+        // On the day of the purchase, with every cuota that is left.
+        entry("2026-08-20", "VIAJE INVENTADO", "expense", travel, -180_000),
+        entry(
+            "2026-11-15",
+            "MUSICA FICTICIA",
+            "expense",
+            streaming,
+            -7_990,
+        ),
+        entry(
+            "2026-11-18",
+            "TELEVISOR IMAGINARIO",
+            "expense",
+            home,
+            -150_000,
+        ),
+        entry("2026-12-02", "MONTO CANCELADO", "transfer", None, -45_000),
+        entry(
+            "2026-12-05",
+            "SUPERMERCADO FICTICIO",
+            "expense",
+            food,
+            -60_000,
+        ),
+    ];
+    assert_eq!(added(&now, &before), expected);
     let summary = summary_of(&now);
     // 150.000 + 7.990 + 3 × 50.000 + 9 × 20.000 − 45.000 + 60.000.
     assert_eq!(minor(&summary["used"]), 502_990);
@@ -835,6 +926,7 @@ async fn jrn_502_a_card_statement_goes_in_and_comes_back_out() {
 
     // ── 6. Undone, the later one first ──
     assert_eq!(undo(&app, &payments).await, 0);
+    assert_eq!(seen(&app, &cards).await, now);
     assert_eq!(undo(&app, &bill).await, 5);
     assert_eq!(seen(&app, &cards).await, before);
 }
