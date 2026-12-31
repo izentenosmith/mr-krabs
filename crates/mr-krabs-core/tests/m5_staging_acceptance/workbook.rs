@@ -11,21 +11,21 @@ use pretty_assertions::{assert_eq, assert_ne};
 
 use super::*;
 
-const SALARY: &str = "Sueldo ficticio";
-const MARKET: &str = "Feria inventada";
-const OTHERS: &str = "Otros inventados";
-const FUND: &str = "Fondo ficticio";
+pub(super) const SALARY: &str = "Sueldo ficticio";
+pub(super) const MARKET: &str = "Feria inventada";
+pub(super) const OTHERS: &str = "Otros inventados";
+pub(super) const FUND: &str = "Fondo ficticio";
 const FILE: &str = "planilla.xlsx";
 
 fn salary() -> String {
     seed_id("income.salary")
 }
 
-fn heading_input(path: &str, answers: &Value) -> Value {
+pub(super) fn heading_input(path: &str, answers: &Value) -> Value {
     json!({ "input": { "path": path, "year": 2026, "answers": answers } })
 }
 
-fn label(name: &str, part: &str, kind: &str, category: Option<String>) -> Value {
+pub(super) fn label(name: &str, part: &str, kind: &str, category: Option<String>) -> Value {
     let mut label = json!({ "name": name, "part": part, "kind": kind });
     if let Some(id) = category {
         label["categoryId"] = json!(id);
@@ -34,7 +34,7 @@ fn label(name: &str, part: &str, kind: &str, category: Option<String>) -> Value 
 }
 
 /// Every label of the mixed year with its target.
-fn all_labels() -> Value {
+pub(super) fn all_labels() -> Value {
     json!([
         label(SALARY, "income", "income", Some(salary())),
         label(OTHERS, "income", "income", Some(salary())),
@@ -43,12 +43,12 @@ fn all_labels() -> Value {
     ])
 }
 
-fn find<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
+pub(super) fn find<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
     let found = list.as_array().unwrap().iter().find(|v| v[key] == value);
     found.unwrap_or_else(|| panic!("no {value}"))
 }
 
-fn label_of<'a>(book: &'a Value, name: &str, part: &str) -> &'a Value {
+pub(super) fn label_of<'a>(book: &'a Value, name: &str, part: &str) -> &'a Value {
     let labels = book["labels"].as_array().unwrap();
     let found = labels
         .iter()
@@ -56,12 +56,15 @@ fn label_of<'a>(book: &'a Value, name: &str, part: &str) -> &'a Value {
     found.unwrap_or_else(|| panic!("no label {name}"))
 }
 
-fn minor(money: &Value) -> i64 {
+pub(super) fn minor(money: &Value) -> i64 {
     text(&money["minor"]).parse().unwrap()
 }
 
 /// What the file adds to an account, savings left out.
-fn net(year: &HouseholdYear, is_wanted: impl Fn(&mrk_fixtures::HouseholdRow) -> bool) -> i64 {
+pub(super) fn net(
+    year: &HouseholdYear,
+    is_wanted: impl Fn(&mrk_fixtures::HouseholdRow) -> bool,
+) -> i64 {
     let rows = year.rows.iter().filter(|r| is_wanted(r));
     rows.map(|r| match r.part {
         mrk_fixtures::Part::Income => r.amount_minor,
@@ -73,7 +76,7 @@ fn net(year: &HouseholdYear, is_wanted: impl Fn(&mrk_fixtures::HouseholdRow) -> 
 
 impl Env {
     /// What `import_workbook_stage` takes, each heading answered as the file means it.
-    fn workbook_input(&mut self, year: &HouseholdYear) -> Value {
+    pub(super) fn workbook_input(&mut self, year: &HouseholdYear) -> Value {
         let path = self.write(FILE, &year.bytes);
         let list = self.ok("import_workbook_headings", heading_input(&path, &json!([])));
         let answers = array(&list["headings"]).into_iter().map(|h| {
@@ -84,11 +87,11 @@ impl Env {
         json!({ "path": path, "year": 2026, "accountId": self.accounts["checking"],
             "answers": answers.collect::<Vec<_>>(), "fingerprint": list["fingerprint"] })
     }
-    fn stage_workbook(&mut self, year: &HouseholdYear) -> Value {
+    pub(super) fn stage_workbook(&mut self, year: &HouseholdYear) -> Value {
         let input = self.workbook_input(year);
         self.ok("import_workbook_stage", json!({ "input": input }))
     }
-    fn update(&mut self, book: &Value, mut changes: Value) -> Value {
+    pub(super) fn update(&mut self, book: &Value, mut changes: Value) -> Value {
         changes["batchId"] = book["batch"]["id"].clone();
         self.ok("import_workbook_update", json!({ "input": changes }))
     }
@@ -97,16 +100,16 @@ impl Env {
         self.refused("import_workbook_update", json!({ "input": changes }))
     }
     /// The mixed year with every label placed and its review opened.
-    fn opened(&mut self, year: &HouseholdYear) -> Value {
+    pub(super) fn opened(&mut self, year: &HouseholdYear) -> Value {
         let book = self.stage_workbook(year);
         self.update(&book, json!({ "labels": all_labels(), "isPrepared": true }))
     }
-    fn patch(&mut self, book: &Value, row: &Value, patch: Value) -> Value {
+    pub(super) fn patch(&mut self, book: &Value, row: &Value, patch: Value) -> Value {
         let input = json!({ "batchId": book["batch"]["id"], "patch": patch,
             "rows": { "type": "ids", "ids": [row["id"]] } });
         self.ok("import_rows_update", json!({ "input": input }))
     }
-    /// What an earlier workbook's import will leave (PR 3 writes it).
+    /// What an earlier workbook's import leaves.
     fn remember(&self, name: &str, part: &str, category: &str) {
         self.sql(&format!(
             "INSERT INTO import_profile
@@ -118,18 +121,18 @@ impl Env {
         ));
     }
     /// The row of a review with this line.
-    fn line(&mut self, book: &Value, row: &Value) -> Value {
+    pub(super) fn line(&mut self, book: &Value, row: &Value) -> Value {
         let rows = self.rows(&book["batch"]);
         let found = rows.into_iter().find(|r| r["line"] == row["line"]);
         found.expect("the row is in the review")
     }
     /// One number of the database.
-    fn count(&self, sql: &str) -> usize {
+    pub(super) fn count(&self, sql: &str) -> usize {
         self.lines(&format!("SELECT CAST(({sql}) AS TEXT)"))[0]
             .parse()
             .unwrap()
     }
-    fn has_text(&self, wanted: &str) -> bool {
+    pub(super) fn has_text(&self, wanted: &str) -> bool {
         let files = ["mrkrabs.sqlite", "mrkrabs.sqlite-wal"].map(|f| self.dir.join(f));
         let mut contents = files.iter().filter_map(|f| std::fs::read(f).ok());
         contents.any(|bytes| {
@@ -767,15 +770,6 @@ fn workbook_ac28_a_review_that_goes_leaves_no_text() {
 }
 
 #[test]
-fn workbook_ac29_commit_waits_for_its_own_slice() {
-    let mut env = Env::new("wb-29");
-    let book = env.opened(&household_mixed(3));
-    let id = json!({ "id": book["batch"]["id"] });
-    let error = env.refused("import_commit", id);
-    assert_eq!(error.code, ErrorCode::NotImplemented);
-}
-
-#[test]
 fn workbook_ac49_the_headings_are_listed_and_nothing_is_kept() {
     let mut env = Env::new("wb-49");
     let year = household_year(3);
@@ -1367,7 +1361,7 @@ fn workbook_ac27_the_account_of_one_row_cannot_become_something_else() {
 
 impl Env {
     /// The opening balance of an account before and after the import, and its balance today.
-    fn saldos(&mut self, book: &Value, account: &str) -> Option<[i64; 3]> {
+    pub(super) fn saldos(&mut self, book: &Value, account: &str) -> Option<[i64; 3]> {
         let id = json!({ "id": book["batch"]["id"] });
         let page = self.ok("import_workbook_get", id);
         let balances = array(&page["balances"]).into_iter();

@@ -97,7 +97,7 @@ pub const COMMANDS: &[&str] = &[
     "backup_status",
     // M9 (DEC-902 Q5, REQ-906)
     "tx_export_csv",
-    // M5 (REQ-500): NOT_IMPLEMENTED until each slice lands, except the last two.
+    // M5 (REQ-500)
     "import_detect",
     "import_preview",
     "import_profile_list",

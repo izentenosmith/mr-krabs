@@ -4,7 +4,7 @@
 > ruled by DEC-501 to DEC-505 and DEC-508 to DEC-514; a detail no earlier ruling settled is marked *(DEC-513)*. Builders: U1
 > (Importar, column matching, undo) and U2 (the review). The workbook's own screen is
 > [importar-planilla.md](importar-planilla.md); rules are [reglas.md](reglas.md).
-> A workbook's budgets and savings transfers are not part of M5 (DEC-559, DEC-565): what this page still says of them comes out when the workbook's commands are built.
+> A workbook's budgets and savings transfers are not part of M5 (DEC-559, DEC-565).
 
 Overrides and extends [MASTER.md](../MASTER.md). FR-IM-01, FR-IM-03, FR-IM-05, FR-IM-07, FR-TX-07.
 Data (C0's names): `import_detect`, `import_preview`, `import_profile_list`, `import_profile_save`,
@@ -1088,7 +1088,7 @@ arrows, "Guardar y ver la siguiente" until none is left → focus is on the prim
 - **Sharing:** cancelled, its opener; if the menu opened it, the row. Saved: the same row (R6).
 - **Commit:** the primary keeps focus, `aria-disabled` + `aria-busy` (R4). `committed`: the new row's "Deshacer…"
   in Importar, once the list shows it (R6; overrides R13, because the row is the result). `needs_review`: the first row that went back;
-  when only budgets changed, the alert's "Ver planilla"; when only an account was archived, that notice's way out.
+  when only an account was archived, that notice's way out.
   Any other error: the primary.
 - "Regla" and the links of a blocked undo navigate: R13, or `transactions.md`'s override for `entryId`.
 - "Cambiar" (account): cancelled, its button; done, the review's title.

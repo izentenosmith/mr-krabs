@@ -1,7 +1,7 @@
 //! Changing the rows of a review (docs/06, REQ-511). A row takes the whole change or stays as it
 //! was; then every open review is matched again. Nothing here writes to the ledger.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mrk_domain::card::INSTALLMENTS;
 use mrk_domain::recurring::Date;
@@ -29,10 +29,21 @@ const MEMO_MAX: usize = 2_000;
 /// A review while its rows change.
 pub(crate) struct OpenReview {
     pub batch: ImportBatchRow,
-    /// Each row of a workbook can have another: `Places::account_of`.
+    /// Each row of a workbook can have another: [`OpenReview::account_of`].
     pub default_account: AccountRow,
+    pub accounts: BTreeMap<String, AccountRow>,
     pub rows: Vec<ImportRowRow>,
     pub context: Context,
+}
+
+impl OpenReview {
+    /// The account that a row goes to.
+    pub(crate) fn account_of(&self, row: &ImportRowRow) -> Result<&AccountRow, ApiError> {
+        let account = self.context.places.account_of(row);
+        account
+            .and_then(|id| self.accounts.get(id))
+            .ok_or_else(|| ApiError::internal("a row of no account"))
+    }
 }
 
 /// What the user sends, checked as far as it can be without a row. `None` = left as it is.
@@ -101,12 +112,13 @@ pub(crate) fn refused(field: &str, reason: FieldReason) -> ApiError {
 impl App {
     pub(crate) fn review_to_change(&self, id: &str) -> Result<OpenReview, ApiError> {
         let batch = self.open_review(id)?;
-        let account = batch.account_id.as_deref();
-        let account = account.map(|id| self.store.account(id)).transpose()?;
-        let account = account.flatten();
+        let accounts = self.accounts_by_id()?;
+        let account = batch.account_id.as_ref().and_then(|id| accounts.get(id));
+        let account = account.cloned();
         let (rows, context) = self.rows_in_context(&batch)?;
         Ok(OpenReview {
             default_account: account.ok_or_else(|| ApiError::internal("a review of no account"))?,
+            accounts,
             batch,
             rows,
             context,
