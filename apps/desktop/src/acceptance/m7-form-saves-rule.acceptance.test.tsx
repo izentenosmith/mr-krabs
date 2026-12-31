@@ -75,3 +75,17 @@ it("criterion 22: a refused condition the form isn't showing is said by the gene
   expect(d.getByLabelText("Nombre")).toHaveValue("Compras");
   expectSavedAsOpened();
 });
+
+it("saved again after its fields were locked and the save refused, it goes whole and with what it opened with", async () => {
+  let refuse!: (error: ApiError) => void;
+  api.rule.save.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+  const d = await renameWhileItChanges();
+  expect(d.getByLabelText("Nombre")).toHaveAttribute("readonly");
+  expectSavedAsOpened();
+  await act(async () => refuse(new ApiError("INTERNAL", "x")));
+  await waitFor(() => expect(d.getByLabelText("Nombre")).not.toHaveAttribute("readonly"));
+  api.rule.save.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  save(d);
+  await waitFor(() => expect(api.rule.save).toHaveBeenCalledTimes(2));
+  expect(api.rule.save.mock.calls[1]).toEqual(api.rule.save.mock.calls[0]);
+});

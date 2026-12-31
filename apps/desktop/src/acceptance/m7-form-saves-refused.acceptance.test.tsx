@@ -197,3 +197,20 @@ it.each(names)("criterion 23: %s, focus moved while Rust answered stays where th
   expect(edited).toHaveFocus();
   expectSentAsOpened(form);
 });
+
+it.each(names)("%s, saved again after its fields were locked and the save refused, it goes whole and with what it opened with", async (name) => {
+  const form = FORMS[name]!;
+  const { edited, save } = await edit(form);
+  let refuse!: (error: ApiError) => void;
+  form.command.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+  press(save);
+  await waitFor(() => expect(form.command).toHaveBeenCalled());
+  expect(edited).toHaveAttribute("readonly");
+  expectSentAsOpened(form);
+  await act(async () => refuse(new ApiError("INTERNAL", "x")));
+  await waitFor(() => expect(edited).not.toHaveAttribute("readonly"));
+  form.command.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  press(save);
+  await waitFor(() => expect(form.command).toHaveBeenCalledTimes(2));
+  expect(form.command.mock.calls[1]).toEqual(form.command.mock.calls[0]);
+});

@@ -1,7 +1,7 @@
 // REQ-720 (DEC-760, DEC-781), the transaction form and the details of one on a hidden account: each
 // saves next to its values the item as it was when it opened. Through the whole App against a
 // mocked `api`. Synthetic data.
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type TxDetailDto } from "@mr-krabs/api-client";
 
 import { account, renderApp } from "./harness";
@@ -92,6 +92,24 @@ it("criterion 11: the details of a hidden account go with the values they had wh
   const [input, opened] = api.tx.editDetails.mock.lastCall!;
   expect(input).toEqual({ id: "t1", date: "2026-12-20", description: "Mercado Prueba", memo: "sin boleta", categoryId: "c1" });
   expect(opened).toEqual({ ...input, memo: "con boleta" });
+});
+
+it("the details, saved again after their fields were locked and the save refused, go whole and with what they opened with", async () => {
+  let refuse!: (error: ApiError) => void;
+  api.tx.editDetails.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+  const d = await openEntry(hidden);
+  type(d, "Nota", "sin boleta");
+  save(d);
+  await waitFor(() => expect(api.tx.editDetails).toHaveBeenCalledTimes(1));
+  expect(d.getByLabelText("Nota")).toHaveAttribute("readonly");
+  await act(async () => refuse(new ApiError("INTERNAL", "x")));
+  await waitFor(() => expect(d.getByLabelText("Nota")).not.toHaveAttribute("readonly"));
+  api.tx.editDetails.mockRejectedValue(new ApiError("INTERNAL", "x"));
+  save(d);
+  await waitFor(() => expect(api.tx.editDetails).toHaveBeenCalledTimes(2));
+  const [first, second] = api.tx.editDetails.mock.calls;
+  expect(first![1]).toEqual({ ...first![0], memo: "con boleta" });
+  expect(second).toEqual(first);
 });
 
 it("criterion 11: a draft carried over from the full form goes with what that form opened with, not with the draft or the newer read", async () => {
