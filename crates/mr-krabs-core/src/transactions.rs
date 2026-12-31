@@ -242,10 +242,7 @@ impl App {
     ) -> Result<TxDetailDto, ApiError> {
         command("tx_update", || {
             let (input, opened) = match opened {
-                Some(opened) => (
-                    opened::normalized(input),
-                    Some(opened::normalized(opened)),
-                ),
+                Some(opened) => (opened::normalized(input), Some(opened::normalized(opened))),
                 None => (input, None),
             };
             if opened.as_ref() == Some(&input) {
