@@ -65,7 +65,7 @@ use serde_json::{Value, json};
 use mr_krabs_core::seed::seed_id;
 use mr_krabs_core::{ApiError, ErrorCode};
 
-use super::mac::{Mac, couple, food, pair, push};
+use super::mac::{Mac, couple, food, known_couple, pair, push};
 
 /// Few rows in a batch, so that most exchanges take several.
 const BATCH_ROWS: usize = 12;
@@ -303,7 +303,13 @@ const ACCOUNTS: &str = "SELECT id FROM account WHERE deleted = 0 AND visibility 
 impl World {
     /// `test` names the folders, which no other test may share.
     fn new(test: &str, copies: usize) -> Self {
-        let (a, b) = couple(test);
+        // With three, two are one person's, and what the first keeps to itself would never reach the
+        // other of the two (docs/05): none knows whose the others are.
+        let (a, b) = if copies == 2 {
+            known_couple(test)
+        } else {
+            couple(test)
+        };
         let mut macs = vec![a, b];
         if copies == 3 {
             let c = Mac::new(test, 3);
@@ -312,16 +318,6 @@ impl World {
             push(&macs[0], &c);
             super::link_partner(&macs[0], &c);
             macs.push(c);
-        }
-        // M8 also tells each Mac whose the others are. With three, two are one person's, and what
-        // the first keeps to itself would never reach the other of the two (docs/05).
-        if let [a, b] = macs.as_slice() {
-            for (mac, other) in [(a, b), (b, a)] {
-                mac.exec(&format!(
-                    "UPDATE device SET member_id = '{}' WHERE is_local = 0",
-                    other.me()
-                ));
-            }
         }
         let macs: Vec<Mac> = macs
             .into_iter()
@@ -565,15 +561,8 @@ impl World {
                     "SELECT id FROM journal_entry WHERE kind = 'settlement' AND deleted = 0 \
                      ORDER BY id",
                 );
-                match pick(paid, at) {
-                    Some(id) => mac.delete(&id),
-                    None => self.edit(
-                        on,
-                        &Edit::Pay {
-                            amount: 900,
-                            hidden: true,
-                        },
-                    ),
+                if let Some(id) = pick(paid, at) {
+                    mac.delete(&id);
                 }
             }
             Edit::Buy { hidden } => {
@@ -1051,6 +1040,12 @@ pub fn every_kind_of_edit_counts() {
     }
     let mut world = World::new("simulation-kinds", 2);
     world.settle();
+    // One for `DeletePayment`, which comes before `Pay`.
+    let payment = Edit::Pay {
+        amount: 900,
+        hidden: true,
+    };
+    assert!(world.has_changed(0, &payment));
     let mut idle = Vec::new();
     for (kind, drawn) in kinds {
         let stays_home = kind == "Private";

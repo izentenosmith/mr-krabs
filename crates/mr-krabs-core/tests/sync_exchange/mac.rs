@@ -588,8 +588,17 @@ pub fn offer(from: &Mac, to: &Mac) -> Result<Applied, SyncError> {
 }
 
 /// Two paired Macs of one household, in sync. The first made it; the second joined it empty and is
-/// the partner's.
+/// the partner's. Neither knows whose the other is, which no pairing leaves so: see `home`.
 pub fn couple(test: &str) -> (Mac, Mac) {
+    joined(test, false)
+}
+
+/// The same, each knowing whose the other is, the first since before it sent anything (docs/05).
+pub fn known_couple(test: &str) -> (Mac, Mac) {
+    joined(test, true)
+}
+
+fn joined(test: &str, is_known: bool) -> (Mac, Mac) {
     let mut a = Mac::new(test, 1);
     let mut b = Mac::new(test, 2);
     a.ok(
@@ -601,8 +610,20 @@ pub fn couple(test: &str) -> (Mac, Mac) {
         json!({ "input": { "displayName": "Beto", "color": "member_b" } }),
     );
     pair(&a, &b);
+    let knows = |mac: &Mac, name: &str| {
+        mac.exec(&format!(
+            "UPDATE device SET member_id = (SELECT id FROM member WHERE display_name = '{name}') \
+             WHERE is_local = 0"
+        ));
+    };
+    if is_known {
+        knows(&a, "Beto");
+    }
     push(&a, &b);
     link_partner(&a, &b);
+    if is_known {
+        knows(&b, "Ana");
+    }
     a.tick();
     b.tick();
     (a, b)

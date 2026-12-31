@@ -7,19 +7,12 @@ use mrk_sync::{PeerId, SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
-use super::mac::{Mac, couple, food, pair};
+use super::mac::{Mac, food, known_couple, pair};
 use super::{assert_refused, delivery, seed_id};
 
 /// Two Macs in sync, each knowing whose the other is, as pairing leaves them.
 pub fn home(test: &str) -> (Mac, Mac) {
-    let (a, b) = couple(test);
-    for (mac, other) in [(&a, &b), (&b, &a)] {
-        let member = other.me();
-        mac.exec(&format!(
-            "UPDATE device SET member_id = '{member}' WHERE is_local = 0"
-        ));
-    }
-    (a, b)
+    known_couple(test)
 }
 
 /// Both directions until both are done. An answer may need one more turn than a plain exchange.
