@@ -231,7 +231,7 @@ fn transaction<'a>(seen: &'a BTreeMap<String, Value>, id: &Value) -> &'a Value {
     found.unwrap_or_else(|| panic!("no transaction {id}"))
 }
 
-/// `[date, text, kind, category, amount]` of what an import added, by date.
+/// `[date, text, kind, category, amount, status]` of what an import added, by date.
 fn added(now: &BTreeMap<String, Value>, before: &BTreeMap<String, Value>) -> Vec<Value> {
     let mut new: Vec<&Value> = transactions(now)
         .iter()
@@ -245,15 +245,16 @@ fn added(now: &BTreeMap<String, Value>, before: &BTreeMap<String, Value>) -> Vec
                 t["description"],
                 t["kind"],
                 t["categoryId"],
-                minor(&t["amount"])
+                minor(&t["amount"]),
+                t["status"]
             ])
         })
         .collect()
 }
 
-/// One of [`added`], as it is worked out by hand.
+/// One of [`added`], as it is worked out by hand. The bank says it happened, so it is confirmed.
 fn entry(date: &str, text: &str, kind: &str, category: Option<&str>, amount: i64) -> Value {
-    json!([date, text, kind, category.map(seed_id), amount])
+    json!([date, text, kind, category.map(seed_id), amount, "cleared"])
 }
 
 /// The amounts of categories in a report's rows, 0 for one that has none.
@@ -876,6 +877,9 @@ async fn jrn_502_a_card_statement_goes_in_and_comes_back_out() {
         ),
     ];
     assert_eq!(added(&now, &before), expected);
+    for by_hand in transactions(&before) {
+        assert_eq!(transaction(&now, &by_hand["id"]), by_hand);
+    }
     let summary = summary_of(&now);
     // 150.000 + 7.990 + 3 × 50.000 + 9 × 20.000 − 45.000 + 60.000.
     assert_eq!(minor(&summary["used"]), 502_990);

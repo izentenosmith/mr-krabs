@@ -112,12 +112,14 @@ async fn req_519_a_bank_file_goes_in_and_comes_back_out_in_time() {
 
         let one = json!({ "batchId": batch["id"], "rows": { "type": "ids", "ids": [first] },
             "patch": { "categoryId": seed_id("expense.food") } });
-        for (what, change) in [("edit one row", one), ("edit every row", every_row(&batch))] {
+        for (what, change, count) in [
+            ("edit one row", one, 1),
+            ("edit every row", every_row(&batch), rows),
+        ] {
             let start = Instant::now();
             let answer = input(&app, "import_rows_update", change).await;
             clock.stop(what, start, open);
-            println!("{what}: {} changed", answer["changed"]);
-            assert_ne!(answer["changed"], 0, "{what}");
+            assert_eq!(answer["changed"], count, "{what}");
         }
 
         let start = Instant::now();

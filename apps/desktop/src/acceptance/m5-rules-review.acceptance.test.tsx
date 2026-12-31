@@ -241,7 +241,7 @@ describe("F5, F18: the focused row over 50 rules", () => {
 
 describe("the offer in Transacciones", () => {
   // sonner keeps a dismissed toast 200 ms, and a stalled worker loses the 1 s of `waitFor` with the
-  // app right (X-577). A turn takes 1 ms or more, so these are enough for any timer of the app.
+  // app right (X-577). A turn takes 1 ms or more, so these are enough for sonner's.
   const inTurns = <T,>(query: () => T) => afterTurns(query, 300);
   const closed = () => inTurns(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const change = async (categoryId: string) => {
