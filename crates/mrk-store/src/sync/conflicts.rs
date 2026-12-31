@@ -95,7 +95,19 @@ impl<'p> Meeting<'p> {
                 || is_between_private(conn, here, parts, (member, viewer))?;
         }
         let is_retyped = is_retyped(conn, payload, &mine, &theirs)?;
-        let theirs = fill(&theirs, &mine, &own);
+        // Who pays owns the account (DEC-203): what is hidden in an expense that the other member
+        // paid is theirs, and not the account of this one that it was moved to here.
+        let paid = theirs
+            .first()
+            .filter(|e| text(e, "kind") != Some("settlement"));
+        let is_theirs = viewer.is_some() && paid.and_then(|e| text(e, "payer_member_id")) == viewer;
+        let theirs = if is_theirs && !own.is_empty() {
+            let mut others = mine.clone();
+            others.retain(|r| !own.contains(&r.id.as_str()));
+            fill(&theirs, &others, &[])
+        } else {
+            fill(&theirs, &mine, &own)
+        };
         let answers = had.iter().chain(&their_conflicts);
         let answers = answers.filter_map(|c| change(c, "answered")).collect();
         Ok(Some(Self {
@@ -298,10 +310,43 @@ impl Write<'_> {
                 self.raise(met.entry, &rows, &conflicts, &change, version)?;
             }
         }
+        self.close_own(met.entry, &rows)?;
         let now = conflicts_of(conn, met.entry)?;
         let were_open = open_of(&met.had, &met.mine);
         let is_new = |c: &&Row| !were_open.iter().any(|w| w.id == c.id);
         Ok(open_of(&now, &rows).into_iter().filter(is_new).count() as u64)
+    }
+
+    /// A version of this Mac that the other one took for lost, and that is in force after all, leaves
+    /// nothing to decide: without an answer, the next change would open its conflict again. Only the
+    /// Mac that made it says so, for both.
+    fn close_own(&self, entry: &str, rows: &[Row]) -> SyncResult<()> {
+        let me = self.store().local_device_id();
+        let in_force = EntryVersion::of(rows).ok_or(SyncError::Malformed)?;
+        let Some(last) = last_change(rows) else {
+            return Ok(());
+        };
+        for c in conflicts_of(self.tx(), entry)? {
+            let is_own = text(&c, "lost_device") == me;
+            let is_unanswered = change(&c, "answered").is_none();
+            let lost = lost_version(&c);
+            if is_own && is_unanswered && lost.is_some_and(|l| l.has_same_money(&in_force, false)) {
+                self.answered(&c.id, last)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn answered(&self, conflict: &str, by: &Stamp) -> Result<()> {
+        self.update(
+            CONFLICT,
+            conflict,
+            Visibility::Household,
+            &[
+                ("answered_hlc", &column_hlc(by.hlc)),
+                ("answered_device", &by.device),
+            ],
+        )
     }
 
     fn raise(
@@ -445,12 +490,12 @@ impl Write<'_> {
 
     /// Stamps the money that is here again, later than `after`, so that both end with it.
     pub(super) fn hold_money(&self, met: &Meeting<'_>, after: Hlc) -> Result<()> {
-        // Against a deletion it has to be a later restore, not only later money.
-        let is_gone = met
-            .theirs
-            .as_ref()
-            .is_some_and(|t| t.rows.first().is_some_and(is_dead));
-        let field = if is_gone { "deleted" } else { "kind" };
+        // Against a deletion it has to be a later restore, not only later money; and so against one
+        // of theirs, which keeping a version over a deletion is.
+        let when = |r: &Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
+        let theirs = met.theirs.as_ref().and_then(|t| t.rows.first());
+        let is_restored = theirs.and_then(when) > met.mine.first().and_then(when);
+        let field = if is_restored { "deleted" } else { "kind" };
         let fields = [field];
         self.store()
             .restamp(self.tx(), "journal_entry", met.entry, &fields, after)
@@ -617,15 +662,7 @@ impl Write<'_> {
         let Some(last) = last_change(&rows) else {
             return Ok(());
         };
-        self.update(
-            CONFLICT,
-            &conflict.id,
-            Visibility::Household,
-            &[
-                ("answered_hlc", &column_hlc(last.hlc)),
-                ("answered_device", &last.device),
-            ],
-        )
+        self.answered(&conflict.id, last)
     }
 }
 
@@ -696,13 +733,17 @@ fn entry_rows(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
 }
 
 /// The change that made this version of an entry: the last one that gave its money another value.
-/// Keeping it against the other Mac only stamps it again.
+/// Keeping it against the other Mac only stamps it again, and there, over a deletion, that looks like
+/// a restore: a real one is told by the postings, which come back with their entry.
 fn made(conn: &Connection, rows: &[Row]) -> Result<Option<Stamp>> {
     let mut stmt = conn.prepare_cached(
         "SELECT fields_json FROM change_log \
          WHERE entity = ?1 AND entity_id = ?2 AND hlc = ?3 AND device_id = ?4",
     )?;
     for (row, field, stamp) in money_changes(rows) {
+        if row.table == "journal_entry" && field == "deleted" && !is_dead(row) {
+            continue;
+        }
         let of = params![row.table, row.id, column_hlc(stamp.hlc), stamp.device];
         let fields: Option<String> = stmt.query_row(of, |r| r.get(0)).optional()?;
         let fields: Map<String, Json> = fields

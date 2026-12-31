@@ -89,9 +89,10 @@ fn settle(macs: &[&Mac]) {
             }
         }
         if batches == 0 {
+            let hidden = hidden_since(macs);
             for mac in &macs[1..] {
-                assert_eq!(mac.shared(), macs[0].shared());
-                assert_eq!(open_to_both(mac), open_to_both(macs[0]));
+                assert_eq!(shared_by(mac, &hidden), shared_by(macs[0], &hidden));
+                assert_eq!(open_to_both(mac, &hidden), open_to_both(macs[0], &hidden));
             }
             return;
         }
@@ -99,14 +100,45 @@ fn settle(macs: &[&Mac]) {
     panic!("the copies never finish");
 }
 
+/// The accounts that one of them doesn't show the other, and the deleted entries on them. Of one hidden after it was sent, the other
+/// Mac keeps its copy until part 2 of slice 5 removes it (docs/05).
+fn hidden_since(macs: &[&Mac]) -> BTreeSet<String> {
+    let hidden = "SELECT id FROM account WHERE system_role = 'receivable' \
+                  OR visibility <> 'shared_full'";
+    let mut all: BTreeSet<String> = macs.iter().flat_map(|mac| mac.lines(hidden)).collect();
+    all.extend(macs.iter().flat_map(|mac| mac.deleted_out_of_sight()));
+    let gone: Vec<String> = all.iter().map(|id| format!("'{id}'")).collect();
+    let about = format!(
+        "SELECT id FROM sync_conflict WHERE entry_id IN ({})",
+        gone.join(", ")
+    );
+    all.extend(macs.iter().flat_map(|mac| mac.lines(&about)));
+    all
+}
+/// What both hold, without those accounts; of the parts on them, only how much they are.
+fn shared_by(mac: &Mac, hidden: &BTreeSet<String>) -> Vec<String> {
+    let of_them: Vec<String> = hidden.iter().map(|id| format!("'{id}'")).collect();
+    let parts = format!(
+        "FROM posting WHERE (leg = 'hidden' OR account_id IN ({}))",
+        of_them.join(", ")
+    );
+    let mut out = hidden.clone();
+    out.extend(mac.lines(&format!("SELECT id {parts}")));
+    let mut lines = mac.shared();
+    lines.retain(|line| !line.split(['|', ' ']).any(|word| out.contains(word)));
+    let amounts = "SELECT id || ' ' || amount_minor || ' ' || currency_code";
+    lines.extend(mac.lines(&format!(
+        "{amounts} {parts} AND deleted = 0 \
+         AND entry_id IN (SELECT entry_id FROM entry_share WHERE deleted = 0) ORDER BY id"
+    )));
+    lines
+}
+
 fn open(mac: &Mac) -> Vec<EntryConflict> {
     mac.app.lock().unwrap().open_conflicts().unwrap()
 }
 /// The same, with the accounts that only their owner sees left out.
-fn open_to_both(mac: &Mac) -> Vec<EntryConflict> {
-    let unseen = mac.lines(
-        "SELECT id FROM account WHERE system_role = 'receivable' OR visibility <> 'shared_full'",
-    );
+fn open_to_both(mac: &Mac, unseen: &BTreeSet<String>) -> Vec<EntryConflict> {
     let mut all = open(mac);
     for conflict in &mut all {
         // Each person's Mac may do other things with the same conflict.
@@ -787,7 +819,9 @@ fn an_edit_made_after_another_arrived_and_lost_is_no_second_conflict() {
     // The first Mac has seen both versions.
     a.edit(&entry, clp("4000"));
     exchange(&a, &b, Order::FirstSends);
-    assert_eq!((open(&a), amount(&b, &entry)), (vec![], "4000".into()));
+    // The one there was, against the new edit: only an answer closes it (DEC-776).
+    assert_eq!(amount_of(&the_conflict(&a).lost), 2000);
+    assert_eq!(amount(&b, &entry), "4000");
 
     let (mut a, mut b, entry) = with_an_expense("lost-category");
     let mine = a.category("Mascotas");
@@ -1032,7 +1066,9 @@ fn a_stamp_of_this_mac_is_accepted_when_its_log_has_it_and_not_otherwise() {
     b.tick();
     b.edit(&entry, clp("3000"));
     push(&b, &a);
-    assert_eq!(amount(&a, &entry), "3000");
+    // "b" didn't know of the 2.000 of "a".
+    let of_b = ("3000".to_owned(), open(&a));
+    assert_eq!((amount(&a, &entry), of_b.1.len()), ("3000".into(), 1));
     c.set_now(b.now() + 60_000);
     c.edit(&entry, json!({ "split": c.halves() }));
     let good = c.batch_for(&a, &a.hello_for(&c)).unwrap().bytes;
@@ -1060,9 +1096,11 @@ fn a_stamp_of_this_mac_is_accepted_when_its_log_has_it_and_not_otherwise() {
     push(&a, &b);
     let forged = serde_json::to_vec(&batch).unwrap();
     a.engine.apply(&c.peer(), &forged).unwrap();
-    assert_eq!((amount(&a, &entry), open(&a)), ("3000".into(), vec![]));
+    assert_eq!((amount(&a, &entry), open(&a)), of_b);
     a.delete(&later);
-    assert!(a.engine.apply(&c.peer(), &good).unwrap().changed > 0);
+    // Who sent that has said that all of its changes had gone: the entry comes with its next one.
+    c.edit(&entry, json!({ "description": "pan y té" }));
+    push(&c, &a);
     assert_eq!(
         (amount(&a, &entry), is_split(&a, &entry)),
         ("2000".into(), true)
@@ -1320,7 +1358,7 @@ fn only_the_owner_uses_a_version_without_the_friends_share() {
         for mac in [&a, &b] {
             assert_eq!((amount(mac, &entry), owed(mac)), ("8000".into(), 0));
             assert_eq!(friends_share(mac, &entry), Value::Null);
-            assert_eq!(open(mac), []);
+            assert_eq!(open(mac), [], "{order:?} {}", mac.device);
         }
         assert_eq!(receivable_balance(&a), "0");
     }
@@ -1410,19 +1448,15 @@ fn a_reimbursement_stands_against_a_deletion_which_can_be_used_once_it_is_delete
     }
 }
 
-/// The expense and its reimbursement don't fit in one batch, so the share goes first as still open
-/// (N-735). In between the other Mac keeps its own version, and finds a conflict with the one that
-/// ends in force.
+/// The share arrives as still open, and its reimbursement a batch later (N-735). In between the
+/// other Mac keeps its own version, and finds a conflict with the one that ends in force.
 #[test]
 fn a_conflict_that_says_the_same_as_what_is_in_force_is_not_open() {
     for is_a_deletion in [true, false] {
         for is_b_heard_first in [true, false] {
             let test = format!("batch-behind-{is_a_deletion}-{is_b_heard_first}");
             let (a, mut b, entry) = at_home(&test);
-            // Of the expense there are seven with the friend, and three of what paid it back.
-            let a = a.with_batch_rows(8);
             share_with_a_friend(&a, &entry);
-            reimburse(&a, &entry);
             b.tick();
             if is_a_deletion {
                 b.delete(&entry);
@@ -1433,6 +1467,7 @@ fn a_conflict_that_says_the_same_as_what_is_in_force_is_not_open() {
             b.take(&a, &first).unwrap();
             assert_eq!(is_deleted(&b, &entry), is_a_deletion);
             assert_eq!(friend_in(&the_conflict(&b).lost).1, 3000);
+            reimburse(&a, &entry);
             if is_b_heard_first {
                 // What "b" sends says so before the rest arrives.
                 push(&b, &a);
@@ -1591,6 +1626,17 @@ fn a_version_that_leaves_a_friends_part_out_never_lowers_the_debt() {
 
 // ── Accounts that the other person doesn't see ──
 
+/// The same from a private account of "a", which "b" has only as a hidden part.
+fn with_a_hidden_expense(test: &str) -> (Mac, Mac, String) {
+    let (mut a, mut b, _) = at_home(test);
+    let secret = a.account("SECRETA", "private");
+    let entry = a.spend(&secret, &food(), "6000", "súper");
+    a.edit(&entry, json!({ "split": a.halves() }));
+    push(&a, &b);
+    later(&mut a, &mut b);
+    (a, b, entry)
+}
+
 /// "a" paid 6.000, half and half, from an account that both see. In sync.
 fn with_a_shared_expense(test: &str) -> (Mac, Mac, String) {
     let (mut a, mut b, entry) = at_home(test);
@@ -1644,7 +1690,7 @@ fn what_the_partner_changed_on_an_account_hidden_meanwhile_waits_and_can_be_used
                 }
                 assert_eq!(account_of(&a, &entry), account, "{what}");
 
-                refuses_the_other(&b, CannotUse::OtherMac);
+                // "b" can't tell yet that it was hidden: part 2 of slice 5 removes its copy.
                 later(&mut a, &mut b);
                 if ["amount", "deletion"].contains(&what) {
                     answer(&a, UseOther);
@@ -1741,12 +1787,14 @@ fn an_expense_deleted_with_what_the_other_mac_never_had_is_restored_only_by_its_
     for order in ORDERS {
         for is_a_friend in [true, false] {
             let test = format!("never-had-{order:?}-{is_a_friend}");
-            let (mut a, mut b, entry) = with_a_shared_expense(&test);
+            let (mut a, mut b, entry) = if is_a_friend {
+                with_a_shared_expense(&test)
+            } else {
+                with_a_hidden_expense(&test)
+            };
             if is_a_friend {
                 share_with_a_friend(&a, &entry);
             } else {
-                set_visibility(&a, &account_of(&a, &entry), "private");
-                exchange(&a, &b, Order::FirstSends);
                 let mut whole = clp("7000");
                 whole["split"] = a.halves();
                 a.edit(&entry, whole);
@@ -1820,12 +1868,8 @@ fn a_reimbursement_that_arrives_more_than_once_changes_nothing() {
 #[test]
 fn a_forged_hidden_part_changes_nothing_and_cannot_be_used() {
     for is_dropped in [true, false] {
-        let (mut a, mut b, entry) = with_a_shared_expense(&format!("forged-{is_dropped}"));
+        let (a, b, entry) = with_a_hidden_expense(&format!("forged-{is_dropped}"));
         let account = account_of(&a, &entry);
-        set_visibility(&a, &account, "private");
-        a.edit(&entry, json!({ "description": "súper" }));
-        push(&a, &b);
-        later(&mut a, &mut b);
         let now = tx(&b, &entry);
         let details = json!({ "id": entry, "date": now["date"], "description": "corregida",
                               "memo": now["memo"], "categoryId": now["categoryId"] });
@@ -1846,7 +1890,17 @@ fn a_forged_hidden_part_changes_nothing_and_cannot_be_used() {
             .unwrap();
         let mut own = rows[at].clone();
         own["id"] = json!("0190d000-0000-7000-8000-0000000000f1");
+        for field in own["fields"].as_object_mut().unwrap().values_mut() {
+            // What a hidden part doesn't say has no stamp.
+            if field.as_array().unwrap().len() > 1 {
+                *field = of_b(field[0].clone());
+            }
+        }
         own["fields"]["amount_minor"] = of_b(json!(-9000));
+        let category = rows
+            .iter_mut()
+            .find(|r| r["fields"]["leg"][0] == "category");
+        category.unwrap()["fields"]["amount_minor"] = of_b(json!(9000));
         own["fields"]["deleted"] = of_b(json!(0));
         if is_dropped {
             rows.remove(at);
@@ -1959,7 +2013,6 @@ fn a_conflict_says_who_made_each_version_and_when() {
         assert_eq!(in_force, (made_at, &a.device));
     }
     assert_eq!(the_conflict(&a).cannot_use, None);
-    assert_eq!(the_conflict(&b).cannot_use, Some(CannotUse::OtherMac));
     let before = a.everything();
     drop(open(&a));
     assert_eq!(

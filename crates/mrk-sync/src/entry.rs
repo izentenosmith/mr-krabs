@@ -380,7 +380,9 @@ pub fn merge_filled<'a>(
     let is_owners = owner.is_hidden || theirs.takes_own;
     let is_deletion = is_dead(rows) && owner.is_eithers;
     let is_later = version(rows) > version(told);
-    let is_held = is_owners && !is_deletion && is_later && !is_same_money(mine.rows, rows, told);
+    // A move that only its owner makes is no answer that keeps what is here, whatever it says.
+    let is_kept = is_same_money(mine.rows, rows, told);
+    let is_held = is_owners && !is_deletion && (theirs.takes_own || is_later && !is_kept);
     let copy = Copy {
         rows,
         seen: their_seen,
@@ -1171,10 +1173,11 @@ mod tests {
             let mut expected = mine.clone();
             for rows in [&mut theirs, &mut expected] {
                 set(rows, "p2", "category_id", text("pets"), change);
-                set(rows, "p1", "memo", text("de b"), change);
                 set(rows, "p2", "memo", text("de b"), change);
                 set(rows, "e", "memo", text("de b"), change);
             }
+            // Of the part on the account they don't see, the note is its owner's too.
+            set(&mut theirs, "p1", "memo", text("de b"), change);
             let filled = fill(&theirs, &mine, &["p1"]).unwrap();
             let mine = copy(&mine, &nothing);
             let merged = merge_filled(mine, mine.rows, &filled, &nothing, HIDDEN, false, &[]);
