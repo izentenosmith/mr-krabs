@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use axum::http::StatusCode;
+use mrk_store::Store;
 use serde_json::{Value, json};
 
 use super::{KEY, OTHER_KEY, files, has, is_plain, key, open, power_cut, serve, text};
@@ -327,9 +328,7 @@ async fn a_database_or_a_backup_over_1_gib_is_refused_and_the_live_file_stays() 
     let folder = dir.0.join("none");
     std::fs::create_dir(&folder).unwrap();
     let input = json!({ "folder": folder.display().to_string(), "passphrase": PASS });
-    let (status, answer) = call(&app, "backup_create", json!({ "input": input })).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
-    assert_eq!(answer["code"], "INTERNAL");
+    fails(&app, "backup_create", json!({ "input": input })).await;
     assert_eq!(files(&folder).len(), 0);
     assert_eq!(std::fs::metadata(&db).unwrap().len(), size);
     assert_eq!(descriptions(&app).await, [MARKER]);
@@ -406,27 +405,46 @@ async fn a_restore_ends_the_pairing_in_the_encrypted_file_that_goes_live() {
     assert_eq!(status, json!({ "pairedMac": null, "problem": "pairAgain" }));
 }
 
+/// The command answers the generic error.
+async fn fails(app: &axum::Router, command: &str, args: Value) {
+    let (status, answer) = call(app, command, args).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+    assert_eq!(answer["code"], "INTERNAL");
+}
+
+/// Adds a text that takes several pages, and gives it back.
+fn add_long_text(store: &Store) -> String {
+    let long = "texto-largo-sintetico ".repeat(500);
+    let sql = "INSERT INTO local_setting (key, value) VALUES ('e1-largo', ?1)";
+    store.connection().execute(sql, [&long]).unwrap();
+    long
+}
+
+fn last_page(store: &Store, table: &str, kind: &str) -> usize {
+    let sql = format!(
+        "SELECT pageno FROM dbstat WHERE name = '{table}' AND pagetype = '{kind}'
+         ORDER BY path DESC LIMIT 1"
+    );
+    text(store, &sql).parse().unwrap()
+}
+
+/// Changes one bit of a page of a database's file.
+fn damage(file: &mut [u8], page: usize) {
+    file[(page - 1) * 4096 + 100] ^= 1;
+}
+
 /// Criterion 23 (X-932). The engine can give a page that fails its check as zeros, with no error.
 /// Where that is a page of a table, SQLite sees that it is damaged. The last page of a long text
 /// has nothing that SQLite checks, so there the zeros would go into the backup as if they were data.
 #[tokio::test]
 async fn a_damaged_page_makes_the_backup_fail_and_leaves_no_file() {
-    let long = "texto-largo-sintetico ".repeat(500);
     let f = fixture_with("e1-damaged", Some(KEY)).await;
     let (dir, db) = (f.dir, f.db);
     drop((f.app, f.core));
     let store = open(&db, Some(KEY)).unwrap();
-    let sql = "INSERT INTO local_setting (key, value) VALUES ('e1-largo', ?1)";
-    store.connection().execute(sql, [&long]).unwrap();
-    let last_page = |table: &str, kind: &str| {
-        let sql = format!(
-            "SELECT pageno FROM dbstat WHERE name = '{table}' AND pagetype = '{kind}'
-             ORDER BY path DESC LIMIT 1"
-        );
-        text(&store, &sql).parse::<usize>().unwrap()
-    };
-    let of_a_table = last_page("journal_entry", "leaf");
-    let of_a_text = last_page("local_setting", "overflow");
+    let long = add_long_text(&store);
+    let of_a_table = last_page(&store, "journal_entry", "leaf");
+    let of_a_text = last_page(&store, "local_setting", "overflow");
     store.close().unwrap();
     let whole = std::fs::read(&db).unwrap();
 
@@ -437,7 +455,7 @@ async fn a_damaged_page_makes_the_backup_fail_and_leaves_no_file() {
     ] {
         let mut bytes = whole.clone();
         if let Some(page) = page {
-            bytes[(page - 1) * 4096 + 100] ^= 1;
+            damage(&mut bytes, page);
         }
         let place = dir.0.join(what);
         let folder = place.join("copies");
@@ -470,6 +488,76 @@ async fn a_damaged_page_makes_the_backup_fail_and_leaves_no_file() {
         std::fs::write(&path, plain).unwrap();
         let sql = "SELECT value FROM local_setting WHERE key = 'e1-largo'";
         assert!(text(&open(&path, None).unwrap(), sql) == long, "{what}");
+    }
+}
+
+/// Criterion 24 (N-917). The copy that a restore keeps of the live file would hold the zeros too.
+#[tokio::test]
+async fn a_restore_over_a_damaged_page_is_refused_and_the_live_file_stays() {
+    let f = fixture_with("e1-over-damaged", Some(KEY)).await;
+    let (file, _) = backup(&f, &backups_dir(&f)).await;
+    expense(&f, LATER, "1.000").await;
+    let live = descriptions(&f.app).await;
+    let (_dir, db) = (f.dir, f.db);
+    drop((f.app, f.core));
+    let store = open(&db, Some(KEY)).unwrap();
+    add_long_text(&store);
+    let page = last_page(&store, "local_setting", "overflow");
+    store.close().unwrap();
+    let whole = std::fs::read(&db).unwrap();
+    let mut damaged = whole.clone();
+    damage(&mut damaged, page);
+    std::fs::write(&db, damaged).unwrap();
+
+    let data = db.parent().unwrap();
+    let app = serve(&db, Some(KEY));
+    let args = restore_args(&file, PASS);
+    fails(&app, "backup_restore", args.clone()).await;
+    assert_eq!(descriptions(&app).await, live);
+    assert_eq!(pre_restore_files(data), Vec::<String>::new());
+    assert_eq!(strays(data), Vec::<String>::new());
+
+    // The contrast: undamaged, the same restore works.
+    drop(app);
+    std::fs::write(&db, whole).unwrap();
+    let app = serve(&db, Some(KEY));
+    post(&app, "backup_restore", args).await;
+    assert_eq!(descriptions(&app).await, [MARKER]);
+}
+
+/// Criterion 25 (N-917). The check reads the file and not its log, so while a reader keeps the log
+/// from being emptied, part of the database can't be checked.
+#[tokio::test]
+async fn while_the_log_cannot_be_emptied_an_encrypted_database_is_not_copied() {
+    for bytes in [Some(KEY), None] {
+        let f = fixture_with("e1-log", bytes).await;
+        let folder = backups_dir(&f);
+        let (file, _) = backup(&f, &folder).await;
+        let reader = open(&f.db, bytes).unwrap();
+        let read = "BEGIN; SELECT count(*) FROM journal_entry;";
+        reader.connection().execute_batch(read).unwrap();
+        expense(&f, LATER, "1.000").await;
+        let live = descriptions(&f.app).await;
+
+        if bytes.is_some() {
+            let before = files(&folder);
+            let input = json!({ "folder": folder.display().to_string(), "passphrase": PASS });
+            let input = json!({ "input": input });
+            fails(&f.app, "backup_create", input).await;
+            assert!(files(&folder) == before, "a file was left");
+            let args = restore_args(&file, PASS);
+            fails(&f.app, "backup_restore", args).await;
+            assert_eq!(descriptions(&f.app).await, live);
+            assert_eq!(pre_restore_files(data_of(&f)), Vec::<String>::new());
+            assert_eq!(strays(data_of(&f)), Vec::<String>::new());
+            reader.connection().execute_batch("COMMIT").unwrap();
+        }
+        // Once the reader is done; and without a key, where nothing is checked, at any time.
+        let (file, _) = backup(&f, &folder).await;
+        drop(reader);
+        expense(&f, "Despues-del-lector-E1", "2.000").await;
+        post(&f.app, "backup_restore", restore_args(&file, PASS)).await;
+        assert_eq!(descriptions(&f.app).await, live);
     }
 }
 
