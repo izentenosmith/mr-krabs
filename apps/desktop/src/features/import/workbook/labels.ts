@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { ImportLabelDto, ImportSheetPart, ImportWorkbookDto, ImportWorkbookUpdateInput } from "@mr-krabs/api-client";
+import type { ImportBatchDto, ImportLabelDto, ImportSheetPart, ImportWorkbookDto, ImportWorkbookUpdateInput } from "@mr-krabs/api-client";
 
 import type { RuleNames } from "@/features/rules/names";
 
@@ -11,6 +11,9 @@ export type LabelField = "kind" | "categoryId" | "accountId";
 export type BookChange =
   | { of: "label"; label: string; field: LabelField; patch: Partial<Pick<ImportLabelDto, LabelField>> }
   | { of: "month"; period: string; isIncluded: boolean };
+
+/** A workbook whose page isn't done: Rust gives its review no rows yet. */
+export const isUnprepared = (batch: ImportBatchDto) => batch.kind === "workbook" && !batch.isPrepared;
 
 /** A label is its name and its part of the sheet (DEC-511). */
 export const labelKey = ({ name, part }: Pick<ImportLabelDto, "name" | "part">) => JSON.stringify([name, part]);

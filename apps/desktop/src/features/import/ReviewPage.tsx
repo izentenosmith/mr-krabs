@@ -15,6 +15,7 @@ import { RetryArea } from "./RetryArea";
 import { Review } from "./review/Review";
 import { AlreadyOpenNote, DiscardReview, LockedItem, ReviewMenu } from "./ReviewParts";
 import { useOpenReview } from "./useOpenReview";
+import { isUnprepared } from "./workbook/labels";
 
 /** `/import/{batchId}`: every row of a file, decided before it is recorded (pages/importar.md "Revisar importación"). */
 export function ReviewPage({ batchId, filter }: { batchId: string; filter?: ImportFilter }) {
@@ -27,11 +28,10 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const [isReadingAgain, setReadingAgain] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const isOpen = batch !== undefined && !isGone;
-  // Rust gives a workbook's review no rows until its page is done.
-  const isUnprepared = isOpen && batch.kind === "workbook" && !batch.isPrepared;
+  const isForItsPage = isOpen && isUnprepared(batch);
   useEffect(() => {
-    if (isUnprepared) void navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: true });
-  }, [isUnprepared, batchId, navigate]);
+    if (isForItsPage) void navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: true });
+  }, [isForItsPage, batchId, navigate]);
 
   // It opens on what is left to do, and stays there until the user chooses another.
   const [opensOn, setOpensOn] = useState<ImportFilter>();
@@ -62,7 +62,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
         </div>
       </header>
       <AlreadyOpenNote batchId={batchId} />
-      {isOpen && !isUnprepared ? (
+      {isOpen && !isForItsPage ? (
         primarySlot && shown && <Review batch={batch} review={review} filter={shown} primarySlot={primarySlot} isCovered={isReadingAgain || isDiscarding} />
       ) : (
         <>

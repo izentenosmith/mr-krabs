@@ -16,6 +16,7 @@ import { today } from "@/lib/period";
 import { useLockedWhileRunning } from "./ImportProvider";
 import { LockedItem } from "./ReviewParts";
 import { useCount } from "./useCount";
+import { isUnprepared } from "./workbook/labels";
 
 interface BatchListProps {
   batches: ImportBatchDto[];
@@ -25,9 +26,6 @@ interface BatchListProps {
 
 /** A name line and a line of counts. */
 const ROW_HEIGHT = 61;
-
-/** A workbook whose page isn't done: Rust gives its review no rows yet. */
-const isUnprepared = (batch: ImportBatchDto) => batch.kind === "workbook" && !batch.isPrepared;
 
 /** "Sin terminar": open reviews, as Rust orders them (newest first). */
 export function UnfinishedList({
