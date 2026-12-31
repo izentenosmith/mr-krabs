@@ -37,6 +37,8 @@
 //! - with three copies, by the owner's ruling and only until then (DEC-778): the deletion of an
 //!   expense that has or had a friend's part, once a batch had the expense and while a copy lacks
 //!   it. That copy ignores the deletion, and its next batch claims it. Two copies do it;
+//! - `Retype` into a hidden transfer does run with three copies. It can fail there, rarely, where two
+//!   copies are one person's: the second keeps its own account's side, which the first moved (F134);
 //! - with three copies, changes of money made in turn by two that reach the third from the last
 //!   one (6);
 //! - an account's scope or owner, a card's limit or section, and an opening balance for an account
