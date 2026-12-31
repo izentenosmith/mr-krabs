@@ -6,6 +6,7 @@
 //! tests read and forge files in that format directly, as an outside tool would; everything
 //! else goes through `POST /api/invoke/<command>`.
 
+use std::cell::Cell;
 use std::io::{Read, Write as _};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -14,26 +15,27 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use mr_krabs_core::App;
+use mr_krabs_core::{App, DatabaseKey};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::journey_support::{TempDir, clp, find_category, post, serve, str_of};
+use crate::router;
 
 const MAGIC: &[u8] = b"mrkrabs-backup\n";
-const PASS: &str = "correct horse battery staple";
-const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
+pub const PASS: &str = "correct horse battery staple";
+pub const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
 /// The scrypt cost (log2) of the files built here: low, and never timed on this machine (X-920).
-const FORGED_COST: u8 = 10;
+pub const FORGED_COST: u8 = 10;
 /// The highest scrypt cost (log2) read here, as the app does (DEC-964).
 const MAX_COST: u8 = 22;
 /// A synthetic description that must never appear in a backup's bytes or in a log line.
-const MARKER: &str = "Marcador-sintetico-B1";
+pub const MARKER: &str = "Marcador-sintetico-B1";
 
 // ───────────────────────────── helpers ─────────────────────────────
 
 /// `POST /api/invoke/<command>` returning the status and body, whatever the status.
-async fn call(app: &Router, command: &str, args: Value) -> (StatusCode, Value) {
+pub async fn call(app: &Router, command: &str, args: Value) -> (StatusCode, Value) {
     let req = Request::post(format!("/api/invoke/{command}"))
         .header("content-type", "application/json")
         .body(Body::from(args.to_string()))
@@ -48,7 +50,7 @@ async fn call(app: &Router, command: &str, args: Value) -> (StatusCode, Value) {
 }
 
 /// Asserts a refusal with `code` whose message leaks neither the passphrase nor a path.
-async fn refused(app: &Router, command: &str, args: Value, code: &str) -> Value {
+pub async fn refused(app: &Router, command: &str, args: Value, code: &str) -> Value {
     let (status, body) = call(app, command, args.clone()).await;
     assert_eq!(
         status,
@@ -70,18 +72,62 @@ async fn refused(app: &Router, command: &str, args: Value, code: &str) -> Value 
 }
 
 /// A household with a checking account and one expense, on a fresh file DB.
-struct Fixture {
-    dir: TempDir,
-    db: PathBuf,
-    app: Router,
-    checking: String,
-    supermarket: String,
+pub struct Fixture {
+    pub dir: TempDir,
+    pub db: PathBuf,
+    pub core: Arc<Mutex<App>>,
+    pub app: Router,
+    pub checking: String,
+    pub supermarket: String,
 }
 
+thread_local! {
+    /// The key of the databases that [`fixture`] makes on this thread; `None` is one without.
+    static KEY: Cell<Option<[u8; 32]>> = const { Cell::new(None) };
+}
+
+/// Runs `case` with every fixture's database encrypted with `key`.
+pub fn over_an_encrypted_database(key: [u8; 32], case: impl FnOnce()) {
+    struct Restored(Option<[u8; 32]>);
+    impl Drop for Restored {
+        fn drop(&mut self) {
+            KEY.set(self.0);
+        }
+    }
+    let _restored = Restored(KEY.replace(Some(key)));
+    case();
+}
+
+/// The cases below whose restore or backup is refused, to run again over an encrypted database.
+pub const REFUSALS: [fn(); 13] = [
+    edge_wrong_passphrase_is_refused_and_the_live_file_is_untouched,
+    edge_truncated_or_tampered_backup_is_refused_as_passphrase,
+    edge_newer_schema_or_format_is_refused_as_too_new,
+    edge_invalid_payloads_are_refused_as_invalid,
+    edge_restore_refuses_a_database_with_triggers_or_views,
+    edge_passphrase_needs_eight_characters_for_a_backup_only,
+    b2_restore_refuses_an_extra_table,
+    b2_restore_refuses_an_extra_column,
+    b2_restore_refuses_a_missing_column,
+    b2_restore_refuses_a_changed_type_or_a_dropped_check,
+    b2_restore_refuses_a_missing_table_or_a_missing_or_extra_index,
+    b2_restore_refuses_an_off_schema_previous_version_backup,
+    b2_restore_refuses_planner_statistics,
+];
+
 async fn fixture(name: &str) -> Fixture {
-    let dir = TempDir::new(name);
+    fixture_with(name, KEY.get()).await
+}
+
+pub async fn fixture_with(name: &str, key: Option<[u8; 32]>) -> Fixture {
+    // The same case may run at the same time over a database without a key.
+    let kind = if key.is_some() { "encrypted" } else { "plain" };
+    let dir = TempDir::new(&format!("{name}-{kind}"));
     let db = dir.0.join("data").join("mrkrabs.sqlite");
-    let app = serve(&db);
+    let key = key.map(|bytes| DatabaseKey::new(&bytes).unwrap());
+    let core = App::open_with_key(&db, key.as_ref()).unwrap();
+    let core = Arc::new(Mutex::new(core));
+    let app = router(core.clone());
     post(
         &app,
         "household_create",
@@ -110,6 +156,7 @@ async fn fixture(name: &str) -> Fixture {
     let f = Fixture {
         dir,
         db,
+        core,
         app,
         checking,
         supermarket,
@@ -118,7 +165,7 @@ async fn fixture(name: &str) -> Fixture {
     f
 }
 
-async fn expense(f: &Fixture, description: &str, amount: &str) -> String {
+pub async fn expense(f: &Fixture, description: &str, amount: &str) -> String {
     let e = post(
         &f.app,
         "tx_create",
@@ -131,7 +178,7 @@ async fn expense(f: &Fixture, description: &str, amount: &str) -> String {
     str_of(&e, "id").to_owned()
 }
 
-async fn descriptions(app: &Router) -> Vec<String> {
+pub async fn descriptions(app: &Router) -> Vec<String> {
     let page = post(app, "tx_list", json!({ "query": { "view": "combined" } })).await;
     let mut out: Vec<String> = page["items"]
         .as_array()
@@ -143,13 +190,13 @@ async fn descriptions(app: &Router) -> Vec<String> {
     out
 }
 
-fn backups_dir(f: &Fixture) -> PathBuf {
+pub fn backups_dir(f: &Fixture) -> PathBuf {
     let d = f.dir.0.join("backups");
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
-async fn backup(f: &Fixture, folder: &FsPath) -> (PathBuf, Value) {
+pub async fn backup(f: &Fixture, folder: &FsPath) -> (PathBuf, Value) {
     let dto = post(
         &f.app,
         "backup_create",
@@ -159,12 +206,12 @@ async fn backup(f: &Fixture, folder: &FsPath) -> (PathBuf, Value) {
     (folder.join(str_of(&dto, "fileName")), dto)
 }
 
-fn restore_args(path: &FsPath, passphrase: &str) -> Value {
+pub fn restore_args(path: &FsPath, passphrase: &str) -> Value {
     json!({ "input": { "path": path.display().to_string(), "passphrase": passphrase } })
 }
 
 /// The header JSON and the age payload of a backup file.
-fn split(bytes: &[u8]) -> (Value, &[u8]) {
+pub fn split(bytes: &[u8]) -> (Value, &[u8]) {
     assert!(bytes.starts_with(MAGIC), "no magic line");
     let rest = &bytes[MAGIC.len()..];
     let nl = rest.iter().position(|b| *b == b'\n').expect("header line");
@@ -174,10 +221,10 @@ fn split(bytes: &[u8]) -> (Value, &[u8]) {
     )
 }
 
-fn age_encrypt(plain: &[u8], passphrase: &str) -> Vec<u8> {
+fn age_encrypt(plain: &[u8], passphrase: &str, cost: u8) -> Vec<u8> {
     let mut to =
         age::scrypt::Recipient::new(age::secrecy::SecretString::from(passphrase.to_owned()));
-    to.set_work_factor(FORGED_COST);
+    to.set_work_factor(cost);
     let enc = age::Encryptor::with_recipients(std::iter::once(&to as &dyn age::Recipient)).unwrap();
     let mut out = Vec::new();
     let mut w = enc.wrap_output(&mut out).unwrap();
@@ -186,7 +233,7 @@ fn age_encrypt(plain: &[u8], passphrase: &str) -> Vec<u8> {
     out
 }
 
-fn age_decrypt(payload: &[u8], passphrase: &str) -> Vec<u8> {
+pub fn age_decrypt(payload: &[u8], passphrase: &str) -> Vec<u8> {
     let dec = age::Decryptor::new(payload).unwrap();
     let mut id =
         age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_owned()));
@@ -201,10 +248,15 @@ fn age_decrypt(payload: &[u8], passphrase: &str) -> Vec<u8> {
 
 /// A backup file in format v1 built by hand: `header` verbatim, then `plain` encrypted.
 fn forge(dir: &FsPath, name: &str, header: &Value, plain: &[u8]) -> PathBuf {
+    forge_at(dir, name, header, plain, FORGED_COST)
+}
+
+/// [`forge`] with a scrypt cost of 2^`cost`.
+pub fn forge_at(dir: &FsPath, name: &str, header: &Value, plain: &[u8], cost: u8) -> PathBuf {
     let mut bytes = MAGIC.to_vec();
     bytes.extend_from_slice(header.to_string().as_bytes());
     bytes.push(b'\n');
-    bytes.extend_from_slice(&age_encrypt(plain, PASS));
+    bytes.extend_from_slice(&age_encrypt(plain, PASS, cost));
     let p = dir.join(name);
     std::fs::write(&p, bytes).unwrap();
     p
@@ -215,7 +267,7 @@ fn latest_schema(app_health: &Value) -> u64 {
 }
 
 /// A SQLite file's bytes after `edit` ran on a copy of `src` (foreign keys off).
-fn edited_copy(src: &FsPath, work: &FsPath, edit: &str) -> Vec<u8> {
+pub fn edited_copy(src: &FsPath, work: &FsPath, edit: &str) -> Vec<u8> {
     let copy = work.join("edited.sqlite");
     let _ = std::fs::remove_file(&copy);
     {
@@ -232,7 +284,7 @@ fn edited_copy(src: &FsPath, work: &FsPath, edit: &str) -> Vec<u8> {
 }
 
 /// Names in the data dir other than the live file, its WAL side files and pre-restore copies.
-fn strays(data_dir: &FsPath) -> Vec<String> {
+pub fn strays(data_dir: &FsPath) -> Vec<String> {
     std::fs::read_dir(data_dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -245,7 +297,7 @@ fn strays(data_dir: &FsPath) -> Vec<String> {
         .collect()
 }
 
-fn pre_restore_files(data_dir: &FsPath) -> Vec<String> {
+pub fn pre_restore_files(data_dir: &FsPath) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(data_dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -421,13 +473,13 @@ async fn req904_keeps_only_the_newest_three_pre_restore_copies() {
 // ───────────────────────────── REQ-905 ─────────────────────────────
 
 /// The schema a backup one version behind the app was taken at (N-1).
-fn previous_schema() -> u32 {
+pub fn previous_schema() -> u32 {
     mrk_store::MIGRATIONS.len() as u32 - 1
 }
 
 /// A synthetic database at `schema`, built from the first entries of the real migration list (as `Store::migrate` applies them: foreign keys off, each one in a transaction), with a
 /// household and its member. No device row: schema 2 cannot hold a key-less local device.
-fn older_schema_db(path: &FsPath, schema: u32) {
+pub fn older_schema_db(path: &FsPath, schema: u32) {
     let c = rusqlite::Connection::open(path).unwrap();
     c.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
     for (_, sql) in mrk_store::MIGRATIONS.iter().take(schema as usize) {

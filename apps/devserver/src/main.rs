@@ -254,6 +254,8 @@ mod backup_acceptance;
 #[cfg(test)]
 mod backup_reminder_acceptance;
 #[cfg(test)]
+mod encrypted_engine_acceptance;
+#[cfg(test)]
 mod journey;
 #[cfg(test)]
 mod journey_m2;

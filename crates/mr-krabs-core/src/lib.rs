@@ -61,10 +61,14 @@ pub use api::{ApiError, ErrorCode, FieldReason, HealthDto, MoneyDto, MoneyInput}
 pub use import_control::{ImportControl, ImportRun};
 pub use import_read::IMPORT_REFUSAL_KEYS;
 pub use key_store::{KeyStore, KeyStoreError, StoredKey};
+pub use mrk_store::DatabaseKey;
 pub use sync_service::{Machine, SyncNetwork, SyncService};
 
 /// Version of the core, reported to the UI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// See [`App::set_restore_watch`].
+pub type RestoreWatch = Box<dyn FnMut(&'static str) + Send>;
 
 pub struct App {
     store: Store,
@@ -80,6 +84,16 @@ impl App {
     pub fn open(db_path: &Path) -> Result<Self, ApiError> {
         Self::ready(Store::open(db_path).map_err(ApiError::internal)?)
     }
+
+    /// [`App::open`], for a database encrypted with `key`; `None` is one without a key.
+    pub fn open_with_key(db_path: &Path, key: Option<&DatabaseKey>) -> Result<Self, ApiError> {
+        Self::ready(Store::open_with_key(db_path, key).map_err(ApiError::internal)?)
+    }
+
+    /// Calls `watch` after each step of a restore that changes a file, with the step's name:
+    /// `candidate-written`, `pre-restore-copied`, `live-closed` and `renamed`. For tests, which
+    /// look at the files as a stop right there would leave them. Not implemented yet.
+    pub fn set_restore_watch(&mut self, _watch: Option<RestoreWatch>) {}
 
     /// In-memory app for tests.
     pub fn open_in_memory() -> Result<Self, ApiError> {

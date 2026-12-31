@@ -15,6 +15,7 @@ mod accounts;
 mod budgets;
 mod categories;
 mod change_log;
+mod database_key;
 mod devices;
 mod entries;
 mod fx_rates;
@@ -34,6 +35,7 @@ mod sync;
 mod write;
 
 pub use accounts::{AccountLegRow, AccountRow};
+pub use database_key::DatabaseKey;
 pub use devices::DeviceRow;
 pub use entries::{EntryFilter, EntryRow, PostingRow, ScopeFilter};
 pub use fx_rates::{FxRateFilter, FxRateRow};
@@ -113,6 +115,9 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
 pub enum StoreError {
     Sqlite(rusqlite::Error),
     Io(std::io::Error),
+    /// The file does not open with this key, or without one. Which of the two is wrong, or whether
+    /// the file is a database at all, can't be told.
+    DoesNotOpen,
     SchemaTooNew {
         found: u32,
         supported: u32,
@@ -143,6 +148,7 @@ impl fmt::Display for StoreError {
         match self {
             Self::Sqlite(e) => write!(f, "sqlite: {e}"),
             Self::Io(e) => write!(f, "io: {e}"),
+            Self::DoesNotOpen => write!(f, "the file does not open with this key"),
             Self::SchemaTooNew { found, supported } => write!(
                 f,
                 "database schema v{found} is newer than this app supports (v{supported})"
@@ -196,6 +202,16 @@ pub struct Store {
 }
 
 impl Store {
+    /// [`Store::open`], for a database encrypted with `key`; `None` is one without a key.
+    pub fn open_with_key(path: &Path, key: Option<&DatabaseKey>) -> Result<Self> {
+        match key {
+            None => Self::open(path),
+            Some(_) => {
+                Err(std::io::Error::other("a database with a key is not implemented").into())
+            }
+        }
+    }
+
     /// Opens (creating if needed) a database file in WAL mode with foreign keys on.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
