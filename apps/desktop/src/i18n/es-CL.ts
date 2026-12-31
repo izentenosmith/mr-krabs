@@ -1655,6 +1655,8 @@ export const esCL = {
       restored_other: "{{count, number}} movimientos que ya tenías se quedan y vuelven a como estaban, salvo lo que cambiaste después.",
       recurring_one: "{{count, number}} recurrente vuelve a quedar pendiente: {{names}}.",
       recurring_other: "{{count, number}} recurrentes vuelven a quedar pendientes: {{names}}.",
+      openings_one: "A {{count, number}} saldo inicial se le devuelve lo que movió esta importación.",
+      openings_other: "A {{count, number}} saldos iniciales se les devuelve lo que movió esta importación.",
       laterMerge_one: "{{count, number}} movimiento también está unido a otra importación ({{file}}); se elimina igual.",
       laterMerge_other: "{{count, number}} movimientos también están unidos a otra importación ({{file}}); se eliminan igual.",
       settlement: "Hay un pago entre ustedes posterior: va a cambiar quién le debe a quién.",

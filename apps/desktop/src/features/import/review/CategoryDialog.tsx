@@ -58,7 +58,7 @@ export function CategoryDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => open || isSaving || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={isSaving} showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t("import.review.setCategoryTitle", { count: rows })}</DialogTitle>
         </DialogHeader>

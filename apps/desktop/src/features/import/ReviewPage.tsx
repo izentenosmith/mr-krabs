@@ -42,6 +42,7 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const shown = filter ?? opensOn;
 
   // Only a PDF has sums of its own, or none found.
+  const isReady = isOpen && !isForItsPage;
   const hasColumns = batch?.kind === "statement" && batch.checks?.length === 0;
   return (
     <GridPage className="gap-3">
@@ -65,26 +66,25 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
         </div>
       </header>
       <AlreadyOpenNote batchId={batchId} />
-      {isOpen && !isForItsPage ? (
+      {isReady ? (
         primarySlot && shown && <Review batch={batch} review={review} filter={shown} primarySlot={primarySlot} isCovered={isReadingAgain || isDiscarding} />
       ) : (
-        <>
-          {isOpen && <p className="text-muted-foreground text-sm break-words">{batch.fileName}</p>}
-          <div id={loadingId}>
-            {review.isPending && (
-              <p aria-busy className="text-muted-foreground text-sm">
-                {t("shell.loading")}
-              </p>
-            )}
-            <RetryArea isBusy={review.isFetching}>
-              {review.isError &&
-                !batch &&
-                !isGone &&
-                (isNotImplemented(review.error) ? <NotAvailable /> : <LoadError error={review.error} onRetry={() => void review.refetch()} />)}
-            </RetryArea>
-          </div>
-        </>
+        isOpen && <p className="text-muted-foreground text-sm break-words">{batch.fileName}</p>
       )}
+      {/* It stays when the review is here: a retry that worked gives focus to the title. */}
+      <div id={loadingId} className={isReady ? "contents" : undefined}>
+        {review.isPending && (
+          <p aria-busy className="text-muted-foreground text-sm">
+            {t("shell.loading")}
+          </p>
+        )}
+        <RetryArea isBusy={review.isFetching}>
+          {review.isError &&
+            !batch &&
+            !isGone &&
+            (isNotImplemented(review.error) ? <NotAvailable /> : <LoadError error={review.error} onRetry={() => void review.refetch()} />)}
+        </RetryArea>
+      </div>
       {isReadingAgain && batch && <ReadAgainDialog batch={batch} filter={shown} onClose={() => setReadingAgain(false)} focusOpener={() => menu.current?.focus()} />}
       {isDiscarding && <DiscardReview discard={discard} hasEnded={hasEnded} menu={menu} onClose={() => setDiscarding(false)} />}
     </GridPage>
