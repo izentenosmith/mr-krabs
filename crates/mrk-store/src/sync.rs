@@ -1124,6 +1124,9 @@ impl Write<'_> {
             .local_device_id()
             .ok_or(StoreError::NoLocalDevice)?;
         check_shape(conn, payload)?;
+        if links_nowhere(conn, payload)? {
+            return Err(SyncError::Malformed);
+        }
         // Asked of every row before this Mac looks at its own: see `has_lost_changes`.
         let sent = self.store().last_sent(me)?;
         let mut stamps = payload.rows().flat_map(Row::stamps);
@@ -2155,6 +2158,23 @@ fn check_result(
         return Err(SyncError::Storage);
     }
     Ok(())
+}
+
+/// A card linked to itself, or to an account that is neither here nor in the batch. Asked of every
+/// one before the card here is read: one that has a link its sender isn't told of keeps it, and then
+/// only a card without one would have refused.
+fn links_nowhere(conn: &Connection, payload: &Payload) -> Result<bool> {
+    let accounts = || payload.catalogue.iter().filter(|r| r.table == "account");
+    for row in accounts() {
+        let Some(link) = text(row, "linked_account_id") else {
+            continue;
+        };
+        let is_coming = accounts().any(|r| r.id == link);
+        if link == row.id || (!is_coming && !exists(conn, "account", link)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Columns of a group that name a row of another table.

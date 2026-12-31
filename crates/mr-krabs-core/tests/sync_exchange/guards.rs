@@ -2944,6 +2944,33 @@ fn a_link_in_the_bytes_doesnt_tell_whether_a_card_has_a_hidden_one() {
     }
 }
 
+/// F111. A card that stays one, with a link that no card may have.
+#[test]
+fn a_link_to_nowhere_doesnt_tell_whether_a_card_has_a_hidden_one() {
+    let (a, mut b) = home("f111");
+    let usd = json!({ "kind": "credit_card", "currency": "USD" });
+    let secret = account_of(&a, &a.me(), "SECRETA", "private", usd);
+    let nowhere = "0190d000-0000-7000-8000-00000000dead".to_owned();
+    for (n, link) in [Value::Null, json!(secret)].into_iter().enumerate() {
+        let card = json!({ "kind": "credit_card", "scope": "household", "ownerMemberId": null,
+            "linkedAccountId": link });
+        let card = account_of(&a, &a.me(), &format!("Tarjeta {n}"), "shared_full", card);
+        exchange(&a, &b);
+        b.tick();
+        change(&b, &card, json!({ "name": format!("Visa {n}") })).unwrap();
+        for (i, to) in [&card, &nowhere].into_iter().enumerate() {
+            let mac = a.twin(&format!("f111-{n}-{i}"));
+            let before = mac.everything();
+            let answer = craft(&b, &mac, |batch, late| {
+                row(batch, &card)["fields"]["linked_account_id"] = json!([to, late, b.device]);
+            });
+            assert_eq!(answer, Err(SyncError::Malformed), "{n} {i}");
+            assert_eq!(mac.everything(), before);
+        }
+        exchange(&a, &b);
+    }
+}
+
 /// F99, DEC-771. Every amount that is received has the limit, not only an entry's.
 #[test]
 fn a_budget_or_a_card_limit_over_the_limit_is_malformed() {
