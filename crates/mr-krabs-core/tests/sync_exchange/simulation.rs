@@ -283,6 +283,8 @@ struct World {
     cards: Vec<(String, String)>,
     /// Batches ever made, by (from, to).
     made: Vec<Vec<Batch>>,
+    /// The entries that each copy was sent alive in a batch it took.
+    got: Vec<BTreeSet<String>>,
     /// Makes every name of the run its own.
     names: u32,
     /// Each copy's own account whose currency would change.
@@ -354,6 +356,7 @@ impl World {
         let mut world = Self {
             cards,
             made: vec![Vec::new(); copies * copies],
+            got: vec![BTreeSet::new(); copies],
             coins: Vec::new(),
             retyped: BTreeSet::new(),
             recategorized: BTreeSet::new(),
@@ -452,12 +455,21 @@ impl World {
         let (sender, receiver) = (&self.macs[from], &self.macs[to]);
         let third = (0..self.macs.len()).find(|i| *i != from && *i != to);
         let made = &mut self.made[from * self.macs.len() + to];
+        let got = &mut self.got[to];
         let mut state = receiver.hello_for(sender);
+        // One that doesn't move the receipt brought nothing: it was known, or left a gap.
+        let mut take = |batch: &Batch, before: &[u8]| {
+            let applied = receiver.take(sender, batch).unwrap();
+            if applied.receipt != before {
+                got.extend(live_entries(batch));
+            }
+            applied
+        };
         for delivery in deliveries {
             if let (Delivery::ForAnother, Some(third)) = (delivery, third) {
                 let elsewhere = self.macs[third].hello_for(sender);
                 if let Some(batch) = sender.batch_for(receiver, &elsewhere) {
-                    state = receiver.take(sender, &batch).unwrap().receipt;
+                    state = take(&batch, &state).receipt;
                     made.push(batch);
                     assert_eq!(receiver.broken(), Vec::<String>::new());
                 }
@@ -469,15 +481,15 @@ impl World {
             if let Delivery::AfterOld(old) = delivery
                 && !made.is_empty()
             {
-                receiver.take(sender, old.get(made)).unwrap();
+                take(old.get(made), &state);
             }
             if !matches!(delivery, Delivery::Dropped) {
-                let applied = receiver.take(sender, &batch).unwrap();
+                let applied = take(&batch, &state);
                 assert_ne!(applied.receipt, state, "a new batch must move the receipt");
                 state = applied.receipt;
             }
             if matches!(delivery, Delivery::AppliedTwice) {
-                let again = receiver.take(sender, &batch).unwrap();
+                let again = take(&batch, &state);
                 assert_eq!(again.changed, 0);
                 assert!(again.receipt == state);
             }
@@ -1004,6 +1016,15 @@ impl World {
     }
 }
 
+/// The entries that go alive in a batch.
+fn live_entries(batch: &Batch) -> Vec<String> {
+    let content: Value = serde_json::from_slice(&batch.bytes).unwrap();
+    let groups = content["groups"].as_array().unwrap().iter();
+    let roots = groups.map(|g| &g["rows"][0]);
+    let live = roots.filter(|r| r["table"] == "journal_entry" && r["fields"]["deleted"][0] == 0);
+    live.map(|r| r["id"].as_str().unwrap().to_owned()).collect()
+}
+
 fn spend_shared(mac: &Mac, account: &str, amount: u32, split: &Value) -> String {
     // Enough for two parts.
     let amount = json!({ "amount": (amount + 10).to_string(), "currency": "CLP" });
@@ -1072,19 +1093,20 @@ pub fn run(copies: usize, cases: u32) {
             let hidden: BTreeSet<String> =
                 world.macs.iter().flat_map(Mac::hidden_postings).collect();
             for id in &out {
-                let having = |which: &str| {
-                    let count =
-                        format!("SELECT count(*) FROM journal_entry WHERE id = '{id}'{which}");
-                    world.macs.iter().filter(|m| m.int(&count) == 1).count()
-                };
-                prop_assert_eq!(having(" AND deleted = 0"), 0);
-                // A copy that never had it ignores its deletion (docs/05).
-                if having("") < world.macs.len() {
-                    continue;
+                let count = format!("SELECT count(*) FROM journal_entry WHERE id = '{id}'");
+                let mut having = Vec::new();
+                for (mac, got) in world.macs.iter().zip(&world.got) {
+                    prop_assert_eq!(mac.int(&format!("{count} AND deleted = 0")), 0);
+                    if mac.int(&count) == 1 {
+                        having.push(mac.deleted_entry(id, &hidden));
+                    } else {
+                        // A copy that never had it ignores its deletion (docs/05). One that was
+                        // sent it alive lost it.
+                        prop_assert!(!got.contains(id), "{} lost {}", mac.device, id);
+                    }
                 }
-                let expected = first.deleted_entry(id, &hidden);
-                for other in others {
-                    prop_assert_eq!(&other.deleted_entry(id, &hidden), &expected);
+                for pair in having.windows(2) {
+                    prop_assert_eq!(&pair[0], &pair[1]);
                 }
             }
             // The same rule for a part: who never had it ignores its deletion.
