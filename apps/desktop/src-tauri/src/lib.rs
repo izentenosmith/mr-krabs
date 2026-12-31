@@ -28,10 +28,10 @@ use mr_krabs_core::api::{
     ImportMappingUpdateInput, ImportPreviewDto, ImportPreviewInput, ImportProfileDto,
     ImportProfileSaveInput, ImportProgressDto, ImportRowDto, ImportRowsChangeDto, ImportRowsQuery,
     ImportRowsShareInput, ImportRowsUpdateInput, ImportStageInput, ImportUndoDto, ImportUndoInput,
-    ImportUndoPreviewDto, ImportWorkbookDto, ImportWorkbookStageInput, ImportWorkbookUpdateInput,
-    RuleApplyDto, RuleApplyInput, RuleApplyPreviewDto, RuleApplyPreviewInput, RuleDto, RuleInput,
-    RuleMoveInput, RuleProposalDto, RuleProposeInput, RuleSaveDto, SuggestionIgnoreInput,
-    UnknownCategoryDto,
+    ImportUndoPreviewDto, ImportWorkbookDto, ImportWorkbookHeadingsDto,
+    ImportWorkbookHeadingsInput, ImportWorkbookStageInput, ImportWorkbookUpdateInput, RuleApplyDto,
+    RuleApplyInput, RuleApplyPreviewDto, RuleApplyPreviewInput, RuleDto, RuleInput, RuleMoveInput,
+    RuleProposalDto, RuleProposeInput, RuleSaveDto, SuggestionIgnoreInput, UnknownCategoryDto,
 };
 use mr_krabs_core::api::{
     MemberDto, MemberInput, MemberUpdateInput, ParticipantDto, ParticipantRenameInput,
@@ -509,6 +509,14 @@ fn import_stage(
 }
 
 #[tauri::command(async)]
+fn import_workbook_headings(
+    core: State<'_, Core>,
+    input: ImportWorkbookHeadingsInput,
+) -> Result<ImportWorkbookHeadingsDto, ApiError> {
+    with_core(&core, |app| app.import_workbook_headings(input))
+}
+
+#[tauri::command(async)]
 fn import_workbook_stage(
     core: State<'_, Core>,
     input: ImportWorkbookStageInput,
@@ -886,6 +894,7 @@ pub fn run() {
             import_profile_save,
             import_profile_delete,
             import_stage,
+            import_workbook_headings,
             import_workbook_stage,
             import_list,
             import_get,

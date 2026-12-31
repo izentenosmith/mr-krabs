@@ -3,6 +3,7 @@
 
 use std::io::Cursor;
 use std::ops::ControlFlow;
+use std::time::Duration;
 
 use mrk_fixtures as files;
 use mrk_fixtures::{
@@ -10,6 +11,7 @@ use mrk_fixtures::{
 };
 use mrk_import::statement::*;
 use mrk_money::Currency;
+use rustix::time::{ClockId, clock_gettime};
 
 pub const SEED: u64 = 20_261_224;
 
@@ -18,6 +20,19 @@ pub fn fixture(name: &str) -> Fixture {
         .into_iter()
         .find(|f| f.name == name)
         .unwrap_or_else(|| panic!("no {name} in the catalogue"))
+}
+
+/// Does `work` in less than `limit` seconds of this thread's processor time, which leaves out what it
+/// waits for others on a busy machine (X-592). On a slow core it can still take three times as long, so
+/// alone it should take less than a third of its limit. Nothing here reads on another thread.
+pub fn within<T>(limit: u64, work: impl FnOnce() -> T) -> T {
+    let now = || Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).unwrap();
+    let start = now();
+    let done = work();
+    let took = now() - start;
+    println!("{took:.1?} of {limit} s");
+    assert!(took < Duration::from_secs(limit), "{took:?}");
+    done
 }
 
 pub fn extension(fixture: &Fixture) -> &str {

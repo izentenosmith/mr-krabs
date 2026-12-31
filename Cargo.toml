@@ -97,6 +97,7 @@ specta-typescript = "=0.0.15"
 
 # Test-only
 proptest = "1"
+rustix = { version = "1", default-features = false, features = ["std", "time"] }
 insta = { version = "1", features = ["json"] }
 pretty_assertions = "1"
 log = "0.4"

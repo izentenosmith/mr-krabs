@@ -98,7 +98,7 @@ impl ImportRun {
         self.update(|p| p.done = done)
     }
 
-    /// The last check of an import that never reaches `Saving`, right before it commits: fails
+    /// The last check of what never reaches `Saving`, right before it commits or answers: fails
     /// with `IMPORT_CANCELLED`, or a cancel is refused from here on. The import still shows as
     /// running until this is dropped, after the commit.
     pub fn finish(&self) -> Result<(), ApiError> {
