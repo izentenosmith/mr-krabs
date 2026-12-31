@@ -21,7 +21,7 @@ use crate::import_review::{back_to_the_user, is_free};
 use crate::import_review_read::{Shown, show_all};
 use crate::imports::built_in;
 use crate::support::wire;
-use crate::transactions::check_input;
+use crate::transactions::{accounts_of, check_input};
 use crate::{ApiError, App, ErrorCode, ImportRun};
 
 /// Why a review wasn't recorded.
@@ -187,12 +187,19 @@ impl App {
         if !back.is_empty() {
             return Err(Stop::NeedsReview(back));
         }
+        let closed = self.closed_to_me(&review, &rows)?;
+        if !closed.is_empty() {
+            return Err(Stop::NeedsReview(closed));
+        }
 
         let is_workbook = review.batch.workbook_year.is_some();
         let openings = match is_workbook {
             true => self.openings_to_record(&review.context, &rows)?,
             false => Vec::new(),
         };
+        // An opening balance is what is there already, also when a new row moves it.
+        let moved = openings.iter().filter(|o| o.is_one());
+        self.ensure_open_to_me(moved.map(|o| o.account_id.as_str()))?;
         run.step(ImportStep::Saving, u32::try_from(rows.len()).ok())?;
         let mut batch = ImportBatchRow {
             status: wire(ImportStatus::Committed),
@@ -229,6 +236,35 @@ impl App {
         w.clear_import_review(&batch.id)?;
         w.commit_import_batch(&batch, vis)?;
         Ok(())
+    }
+
+    /// The rows that would change what is on an account that only its owner corrects (DEC-759): of
+    /// the row's own account when it joins a transaction, and of any of the transaction's when it
+    /// converts one.
+    fn closed_to_me(
+        &self,
+        review: &OpenReview,
+        rows: &[Shown<'_>],
+    ) -> Result<Vec<String>, ApiError> {
+        let mut closed = Vec::new();
+        for shown in rows {
+            let is_open = match shown.decision {
+                ImportDecision::Merge => {
+                    self.ensure_open_to_me([review.account_of(shown.row)?.id.as_str()])
+                }
+                ImportDecision::Convert => {
+                    let (_, stored) = self.stored_entry(&matched(shown)?)?;
+                    self.ensure_open_to_me(accounts_of(&stored))
+                }
+                _ => Ok(()),
+            };
+            match is_open {
+                Ok(()) => {}
+                Err(e) if e.code == ErrorCode::Conflict => closed.push(shown.row.id.clone()),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(closed)
     }
 
     /// Writes every row, by day, and counts them in `batch`; or says which ones go back.

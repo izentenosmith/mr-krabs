@@ -61,7 +61,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use mrk_money::{Currency, parse_es_cl};
+use mrk_money::{Currency, parse_new_amount};
 use mrk_store::{SeedReport, Store};
 
 pub use api::{ApiError, ErrorCode, FieldReason, HealthDto, MoneyDto, MoneyInput};
@@ -172,7 +172,7 @@ impl App {
         let currency = Currency::built_in(&input.currency).ok_or_else(|| {
             ApiError::validation(format!("unsupported currency {:?}", input.currency))
         })?;
-        let minor = parse_es_cl(&input.amount, currency).map_err(ApiError::validation)?;
+        let minor = parse_new_amount(&input.amount, currency).map_err(ApiError::validation)?;
         Ok(MoneyDto::from_money(mrk_money::Money::new(
             minor,
             currency.code,

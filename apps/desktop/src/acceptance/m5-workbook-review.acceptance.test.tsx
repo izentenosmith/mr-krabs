@@ -166,17 +166,6 @@ describe("C23: the review of a workbook", () => {
     expect(await rowOf("Feria")).not.toHaveTextContent("Visa Hogar");
   });
 
-  it("until it can be recorded, a press says so and keeps everything", async () => {
-    opened();
-    const { at } = await openTable();
-    await press("Importar 1 movimiento");
-    await text("Aún no disponible");
-    absent(/^No se importó nada/);
-    expect(at()).toBe(`/import/${ID}`);
-    await rowOf("Feria");
-    expect(api.import.commit).toHaveBeenCalledExactlyOnceWith(ID);
-  });
-
   it("recorded while its page is on screen, goes to Importar and never says that it no longer exists", async () => {
     loadBook();
     const answer = deferred<unknown>();

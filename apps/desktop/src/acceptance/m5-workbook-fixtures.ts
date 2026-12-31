@@ -269,6 +269,4 @@ export function resetBook(reject: Reject) {
     }
     return updateRows(input) as Promise<unknown>;
   });
-  // Until W1's PR 3.
-  api.import.commit.mockImplementation(() => Promise.reject(reject(isOpen() ? "NOT_IMPLEMENTED" : "NOT_FOUND")));
 }

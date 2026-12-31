@@ -7,15 +7,28 @@ use std::sync::{Arc, Mutex, PoisonError};
 use mrk_domain::{
     Leg, StoredLeg, normalize_name, roles, validate_balanced, validate_civil_date, validate_period,
 };
-use mrk_money::{Money, parse_rate_stored};
-use mrk_store::{EntryRow, Write};
+use mrk_money::{is_within_limit, parse_rate_stored};
+use mrk_store::{EntryRow, EntryShareRow, Write};
 use mrk_sync::wire::{FORMAT, Payload, Row, State, Value};
 use mrk_sync::{Applied, Batch, MAX_BATCH_ROWS, PeerId, Position, SyncEngine, SyncError};
 
+use crate::accounts::{INSTITUTION_MAX, NUMBER_MASK_MAX, OPENING_BALANCE, is_full_number};
+use crate::cards::INSTALLMENT_PURCHASE;
+use crate::categories::{CATEGORY_NAME_MAX, ICON_MAX};
+use crate::household::NAME_MAX;
 use crate::members::MAX_MEMBERS;
-use crate::support::{currency_code, sort_order, stored_leg};
-use crate::transactions::{SETTLEMENT, has_known_shape};
+use crate::seed::{is_seed_account, is_seed_category};
+use crate::shares::{add_up, is_category};
+use crate::support::{sort_order, stored_leg};
+use crate::transactions::{
+    DESCRIPTION_MAX, FX_EXCHANGE, MEMO_MAX, REGULAR, SETTLEMENT, has_known_shape,
+};
 use crate::{ApiError, App, ErrorCode};
+
+/// Longest text of a column that holds a word or a number the app writes, in characters.
+const WORD_MAX: usize = 100;
+/// Longest usual split, in characters: over a hundred people.
+const USUAL_SPLIT_MAX: usize = 10_000;
 
 /// One Mac's side of a sync. Locks the app for one call at a time, never while waiting.
 pub struct SyncHandle {
@@ -46,8 +59,26 @@ impl SyncHandle {
         }
     }
 
+    /// Records that `peer` has finished its first sync and can no longer cancel it. From then on
+    /// this Mac may remove what its member may not see of the accounts of `peer`'s member, one by
+    /// one, each once `peer` holds all of it. Before, nothing is removed.
+    ///
+    /// Works on either Mac. Safe to repeat: the second call changes nothing and is `Ok` too.
+    /// `Ok` only once the mark is on the disk. A new device id starts without it.
+    ///
+    /// `UnknownPeer`: never paired, or revoked. `Storage`: not stored; call again.
+    pub fn mark_join_final(&self, peer: &PeerId) -> Result<(), SyncError> {
+        self.call(peer, |app, w| {
+            app.store.mark_join_final(w, peer.as_str())?;
+            Ok(())
+        })
+    }
+
     /// Runs `f` in one transaction, once `peer` is known to be paired. A panic in `f` rolls it back
     /// and leaves the app usable. What stops a sync is always in the log.
+    ///
+    /// What `f` wrote is on the disk before this returns: the other Mac acts on every answer, and a
+    /// power cut must not take back what it was told (DEC-772, N-728).
     fn call<T>(
         &self,
         peer: &PeerId,
@@ -68,7 +99,7 @@ impl SyncHandle {
     ) -> Result<T, SyncError> {
         let app = self.app.lock().map_err(|_| SyncError::Storage)?;
         let run = || {
-            app.store.write(|w| {
+            app.store.write_to_disk(|w| {
                 if !app.store.is_paired(peer.as_str())? {
                     return Err(SyncError::UnknownPeer);
                 }
@@ -85,7 +116,7 @@ impl SyncEngine for SyncHandle {
     }
 
     fn next_batch(&self, peer: &PeerId, peer_state: &[u8]) -> Result<Option<Batch>, SyncError> {
-        self.call(peer, |app, _| {
+        self.call(peer, |app, w| {
             let theirs = State::decode(peer_state, app.store.schema_version()?)?;
             if !names_devices(&theirs.position) {
                 return Err(SyncError::Malformed);
@@ -104,6 +135,7 @@ impl SyncEngine for SyncHandle {
             };
             let is_joining = theirs.household.is_none();
             app.store.next_batch(
+                w,
                 peer.as_str(),
                 &household,
                 theirs.position,
@@ -191,16 +223,22 @@ impl App {
     /// settlement goes to an account of the other member. The other Mac may have handed the account
     /// over meanwhile, so breaking this is nobody's fault.
     fn check_payer(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<(), SyncError> {
-        let owner = |leg: &StoredLeg| match &leg.posting.leg {
-            Leg::Account(id) => self.payer_of_account(id).map_err(refused),
+        // A hidden account is the other member's; a Mac that is joining doesn't know yet which.
+        let me = self.store.local_member_id()?;
+        let payer = &entry.payer_member_id;
+        let is_payers = |leg: &StoredLeg| match &leg.posting.leg {
+            Leg::Account(id) => {
+                let owner = self.payer_of_account(id).map_err(refused)?;
+                Ok(owner.map(|o| Some(&o) == payer.as_ref()))
+            }
+            Leg::Hidden => Ok::<_, SyncError>(me.as_ref().map(|me| Some(me) != payer.as_ref())),
             _ => Ok(None),
         };
+        let is_unknown = |leg: &StoredLeg| me.is_none() && leg.posting.leg == Leg::Hidden;
         let (from, to) = roles(legs).map_err(malformed)?;
-        let is_paid_by_owner = owner(from)? == entry.payer_member_id;
-        let is_paid_to_other = entry.kind != SETTLEMENT || {
-            let payee = owner(to)?;
-            payee.is_some() && payee != entry.payer_member_id
-        };
+        let is_paid_by_owner = is_unknown(from) || is_payers(from)? == Some(true);
+        let is_paid_to_other =
+            entry.kind != SETTLEMENT || is_unknown(to) || is_payers(to)? == Some(false);
         if is_paid_by_owner && is_paid_to_other {
             Ok(())
         } else {
@@ -225,37 +263,99 @@ impl App {
         validate_balanced(&postings).map_err(malformed)?;
 
         let shares = self.store.shares_of_entry(id)?;
-        if !has_known_shape(&entry, &legs, !shares.is_empty()) {
+        let is_purchase = entry.kind == INSTALLMENT_PURCHASE;
+        // The friends' part goes back into the category's: a purchase in cuotas has none.
+        let (legs, receivable) = if is_purchase {
+            (legs, None)
+        } else {
+            self.fold(&legs).map_err(refused)?
+        };
+        let has_plan = self.store.plan_of_entry(id)?.is_some();
+        if !has_known_shape(&entry, &legs, !shares.is_empty())
+            || has_plan != is_purchase
+            || (is_purchase && !self.is_whole_purchase(id).map_err(refused)?)
+        {
             return Err(SyncError::Malformed);
         }
         if entry.kind == SETTLEMENT || !shares.is_empty() {
-            self.check_payer(&entry, &legs)?;
+            self.check_payer(&entry, &with_one_category(&legs))?;
         }
-        let Some(first) = shares.first() else {
-            return Ok(());
-        };
-        let currency = currency_code(&first.currency_code).map_err(malformed)?;
-        let mut shared = Money::zero(currency);
-        for s in &shares {
-            let part = Money::new(
-                s.amount_minor,
-                currency_code(&s.currency_code).map_err(malformed)?,
-            );
-            shared = shared.checked_add(part).map_err(malformed)?;
-        }
-        let mut spent = Money::zero(currency);
-        for p in postings
+        // Of these, whoever gets one sees an account. A friend's reimbursement may hide both.
+        let has_account = legs
             .iter()
-            .filter(|p| matches!(p.leg, Leg::Category(_)))
+            .any(|l| matches!(l.posting.leg, Leg::Account(_)));
+        let is_seen = has_account || ![FX_EXCHANGE, OPENING_BALANCE].contains(&entry.kind.as_str());
+        if !is_seen
+            || !is_owed_by_friends(&shares, receivable.as_ref())
+            || !self.are_reimbursed(id, &shares)?
         {
-            spent = spent.checked_add(p.amount).map_err(malformed)?;
+            return Err(SyncError::Malformed);
         }
-        if shared == spent && spent.minor > 0 && shares.iter().all(|s| s.amount_minor >= 0) {
+        if add_up(&shares, &legs).map_err(refused)? {
             Ok(())
         } else {
             Err(SyncError::Malformed)
         }
     }
+
+    /// What closed each of these shares is a friend's reimbursement: a live entry between two
+    /// accounts, one of them the "Por cobrar", for that friend and no other.
+    fn are_reimbursed(&self, entry: &str, shares: &[EntryShareRow]) -> Result<bool, SyncError> {
+        for share in shares {
+            let Some(paid) = &share.settled_entry_id else {
+                continue;
+            };
+            let Some(row) = self.store.entry(paid)?.filter(|e| !e.deleted) else {
+                return Ok(false);
+            };
+            let mut legs = Vec::new();
+            for p in self
+                .store
+                .entry_postings(paid)?
+                .iter()
+                .filter(|p| !p.deleted)
+            {
+                legs.push(stored_leg(p).map_err(malformed)?);
+            }
+            let hidden = legs.iter().filter(|l| l.posting.leg == Leg::Hidden).count();
+            let is_between_accounts = legs.len() == 2
+                && row.kind == REGULAR
+                && legs
+                    .iter()
+                    .all(|l| matches!(l.posting.leg, Leg::Account(_) | Leg::Hidden));
+            // Behind a hidden part there may be a "Por cobrar": this Mac can't tell.
+            let is_reimbursement =
+                hidden > 0 || self.is_reimbursement(&row, &legs).map_err(refused)?;
+            let others = self.store.shares_settled_by(std::slice::from_ref(paid))?;
+            let is_one_friends = others
+                .iter()
+                .all(|s| s.participant_id == share.participant_id);
+            if paid == entry || !is_between_accounts || !is_reimbursement || !is_one_friends {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// The legs as [`roles`] takes them: the two category legs of a purchase with interest have no role
+/// of their own.
+fn with_one_category(legs: &[StoredLeg]) -> Vec<StoredLeg> {
+    let others = legs.iter().filter(|l| !is_category(l));
+    let category = legs.iter().find(|l| is_category(l));
+    others.chain(category).cloned().collect()
+}
+
+/// The friends' shares add up to what the entry says they owe, which it says whenever there are
+/// any, and only theirs are settled by
+/// another entry.
+fn is_owed_by_friends(shares: &[EntryShareRow], receivable: Option<&StoredLeg>) -> bool {
+    let (friends, members): (Vec<_>, Vec<_>) =
+        shares.iter().partition(|s| s.participant_id.is_some());
+    let owed: i128 = friends.iter().map(|s| i128::from(s.amount_minor)).sum();
+    friends.is_empty() == receivable.is_none()
+        && owed == receivable.map_or(0, |l| i128::from(l.posting.amount.minor))
+        && members.iter().all(|s| s.settled_entry_id.is_none())
 }
 
 fn names_devices(position: &Position) -> bool {
@@ -280,14 +380,61 @@ fn is_valid(row: &Row) -> bool {
         Some(Value::Int(i)) => sort_order(*i).is_ok(),
         _ => false,
     };
+    // An honest Mac sends no other: its own schema says so. Here it would say no only when the card
+    // has a link that its sender isn't told of (DEC-742).
+    let is_card_or_plain = || {
+        let of_cards = [
+            "credit_limit_minor",
+            "statement_day",
+            "due_day",
+            "linked_account_id",
+        ];
+        let is_empty = |name: &&str| value(name) == Some(&Value::Null);
+        text("kind") == "credit_card" || of_cards.iter().all(is_empty)
+    };
+    let is_limited = |name: &str| match value(name) {
+        Some(Value::Int(minor)) => is_within_limit(*minor),
+        _ => true,
+    };
+    let is_short = |name: &str, most: usize| text(name).chars().count() <= most;
+    let is_name = |name: &str, most: usize| !text(name).trim().is_empty() && is_short(name, most);
+    // Nobody logged the default rows (ADR-0008). Any other row was made by someone.
+    let is_default = || match row.table.as_str() {
+        "category" => is_seed_category(text("seed_key"), &row.id),
+        "account" => is_seed_account(&row.id),
+        _ => false,
+    };
     is_id(&row.id)
         && row.stamps().all(|s| is_id(&s.device))
+        && (row.stamps().next().is_some() || is_default())
         && match row.table.as_str() {
-            "account" => is_placed(),
-            "category" => is_placed() && text("name_key") == normalize_name(text("name")),
-            "journal_entry" => validate_civil_date(text("entry_date")).is_ok(),
-            // No Mac sends one before slice 5, not even deleted (docs/05).
-            "posting" => text("leg") != "hidden",
+            "household" => is_name("name", NAME_MAX),
+            "member" => is_name("display_name", NAME_MAX) && is_short("color", WORD_MAX),
+            "external_participant" => is_name("name", NAME_MAX),
+            "account" => {
+                is_placed()
+                    && is_name("name", NAME_MAX)
+                    && is_short("institution", INSTITUTION_MAX)
+                    && is_short("number_mask", NUMBER_MASK_MAX)
+                    && !is_full_number(text("number_mask"))
+                    && is_short("usual_split_json", USUAL_SPLIT_MAX)
+                    && is_card_or_plain()
+                    && is_limited("credit_limit_minor")
+            }
+            "category" => {
+                is_placed()
+                    && is_name("name", CATEGORY_NAME_MAX)
+                    && is_short("icon", ICON_MAX)
+                    && is_short("seed_key", WORD_MAX)
+                    && text("name_key") == normalize_name(text("name"))
+            }
+            "journal_entry" => {
+                validate_civil_date(text("entry_date")).is_ok()
+                    && is_short("description", DESCRIPTION_MAX)
+                    && is_short("memo", MEMO_MAX)
+            }
+            "posting" => is_short("memo", MEMO_MAX),
+            "installment_plan" => is_short("interest_rate", WORD_MAX),
             "budget_line" => validate_period(text("period")).is_ok(),
             "fx_rate" => {
                 validate_civil_date(text("rate_date")).is_ok()
@@ -317,9 +464,8 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_panic_inside_a_call_is_storage_and_the_app_still_works() {
-        let app = App::open_in_memory().unwrap();
+    /// An app paired with another Mac, whose id is this.
+    fn paired(app: App) -> (SyncHandle, PeerId) {
         app.store
             .connection()
             .execute_batch(
@@ -328,7 +474,71 @@ mod tests {
             )
             .unwrap();
         let engine = SyncHandle::new(Arc::new(Mutex::new(app)));
-        let peer = PeerId::from_device_id("peer");
+        (engine, PeerId::from_device_id("peer"))
+    }
+
+    fn pragma(app: &App, name: &str) -> bool {
+        let read = format!("PRAGMA {name}");
+        let connection = app.store.connection();
+        connection.query_row(&read, [], |r| r.get(0)).unwrap()
+    }
+
+    /// DEC-772, N-728: every answer waits for the disk. The app's own commands commit as they always
+    /// did, however the call ended.
+    /// Only the settings: that they make a commit wait was read in the source of SQLite 3.50.2 and
+    /// 3.55.0, and has to be read again when it is updated.
+    #[test]
+    fn a_sync_call_waits_for_the_disk_and_nothing_after_it_does() {
+        let dir = std::env::temp_dir().join(format!("mrk-to-disk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::open(&dir.join("mrkrabs.sqlite")).unwrap();
+        app.household_create(crate::api::HouseholdInput {
+            name: "Casa".into(),
+            my_name: "Ana".into(),
+            base_currency: "CLP".into(),
+            locale: None,
+        })
+        .unwrap();
+        let joining = State {
+            format: FORMAT,
+            schema: app.store.schema_version().unwrap(),
+            household: None,
+            position: Position::default(),
+        };
+        let (engine, peer) = paired(app);
+        let is_on = |name: &str| pragma(&engine.app.lock().unwrap(), name);
+        assert!(is_on("checkpoint_fullfsync"));
+        assert!(!is_on("fullfsync"));
+        // FULL or more: below it a commit doesn't wait for the disk, whatever the other two say.
+        let level: i64 = {
+            let app = engine.app.lock().unwrap();
+            let connection = app.store.connection();
+            connection
+                .query_row("PRAGMA synchronous", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert!(level >= 2, "{level}");
+
+        let during = engine.call(&peer, |app, _| Ok(pragma(app, "fullfsync")));
+        assert_eq!(during, Ok(true));
+        assert!(!is_on("fullfsync"));
+        let batch = engine.next_batch(&peer, &joining.encode().unwrap());
+        assert!(matches!(batch, Ok(Some(_))), "{batch:?}");
+        assert!(!is_on("fullfsync"), "after a batch");
+        let refused = engine.next_batch(&peer, b"nothing that can be read");
+        assert_eq!(refused, Err(SyncError::Malformed));
+        assert!(!is_on("fullfsync"), "after a refusal");
+        let out: Result<(), SyncError> = engine.call(&peer, |_, _| panic!("on purpose"));
+        assert_eq!(out, Err(SyncError::Storage));
+        assert!(!is_on("fullfsync"), "after a panic");
+        assert!(is_on("checkpoint_fullfsync"));
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_panic_inside_a_call_is_storage_and_the_app_still_works() {
+        let (engine, peer) = paired(App::open_in_memory().unwrap());
         let out: Result<(), SyncError> = engine.call(&peer, |app, _| {
             app.store
                 .connection()

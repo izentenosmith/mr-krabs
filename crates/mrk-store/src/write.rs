@@ -18,7 +18,8 @@ pub struct Write<'a> {
 }
 
 impl Store {
-    /// Runs `f` in one transaction, committed only when it returns `Ok`.
+    /// Runs `f` in one transaction, committed only when it returns `Ok`. Otherwise this Mac's clock
+    /// stays as it was too.
     pub fn write<T, E: From<StoreError>>(
         &self,
         f: impl FnOnce(&Write<'_>) -> std::result::Result<T, E>,
@@ -27,10 +28,50 @@ impl Store {
             .conn
             .unchecked_transaction()
             .map_err(StoreError::from)?;
+        let last = self.last_tick();
         let w = Write { store: self, tx };
-        let out = f(&w)?;
-        w.tx.commit().map_err(StoreError::from)?;
-        Ok(out)
+        let out = f(&w).and_then(|out| {
+            w.tx.commit().map_err(StoreError::from)?;
+            Ok(out)
+        });
+        if out.is_err() {
+            self.set_last_tick(last);
+        }
+        out
+    }
+}
+
+/// While it lives, a commit waits until the disk has written it. macOS answers an ordinary sync
+/// before that, and a power cut then loses the commit.
+struct FullSync<'a>(&'a Store);
+
+impl<'a> FullSync<'a> {
+    /// Before the transaction begins: SQLite ignores the setting inside one.
+    fn new(store: &'a Store) -> Result<Self> {
+        store.conn.pragma_update(None, "fullfsync", true)?;
+        Ok(Self(store))
+    }
+}
+
+impl Drop for FullSync<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.conn.pragma_update(None, "fullfsync", false) {
+            // Every commit takes a few milliseconds longer until the app opens again.
+            tracing::warn!(error = %e, "the full sync to disk stays on");
+        }
+    }
+}
+
+impl Store {
+    /// Like [`Store::write`], and what was written is on the disk once it returns, with everything
+    /// committed before. For what another Mac is told right after (DEC-772). Nothing written costs
+    /// nothing.
+    pub fn write_to_disk<T, E: From<StoreError>>(
+        &self,
+        f: impl FnOnce(&Write<'_>) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let _on = FullSync::new(self)?;
+        self.write(f)
     }
 }
 

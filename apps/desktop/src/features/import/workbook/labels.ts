@@ -57,7 +57,12 @@ export function losesChoices(book: ImportWorkbookDto, change: BookChange) {
 export function gapOf({ kind, categoryId, accountId }: ImportLabelDto, names: RuleNames): LabelField | null {
   if (kind === null) return "kind";
   if (kind === "skip") return null;
-  if (categoryId === null || names.category(categoryId).archived) return "categoryId";
+  return categoryId === null ? "categoryId" : archivedOf({ kind, categoryId, accountId }, names);
+}
+/** The first of its choices that was archived since. */
+export function archivedOf({ kind, categoryId, accountId }: Pick<ImportLabelDto, LabelField>, names: RuleNames): LabelField | null {
+  if (kind === null || kind === "skip") return null;
+  if (categoryId !== null && names.category(categoryId).archived) return "categoryId";
   return isArchivedAccount(accountId, names) ? "accountId" : null;
 }
 export const isArchivedAccount = (id: string | null, names: RuleNames) => id !== null && names.account(id).archived;

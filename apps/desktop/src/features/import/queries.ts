@@ -12,6 +12,9 @@ export const importQuery = (id: string) => ({ queryKey: [...importsKey, "get", i
 /** The changes to a review's rows that are being saved: with one, the review may have choices that no answer tells of yet. */
 export const rowChangesKey = (id: string) => ["import_rows_change", id] as const;
 
+/** The changes of the workbook's page that are being saved. */
+export const bookChangesKey = (id: string) => ["import_workbook_update", id] as const;
+
 /** Keeps what Rust just answered: a reading that began before it would bring the old counts back. */
 export async function keepBatch(qc: QueryClient, batch: ImportBatchDto) {
   const { queryKey } = importQuery(batch.id);
