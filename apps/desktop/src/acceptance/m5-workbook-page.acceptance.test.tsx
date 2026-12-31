@@ -286,6 +286,18 @@ describe("C15: the balances", () => {
     await waitFor(() => expect(isBusy()).toBe(false));
   });
 
+  it("says when no opening balance changes", async () => {
+    loadBook({ months: year(month(1, 84, { isIncluded: false, existingCount: 9 })) });
+    await openBook();
+    const saldos = await card("Saldos");
+    expect(saldos).toHaveTextContent("Aún no cambia ningún saldo inicial.");
+    expect(within(saldos).queryByRole("columnheader")).not.toBeInTheDocument();
+    expect(saldos).not.toHaveTextContent("El saldo de hoy no cambia");
+    fireEvent.click(await checkbox(/^Enero/));
+    await waitFor(() => expect(saldos).toHaveTextContent("$1.840.000"));
+    expect(saldos).not.toHaveTextContent("Aún no cambia");
+  });
+
   it("an older read that arrives after a change is dropped", async () => {
     loadBook({ labels: [loose("Feria")] });
     const app = await openBook();

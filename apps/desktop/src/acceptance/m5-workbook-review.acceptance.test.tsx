@@ -7,7 +7,7 @@ import i18n from "@/i18n";
 
 import { expectNoAxeViolations } from "@/test/axe";
 
-import { api, bare, book, change, clp, committed, corrects, db, FILE, ID, label, loadBook, loose, month, none, plant, income, report, resetBook, review, row, step, warning, year } from "./m5-workbook-fixtures";
+import { api, balance, bare, book, change, clp, committed, corrects, db, FILE, ID, label, loadBook, loose, month, none, plant, income, report, resetBook, review, row, step, warning, year } from "./m5-workbook-fixtures";
 import {
   absent, action, actions, button, chooseFile, choose, click, combo, control, dialog, dialogGone, expectLocked, focused, open, openBook, openImport, optionsOf, press, saved, sent, shown, text, title, TITLE, toHeadings,
 } from "./m5-workbook-screen";
@@ -96,6 +96,15 @@ describe("C22: from the page to the review and back", () => {
     expect(api.importWorkbook.update).not.toHaveBeenCalled();
     expect(review.rows[0]!.decision).toBe("skip");
   });
+
+  it("Ver planilla with something archived since goes to what says so", async () => {
+    opened();
+    await openTable();
+    book.labels = [label("Bencina"), label("Feria", { accountId: "a-old" })];
+    await press("Ver planilla");
+    await title(TITLE);
+    await focused(() => combo(screen, "Cuenta de Feria"));
+  });
 });
 
 describe("C23: the review of a workbook", () => {
@@ -128,6 +137,26 @@ describe("C23: the review of a workbook", () => {
     await openTable();
     expect(await button("Terminar sin movimientos")).toBeInTheDocument();
     expect(await button("Ver planilla")).toBeInTheDocument();
+  });
+
+  it("with no row ready it says only Importar, with what is left beside it", async () => {
+    opened({}, [bare(9, "Kiosco")]);
+    await openTable();
+    await expectLocked("Importar", "Falta 1 por resolver.");
+    expect(await button("Importar")).toHaveTextContent(/^Importar$/);
+  });
+
+  it("without anything to import, says how to get it and goes there", async () => {
+    opened({}, []);
+    open(`/import/${ID}`);
+    await title(REVIEW);
+    const line = "No hay movimientos para importar. Marca un mes o elige un tipo en «Ver planilla».";
+    await text(line);
+    absent(/Todo resuelto/);
+    await expectLocked("Terminar sin movimientos", line);
+    await press("Terminar sin movimientos");
+    await focused(() => screen.getByRole("button", { name: "Ver planilla" }));
+    expect(api.import.commit).not.toHaveBeenCalled();
   });
 
   it("a row in another account than the default says which", async () => {
@@ -203,10 +232,19 @@ describe("C25: what the review says of the accounts", () => {
     expect(await text("Saldo inicial de Visa Hogar: $500.000 → $1.840.000")).toBeInTheDocument();
   });
 
+  it("one that had none", async () => {
+    opened(changes("a-mine"), undefined, { balances: [balance({ accountId: "a-mine", openingBefore: null, openingBeforeDate: null, openingAfter: clp("$77.000") })] });
+    await openTable();
+    const line = await text("Saldo inicial nuevo de Cuenta propia: $77.000");
+    expect(line.closest("p")!.querySelector("svg.lucide-info")).toBeInTheDocument();
+    expect(line.closest("p")).toHaveClass("text-muted-foreground");
+  });
+
   it("several, counted, with the way to see them", async () => {
     opened(changes("a-home", "a-mine", "a-save"));
     await openTable();
     const line = await text(/^Cambian 3 saldos iniciales/);
+    expect(line.closest("p")!.querySelector("svg.lucide-info")).toBeInTheDocument();
     fireEvent.click(within(line.closest<HTMLElement>("li, p, div")!).getByRole("button", { name: "Ver planilla" }));
     await title(TITLE);
   });
@@ -216,6 +254,18 @@ describe("C25: what the review says of the accounts", () => {
     await openTable();
     await button("Ver planilla");
     absent(/Saldo inicial de|saldos iniciales/);
+  });
+
+  it("rows that go to an archived account block it, with the way to them", async () => {
+    opened({ warnings: [warning("account_archived", { accountIds: ["a-old"], rowIds: ["r-9"], rowCount: 1 })] }, [row(9, "Feria", { accountId: "a-old" }), row(10, "Bencina")]);
+    await openTable();
+    const line = "Hay filas que van a Cuenta antigua, que está archivada. Reactívala o elige otra cuenta en esas filas.";
+    expect(await screen.findByRole("alert")).toHaveTextContent(line);
+    await expectLocked(/^Importar 2/, line);
+    await press(/^Importar 2/);
+    await focused(() => screen.getByRole("button", { name: "Ver" }));
+    await press("Ver");
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Seleccionar Feria" })).toBeChecked());
   });
 
   it("an archived default account blocks it, and says where to change it", async () => {
@@ -238,6 +288,14 @@ describe("C26: Importar's lists, and a locked search list", () => {
     expect(line).toHaveTextContent(TITLE);
     expect(line).toHaveTextContent("1 por resolver · 2 filas");
     expect(line).not.toHaveTextContent(/ene|dic/);
+  });
+
+  it("one whose review was never opened has no counts", async () => {
+    loadBook();
+    await openImport();
+    const line = (await text(FILE)).closest("li")!;
+    expect(line).toHaveTextContent(TITLE);
+    expect(line).not.toHaveTextContent(/por resolver|fila/);
   });
 
   it("a recorded one shows the year as its period", async () => {

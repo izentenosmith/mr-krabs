@@ -111,6 +111,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - Three cards *(DEC-513, DEC-559)* in that order. Every change is saved at once with
   `import_workbook_update`; there is no save button. The page opens again as it was left, with a Tipo whose Va a is not chosen yet included. The page can be left and is in "Sin terminar", where
   "Continuar" returns to it, or to the review once "Revisar movimientos" was pressed (saved with `import_workbook_update`).
+  Until then its line says "Planilla {año}" without counts *(DEC-589)*, because Rust gives the review no rows before it is opened.
 - **A row without a target closes the review again.** When a change here leaves one that blocks, or its category or account is
   archived elsewhere (States), Rust takes that mark back:
   "Continuar" and the review's address lead to this page until every row is matched and "Revisar movimientos" is pressed, and
@@ -166,7 +167,9 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 - They count the rows Commit would create: those of the ticked months, without the ones omitted or merged in the review. The card
   shows that each time it is read, and the review of a
   workbook shows "Saldo inicial de {cuenta}: {antes} → {después}" as one of its notices, or "Cambian {n} saldos
-  iniciales" with the link "Ver planilla" when there are several.
+  iniciales" with the link "Ver planilla" when there are several. An account that had none reads "Saldo inicial nuevo de {cuenta}: {después}".
+  The three carry the `Info` icon in `muted-foreground` *(DEC-589)*.
+- While no account changes, the card says "Aún no cambia ningún saldo inicial." *(DEC-589)*
 
 ### The review of a workbook
 
@@ -184,8 +187,16 @@ importar.md's, with these differences:
 - The table adds the account to Descripción's second line when it is not the default one, and the row dialog has "Cuenta" for a
   new transaction, so one movement can go to another account than its label's (DEC-503). Its duplicates are looked for again.
 - There is no closing balance to compare, and no notice about rows before the opening balance; the opening-balance notice takes its place.
-- The primary names no account, because a workbook can write to several: "Importar {n} movimientos". The
+- The primary names no account, because a workbook can write to several: "Importar {n} movimientos". While no row is ready to be
+  recorded and some are unresolved it says "Importar" alone, with importar.md's "Faltan {n} por resolver." beside it *(DEC-589)*. The
   toast is importar.md's.
+- **Nothing to import** *(DEC-589)*: with every month unticked or every label "No importar", the review says "No hay movimientos para
+  importar. Marca un mes o elige un tipo en «Ver planilla»." in place of its rows. The primary is `aria-disabled` and described by that line;
+  pressing it focuses "Ver planilla".
+- **Rows that go to an archived account** that is not the default one, by a transfer or by their own Cuenta: "Hay filas que van a {cuenta},
+  que está archivada. Reactívala o elige otra cuenta en esas filas.", with importar.md's "Ver" *(DEC-589)*.
+- **Recording refused because a label's category or account was archived** *(DEC-589)*: the review closes and the user is on this page, with
+  importar.md's toast "No se importó nada." and focus on the first control that says "Está archivada; elige otra opción.".
 - In Importar's history the period is the year.
 - **Undo** (importar.md's preview) adds the line "A {n} saldos iniciales se les devuelve lo que movió esta importación."
 - **Opening balances on undo:** the amount goes back whatever changed since, in any order of undoing (DEC-509). The date moves back toward
@@ -264,7 +275,13 @@ before Commit (DEC-503).
 | no opening | Sin saldo inicial | No opening balance |
 | balances hint | El saldo de hoy no cambia: se ajusta el saldo inicial. | Today's balance doesn't change: the opening balance is adjusted. |
 | one balance notice | Saldo inicial de {cuenta}: {antes} → {después} | Opening balance of {account}: {before} → {after} |
+| one balance notice, none before | Saldo inicial nuevo de {cuenta}: {después} | New opening balance of {account}: {after} |
 | several balances notice | Cambian {n} saldos iniciales | {n} opening balances change |
+| balances empty | Aún no cambia ningún saldo inicial. | No opening balance changes yet. |
+| review empty | No hay movimientos para importar. Marca un mes o elige un tipo en «Ver planilla». | There are no transactions to import. Tick a month or choose a type in “See workbook”. |
+| rows to an archived account | Hay filas que van a {cuenta}, que está archivada. Reactívala o elige otra cuenta en esas filas. | Some rows go to {account}, which is archived. Reactivate it or choose another account on those rows. |
+| archived default account, in the review | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Ver planilla». | The account {account} is archived. Reactivate it or choose another in “See workbook”. |
+| commit, no row ready | Importar | Import |
 | see workbook | Ver planilla | See workbook |
 | not remembered | Solo en esta importación | For this import only |
 | commit transactions only | Importar {n} movimientos | Import {n} transactions |
