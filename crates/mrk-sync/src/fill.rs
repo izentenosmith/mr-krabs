@@ -137,10 +137,10 @@ impl Filling {
         }
     }
 
-    /// The latest change of `device` in the rows added so far. [`Payload::to`] may be lower: it
-    /// stops before the first change left out.
+    /// The latest change of `device` in the rows added so far, or that they count as sent.
+    /// [`Payload::to`] may be lower, never higher: it stops before the first change left out.
     pub fn last_of(&self, device: &str) -> Option<Hlc> {
-        let stamps = self.payload.rows().flat_map(Row::stamps);
+        let stamps = self.payload.rows().flat_map(Row::stamps).chain(&self.sent);
         stamps.filter(|s| s.device == device).map(|s| s.hlc).max()
     }
 

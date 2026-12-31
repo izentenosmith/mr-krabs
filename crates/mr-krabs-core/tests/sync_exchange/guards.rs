@@ -3738,3 +3738,65 @@ fn the_log_names_the_rule_and_no_id() {
     let ids: Vec<&str> = words.filter(is_id).collect();
     assert_eq!(ids, Vec::<&str>::new(), "{log}");
 }
+
+/// X-774, DEC-1712. A payment from before the limit stays here. The share it closed goes as open,
+/// and nothing waits for it. Deleted and recorded again, it closes the share on both Macs.
+#[test]
+fn a_payment_over_the_limit_that_closed_a_share_stops_nothing() {
+    for has_expense in [false, true] {
+        let (mut a, b) = home(&format!("x774-{has_expense}"));
+        let account = a.account("Corriente", "shared_full");
+        let entry = split_expense(&a, &account, "9000", &with_everyone(&a, "Caro"));
+        if has_expense {
+            exchange(&a, &b);
+            a.tick();
+        }
+        let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+        let pay = |a: &Mac| {
+            let input = json!({ "participantId": friend_id(a, "Caro"), "shareIds": [share],
+                "toAccountId": account, "date": "2026-11-25" });
+            a.ok("reimbursement_create", json!({ "input": input }));
+            a.text(&format!(
+                "SELECT settled_entry_id FROM entry_share WHERE id = '{share}'"
+            ))
+        };
+        let paid = pay(&a);
+        set_amount(&a, &paid, MAX_AMOUNT_MINOR + 1);
+        let closed_by = format!(
+            "SELECT ifnull(settled_entry_id, 'open') FROM entry_share WHERE id = '{share}'"
+        );
+        let arrived = format!("SELECT count(*) FROM journal_entry WHERE id = '{paid}'");
+
+        // The closing change is the last one of this Mac. What it says it has sent covers it, or
+        // the partner's next hello would look like that of a database put back.
+        exchange(&a, &b);
+        assert_eq!((b.text(&closed_by), b.int(&arrived)), ("open".into(), 0));
+
+        // More than one batch, all of it after that change.
+        a.tick();
+        let later = MAX_BATCH_ROWS as u64 / 3 + 20;
+        spend_many(&a, &account, 0..later, "", false);
+        exchange(&a, &b);
+        let entries = "SELECT count(*) FROM journal_entry WHERE deleted = 0";
+        assert_eq!(b.int(entries), a.int(entries) - 1);
+
+        // The expense goes again, and still names no payment that isn't there.
+        a.tick();
+        a.ok(
+            "tx_edit_details",
+            details(&a, &entry, json!({ "description": "feria" })),
+        );
+        exchange(&a, &b);
+        assert_eq!(get(&b, &entry)["description"], "feria");
+        assert_eq!(b.text(&closed_by), "open");
+
+        a.tick();
+        a.delete(&paid);
+        exchange(&a, &b);
+        a.tick();
+        let again = pay(&a);
+        exchange(&a, &b);
+        assert_eq!(b.text(&closed_by), again);
+        assert_eq!(b.shared(), a.shared());
+    }
+}

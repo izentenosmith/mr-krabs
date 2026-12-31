@@ -482,7 +482,7 @@ fn add_groups<'p>(
         let mut rows = shared_rows(conn, p.table, &p.id, viewer)?
             .ok_or_else(|| stopped("what was to be sent is no longer shared"))?;
         let seen = seen(conn, &rows)?;
-        let held_back = hold_back_settlements(conn, &mut rows, is_here, &has)?;
+        let held_back = hold_back_settlements(conn, &mut rows, viewer, is_here, &has)?;
         lacks.extend(p.lacks.iter().filter(|s| !held_back.contains(s)).cloned());
         early.extend(held_back);
         groups.push(Group { seen, rows });
@@ -531,10 +531,13 @@ fn payments_of(conn: &Connection, entry: &str) -> Result<Vec<String>> {
 
 /// A friend's share names the reimbursement that closed it, which must be there first. When it is
 /// neither in this batch nor on the other Mac, the share goes as still open and the change that
-/// closed it is answered: it is left for the next batch.
+/// closed it is answered: it is left for the next batch. When that reimbursement can't go at all,
+/// no batch would ever bring it: the change counts as sent, or the same batch would go for ever
+/// (DEC-1712). Deleting the reimbursement, the only way to correct one, is a new change of the share.
 fn hold_back_settlements(
     conn: &Connection,
     rows: &mut [Row],
+    viewer: Viewer<'_>,
     is_here: impl Fn(&str) -> bool,
     has: impl Fn(&Stamp) -> bool,
 ) -> Result<Vec<Stamp>> {
@@ -543,6 +546,14 @@ fn hold_back_settlements(
         let Some(paid) = text(share, "settled_entry_id") else {
             continue;
         };
+        if is_here(paid) {
+            continue;
+        }
+        // Asked first: the other Mac's position may have passed the change that made it.
+        if !can_go(conn, paid, viewer)? {
+            mask(share, &["settled_entry_id"]);
+            continue;
+        }
         // The change that made it: nothing changes an entry's kind.
         let made = conn
             .prepare_cached(
@@ -556,13 +567,22 @@ fn hold_back_settlements(
                 })
             })
             .optional()?;
-        if is_here(paid) || made.is_none_or(|s| has(&s)) {
+        if made.is_none_or(|s| has(&s)) {
             continue;
         }
         early.extend(share.fields["settled_entry_id"].stamp.clone());
         mask(share, &["settled_entry_id"]);
     }
     Ok(early)
+}
+
+/// `viewer` may see this entry, and nothing in it keeps it on this Mac.
+fn can_go(conn: &Connection, entry: &str, viewer: Viewer<'_>) -> Result<bool> {
+    let Some(table) = Table::named("journal_entry") else {
+        return Ok(false);
+    };
+    let rows = shared_rows(conn, table, entry, viewer)?;
+    Ok(rows.is_some_and(|rows| !is_over_limit(&rows)))
 }
 
 /// The friends these usual splits name, which hold ids inside their text.
