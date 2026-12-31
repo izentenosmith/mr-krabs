@@ -245,8 +245,8 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 - **Cancelling** while a code is being tried ends that try only, and it stays counted. At any other step it ends the window. Once the other Mac has accepted it is too late: the window says `paired`.
 - **How it ends is a state, not an error:** `ended.why`. Nothing was paired. After `noAnswer` the other Mac may list this one, which can't be known from here. If the save can't be undone, as with a full disk, the reason stays the same and this Mac lists the other with `keyMissing`: it has no key left to connect with.
 - **`state`:** `upToDate` (connected, and neither Mac has anything left to send), `syncing`, `unreachable` (not connected), `needsYou` (there is a `problem`; `readingKey` goes with `unreachable`), or `null` when no Mac is paired and nothing is wrong. With no sync engine, as in both shells today, a paired Mac is always `unreachable` or `needsYou`.
-- **`lastSyncAt`:** the last time neither Mac had anything left to send, in UTC. It stays on this Mac, outlives the app and goes with a new pairing.
-- **`problem`:** one at a time, the first of this list. It holds until what failed works, also while the two are apart; closing the app forgets those of the connection.
+- **`lastSyncAt`:** when the two were last brought up to date, in UTC; it doesn't move while nothing changes. It stays on this Mac, outlives the app and goes with a new pairing.
+- **`problem`:** one at a time, the first of this list. It holds until what failed works, also while the two are apart, or until something else fails on a later connection; closing the app forgets those of the connection.
 
 | `problem` | What happened |
 |---|---|
@@ -264,7 +264,7 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 | `keyMissing` | No key, or an entry that isn't one; or the other Mac's saved key can't be read |
 | `readingKey` | The key store hasn't answered yet |
 
-- **Trying again:** after a problem of one direction the other goes on, and the connection is opened anew after 15 minutes, whatever the cause. The other Mac learns only what its person has to act on ([05](05-sync.md)).
+- **Trying again:** after a problem of one direction the other goes on. A connection that isn't up to date for 15 minutes is closed, whatever the cause, and the next one tries again. The other Mac learns only what its person has to act on ([05](05-sync.md)).
 - `commands::dispatch` runs `sync_pair_changes` only. The rest outlive a call, so they go through `SyncService::dispatch`, which runs every other command too.
 - **Devserver:** it pairs over loopback only, with its key in memory, so after a restart it says `keyMissing`. `MRK_COMPUTER_NAME` and `MRK_SYNC_PORT` tell two of them apart and let them meet.
 

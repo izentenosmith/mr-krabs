@@ -45,6 +45,33 @@ fn staying_is_confirmed_only_once_stored_and_as_often_as_it_is_said() {
     }
 }
 
+/// The other Mac says it again only at another connection, so this one must end. Up to date or not.
+#[test]
+fn a_word_that_could_not_be_stored_does_not_wait_for_ever() {
+    let net = Net::new("not-stored");
+    for word in [Staying, Leaving] {
+        let words = Arc::new(Words::default());
+        *words.refuses.lock().unwrap() = true;
+        let given = words.clone();
+        let mac = net.mac_with(1, 2, |setup| {
+            setup.joining = Some(given);
+            setup.renews_after = ms(2_000);
+        });
+        let mut peer = mac.peer();
+        peer.catches_up();
+        mac.is_up_to_date();
+        peer.send(Frame::Word(word));
+        assert!(peer.end().is_empty(), "{word:?} was answered");
+
+        *words.refuses.lock().unwrap() = false;
+        let mut peer = mac.peer();
+        peer.greets(0);
+        peer.gets(&Frame::NothingMore);
+        peer.send(Frame::Word(word));
+        peer.gets(&Frame::Heard(word));
+    }
+}
+
 #[test]
 fn with_nobody_behind_it_a_word_is_not_answered() {
     let net = Net::new("nobody");

@@ -116,14 +116,18 @@ fn one_that_connects_again_and_again_gets_one_exchange_a_second() {
     let mac = net.mac(1, 2);
     mac.engine.take(ms(300));
     let since = Instant::now();
+    // Kept, so that only the Mac ends them.
+    let mut peers = Vec::new();
     while since.elapsed() < ms(5_000) {
         if let Ok(session) = knock(mac.address, 2, 1, quick()) {
-            Peer::of(session).try_send(Frame::Hello(holds(0)));
+            let mut peer = Peer::of(session);
+            peer.try_send(Frame::Hello(holds(0)));
+            peers.push(peer);
         }
         thread::sleep(ms(50));
     }
     let hellos = mac.engine.count(HELLO);
-    assert!(hellos <= 6, "{hellos} in 5 seconds");
+    assert!((2..=6).contains(&hellos), "{hellos} in 5 seconds");
     assert_eq!(mac.engine.most_inside(), 1);
     // And whoever is last is served.
     mac.peer().catches_up();

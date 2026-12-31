@@ -45,10 +45,11 @@ const CLOSING: Duration = Duration::from_secs(3);
 const DELETE_AGAIN: Duration = Duration::from_secs(1);
 const DELETE_AT_MOST: Duration = Duration::from_secs(60);
 
-/// A connection where something stopped is closed after this long, to try again.
+/// A connection that isn't up to date for this long is closed, to try again.
 const RENEW_AFTER: Duration = Duration::from_secs(15 * 60);
 
-/// What each Mac tells the other about joining (C2). Called with no lock held.
+/// What each Mac tells the other about joining (C2). Called with no lock held that a command needs.
+/// It asks in its own transaction whether `peer` is still paired, and never panics.
 pub trait Joining: Send + Sync {
     /// The word there is to say now. Asked until there is one, about once a second.
     fn to_say(&self, peer: &PeerId) -> Option<JoinWord>;
@@ -100,11 +101,9 @@ impl SyncNetwork {
     }
 
     #[doc(hidden)] // As above.
-    pub fn renewing_after(self, renew_after: Duration) -> Self {
-        Self {
-            renew_after,
-            ..self
-        }
+    pub fn renewing_after(mut self, renew_after: Duration) -> Self {
+        self.renew_after = renew_after;
+        self
     }
 
     fn discovery(&self) -> Result<Discovery, NetError> {

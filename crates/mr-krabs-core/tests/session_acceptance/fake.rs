@@ -11,7 +11,10 @@ use std::time::Duration;
 use mr_krabs_core::{App, Joining};
 use mrk_net::JoinWord;
 use mrk_store::Store;
-use mrk_sync::{Applied, Batch, PeerId, SyncEngine, SyncError};
+use mrk_sync::{
+    Applied, Batch, MAX_BATCH_BYTES, MAX_HELLO_BYTES, MAX_RECEIPT_BYTES, PeerId, SyncEngine,
+    SyncError,
+};
 
 /// The calls by name, and where each is made to fail.
 pub const HELLO: &str = "hello";
@@ -37,6 +40,10 @@ struct Rows {
     received: Vec<Vec<u8>>,
     fails: HashMap<&'static str, SyncError>,
     takes: Duration,
+    /// A row added once the next batch has been read, before that call returns.
+    late: Option<Vec<u8>>,
+    /// This call answers with more bytes than it may.
+    huge: Option<&'static str>,
     /// Each batch has other bytes, though it is the same row.
     varies: Option<u8>,
 }
@@ -67,6 +74,12 @@ impl Fake {
     }
     pub fn take(&self, time: Duration) {
         self.rows.lock().unwrap().takes = time;
+    }
+    pub fn add_meanwhile(&self, row: &[u8]) {
+        self.rows.lock().unwrap().late = Some(row.to_vec());
+    }
+    pub fn answer_too_much(&self, call: &'static str) {
+        self.rows.lock().unwrap().huge = Some(call);
     }
     pub fn vary(&self) {
         self.rows.lock().unwrap().varies = Some(0);
@@ -134,21 +147,39 @@ fn index(bytes: &[u8]) -> Result<usize, SyncError> {
 
 impl SyncEngine for Fake {
     fn hello(&self, peer: &PeerId) -> Result<Vec<u8>, SyncError> {
-        self.call(HELLO, peer, |rows| Ok(holds(rows.received.len())))
+        self.call(HELLO, peer, |rows| {
+            Ok(match rows.huge {
+                Some(HELLO) => vec![0; MAX_HELLO_BYTES + 1],
+                _ => holds(rows.received.len()),
+            })
+        })
     }
 
     fn next_batch(&self, peer: &PeerId, peer_state: &[u8]) -> Result<Option<Batch>, SyncError> {
         self.call(NEXT, peer, |rows| {
             let held = index(peer_state)?;
-            let Some(next) = rows.own.get(held) else {
+            if rows.huge == Some(NEXT) {
+                let bytes = vec![0; MAX_BATCH_BYTES + 1];
+                return Ok(Some(Batch {
+                    bytes,
+                    remaining: 0,
+                }));
+            }
+            let next = rows.own.get(held).cloned();
+            let count = rows.own.len();
+            if let Some(late) = rows.late.take() {
+                rows.own.push(late);
+                self.position.fetch_add(1, Ordering::SeqCst);
+            }
+            let Some(next) = next else {
                 return Ok(None);
             };
-            let mut bytes = row(held, next);
+            let mut bytes = row(held, &next);
             if let Some(n) = &mut rows.varies {
                 *n += 1;
                 bytes.push(*n);
             }
-            let remaining = (rows.own.len() - held - 1) as u64;
+            let remaining = (count - held - 1) as u64;
             Ok(Some(Batch { bytes, remaining }))
         })
     }
@@ -161,8 +192,12 @@ impl SyncEngine for Fake {
                 rows.received.push(bytes.to_vec());
                 self.position.fetch_add(1, Ordering::SeqCst);
             }
+            let receipt = match rows.huge {
+                Some(APPLY) => vec![0; MAX_RECEIPT_BYTES + 1],
+                _ => holds(rows.received.len()),
+            };
             Ok(Applied {
-                receipt: holds(rows.received.len()),
+                receipt,
                 changed: u64::from(is_next),
                 conflicts: 0,
             })

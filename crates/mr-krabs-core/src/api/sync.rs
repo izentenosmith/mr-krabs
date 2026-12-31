@@ -16,7 +16,7 @@ pub struct SyncStatusDto {
     pub problem: Option<SyncProblem>,
     /// Goes with the problem `tooLarge`, when it is a transaction.
     pub too_large: Option<TooLargeDto>,
-    /// The last time that neither Mac had anything left to send, in UTC. `None` until the first one.
+    /// When the two were last brought up to date, in UTC. `None` until the first time.
     pub last_sync_at: Option<String>,
 }
 

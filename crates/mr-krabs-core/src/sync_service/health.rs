@@ -33,7 +33,9 @@ impl Health {
     }
 
     pub fn failed(&mut self, what: Stop, problem: SyncProblem) {
-        *self.of(what) = Some(problem);
+        self.set(what, Some(problem));
+        // It ended a connection before this one.
+        self.whole = None;
     }
 
     pub fn failed_whole(&mut self, problem: SyncProblem) {
@@ -41,10 +43,7 @@ impl Health {
     }
 
     pub fn went_well(&mut self, what: Stop) {
-        *self.of(what) = None;
-        if self.sending != Some(SyncProblem::TooLarge) {
-            self.too_large = None;
-        }
+        self.set(what, None);
     }
 
     /// Something got through. Less isn't enough: the hellos alone always do, and the problem would
@@ -53,10 +52,10 @@ impl Health {
         self.whole = None;
     }
 
-    fn of(&mut self, what: Stop) -> &mut Option<SyncProblem> {
+    fn set(&mut self, what: Stop, problem: Option<SyncProblem>) {
         match what {
-            Stop::Taking => &mut self.taking,
-            Stop::Sending => &mut self.sending,
+            Stop::Taking => self.taking = problem,
+            Stop::Sending => (self.sending, self.too_large) = (problem, None),
         }
     }
 }
@@ -80,5 +79,29 @@ mod tests {
         assert_eq!(health.problem(), Some(SyncProblem::ClocksApart));
         health.went_well(Stop::Sending);
         assert_eq!(health.problem(), None);
+    }
+
+    /// Or the person would go on solving what is solved, and never learn what is not.
+    #[test]
+    fn what_fails_now_takes_the_place_of_what_ended_an_earlier_connection() {
+        let mut health = Health::default();
+        health.failed_whole(SyncProblem::UpdateOtherMac);
+        health.failed(Stop::Sending, SyncProblem::TooLarge);
+        assert_eq!(health.problem(), Some(SyncProblem::TooLarge));
+    }
+
+    #[test]
+    fn what_was_too_large_goes_with_the_failure_it_was_named_for() {
+        let named = Some(TooLargeDto {
+            description: "Inventada".to_owned(),
+            date: "2026-12-01".to_owned(),
+        });
+        let mut health = Health::default();
+        health.failed(Stop::Sending, SyncProblem::TooLarge);
+        health.too_large = named.clone();
+        health.failed(Stop::Taking, SyncProblem::ThisMacsData);
+        assert!(health.too_large == named);
+        health.failed(Stop::Sending, SyncProblem::ThisMacsData);
+        assert!(health.too_large.is_none());
     }
 }

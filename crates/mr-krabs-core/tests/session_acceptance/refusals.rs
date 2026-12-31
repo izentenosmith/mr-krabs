@@ -26,14 +26,21 @@ fn each_mac_says_which_one_to_update_and_nothing_is_written() {
         (true, "updateThisMac", "updateOtherMac"),
         (false, "updateOtherMac", "updateThisMac"),
     ] {
-        for call in [HELLO, NEXT] {
+        for call in [HELLO, NEXT, APPLY] {
             let (a, b) = net.two();
+            a.engine.add(b"uno");
+            b.engine.add(b"dos");
             let before = (a.database(), b.database());
             b.engine.fail(call, SyncError::UpdateNeeded { this_mac });
             let _bridge = Bridge::between(&a, &b);
             assert_eq!(b.has_problem(here)["state"], "needsYou");
             a.has_problem(there);
-            assert!(a.engine.received().is_empty() && b.engine.received().is_empty());
+            assert!(b.engine.received().is_empty());
+            // Before it knew, the other one may have taken what was sent to it.
+            assert!(call == APPLY || a.engine.received().is_empty());
+            for mac in [&a, &b] {
+                assert_eq!(mac.status()["lastSyncAt"], json!(null));
+            }
             assert_eq!((a.database(), b.database()), before);
         }
     }
@@ -57,11 +64,109 @@ fn a_mac_that_went_back_says_so_and_nothing_changes_by_itself() {
 #[test]
 fn another_household_shows_on_both() {
     let net = Net::new("household");
-    let (a, b) = net.two();
-    a.engine.fail(NEXT, SyncError::OtherHousehold);
-    let _bridge = Bridge::between(&a, &b);
-    a.has_problem("otherHousehold");
-    b.has_problem("otherHousehold");
+    for call in [NEXT, APPLY] {
+        let (a, b) = net.two();
+        b.engine.add(b"uno");
+        a.engine.fail(call, SyncError::OtherHousehold);
+        let _bridge = Bridge::between(&a, &b);
+        a.has_problem("otherHousehold");
+        b.has_problem("otherHousehold");
+        assert!(a.engine.received().is_empty());
+    }
+}
+
+/// The engine is the first to know that it isn't paired any more.
+#[test]
+fn one_that_the_engine_no_longer_knows_is_told_and_here_it_is_no_problem() {
+    let net = Net::new("unknown");
+    for call in [HELLO, NEXT, APPLY] {
+        let mac = net.mac(1, 2);
+        mac.engine.fail(call, SyncError::UnknownPeer);
+        let mut peer = mac.peer();
+        peer.send(Frame::Hello(holds(0)));
+        if call == APPLY {
+            assert!(matches!(peer.next(), Frame::Hello(_)));
+            peer.gets(&Frame::NothingMore);
+            peer.send(batch(0, b"ajeno"));
+        }
+        let last = peer.end().pop();
+        assert_eq!(last, Some(Frame::Closing(Farewell::Unpaired)), "{call}");
+        assert_eq!(mac.until("state", "unreachable")["problem"], json!(null));
+    }
+}
+
+/// Its own data is at fault, and the other Mac must not see it as broken.
+#[test]
+fn more_bytes_than_a_message_takes_are_not_sent() {
+    let net = Net::new("too-much");
+    for call in [HELLO, NEXT, APPLY] {
+        let mac = net.mac(1, 2);
+        mac.engine.answer_too_much(call);
+        let mut peer = mac.peer();
+        peer.send(Frame::Hello(holds(0)));
+        if call == APPLY {
+            assert!(matches!(peer.next(), Frame::Hello(_)));
+            peer.gets(&Frame::NothingMore);
+            peer.send(batch(0, b"ajeno"));
+        }
+        while !matches!(peer.next(), Frame::Stopped(_)) {}
+        mac.has_problem("thisMacsData");
+    }
+}
+
+/// Or the person would go on solving what the other one has solved.
+#[test]
+fn what_stops_it_now_shows_in_the_place_of_what_ended_an_earlier_connection() {
+    let net = Net::new("solved");
+    let mac = net.mac(1, 2);
+    let id = mac.spends("Compra Gigante", "12.000");
+    let mut peer = mac.peer();
+    peer.greets(0);
+    peer.send(Frame::Closing(Farewell::UpdateMine));
+    mac.has_problem("updateOtherMac");
+    drop(peer);
+    mac.engine.fail(NEXT, too_large(&id));
+    let mut peer = mac.peer();
+    peer.greets(0);
+    let expected = json!({ "description": "Compra Gigante", "date": "2026-11-21" });
+    assert_eq!(mac.until("tooLarge", expected)["problem"], "tooLarge");
+}
+
+#[test]
+fn this_macs_own_cause_stays_whatever_the_other_one_says_later() {
+    let net = Net::new("own-cause");
+    let mac = net.mac(1, 2);
+    mac.engine.fail(APPLY, SyncError::ClockAhead);
+    let mut peer = mac.peer();
+    peer.catches_up();
+    peer.send(batch(0, b"ajeno"));
+    peer.gets(&Frame::Stopped(Stop::Taking));
+    peer.send(Frame::Stopped(Stop::Sending));
+    // Answered after that was seen to.
+    mac.engine.add(b"propio");
+    assert_eq!(peer.next(), batch(0, b"propio"));
+    mac.has_problem("clocksApart");
+}
+
+/// The other Mac stopped one way: this one goes on with the other, and it is tried again later.
+#[test]
+fn what_the_other_mac_stopped_leaves_the_other_way_and_goes_with_the_next_connection() {
+    let net = Net::new("stopped-there");
+    let mac = net.mac_with(1, 2, |setup| setup.renews_after = ms(3_000));
+    let mut peer = mac.peer();
+    peer.catches_up();
+    peer.send(Frame::Stopped(Stop::Sending));
+    mac.has_problem("stoppedThere");
+    mac.engine.add(b"propio");
+    assert_eq!(peer.next(), batch(0, b"propio"));
+    peer.send(Frame::Receipt(holds(1)));
+    assert_eq!(peer.end(), [Frame::NothingMore]);
+
+    let mut peer = mac.peer();
+    peer.greets(1);
+    peer.gets(&Frame::NothingMore);
+    peer.send(Frame::NothingMore);
+    mac.is_up_to_date();
 }
 
 #[test]
@@ -216,15 +321,20 @@ fn why_the_other_mac_closed_shows_also_when_an_answer_was_due() {
 #[test]
 fn why_the_other_mac_closed_shows_also_when_a_batch_was_cut_by_it() {
     let net = Net::new("told-halfway");
-    let mac = net.mac(1, 2);
-    mac.engine.add(&vec![7; 4_000_000]);
-    let (mut sender, mut receiver) = knock(mac.address, 2, 1, quick()).unwrap().split();
-    sender.send(Frame::Hello(holds(0))).unwrap();
-    assert!(matches!(receiver.recv(), Ok(Frame::Hello(_))));
-    // Nobody reads, so the system's buffers fill up.
-    thread::sleep(ms(1_500));
-    sender.send(Frame::Closing(Farewell::UpdateYours)).unwrap();
-    mac.has_problem("updateThisMac");
+    // Now and then the system takes the whole batch, and none is halfway.
+    let was_halfway = (0..5).any(|_| {
+        let mac = net.mac(1, 2);
+        mac.engine.add(&vec![7; 4_000_000]);
+        let (mut sender, mut receiver) = knock(mac.address, 2, 1, quick()).unwrap().split();
+        sender.send(Frame::Hello(holds(0))).unwrap();
+        assert!(matches!(receiver.recv(), Ok(Frame::Hello(_))));
+        // Nobody reads, so the system's buffers fill up.
+        thread::sleep(ms(1_500));
+        sender.send(Frame::Closing(Farewell::UpdateYours)).unwrap();
+        mac.has_problem("updateThisMac");
+        receiver.recv().is_err()
+    });
+    assert!(was_halfway, "the batch was always finished");
 }
 
 /// The hellos alone don't settle it: it would come and go with each connection.

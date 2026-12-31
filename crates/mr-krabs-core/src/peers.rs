@@ -354,6 +354,27 @@ mod tests {
         assert!(peers.known().key == Some(key(1)));
     }
 
+    #[test]
+    fn the_time_of_the_last_sync_moves_with_each_and_goes_with_a_new_pairing() {
+        let mut app = App::open_in_memory().unwrap();
+        let me = app.peers().known().device;
+        let last = |app: &App| app.peers().known().last_sync;
+        app.note_sync().unwrap();
+        assert_eq!(last(&app), None, "with nobody");
+        app.save_peer(&me, &key(1), &other(2, 2), "Uno").unwrap();
+        let start = now();
+        app.note_sync().unwrap();
+        let first = last(&app).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        app.note_sync().unwrap();
+        let second = last(&app).unwrap();
+        assert!(start <= first && first < second && second <= now());
+
+        app.revoke_peers().unwrap();
+        app.save_peer(&me, &key(1), &other(3, 3), "Dos").unwrap();
+        assert_eq!(last(&app), None, "it is the other Mac's");
+    }
+
     /// Undoing it later would take away the notice, or bring back what was revoked.
     #[test]
     fn a_pairing_that_ended_in_another_way_is_not_undone() {

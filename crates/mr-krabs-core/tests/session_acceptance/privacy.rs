@@ -47,7 +47,7 @@ fn no_name_description_amount_id_or_key_is_logged() {
     let (own, other) = (77, 88);
     let net = Net::new("privacy");
     let mac = net.mac_with(own, other, |setup| {
-        setup.renews_after = std::time::Duration::from_secs(1);
+        setup.renews_after = std::time::Duration::from_secs(2);
     });
     let id = mac.spends("Descripcion Inconfundible", "98.765.432");
     // Writing an entry logs its id at `debug`. This is about the sessions.
@@ -72,6 +72,8 @@ fn no_name_description_amount_id_or_key_is_logged() {
     for call in [HELLO, NEXT, APPLY] {
         for error in [
             SyncError::UpdateNeeded { this_mac: true },
+            SyncError::UpdateNeeded { this_mac: false },
+            SyncError::UnknownPeer,
             SyncError::OtherHousehold,
             SyncError::IdentityReset,
             SyncError::ClockAhead,
@@ -110,7 +112,12 @@ fn no_name_description_amount_id_or_key_is_logged() {
 
     let log = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
     // Something was logged: the search below isn't of an empty text.
-    for said in ["exchange ended", "syncing stopped", "unpaired"] {
+    for said in [
+        "exchange ended",
+        "syncing stopped",
+        "unpaired",
+        "taken=1 sent=1",
+    ] {
         assert!(log.contains(said), "{said:?} was not logged");
     }
     let me = mac.text("SELECT id FROM device WHERE is_local = 1");

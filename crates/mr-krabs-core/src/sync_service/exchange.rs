@@ -100,7 +100,8 @@ pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver
         must_look: false,
         position: 0,
         stopped: [false; 2],
-        stopped_since: None,
+        unsettled_since: None,
+        lost_a_word: false,
         batches: [0; 2],
     };
     let end = match side.go_on() {
@@ -115,14 +116,11 @@ pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver
     let _ = reading.join();
     let mut health = lock(&terms.health);
     health.phase = Phase::Apart;
-    let problem = match end {
-        Err(End::Broken) => Some(SyncProblem::Unreadable),
-        Err(End::Told(why)) => Some(told(why)),
+    match end {
+        Err(End::Broken) => health.failed_whole(SyncProblem::Unreadable),
+        Err(End::Told(why)) => health.failed_whole(told(why)),
         // The last is a fault of this Mac, and the log has it.
-        Ok(()) | Err(End::Lost | End::Unpaired | End::Closed | End::OutOfTurn) => None,
-    };
-    if let Some(problem) = problem {
-        health.failed_whole(problem);
+        Ok(()) | Err(End::Lost | End::Unpaired | End::Closed | End::OutOfTurn) => {}
     }
     drop(health);
     tracing::info!(?end, line.is_dialer, seconds, taken, sent, "exchange ended");
@@ -155,11 +153,12 @@ struct Side<'a> {
     must_look: bool,
     /// The engine's, when it was last asked for a batch.
     position: u64,
-    /// By either Mac: what this one takes, and what it sends.
+    /// What this Mac takes, and what it sends: whether either Mac stopped it, and how much went.
     stopped: [bool; 2],
-    stopped_since: Option<Instant>,
-    /// Taken and sent.
     batches: [u32; 2],
+    /// Since when it isn't up to date, or a word waits for another connection to be said again.
+    unsettled_since: Option<Instant>,
+    lost_a_word: bool,
 }
 
 /// `Ok` when this Mac ended it.
@@ -211,7 +210,7 @@ impl Side<'_> {
             }
             self.note_phase();
             let is_due = |since: Instant| since.elapsed() >= self.terms.renew_after;
-            if self.stopped_since.is_some_and(is_due) {
+            if self.unsettled_since.is_some_and(is_due) {
                 return Ok(());
             }
         }
@@ -291,7 +290,9 @@ impl Side<'_> {
                 if is_leaving {
                     self.state = None;
                 }
-                if joining.is_some_and(|joining| joining.heard(peer, *word)) {
+                let is_stored = joining.map(|joining| joining.heard(peer, *word));
+                self.lost_a_word |= is_stored == Some(false);
+                if is_stored == Some(true) {
                     self.say(Frame::Heard(*word))?;
                     if is_leaving {
                         self.say(Frame::Closing(Farewell::Unpaired))?;
@@ -330,8 +331,7 @@ impl Side<'_> {
             return Ok(());
         }
         self.check_paired()?;
-        self.position = position;
-        self.must_look = false;
+        (self.position, self.must_look) = (position, false);
         let batch = match self.terms.engine.next_batch(&self.terms.peer, state) {
             Ok(Some(batch)) if batch.bytes.len() > MAX_BATCH_BYTES => Err(SyncError::Storage),
             other => other,
@@ -407,17 +407,20 @@ impl Side<'_> {
     }
 
     fn note_stop(&mut self, what: Stop, problem: SyncProblem) {
-        self.stopped[at(what)] = true;
-        self.stopped_since.get_or_insert_with(Instant::now);
-        lock(&self.terms.health).failed(what, problem);
+        // This Mac's own cause stays, whatever the other one says later.
+        if !std::mem::replace(&mut self.stopped[at(what)], true) {
+            lock(&self.terms.health).failed(what, problem);
+        }
     }
 
     fn went_well(&self, what: Stop) {
         lock(&self.terms.health).went_well(what);
     }
 
-    fn note_phase(&self) {
+    fn note_phase(&mut self) {
         let is_done = self.line.talk.is_up_to_date();
+        let since = self.unsettled_since.unwrap_or_else(Instant::now);
+        self.unsettled_since = (!is_done || self.lost_a_word).then_some(since);
         let mut health = lock(&self.terms.health);
         let before = std::mem::replace(&mut health.phase, Phase::Busy);
         if !is_done {
@@ -432,7 +435,6 @@ impl Side<'_> {
     }
 }
 
-/// Its place in [`Side::stopped`].
 fn at(what: Stop) -> usize {
     usize::from(what == Stop::Sending)
 }
@@ -492,7 +494,8 @@ mod tests {
         }
     }
 
-    /// The app doesn't dial yet, so no acceptance test can see this.
+    /// The app doesn't dial yet, so no acceptance test can see this. Nor that it waits for the
+    /// exchange of a link that was cut: the engine may still be answering that one.
     #[test]
     fn the_mac_that_dialled_says_its_hello_first_and_only_once() {
         const OTHER: &str = "02020202-0202-0202-0202-020202020202";
@@ -535,24 +538,25 @@ mod tests {
             health: Mutex::default(),
         };
         let (tell, came) = mpsc::channel();
+        let another = lock(&service.0.serving);
         let said = thread::scope(|scope| {
             scope.spawn(|| run(&service.0, &terms, &line, receiver));
             scope.spawn(
                 move || while from_near.recv().is_ok_and(|frame| tell.send(frame).is_ok()) {},
             );
             let next = || came.recv_timeout(Duration::from_secs(10)).ok();
+            let too_soon = came.recv_timeout(Duration::from_millis(500)).ok();
+            drop(another);
             // Before the other has said anything.
             let first = next();
             let _ = to_near.send(Frame::Hello(vec![8]));
             let second = next();
             // Whatever came: the scope waits for both threads.
             line.cut();
-            [first, second]
+            [too_soon, first, second]
         });
-        assert_eq!(
-            said,
-            [Some(Frame::Hello(vec![7])), Some(Frame::NothingMore)]
-        );
+        let hello = Some(Frame::Hello(vec![7]));
+        assert_eq!(said, [None, hello, Some(Frame::NothingMore)]);
         assert_eq!(engine.0.load(Ordering::SeqCst), 1);
     }
 }

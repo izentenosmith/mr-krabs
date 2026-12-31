@@ -125,6 +125,120 @@ fn a_private_change_puts_nothing_on_the_wire_and_neither_does_applying() {
     assert_eq!(cable.sent_by_mac(), sent);
 }
 
+/// The position is read before the batch, or this would wait for the next change.
+#[test]
+fn a_change_made_while_a_batch_is_being_read_is_not_missed() {
+    let net = Net::new("meanwhile");
+    let mac = net.mac(1, 2);
+    mac.engine.add_meanwhile(b"tarde");
+    let mut peer = mac.peer();
+    peer.greets(0);
+    peer.gets(&Frame::NothingMore);
+    assert_eq!(peer.next_in(ms(5_000)), batch(0, b"tarde"));
+}
+
+#[test]
+fn it_says_how_many_batches_are_left() {
+    let net = Net::new("left");
+    let mac = net.mac(1, 2);
+    for row in [b"uno", b"dos"] {
+        mac.engine.add(row);
+    }
+    let mut peer = mac.peer();
+    peer.greets(0);
+    let Frame::Batch { remaining, .. } = peer.next() else {
+        panic!("not a batch");
+    };
+    assert_eq!(remaining, 1);
+}
+
+/// On one connection, with nothing between them that holds what the other doesn't read yet: this
+/// Mac takes the other's batch while its own is halfway.
+#[test]
+fn two_full_batches_cross_on_one_connection_when_neither_reads_first() {
+    let net = Net::new("full-crossed");
+    let mac = net.mac(1, 2);
+    mac.engine.add(&vec![1; MAX_BATCH_BYTES - 8]);
+    let session = crate::wire::knock(mac.address, 2, 1, quick()).unwrap();
+    let (mut sender, mut receiver) = session.split();
+    sender.send(Frame::Hello(holds(0))).unwrap();
+    assert!(matches!(receiver.recv(), Ok(Frame::Hello(_))));
+    thread::sleep(ms(500));
+    sender
+        .send(batch(0, &vec![2; MAX_BATCH_BYTES - 8]))
+        .unwrap();
+    assert!(matches!(receiver.recv(), Ok(Frame::Batch { .. })));
+    assert_eq!(receiver.recv(), Ok(Frame::Receipt(holds(1))));
+}
+
+#[test]
+fn cut_with_a_batch_halfway_the_next_connection_sends_it_whole() {
+    let net = Net::new("cut-halfway");
+    let mac = net.mac(1, 2);
+    let row = vec![7; 4_000_000];
+    mac.engine.add(&row);
+    let session = crate::wire::knock(mac.address, 2, 1, quick()).unwrap();
+    let closer = session.closer();
+    let (mut sender, mut receiver) = session.split();
+    sender.send(Frame::Hello(holds(0))).unwrap();
+    assert!(matches!(receiver.recv(), Ok(Frame::Hello(_))));
+    within(ms(5_000), "the batch", || mac.engine.count(NEXT) == 1);
+    thread::sleep(ms(300));
+    closer.close();
+
+    let mut peer = mac.peer();
+    peer.greets(0);
+    assert!(peer.next() == batch(0, &row), "not the same batch");
+    peer.send(Frame::Receipt(holds(1)));
+    peer.gets(&Frame::NothingMore);
+}
+
+/// The other Mac answers pings and nothing else, as when its own app is stuck.
+#[test]
+fn a_mac_that_never_answers_is_not_waited_for_for_ever() {
+    let net = Net::new("quiet");
+    for has_greeted in [false, true] {
+        let mac = net.mac_with(1, 2, |setup| setup.renews_after = ms(2_000));
+        mac.engine.add(b"uno");
+        let mut peer = mac.peer();
+        if has_greeted {
+            peer.greets(0);
+        }
+        mac.until("state", "syncing");
+        peer.end();
+        let now = mac.until("state", "unreachable");
+        assert_eq!(now["problem"], json!(null));
+    }
+}
+
+#[test]
+fn up_to_date_it_stays_connected_however_long_it_is() {
+    let net = Net::new("settled");
+    let mac = net.mac_with(1, 2, |setup| setup.renews_after = ms(1_500));
+    let mut peer = mac.peer();
+    peer.catches_up();
+    mac.is_up_to_date();
+    peer.hears_nothing_for(ms(4_000));
+}
+
+/// Two in a row stop it, and one that moves begins the count again.
+#[test]
+fn a_receipt_that_moves_gives_the_next_batch_its_second_try() {
+    let net = Net::new("moves");
+    let mac = net.mac(1, 2);
+    mac.engine.vary();
+    for row in [b"uno", b"dos"] {
+        mac.engine.add(row);
+    }
+    let mut peer = mac.peer();
+    peer.greets(0);
+    for held in [0, 1, 1] {
+        assert!(matches!(peer.next(), Frame::Batch { .. }));
+        peer.send(Frame::Receipt(holds(held)));
+    }
+    assert!(matches!(peer.next(), Frame::Batch { .. }));
+}
+
 #[test]
 fn two_full_batches_cross_with_a_slow_engine_and_nothing_drops() {
     let net = Net::new("full");
@@ -192,6 +306,9 @@ fn cut_at_any_step_the_next_connection_completes_it_and_nothing_twice() {
         b.until("state", "unreachable");
         let _bridge = Bridge::between(&a, &b);
         have_all(&a, &b);
+    }
+    for mac in [&a, &b] {
+        assert_eq!(mac.engine.count(APPLY), 8, "one was applied twice");
     }
 }
 
