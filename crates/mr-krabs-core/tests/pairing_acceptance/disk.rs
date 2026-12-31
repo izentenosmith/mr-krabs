@@ -43,11 +43,11 @@ impl Disk {
     fn root(&self) -> PathBuf {
         self.dir.join("root")
     }
-    /// Until not even a small file fits. The system frees a little more after each time.
+    /// Until not even a small file fits. The system frees a little more after each time, and a small
+    /// one may fit where the big one can't grow, so those that fit stay.
     fn fill(&self) {
-        let (filler, small) = (self.root().join("filler"), self.root().join("small"));
-        let mut file = File::create(filler).unwrap();
-        for _ in 0..100 {
+        let mut file = File::create(self.root().join("filler")).unwrap();
+        for n in 0..1_000 {
             for size in [1 << 20, 1 << 12] {
                 let block = vec![0; size];
                 while file
@@ -56,12 +56,13 @@ impl Disk {
                     .is_ok()
                 {}
             }
+            let small = self.root().join(format!("small-{n}"));
             let written = File::create(&small).and_then(|mut small| {
                 small.write_all(&[0; 20_000])?;
                 small.sync_all()
             });
-            let _ = fs::remove_file(&small);
             if written.is_err() {
+                let _ = fs::remove_file(&small);
                 return;
             }
         }
