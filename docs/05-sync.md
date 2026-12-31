@@ -129,24 +129,26 @@ Two paired Macs exchange these once the handshake is done. `mrk-net` has them (`
 
 | Kind | Message | Body | Largest | When | Answered by |
 |---|---|---|---|---|---|
-| 1 | **Hello** | the engine's | 64 KiB | first, by the Mac that dialled; then the other's. One each | the other's hello |
+| 1 | **Hello** | the engine's | 64 KiB | the Mac that dialled says it first. One each, and nothing of the exchange before both | the other's hello |
 | 2 | **Batch**, and how many rows are left | the engine's | 4 MiB | after both hellos. One unanswered at a time each way | a receipt, or "stopped" |
 | 3 | **Receipt** | the engine's | 64 KiB | once the batch is on the disk | — |
 | 4 | Ping | — | 0 | after 15 s of saying nothing | — |
 | 8 | **Nothing more to send** | — | 0 | when the engine has nothing for what the other said last that it holds. Never twice in a row | — |
-| 9 | **Stopped** | 1 byte | 1 | 1, "I don't take what you send", in the place of a receipt or of the hello; 2, "I can't go on sending". Each once | — |
+| 9 | **Stopped** | 1 byte | 1 | 1, "I don't take what you send", in the place of a receipt, or before its own hello; 2, "I can't go on sending", with no batch of its own unanswered. Each once | — |
 | 10 | **Closing** | 1 byte | 1 | the last message: 1, no longer paired; 2, you have to update; 3, I have to update; 4, another household; 5, I went back to an earlier copy and must pair again | the other closes |
 | 11 | **Word about joining** | 1 byte | 1 | at any time, also before the hello. One each: 1, "I have everything and I'm staying"; 2, "I'm not joining after all" | "heard" |
 | 12 | **Heard** | the same byte | 1 | once what the word says is stored | — |
 
 Kinds 5 to 7 are pairing's and never come here.
 
-- **Up to date** is both having said "nothing more to send", with no batch in hand. A later batch takes it back.
+- **Up to date** is both having said "nothing more to send", with no batch in hand. A later batch takes it back, and so does "I can't go on sending".
 - **A change that the other Mac may not see sends nothing at all**, so it can't tell that there was one.
-- **"Stopped" is for one direction** and lasts until the next connection. The other direction goes on. It never says why, and its two values are as long as any other one-byte message.
+- **"Stopped" is for one direction** and lasts until the next connection, whatever changes meanwhile. The Mac closes such a connection after 15 minutes, to try again. The other direction goes on. It never says why, and its two values are as long as any other one-byte message.
 - **After "I'm not joining"** its sender says nothing but "heard" and "closing".
-- **What breaks the rules ends the connection**, with no word: a message over its limit, by the length it claims; an unknown kind or byte; one out of turn. So this Mac never keeps more than one message of each kind, whatever the other sends.
-- **The last message** waits 1 s at most for the other Mac to close. Closing at once could destroy it on its way.
+- **What breaks the rules ends the connection**, with no word: a message over its limit, by the length it claims; an unknown kind or byte; one out of turn. So this Mac never keeps two equal ones waiting, whatever the other sends, nor more than one batch besides the one it is reading. Which Mac greets first is not judged: nothing depends on it.
+- **What this Mac may not say** isn't sent, and ends the connection too: it would be a fault here.
+- **The last message** has 1 s to be written, and waits 1 s at most for the other Mac to close. Closing at once could destroy it on its way. A slow network may lose it all the same, and then the other Mac only sees that the connection dropped.
+- **A word, or its "heard", that came before the end** is still seen to, but not from a Mac that broke the rules.
 
 ## Sync protocol
 
@@ -188,7 +190,7 @@ A deleted entry is sent unless a posting on an account that isn't shared died wi
 **A `hidden` leg never travels before slice 5.** A Mac that holds an entry with one, live or deleted with the entry, sends nothing of it: not what `tx_edit_details` changes, nor a payment deleted there, a side that a bank import confirms, or a category merged. It doesn't take a change of it from the other Mac either, which stops that direction, and sharing the account again doesn't release it. A `hidden` leg that arrives, even a deleted one, is `Malformed`: whoever has the account would lose it. No Mac holds one yet, because nothing makes them. Slice 5 makes them when it sends, and has to say how each kind of change goes back to the Mac with the account. What changed before that isn't asked for again, so no entry may have a `hidden` leg before slice 5.
 
 ### What is refused for now
-Each stops that direction until the data changes, and both copies stay as they were. The answer is `Storage`, or `Malformed` for a change of something the other Mac no longer shares; neither is solved by trying again. The slices are those of M7: 5 is what each person may see, 6 conflicts, 8 names, categories and budgets, 10 imports, 11 restoring a backup, and 12 speed. M8 must not use the exchange for real before slices 5, 6, 8 and 11 are merged (DEC-731).
+Each stops that direction until the data changes and the two Macs connect again, and both copies stay as they were. The answer is `Storage`, or `Malformed` for a change of something the other Mac no longer shares; neither is solved by trying again. The slices are those of M7: 5 is what each person may see, 6 conflicts, 8 names, categories and budgets, 10 imports, 11 restoring a backup, and 12 speed. M8 must not use the exchange for real before slices 5, 6, 8 and 11 are merged (DEC-731).
 
 **At most two Macs may be paired.** With a third one, an entry can go missing without a word, or a right change be refused. The cases are under "Only with a third Mac" below, and all of them must be closed first.
 

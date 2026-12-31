@@ -28,6 +28,8 @@ pub enum End {
     Unpaired,
     /// This Mac said its last message.
     Closed,
+    /// This Mac was about to break the rules itself, and didn't send it.
+    OutOfTurn,
 }
 
 #[derive(Default)]
@@ -45,7 +47,7 @@ struct Side {
     has_greeted: bool,
     /// Its batch has no answer yet.
     awaits: bool,
-    /// Its last word on what it sends.
+    /// Its last word on what it sends: a batch, or that it can't go on, takes it back.
     has_nothing_more: bool,
     stopped_taking: bool,
     stopped_sending: bool,
@@ -78,6 +80,7 @@ impl Side {
                 !std::mem::replace(&mut self.stopped_taking, true) && may
             }
             Frame::Stopped(Stop::Sending) => {
+                self.has_nothing_more = false;
                 !std::mem::replace(&mut self.stopped_sending, true) && !self.awaits
             }
             Frame::Closing(_) => true,
@@ -91,67 +94,70 @@ impl Side {
 
 impl State {
     fn finish(&mut self, end: End) {
-        self.end.get_or_insert(end);
-        self.came.clear();
+        self.end = Some(end);
+        // After the other Mac's last message nobody may come back to repeat these.
+        let is_kept = matches!(end, End::Told(_) | End::Lost);
+        let is_word = |frame: &Frame| matches!(frame, Frame::Word(_) | Frame::Heard(_));
+        self.came.retain(|frame| is_kept && is_word(frame));
     }
 }
 
 impl Talk {
     /// Takes in what arrives until the connection ends. It never sends nor waits for who does.
     pub fn listen(&self, mut receive: impl FnMut() -> Result<Frame, NetError>) {
-        loop {
-            let frame = receive();
-            let mut state = lock(&self.state);
-            if state.end.is_some() {
-                // Read only so that this Mac's last message isn't destroyed on its way.
-                if frame.is_err() {
-                    return;
-                }
-                continue;
-            }
-            match frame {
-                Ok(Frame::Closing(why)) => state.finish(End::Told(why)),
-                Ok(frame) => {
-                    let State { ours, theirs, .. } = &mut *state;
-                    if theirs.say(ours, &frame) {
-                        state.came.push_back(frame);
-                    } else {
-                        state.finish(End::Broken);
-                    }
-                }
-                Err(NetError::Malformed | NetError::TooLarge) => state.finish(End::Broken),
-                Err(_) => state.finish(End::Lost),
-            }
-            let is_over = state.end.is_some();
-            drop(state);
-            self.changed.notify_all();
-            if is_over {
-                return;
-            }
-        }
+        while self.hear(receive()) {}
     }
 
-    /// The next message, or `None` after `wait`.
+    /// Whether to go on reading.
+    fn hear(&self, got: Result<Frame, NetError>) -> bool {
+        let mut state = lock(&self.state);
+        if state.end.is_some() {
+            // Read only so that this Mac's last message isn't destroyed on its way.
+            return got.is_ok();
+        }
+        match got {
+            Ok(Frame::Closing(why)) => state.finish(End::Told(why)),
+            Ok(frame) => {
+                let State { ours, theirs, .. } = &mut *state;
+                if theirs.say(ours, &frame) {
+                    state.came.push_back(frame);
+                } else {
+                    state.finish(End::Broken);
+                }
+            }
+            Err(NetError::Malformed | NetError::TooLarge) => state.finish(End::Broken),
+            Err(_) => state.finish(End::Lost),
+        }
+        let goes_on = state.end.is_none();
+        drop(state);
+        self.changed.notify_all();
+        goes_on
+    }
+
+    /// The next message, or `None` after `wait`. A word that came before the end comes before it.
     pub fn next(&self, wait: Duration) -> Result<Option<Frame>, End> {
         let state = lock(&self.state);
         let is_waiting = |s: &mut State| s.came.is_empty() && s.end.is_none();
         let waited = self.changed.wait_timeout_while(state, wait, is_waiting);
         let mut state = waited.unwrap_or_else(std::sync::PoisonError::into_inner).0;
-        match state.end {
-            Some(end) => Err(end),
-            None => Ok(state.came.pop_front()),
+        match (state.came.pop_front(), state.end) {
+            (None, Some(end)) => Err(end),
+            (frame, _) => Ok(frame),
         }
     }
 
-    /// Before sending `frame`, and noted before it can be answered. Refused once it has ended.
+    /// Before sending `frame`, and noted before it can be answered. An error says not to send it:
+    /// it has ended, or `frame` would break the rules, and that ends it.
     pub fn begin(&self, frame: &Frame) -> Result<(), End> {
         let mut state = lock(&self.state);
         if let Some(end) = state.end {
             return Err(end);
         }
         let State { ours, theirs, .. } = &mut *state;
-        let may = ours.say(theirs, frame);
-        debug_assert!(may, "this Mac broke the rules");
+        if !ours.say(theirs, frame) {
+            state.finish(End::OutOfTurn);
+            return Err(End::OutOfTurn);
+        }
         state.is_sending = true;
         if matches!(frame, Frame::Closing(_)) {
             state.finish(End::Closed);
@@ -159,12 +165,13 @@ impl Talk {
         Ok(())
     }
 
-    /// After sending it, however that went.
+    /// After sending it, however that went. If it failed, too large included, end the connection:
+    /// its answer would never come.
     pub fn sent(&self) {
         lock(&self.state).is_sending = false;
     }
 
-    /// Ends it here. Whether there is time for a last message: not with one halfway.
+    /// Ends it here, whatever ended it before. Whether there is time for a last message: not with one halfway.
     pub fn unpair(&self) -> bool {
         let mut state = lock(&self.state);
         let has_time = state.end.is_none() && !state.is_sending;
@@ -182,16 +189,19 @@ impl Talk {
         lock(&self.state).ours.has_nothing_more
     }
 
-    /// Neither has anything left to send, and nothing is in hand.
+    /// Neither has anything left to send, nothing is in hand, and it goes on.
     pub fn is_up_to_date(&self) -> bool {
         let state = lock(&self.state);
-        let is_done = |side: &Side| side.has_nothing_more && !side.awaits;
-        is_done(&state.ours) && is_done(&state.theirs) && state.came.is_empty()
+        let is_quiet = state.came.is_empty() && state.end.is_none();
+        is_quiet && state.ours.has_nothing_more && state.theirs.has_nothing_more
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+    use std::time::Instant;
+
     use pretty_assertions::assert_eq;
     use proptest::prelude::*;
 
@@ -208,12 +218,201 @@ mod tests {
     /// said before.
     fn end_of(here: &[Frame], there: &[Frame]) -> End {
         let talk = Talk::default();
-        for frame in here {
+        let (mut here, mut there) = (here.iter().peekable(), there.iter().cloned());
+        // Its batch goes once the other Mac has greeted.
+        while let Some(frame) = here.next_if(|frame| **frame != BATCH) {
             talk.begin(frame).unwrap();
         }
-        let mut frames = there.iter().cloned();
-        talk.listen(|| frames.next().ok_or(NetError::Disconnected));
+        talk.listen(|| {
+            let frame = there.next();
+            if frame != Some(HELLO)
+                && let Some(batch) = here.next()
+            {
+                talk.begin(batch).unwrap();
+            }
+            frame.ok_or(NetError::Disconnected)
+        });
+        while let Ok(frame) = talk.next(Duration::ZERO) {
+            assert!(frame.is_some());
+        }
         talk.next(Duration::ZERO).unwrap_err()
+    }
+
+    /// After both hellos and these: `true` is this Mac's.
+    fn after(said: &[(bool, Frame)]) -> Talk {
+        let talk = Talk::default();
+        for (is_ours, frame) in [&[(true, HELLO), (false, HELLO)], said].concat() {
+            if is_ours {
+                talk.begin(&frame).unwrap();
+                talk.sent();
+            } else {
+                assert!(talk.hear(Ok(frame.clone())), "{frame:?} breaks the rules");
+                assert_eq!(talk.next(Duration::ZERO), Ok(Some(frame)));
+            }
+        }
+        talk
+    }
+
+    #[test]
+    fn a_live_connection_goes_round_as_often_as_something_changes() {
+        let round = [
+            (false, Frame::NothingMore),
+            (true, Frame::NothingMore),
+            (false, BATCH),
+            (true, RECEIPT),
+            (true, BATCH),
+            (false, RECEIPT),
+        ];
+        after(&[&round[..], &round, &round].concat());
+    }
+
+    #[test]
+    fn what_this_mac_refused_isnt_sent_again_and_the_other_way_goes_on() {
+        let refused = [(false, BATCH), (true, Frame::Stopped(Stop::Taking))];
+        assert!(!after(&refused).hear(Ok(BATCH)));
+        let goes_on = [(true, BATCH), (false, RECEIPT)];
+        after(&[&refused[..], &goes_on].concat());
+        // The other can't go on by itself, and says so.
+        after(&[&refused[..], &[(false, Frame::Stopped(Stop::Sending))]].concat());
+    }
+
+    #[test]
+    fn it_is_up_to_date_only_while_neither_has_anything_left() {
+        let done = [(true, Frame::NothingMore), (false, Frame::NothingMore)];
+        assert!(!after(&[]).is_up_to_date());
+        assert!(!after(&[]).has_said_nothing_more());
+        assert!(after(&done[..1]).has_said_nothing_more());
+        assert!(!after(&done[..1]).is_up_to_date());
+        assert!(!after(&done[1..]).is_up_to_date());
+        assert!(after(&done).is_up_to_date());
+        for is_ours in [true, false] {
+            for more in [BATCH, Frame::Stopped(Stop::Sending)] {
+                let talk = after(&[&done[..], &[(is_ours, more.clone())]].concat());
+                assert!(!talk.is_up_to_date(), "{is_ours} {more:?}");
+            }
+        }
+        assert!(!after(&[(true, BATCH), (false, Frame::NothingMore)]).is_up_to_date());
+        let talk = after(&done);
+        talk.unpair();
+        assert!(!talk.is_up_to_date());
+        // Not taken yet, and then the connection drops.
+        let talk = after(&done);
+        assert!(talk.hear(Ok(Frame::Word(JoinWord::Staying))));
+        assert!(!talk.is_up_to_date());
+        assert!(!talk.hear(Err(NetError::Disconnected)));
+        assert!(!talk.is_up_to_date());
+    }
+
+    #[test]
+    fn a_word_that_came_before_the_end_is_still_given() {
+        let leaving = Frame::Word(JoinWord::Leaving);
+        let heard = Frame::Heard(JoinWord::Leaving);
+        let told = Frame::Closing(Farewell::Unpaired);
+        for (last, end) in [
+            (Ok(told), End::Told(Farewell::Unpaired)),
+            (Err(NetError::Disconnected), End::Lost),
+        ] {
+            let talk = Talk::default();
+            talk.begin(&leaving).unwrap();
+            for frame in [HELLO, leaving.clone(), heard.clone()] {
+                assert!(talk.hear(Ok(frame)));
+            }
+            assert!(!talk.hear(last));
+            // The hello isn't: there is nobody left to answer.
+            assert_eq!(talk.next(Duration::ZERO), Ok(Some(leaving.clone())));
+            assert_eq!(talk.begin(&heard), Err(end));
+            assert_eq!(talk.next(Duration::ZERO), Ok(Some(heard.clone())));
+            assert_eq!(talk.next(Duration::ZERO), Err(end));
+        }
+        // Whoever broke the rules is believed nothing.
+        let talk = Talk::default();
+        assert!(talk.hear(Ok(leaving)));
+        assert!(!talk.hear(Err(NetError::Malformed)));
+        assert_eq!(talk.next(Duration::ZERO), Err(End::Broken));
+    }
+
+    #[test]
+    fn what_cant_be_read_breaks_the_rules() {
+        for error in [NetError::Malformed, NetError::TooLarge] {
+            let talk = Talk::default();
+            assert!(!talk.hear(Err(error)));
+            assert_eq!(talk.next(Duration::ZERO), Err(End::Broken));
+        }
+    }
+
+    #[test]
+    fn after_this_mac_ends_it_what_comes_is_read_and_dropped() {
+        for is_unpaired in [true, false] {
+            let talk = after(&[]);
+            let end = if is_unpaired {
+                talk.unpair();
+                End::Unpaired
+            } else {
+                talk.begin(&Frame::Closing(Farewell::PairAgain)).unwrap();
+                End::Closed
+            };
+            // Out of turn too: nobody judges it any more.
+            for frame in [BATCH, BATCH, HELLO] {
+                assert!(talk.hear(Ok(frame)));
+            }
+            assert_eq!(talk.next(Duration::ZERO), Err(end));
+            assert!(!talk.hear(Err(NetError::Closed)));
+        }
+    }
+
+    #[test]
+    fn what_this_mac_may_not_say_is_refused_and_ends_it() {
+        for wrong in [RECEIPT, HELLO, Frame::Stopped(Stop::Taking)] {
+            let talk = after(&[]);
+            assert_eq!(talk.begin(&wrong), Err(End::OutOfTurn), "{wrong:?}");
+            assert_eq!(talk.next(Duration::ZERO), Err(End::OutOfTurn));
+        }
+        let talk = after(&[(true, Frame::Word(JoinWord::Leaving)), (false, BATCH)]);
+        assert_eq!(talk.begin(&RECEIPT), Err(End::OutOfTurn));
+    }
+
+    #[test]
+    fn who_waits_is_woken_by_what_comes_and_by_unpairing() {
+        for is_unpaired in [false, true] {
+            let talk = Talk::default();
+            let start = Instant::now();
+            let got = thread::scope(|scope| {
+                let waiting = scope.spawn(|| talk.next(Duration::from_secs(20)));
+                thread::sleep(Duration::from_millis(200));
+                if is_unpaired {
+                    talk.unpair();
+                } else {
+                    talk.hear(Ok(HELLO));
+                }
+                waiting.join().unwrap()
+            });
+            let expected = if is_unpaired {
+                Err(End::Unpaired)
+            } else {
+                Ok(Some(HELLO))
+            };
+            assert_eq!(got, expected);
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+    }
+
+    /// A batch of the other Mac may be being applied: who applies it asks before it is kept.
+    #[test]
+    fn unpairing_counts_whatever_ended_it_before() {
+        let ends: [fn(&Talk); 4] = [
+            |talk| assert!(!talk.hear(Err(NetError::Disconnected))),
+            |talk| assert!(!talk.hear(Err(NetError::Malformed))),
+            |talk| assert!(!talk.hear(Ok(Frame::Closing(Farewell::UpdateYours)))),
+            |talk| talk.begin(&Frame::Closing(Farewell::PairAgain)).unwrap(),
+        ];
+        for end in ends {
+            let talk = after(&[]);
+            end(&talk);
+            assert!(!talk.is_unpaired());
+            assert!(!talk.unpair(), "there is no time left");
+            assert!(talk.is_unpaired());
+            assert_eq!(talk.next(Duration::ZERO), Err(End::Unpaired));
+        }
     }
 
     #[test]
@@ -222,7 +421,8 @@ mod tests {
         use JoinWord::{Leaving, Staying};
         let none: &[Frame] = &[];
         let greeted = &[HELLO][..];
-        let cases: [(&[Frame], &[Frame], Frame); 15] = [
+        let sent = &[HELLO, BATCH][..];
+        let cases: [(&[Frame], &[Frame], Frame); 19] = [
             (greeted, &[HELLO], HELLO),
             (greeted, &[HELLO, BATCH], BATCH),
             (greeted, &[HELLO, BATCH], NothingMore),
@@ -231,6 +431,14 @@ mod tests {
             (greeted, &[HELLO, Stopped(Stop::Sending)], BATCH),
             (greeted, &[HELLO, Stopped(Stop::Sending)], NothingMore),
             (greeted, &[Stopped(Stop::Taking)], Stopped(Stop::Taking)),
+            (greeted, &[HELLO], Stopped(Stop::Taking)),
+            (
+                greeted,
+                &[HELLO, Stopped(Stop::Sending)],
+                Stopped(Stop::Sending),
+            ),
+            (sent, &[HELLO, Stopped(Stop::Taking)], Stopped(Stop::Taking)),
+            (sent, &[HELLO, RECEIPT], RECEIPT),
             (greeted, &[HELLO], RECEIPT),
             (greeted, none, BATCH),
             (none, &[HELLO], BATCH),
@@ -378,6 +586,189 @@ mod tests {
                 }
             });
             prop_assert!(most <= 1, "{most} of a kind");
+        }
+    }
+
+    /// One of two honest Macs, with what it has sent and the other hasn't got yet.
+    #[derive(Default)]
+    struct Honest {
+        talk: Talk,
+        on_its_way: VecDeque<Frame>,
+        has_theirs: bool,
+        in_flight: bool,
+        refuses: bool,
+        /// It took or sent something that then stopped, or heard that the other did.
+        is_stopped: bool,
+        may_not_send: bool,
+        word: Option<JoinWord>,
+        was_heard: bool,
+        /// It knows that the other isn't joining, and that is the end of it.
+        is_left: bool,
+        end: Option<End>,
+    }
+
+    impl Honest {
+        fn is_leaving(&self) -> bool {
+            self.word == Some(JoinWord::Leaving)
+        }
+
+        fn say(&mut self, frame: Frame) {
+            match self.talk.begin(&frame) {
+                Ok(()) => self.on_its_way.push_back(frame),
+                Err(End::Told(_)) => {}
+                Err(end) => panic!("{end:?} on saying {frame:?}"),
+            }
+            self.talk.sent();
+        }
+
+        fn stop_sending(&mut self) {
+            if self.in_flight || self.may_not_send || self.is_leaving() || self.end.is_some() {
+                return;
+            }
+            (self.may_not_send, self.is_stopped) = (true, true);
+            self.say(Frame::Stopped(Stop::Sending));
+        }
+
+        fn say_word(&mut self, word: JoinWord) {
+            if self.word.is_none() && self.end.is_none() {
+                self.word = Some(word);
+                self.say(Frame::Word(word));
+            }
+        }
+
+        fn send(&mut self, is_batch: bool) {
+            let may = self.has_theirs && !self.in_flight && !self.may_not_send;
+            if !may || self.is_leaving() || self.end.is_some() {
+                return;
+            }
+            if is_batch {
+                self.in_flight = true;
+                self.say(BATCH);
+            } else if !self.talk.has_said_nothing_more() {
+                self.say(Frame::NothingMore);
+            }
+        }
+
+        /// Whether there was anything.
+        fn take(&mut self) -> bool {
+            if self.end.is_some() {
+                return false;
+            }
+            let frame = match self.talk.next(Duration::ZERO) {
+                Ok(None) => return false,
+                Ok(Some(frame)) => frame,
+                Err(end) => {
+                    self.end = Some(end);
+                    return true;
+                }
+            };
+            match frame {
+                Frame::Word(word) => {
+                    self.say(Frame::Heard(word));
+                    if word == JoinWord::Leaving {
+                        self.say(Frame::Closing(Farewell::Unpaired));
+                        self.end = lock(&self.talk.state).end;
+                        self.is_left = true;
+                    }
+                }
+                Frame::Heard(word) => {
+                    assert_eq!(self.word, Some(word));
+                    self.was_heard = true;
+                }
+                _ if self.is_leaving() => {}
+                Frame::Hello(_) => {
+                    if !lock(&self.talk.state).ours.has_greeted {
+                        if self.refuses {
+                            self.is_stopped = true;
+                            self.say(Frame::Stopped(Stop::Taking));
+                            return true;
+                        }
+                        self.say(HELLO);
+                    }
+                    self.has_theirs = true;
+                }
+                Frame::Batch { .. } if self.refuses => {
+                    self.is_stopped = true;
+                    self.say(Frame::Stopped(Stop::Taking));
+                }
+                Frame::Batch { .. } => self.say(RECEIPT),
+                Frame::Receipt(_) => self.in_flight = false,
+                Frame::Stopped(stop) => {
+                    self.is_stopped = true;
+                    if stop == Stop::Taking {
+                        (self.in_flight, self.may_not_send) = (false, true);
+                    }
+                }
+                Frame::NothingMore => {}
+                Frame::Closing(_) => unreachable!("it is an end"),
+            }
+            true
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum Act {
+        Arrives,
+        Takes,
+        Sends { is_batch: bool },
+        Refuses,
+        StopsSending,
+        Says(JoinWord),
+    }
+
+    fn arrives(macs: &mut [Honest; 2], to: usize) -> bool {
+        let Some(frame) = macs[1 - to].on_its_way.pop_front() else {
+            return false;
+        };
+        let talk = &macs[to].talk;
+        talk.hear(Ok(frame.clone()));
+        let end = lock(&talk.state).end;
+        assert_ne!(end, Some(End::Broken), "{frame:?} from an honest Mac");
+        true
+    }
+
+    proptest! {
+        /// Whatever crosses on the way.
+        #[test]
+        fn two_honest_macs_never_break_the_rules_and_end_up_to_date(
+            acts in prop::collection::vec((0..2usize, prop_oneof![
+                12 => Just(Act::Arrives),
+                12 => Just(Act::Takes),
+                6 => any::<bool>().prop_map(|is_batch| Act::Sends { is_batch }),
+                1 => Just(Act::Refuses),
+                1 => Just(Act::StopsSending),
+                1 => prop_oneof![Just(JoinWord::Staying), Just(JoinWord::Leaving)]
+                    .prop_map(Act::Says),
+            ]), 0..80)
+        ) {
+            let mut macs = [Honest::default(), Honest::default()];
+            macs[0].say(HELLO);
+            for (who, act) in acts {
+                let mac = &mut macs[who];
+                match act {
+                    Act::Arrives => _ = arrives(&mut macs, who),
+                    Act::Takes => _ = mac.take(),
+                    Act::Sends { is_batch } => mac.send(is_batch),
+                    Act::Refuses => mac.refuses = true,
+                    Act::StopsSending => mac.stop_sending(),
+                    Act::Says(word) => mac.say_word(word),
+                }
+            }
+            let mut goes_on = true;
+            while goes_on {
+                goes_on = false;
+                for who in 0..2 {
+                    goes_on |= arrives(&mut macs, who) | macs[who].take();
+                    macs[who].send(false);
+                    goes_on |= !macs[who].on_its_way.is_empty();
+                }
+            }
+            let has_ended = macs.iter().any(|mac| mac.end.is_some());
+            let is_stopped = macs.iter().any(|mac| mac.is_stopped);
+            for mac in &macs {
+                prop_assert_eq!(mac.talk.is_up_to_date(), !has_ended && !is_stopped);
+                prop_assert!(mac.word.is_none() || mac.was_heard || mac.is_left);
+            }
         }
     }
 
