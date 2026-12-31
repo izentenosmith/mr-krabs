@@ -167,9 +167,10 @@
   * {
     @apply border-border outline-focus-ring;
   }
-  /* A control scrolled to the window's edge stops short of it, so its focus ring shows whole (MASTER §5). */
+  /* A control scrolled to the window's edge stops short of it, so its focus ring shows whole (MASTER §5).
+     12px, not the ring's 3: for a text field WebKit scrolls to the caret, 9px inside the field. */
   html {
-    @apply scroll-py-1;
+    @apply scroll-py-3;
   }
   body {
     @apply bg-background text-foreground font-sans text-sm antialiased;

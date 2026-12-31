@@ -27,14 +27,14 @@ it("a dialog's body stops a control short of the edge it scrolls it to", () => {
       </DialogContent>
     </Dialog>,
   );
-  expect(screen.getByText("Campos")).toHaveClass("overflow-y-auto", "scroll-py-1");
+  expect(screen.getByText("Campos")).toHaveClass("overflow-y-auto", "scroll-py-3");
 });
 
 it("so does the window", () => {
   const css = postcss.parse(readFileSync(join(import.meta.dirname, "../index.css"), "utf8"));
   const applied: string[] = [];
   css.walkRules("html", (rule) => rule.walkAtRules("apply", (at) => void applied.push(at.params)));
-  expect(applied.join(" ").split(" ")).toContain("scroll-py-1");
+  expect(applied.join(" ").split(" ")).toContain("scroll-py-3");
 });
 
 it("Transacciones: a focused row stops below the sticky header", () => {

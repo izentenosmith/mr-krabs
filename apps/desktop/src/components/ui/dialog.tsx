@@ -98,12 +98,12 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** The part that scrolls. Its padding, and its scroll padding at the edges it scrolls to, are for the focus rings. */
+/** The part that scrolls. Its padding, and its scroll padding (as the window's in `index.css`), are for the focus rings. */
 function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-body"
-      className={cn("-mx-1 flex min-h-0 scroll-py-1 flex-col gap-4 overflow-y-auto px-1 pb-1", className)}
+      className={cn("-mx-1 flex min-h-0 scroll-py-3 flex-col gap-4 overflow-y-auto px-1 pb-1", className)}
       {...props}
     />
   )
