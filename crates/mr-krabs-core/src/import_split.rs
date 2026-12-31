@@ -7,7 +7,7 @@ use mrk_store::{AccountRow, ImportRowRow, ImportRowShareRow};
 
 use crate::FieldReason;
 use crate::api::{AccountKind, ImportRowsChangeDto, ImportRowsShareInput, ShareMode, SplitInput};
-use crate::import_edit::{each_row, is_one};
+use crate::import_edit::{each_row, is_one, refused};
 use crate::import_row::{RowPurchase, has_friend};
 use crate::imports::built_in;
 use crate::shares::split_error;
@@ -40,7 +40,9 @@ impl App {
         let review = self.review_to_change(&input.batch_id)?;
         let chosen = self.select_rows(&review, &input.rows)?;
         let split = input.split.as_ref();
-        let account = &review.account;
+        let account = &review.default_account;
+        let accounts = self.accounts_by_id()?;
+        let is_workbook = review.batch.workbook_year.is_some();
         if let Some(split) = split.filter(|_| !is_one(&input.rows)) {
             if split.mode == ShareMode::Fixed {
                 return Err(split_error(
@@ -49,19 +51,26 @@ impl App {
                 ));
             }
             // Wrong for all of them, not for a row.
-            if review.context.has_payer {
+            if !is_workbook && review.context.default_side().has_payer {
                 self.check_split_of_any(account, split)?;
             }
         }
-        let account_after = self.with_usual_split(account, split, input.is_usual)?;
+        // A workbook's rows can be of several accounts.
+        if is_workbook && input.is_usual == Some(true) {
+            return Err(refused("isUsual", FieldReason::NotAllowed));
+        }
+        let is_usual = input.is_usual.filter(|_| !is_workbook);
+        let account_after = self.with_usual_split(account, split, is_usual)?;
         let (changes, skipped) = each_row(&review, &input.rows, &chosen, |row, dto| {
             if !dto.can_share {
-                let reason = match review.context.has_payer {
+                let reason = match review.context.side(row).has_payer {
                     true => FieldReason::NotAnExpense,
                     false => FieldReason::HouseholdAccount,
                 };
                 return Err(split_error(reason, "the row can't be shared"));
             }
+            let account = dto.account_id.as_ref().and_then(|id| accounts.get(id));
+            let account = account.ok_or_else(|| ApiError::internal("a row of no account"))?;
             split.map_or(Ok(()), |split| self.check_row_split(row, account, split))
         })?;
         self.store.write(|w| {

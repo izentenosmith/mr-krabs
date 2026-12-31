@@ -14,7 +14,8 @@ use std::path::Path;
 
 use mrk_domain::category::normalize_name;
 use mrk_import::statement::{
-    self as read, Misfit, Password, PdfLayout, ReadError, Refusal, SourceFile, Spent, Statement,
+    self as read, HeadingAnswers, Misfit, MonthSheets, Password, PdfLayout, ReadError, Refusal,
+    SourceFile, Spent, Statement, Workbook, WorkbookHeadings,
 };
 use mrk_money::Currency;
 use mrk_store::{ImportProfileRow, Write};
@@ -108,10 +109,19 @@ pub(crate) fn open_import_file(
     })
 }
 
+/// Under `headings`: one of a workbook's has no answer.
+pub(crate) const HEADINGS_MISSING: &str = "errors.import.headingsMissing";
+/// Under `year`: the workbook has nothing in it.
+pub(crate) const YEAR_EMPTY: &str = "errors.import.yearEmpty";
+
 macro_rules! refusal_keys {
     ($($refusal:ident => $name:literal,)*) => {
-        /// Every key `refused` puts under `file`; each needs copy in both UI catalogues.
-        pub const IMPORT_REFUSAL_KEYS: &[&str] = &[$(concat!("errors.import.", $name),)*];
+        /// Every key that a file is refused with; each needs copy in both UI catalogues.
+        pub const IMPORT_REFUSAL_KEYS: &[&str] = &[
+            $(concat!("errors.import.", $name),)*
+            HEADINGS_MISSING,
+            YEAR_EMPTY,
+        ];
 
         fn refusal_key(reason: Refusal) -> &'static str {
             match reason {
@@ -324,26 +334,67 @@ impl ImportFile {
         currency: Currency,
         advance: &mut dyn FnMut(u32) -> Result<(), ApiError>,
     ) -> Result<Statement, ApiError> {
-        let mut stopped = None;
-        let on_row = &mut |rows| match advance(rows) {
-            Ok(()) => ControlFlow::Continue(()),
-            Err(e) => {
-                stopped = Some(e);
-                ControlFlow::Break(())
-            }
-        };
         let spent = &mut Spent::default();
-        let read = match mapping {
+        reading(advance, |on_row| match mapping {
             Some(mapping) => self.source.read(mapping, currency, spent, on_row),
             None => self.source.read_pdf(spent, on_row),
-        };
-        read.map_err(|e| match e {
-            ReadError::Refused(reason) => refused(reason),
-            ReadError::Stopped => {
-                stopped.unwrap_or_else(|| ApiError::internal("a reading stopped by nobody"))
-            }
         })
     }
+
+    /// `None` for a statement.
+    pub(crate) fn month_sheets(&self) -> Result<Option<MonthSheets>, ApiError> {
+        self.source.month_sheets().map_err(refused)
+    }
+
+    pub(crate) fn workbook_headings(
+        &self,
+        year: i16,
+        currency: Currency,
+        answers: &HeadingAnswers,
+        run: &ImportRun,
+    ) -> Result<WorkbookHeadings, ApiError> {
+        let spent = &mut Spent::default();
+        reading(&mut |rows| run.advance(rows), |on_sheet| {
+            self.source
+                .workbook_headings(year, currency, answers, spent, on_sheet)
+        })
+    }
+
+    /// Reads every amount of a workbook's year, as `read` does.
+    pub(crate) fn read_workbook(
+        &self,
+        year: i16,
+        currency: Currency,
+        answers: &HeadingAnswers,
+        run: &ImportRun,
+    ) -> Result<Workbook, ApiError> {
+        let spent = &mut Spent::default();
+        reading(&mut |rows| run.advance(rows), |on_row| {
+            self.source
+                .read_workbook(year, currency, answers, spent, on_row)
+        })
+    }
+}
+
+/// Reads while `advance` lets it, and gives its error when it doesn't.
+fn reading<T>(
+    advance: &mut dyn FnMut(u32) -> Result<(), ApiError>,
+    read: impl FnOnce(&mut dyn FnMut(u32) -> ControlFlow<()>) -> Result<T, ReadError>,
+) -> Result<T, ApiError> {
+    let mut stopped = None;
+    let done = read(&mut |rows| match advance(rows) {
+        Ok(()) => ControlFlow::Continue(()),
+        Err(e) => {
+            stopped = Some(e);
+            ControlFlow::Break(())
+        }
+    });
+    done.map_err(|e| match e {
+        ReadError::Refused(reason) => refused(reason),
+        ReadError::Stopped => {
+            stopped.unwrap_or_else(|| ApiError::internal("a reading stopped by nobody"))
+        }
+    })
 }
 
 pub(crate) fn no_format(id: &str) -> ApiError {

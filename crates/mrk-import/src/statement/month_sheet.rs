@@ -1,6 +1,8 @@
 //! The months of the household's workbook: which of the lines of each are headings, rows or sums, and
 //! which rows the user must be asked about (DEC-576 to DEC-580, DEC-582).
 
+use std::ops::ControlFlow;
+
 use mrk_domain::category::normalize_name;
 use mrk_domain::recurring::Date;
 use mrk_money::Currency;
@@ -16,7 +18,7 @@ use super::headings::{Beside, Headings};
 use super::sections::{Section, Sections};
 use super::sums::compare;
 use super::words::{is_called_a_sum, is_title};
-use super::{HeadingAnswer, HeadingAnswers, MAX_NAME_BYTES, MAX_ROWS, Refusal};
+use super::{HeadingAnswer, HeadingAnswers, MAX_NAME_BYTES, MAX_ROWS, ReadError, Refusal};
 
 /// The lines of a sheet, and what its formulas refer to.
 pub(super) struct SheetLines {
@@ -69,15 +71,16 @@ pub(super) struct Table<'a> {
     numbers_outside: usize,
 }
 
-/// January to December.
-pub(super) fn tables(
-    sheets: &[SheetLines],
+/// January to December. `on_sheet` can stop it before each is compared, which takes longest.
+pub(super) fn tables<'a>(
+    sheets: &'a [SheetLines],
     year: i16,
     currency: Currency,
-) -> Result<Vec<Table<'_>>, Refusal> {
+    on_sheet: &mut dyn FnMut(u32) -> ControlFlow<()>,
+) -> Result<Vec<Table<'a>>, ReadError> {
     let sizes = sheets.iter().map(|sheet| texts_size(&sheet.grid));
     if sizes.sum::<usize>() > MAX_NAME_BYTES {
-        return Err(Refusal::NotATable);
+        return Err(Refusal::NotATable.into());
     }
     let own = (1..)
         .zip(sheets)
@@ -99,9 +102,12 @@ pub(super) fn tables(
     let rows = entries(&tables).filter(|entry| !entry.is_sum());
     // Before they are compared with each other.
     if rows.map(|row| row.cells.len()).sum::<usize>() > MAX_ROWS as usize {
-        return Err(Refusal::TooManyRows);
+        return Err(Refusal::TooManyRows.into());
     }
     for table in &mut tables {
+        if on_sheet(0).is_break() {
+            return Err(ReadError::Stopped);
+        }
         compare(&mut table.entries, table.columns, currency);
     }
     Ok(tables)

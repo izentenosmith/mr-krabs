@@ -106,15 +106,17 @@ impl Store {
         Ok(rows)
     }
 
-    /// The newest open review of the file with this hash.
-    pub fn open_import_of(&self, file_sha256: &str) -> Result<Option<String>> {
+    /// The newest open review of the file with this hash, of one kind.
+    pub fn open_import_of(&self, file_sha256: &str, is_workbook: bool) -> Result<Option<String>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT id FROM import_batch
-                 WHERE file_sha256 = ?1 AND status = 'staged' AND deleted = 0
-                 ORDER BY created_at DESC, id DESC LIMIT 1",
-                params![file_sha256],
+                "SELECT b.id FROM import_batch b
+                 LEFT JOIN import_batch_local l ON l.batch_id = b.id
+                 WHERE b.file_sha256 = ?1 AND (l.workbook_year IS NOT NULL) = ?2
+                   AND b.status = 'staged' AND b.deleted = 0
+                 ORDER BY b.created_at DESC, b.id DESC LIMIT 1",
+                params![file_sha256, is_workbook],
                 |r| r.get(0),
             )
             .optional()?)

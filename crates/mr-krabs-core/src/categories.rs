@@ -211,7 +211,10 @@ impl App {
                         "the category is used by transactions, budgets, sub-categories, rules or imports: choose a category to merge it into",
                     ));
                 }
-                return Ok(self.store.delete_category(id)?);
+                self.store.delete_category(id)?;
+                // A label of an open workbook may have lost it.
+                self.rematch_reviews();
+                return Ok(());
             };
             let lines = self
                 .store

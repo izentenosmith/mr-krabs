@@ -266,17 +266,15 @@ fn workbook_ac13_only_what_has_something_leaves_no_total() {
 fn reads_in_time(sheets: &[Sheet], given: Given) -> Workbook {
     let bytes = bytes(sheets);
     let file = open_bytes(&bytes, "xlsx", &mut Spent::default()).unwrap();
-    let start = std::time::Instant::now();
     let none = HeadingAnswers::new();
-    let list = file.workbook_headings(YEAR, Currency::CLP, &none, &mut Spent::default());
+    let go_on = &mut |_| ControlFlow::Continue(());
+    let mut spent = Spent::default();
+    let list = within(20, || {
+        file.workbook_headings(YEAR, Currency::CLP, &none, &mut spent, go_on)
+    });
     assert_eq!(list.unwrap().headings.len(), given.len());
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
-    let start = std::time::Instant::now();
-    let read = read_exactly(&bytes, YEAR, &as_answers(given))
-        .expect("rows")
-        .0;
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
-    read
+    let read = within(20, || read_exactly(&bytes, YEAR, &as_answers(given)));
+    read.expect("rows").0
 }
 
 /// F152: one heading over many lines that close its section.
@@ -552,8 +550,15 @@ fn workbook_ac07_the_list_is_refused_or_has_no_total_when_it_can_t_tell() {
         &[line("", &[(1, "10")]), heading("GASTOS"), light()],
     ));
     let file = open_bytes(&nameless, "xlsx", &mut spent).unwrap();
-    let list = file.workbook_headings(YEAR, Currency::CLP, &HeadingAnswers::new(), &mut spent);
-    assert_eq!(list.err(), Some(Refusal::DaysUnreadable));
+    let go_on = &mut |_| ControlFlow::Continue(());
+    let list = file.workbook_headings(
+        YEAR,
+        Currency::CLP,
+        &HeadingAnswers::new(),
+        &mut spent,
+        go_on,
+    );
+    assert_eq!(list.err(), Some(Refusal::DaysUnreadable.into()));
 }
 
 /// The rows that no heading has, of what its list says.

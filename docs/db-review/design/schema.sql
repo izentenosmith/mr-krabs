@@ -622,7 +622,9 @@ CREATE TABLE import_batch_local (
     -- The account's usual split when it was prepared (DEC-550).
     , arrived_split_json TEXT,
     -- A PDF's own sums beside those of its rows (DEC-548).
-    checks_json TEXT) STRICT;
+    checks_json TEXT,
+    -- Rows of a workbook that only add others up, which were not read (DEC-571).
+    sums_left_out INTEGER) STRICT;
 
 -- How a row under review is shared, as typed (DEC-502).
 CREATE TABLE import_row_share (
@@ -681,20 +683,23 @@ CREATE TABLE import_name (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_import_name_category ON import_name(category_id);
 
--- What each label of a workbook is: its name and the part of the sheet it is in (DEC-511). The part is the
--- sheet's, kind is what the user picks. A target stays NULL until it is chosen.
+-- What each label of a workbook is: its name and the part of the sheet it is in (DEC-511), '' when its
+-- heading's answer was that it depends on the row (DEC-581). The part is the sheet's, kind is what the
+-- user picks: NULL until they do, when the sheet doesn't say it (DEC-577). A target stays NULL until it
+-- is chosen.
 CREATE TABLE import_label (
     batch_id           TEXT NOT NULL REFERENCES import_batch(id),
     name_key           TEXT NOT NULL,
-    sheet_part         TEXT NOT NULL CHECK (sheet_part IN ('income','expense','savings')),
+    sheet_part         TEXT NOT NULL CHECK (sheet_part IN ('','income','expense','savings')),
+    position           INTEGER NOT NULL DEFAULT 0,   -- the file's order
     name               TEXT NOT NULL,
-    kind               TEXT NOT NULL CHECK (kind IN ('expense','income','savings','skip')),
+    kind               TEXT CHECK (kind IN ('expense','income','savings','skip')),
     category_id        TEXT REFERENCES category(id),
     savings_account_id TEXT REFERENCES account(id),
     account_id         TEXT REFERENCES account(id),  -- NULL = the batch's
     PRIMARY KEY (batch_id, name_key, sheet_part),
-    CHECK (category_id IS NULL OR kind IN ('expense','income')),
-    CHECK (savings_account_id IS NULL OR kind = 'savings')
+    CHECK (category_id IS NULL OR (kind IS NOT NULL AND kind IN ('expense','income'))),
+    CHECK (savings_account_id IS NULL OR (kind IS NOT NULL AND kind = 'savings'))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_import_label_category ON import_label(category_id);
 CREATE INDEX ix_import_label_savings  ON import_label(savings_account_id);

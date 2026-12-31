@@ -17,7 +17,6 @@ impl Env {
         let (before, logged) = (self.ledger(), self.logged(0).len());
         let answer = self.ok("import_commit", json!({ "id": batch["id"] }));
         assert_eq!(answer["type"], "needs_review", "{answer}");
-        assert_eq!(answer["budgetsChanged"], false);
         assert_eq!(self.ledger(), before);
         assert_eq!(self.logged(logged), Vec::<String>::new());
         assert_eq!(self.get(batch)["status"], "staged");

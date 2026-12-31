@@ -101,7 +101,7 @@ describe("C26: axe finds nothing on the review", () => {
   it("after the data changed, while another import runs, and on changing the account", async () => {
     load([row(9, "CINE")]);
     await openTable();
-    api.import.commit.mockResolvedValueOnce({ type: "needs_review", rowIds: [], budgetsChanged: false });
+    api.import.commit.mockResolvedValueOnce({ type: "needs_review", rowIds: [] });
     await press("Importar 1 en Visa Hogar");
     await screen.findByText(/^No se importó nada\./);
     await expectNoAxeViolations();
