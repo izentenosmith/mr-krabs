@@ -27,12 +27,11 @@ import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { inLine } from "./inLine";
 import { useKeptStep } from "./keptStep";
-import { importQuery, keepBatch, readAgain, refreshImports, refreshReviews } from "./queries";
+import { importQuery, keepBatch, readAgain, refreshImports, refreshReviews, workbookQuery } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
 import { useAfterRunning } from "./useAfterRunning";
 import { type BookForm, type BookStep, finalAnswers, hasChanged, newForm } from "./workbook/bookStep";
-import { workbookQuery } from "./workbook/queries";
 
 const IMPORT = "/import";
 const COLUMNS = "/import/columns";
@@ -87,8 +86,6 @@ interface RunningImport {
   batchId: string | null;
   /** That review is being recorded. */
   isCommitting: boolean;
-  /** The page the user was on before this one. */
-  previousPath: RefObject<string | null>;
   /** For the review's page, which takes it once it has said it. */
   refused: ReviewRefusal | null;
   takeRefused: () => void;
@@ -160,8 +157,6 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const at = useRef(path);
-  const previous = useRef<string | null>(null);
-  if (at.current !== path) previous.current = at.current;
   at.current = path;
 
   const [run, setRun] = useState<Run | null>(null);
@@ -465,6 +460,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       if (!hasChanged(refusal)) return askBook({ ...step, refusal });
       // Its headings are others now: they are shown as Rust proposes them.
       const again: BookForm = { ...newForm(form), list: await api.importWorkbook.headings({ path, year, answers: [] }), listYear: form.year };
+      if (cancelling.current) throw new ApiError("IMPORT_CANCELLED", "too late for Rust");
       askBook({ ...step, form: again, refusal });
     };
     await during({ kind: "stage", fileName, batchId: replaces?.batch.id }, async () => {
@@ -476,9 +472,10 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         qc.setQueryData(workbookQuery(batch.id).queryKey, prepared);
         qc.setQueryData(importQuery(batch.id).queryKey, batch);
         void refreshImports(qc);
-        // The page of the one it replaces is no longer there to go back to.
-        const open = (batchId: string) => void navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: at.current === step.home && !!replaces });
-        showReview(batch, { isHere: at.current === IMPORT || at.current === step.home, open });
+        // The review it replaces is no longer there: its page gives way to this one, and isn't one to go back to.
+        const isOnOld = replaces !== undefined && isOf(at.current, replaces.batch.id);
+        const open = (batchId: string) => void navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: isOnOld });
+        showReview(batch, { isHere: at.current === IMPORT || isOnOld, open });
       } catch (raw) {
         const error = ApiError.from(raw);
         await (error.code === "IMPORT_CANCELLED" ? Promise.reject(error) : refuse(error)).catch((again: unknown) => {
@@ -535,7 +532,6 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     progress: stable,
     batchId: run?.batchId ?? null,
     isCommitting: run?.kind === "commit",
-    previousPath: previous,
     refused,
     takeRefused,
     committed,

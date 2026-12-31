@@ -13,6 +13,7 @@ import { parentOptions } from "@/features/categories/tree";
 import { categoryChoices, choiceLabel, type RuleNames, withCurrent } from "@/features/rules/names";
 import { WindowList, type RevealRef } from "@/features/rules/RowList";
 import { answerCopyKey, fieldMessage } from "@/lib/api-errors";
+import { focusPressed } from "@/lib/focusPressed";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
@@ -38,6 +39,7 @@ export function LabelsCard({
   lock,
   lists,
   onChange,
+  onCreated,
 }: {
   book: ImportWorkbookDto;
   changes: Pick<BookChanges, "busy" | "refused">;
@@ -48,6 +50,8 @@ export function LabelsCard({
   lock: Lock;
   lists: RevealRef;
   onChange: SetLabel;
+  /** A category was created for a row. */
+  onCreated: (label: string, categoryId: string) => void;
 }) {
   const { t } = useTranslation();
   const n = useCount();
@@ -102,7 +106,7 @@ export function LabelsCard({
             setCreating(null);
             setTimeout(() => creating.opener?.focus(), 0); // after the dialog unmounts
           }}
-          onCreated={(categoryId) => onChange(creating.label, "categoryId", categoryId)}
+          onCreated={(categoryId) => onCreated(creating.label, categoryId)}
         />
       )}
     </>
@@ -242,7 +246,9 @@ function Select({ onPick, className, ...props }: { onPick: (value: string) => vo
         if (isLocked && e.key !== "Tab") e.preventDefault();
       }}
       onChange={(e) => {
-        if (!isLocked) onPick(e.target.value);
+        if (isLocked) return;
+        focusPressed(e.target);
+        onPick(e.target.value);
       }}
     />
   );

@@ -20,7 +20,7 @@ import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
 import { ProgressBlock } from "../ProgressBlock";
-import { workbookQuery } from "../workbook/queries";
+import { workbookQuery } from "../queries";
 import { QueryNote } from "../QueryNote";
 import { RetryArea } from "../RetryArea";
 import { AccountDialog } from "./AccountDialog";
@@ -307,10 +307,10 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     else primary.current?.focus();
   }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each refusal
 
-  // What is on screen and couldn't be read again: it may be old by now.
+  // What is on screen and couldn't be read again: it may be old by now. And the balances, which nothing else says are missing.
   const unknowns = useQuery({ ...unknownQuery(batchId), enabled: !isWorkbook }); // its page matches every name
   const book = useQuery({ ...workbookQuery(batchId), enabled: batch.warnings.some((w) => w.code === "opening_balance_changes" && w.accountIds.length === 1) });
-  const stale = [review, query, unknowns, book].filter((q) => q.isError && q.data !== undefined && !(q === query && query.isFetchNextPageError));
+  const stale = [review, query, unknowns, book].filter((q) => q.isError && (q.data !== undefined || q === book) && !(q === query && query.isFetchNextPageError));
 
   const ids = { stale: `${id}-stale`, left: `${id}-left`, archived: `${id}-archived`, none: `${id}-none`, account: `${id}-account`, empty: `${id}-empty` };
   const { unresolved } = batch.counts;
@@ -385,7 +385,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     );
   };
 
-  const seeBook = () => void navigate({ to: "/import/$batchId/workbook", params: { batchId } });
+  const seeBook = () => void navigate({ to: "/import/$batchId/workbook", params: { batchId }, state: { isFromReview: true } });
   const focusBack = () => {
     if (table.current && returnTo.current) table.current.focus(returnTo.current);
     else focusPrimary();
@@ -434,6 +434,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
       <Notices
         batch={batch}
         balances={book.data?.balances}
+        isReadingBalances={book.isFetching}
         names={names}
         archivedId={ids.archived}
         isBusy={isSaving}

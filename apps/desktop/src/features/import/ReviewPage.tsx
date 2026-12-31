@@ -14,6 +14,7 @@ import { ReadAgainDialog } from "./ReadAgainDialog";
 import { RetryArea } from "./RetryArea";
 import { Review } from "./review/Review";
 import { AlreadyOpenNote, DiscardReview, LockedItem, ReviewMenu } from "./ReviewParts";
+import "./history";
 import { useOpenReview } from "./useOpenReview";
 import { isUnprepared } from "./workbook/labels";
 
@@ -29,9 +30,11 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const menu = useRef<HTMLButtonElement>(null);
   const isOpen = batch !== undefined && !isGone;
   const isForItsPage = isOpen && isUnprepared(batch);
+  const wasShown = useRef(false);
   useEffect(() => {
-    if (isForItsPage) void navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: true });
-  }, [isForItsPage, batchId, navigate]);
+    if (isForItsPage) void navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: true, state: { isFromReview: wasShown.current } });
+    else if (isOpen) wasShown.current = true;
+  }, [isForItsPage, isOpen, batchId, navigate]);
 
   // It opens on what is left to do, and stays there until the user chooses another.
   const [opensOn, setOpensOn] = useState<ImportFilter>();

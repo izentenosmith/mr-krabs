@@ -1,8 +1,7 @@
 import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
 import { api, type ImportFilter, type ImportRowDto, type ImportSides, type Page } from "@mr-krabs/api-client";
 
-import { importsKey } from "../queries";
-import { workbookQuery } from "../workbook/queries";
+import { importsKey, workbookQuery } from "../queries";
 
 /** In the order they are shown. */
 export const FILTERS = ["unresolved", "duplicates", "transfers", "errors", "all"] as const satisfies readonly ImportFilter[];

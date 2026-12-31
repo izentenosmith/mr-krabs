@@ -85,6 +85,8 @@ export const book: {
   fingerprint: string;
   headings: ImportHeadingDto[];
   unused: ImportUnusedNameDto[];
+  /** Keys of headings that are no longer listed once they are said to be none: nothing is left under them. */
+  hollow: string[];
   /** The years the file has data for. */
   years: number[];
   labels: Label[];
@@ -93,7 +95,7 @@ export const book: {
   sumsLeftOut: number;
   isPrepared: boolean;
   over: Partial<ImportBatchDto>;
-} = { fingerprint: "f-1", headings: [], unused: [], years: [2026], labels: [], months: [], balances: [], sumsLeftOut: 0, isPrepared: false, over: {} };
+} = { fingerprint: "f-1", headings: [], unused: [], hollow: [], years: [2026], labels: [], months: [], balances: [], sumsLeftOut: 0, isPrepared: false, over: {} };
 
 export const api = {
   ...base,
@@ -177,7 +179,7 @@ export function resetBook(reject: Reject) {
   resetReview(reject);
   review.rows = [];
   db.batches = []; // nothing is open until a test says so
-  Object.assign(book, { fingerprint: "f-1", headings: [income, expenses], unused: [], years: [2026], labels: [label("Feria")], months: year(month(1, 84)), balances: [balance()], sumsLeftOut: 0, isPrepared: false, over: {} });
+  Object.assign(book, { fingerprint: "f-1", headings: [income, expenses], unused: [], hollow: [], years: [2026], labels: [label("Feria")], months: year(month(1, 84)), balances: [balance()], sumsLeftOut: 0, isPrepared: false, over: {} });
   api.dialog.openFile.mockResolvedValue(BOOK_PATH);
   api.import.detect.mockImplementation(() =>
     Promise.resolve(
@@ -196,13 +198,14 @@ export function resetBook(reject: Reject) {
   /** The list with the answers given: a name made a heading joins it, and takes 5 amounts from the one above. */
   const listed = (answers: ImportWorkbookHeadingsInput["answers"]) => {
     const made = book.unused.filter((u) => answers.some((a) => a.key === u.key));
+    const isNone = (key: string) => answers.some((a) => a.key === key && a.answer === "not_heading");
     const shrunk = book.headings.map((h, i) => {
       const next = book.headings[i + 1];
       const joins = next && answers.some((a) => a.key === next.key && a.answer === "not_heading") ? next.amountCount : 0;
       return { ...h, amountCount: h.amountCount + joins - (i === book.headings.length - 1 ? 5 * made.length : 0) };
     });
     return {
-      headings: [...shrunk, ...made.map((u) => heading(u.name, { key: u.key, rows: ["Balón"], moreRowCount: 0, amountCount: 5, monthCount: 5, total: clp("$90.000"), proposed: null }))],
+      headings: [...shrunk.filter((h) => !(book.hollow.includes(h.key) && isNone(h.key))), ...made.map((u) => heading(u.name, { key: u.key, rows: ["Balón"], moreRowCount: 0, amountCount: 5, monthCount: 5, total: clp("$90.000"), proposed: null }))],
       unused: book.unused.filter((u) => !made.includes(u)),
     };
   };
@@ -217,7 +220,9 @@ export function resetBook(reject: Reject) {
     const wrong = checkYear(input.year);
     if (wrong) return Promise.reject(wrong);
     const keys = listed(input.answers).headings.map((h) => h.key);
-    if (input.fingerprint !== book.fingerprint || input.answers.some((a) => !keys.includes(a.key))) return Promise.reject(refusal(reject, "headingsChanged"));
+    // A name that isn't listed may still be said to be no heading (DEC-582).
+    const isUnknown = (key: string) => !keys.includes(key) && !book.headings.some((h) => h.key === key);
+    if (input.fingerprint !== book.fingerprint || input.answers.some((a) => isUnknown(a.key))) return Promise.reject(refusal(reject, "headingsChanged"));
     if (keys.some((key) => !input.answers.find((a) => a.key === key)?.answer)) return Promise.reject(reject("IMPORT_PARSE", { headings: "errors.import.headingsMissing" }));
     book.isPrepared = false;
     book.over = { ...book.over, accountId: input.accountId };

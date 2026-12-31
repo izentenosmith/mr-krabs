@@ -7,6 +7,7 @@ import { FieldError } from "@/components/form/Field";
 import { Card } from "@/components/ui/card";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { answerCopyKey } from "@/lib/api-errors";
+import { focusPressed } from "@/lib/focusPressed";
 
 import type { Lock } from "../ImportProvider";
 import { useCount } from "../useCount";
@@ -61,7 +62,9 @@ function MonthRow({ month, isBusy, error, lock, onChange }: { month: ImportMonth
           aria-invalid={error ? true : undefined}
           aria-describedby={[lock["aria-describedby"], `${id}-says`].filter(Boolean).join(" ")}
           onChange={(e) => {
-            if (!isBusy && !lock.locked) onChange(e.target.checked);
+            if (isBusy || lock.locked) return;
+            focusPressed(e.target);
+            onChange(e.target.checked);
           }}
           className="accent-primary size-4 shrink-0 aria-disabled:opacity-50"
         />

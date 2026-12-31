@@ -1,11 +1,11 @@
 // REQ-518, criteria 1 to 9, 34, 35 and 37 of `.workflow/brief.md` (U4): the dialog that asks the year, the account and the headings (pages/importar-planilla.md), through the whole App.
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, book, BOOK_PATH, db, deferred, expenses, FILE, FOLDER, heading, ID, income, none, plant, refusal, report, resetBook, step } from "./m5-workbook-fixtures";
+import { api, book, BOOK_PATH, committed, db, deferred, expenses, FILE, FOLDER, heading, ID, income, none, plant, refusal, report, resetBook, step } from "./m5-workbook-fixtures";
 import {
   accountIn, button, chooseFile, choose, click, combo, dialog, dialogGone, everywhere, focused, go, LEAD, open, openImport, optionsOf, shown, STEP, text, title, TITLE, toHeadings, type, type Scope,
 } from "./m5-workbook-screen";
@@ -91,6 +91,14 @@ describe("C2: the year and the default account", () => {
     const names = optionsOf(accountIn(d));
     for (const name of ["Cuenta propia", "Ahorro casa"]) expect(names).toContain(name);
     for (const name of ["Dólares", "Cuenta antigua", "Por cobrar"]) expect(names).not.toContain(name);
+  });
+
+  it("the currency is the household's, whatever it is", async () => {
+    api.settings.get.mockResolvedValue({ baseCurrency: "USD", locale: "es-CL", budgetMode: "at_purchase" });
+    await chosenFile();
+    const d = await dialog(STEP);
+    await waitFor(() => expect(optionsOf(accountIn(d))).toContain("Dólares"));
+    expect(optionsOf(accountIn(d))).not.toContain("Visa Hogar");
   });
 
   it("says what is missing, focuses the first and sends nothing", async () => {
@@ -223,6 +231,17 @@ describe("C5: what is and isn't a heading", () => {
     expect(d.getByRole("button", { name: /(?=.*Gas)(?=.*Es un encabezado)/ })).toBeInTheDocument();
   });
 
+  it("one that leaves the list when it is said to be none is still sent as none", async () => {
+    book.headings = [income, expenses, plant];
+    book.hollow = [plant.key];
+    const { d } = await atHeadings();
+    choose(combo(d, /^PLANTA/), "No es un encabezado");
+    await waitFor(() => expect(d.queryByRole("combobox", { name: /^PLANTA/ })).not.toBeInTheDocument());
+    click(d, "Confirmar");
+    await title(TITLE);
+    expect(stagedWith().at(-1)).toMatchObject({ answers: expect.arrayContaining([{ key: plant.key, answer: "not_heading" }]) as unknown });
+  });
+
   it("has no last line without such names", async () => {
     const { d } = await atHeadings();
     expect(d.queryByText(/^Sin montos en el año/)).not.toBeInTheDocument();
@@ -310,6 +329,19 @@ describe("C7: every refusal comes back at its step", () => {
     expect(shown(accountIn(d))).toBe("Visa Hogar");
   });
 
+  it.each([
+    ["file", "sheetsMissing", "No encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar."],
+    ["year", "yearEmpty", "La planilla no tiene datos para 2026."],
+  ])("refused as it is prepared because of the %s, on the first step", async (field, reason, message) => {
+    const { d } = await atHeadings();
+    api.importWorkbook.stage.mockRejectedValueOnce(reject("IMPORT_PARSE", { [field]: `errors.import.${reason}` }));
+    click(d, "Confirmar");
+    await text(message);
+    const back = await dialog(STEP);
+    expect(back.getByLabelText("Año")).toHaveValue("2026");
+    expect(shown(accountIn(back))).toBe("Visa Hogar");
+  });
+
   it("a heading without an answer, on the second step with the others kept", async () => {
     const { d } = await atHeadings();
     choose(combo(d, /^GASTOS FIJOS/), "Ahorro");
@@ -339,6 +371,7 @@ describe("C8: the file changed since its headings were read", () => {
     book.unused = [{ key: "Gas", name: "Gas" }];
     const { d } = await atHeadings();
     choose(combo(d, /^GASTOS FIJOS/), "Ahorro");
+    choose(combo(d, /^INGRESOS/), "Ahorro"); // still there in the new list, as Rust proposes it
     Object.assign(book, { fingerprint: "f-2", headings: [income, heading("COMIDA")], unused: [] });
     click(d, "Confirmar");
     await waitFor(async () => expect((await dialog(STEP)).getByRole("alert")).toHaveTextContent("La planilla cambió. Confirma los encabezados de nuevo."));
@@ -369,10 +402,16 @@ describe("C9: while it is prepared", () => {
     return { ...app, late };
   };
   const bar = () => screen.findByRole("progressbar", { name: "Buscando duplicados…" });
+  const cards = () => within(screen.getByRole("main")).queryAllByRole("heading", { level: 2 });
 
   it("the block takes the cards' place, and ends on the workbook's page", async () => {
+    db.batches = [committed("b-7", "abril.csv")];
+    const before = await openImport();
+    await waitFor(() => expect(cards().length).toBeGreaterThan(0));
+    before.unmount();
     const { late } = await preparing();
     await bar();
+    expect(cards()).toEqual([]);
     expect(screen.getByText("100 de 1.000 filas")).toBeInTheDocument();
     await act(async () => late.resolve(null));
     await title(TITLE);
@@ -469,6 +508,14 @@ describe("C37: the file's path stays in memory", () => {
     click(d, "Confirmar");
     await title(TITLE);
     expect(href()).toBe(`/import/${ID}/workbook`);
+    expect(everywhere()).not.toContain(FOLDER);
+  });
+
+  it("nor in what a refusal says", async () => {
+    const { d } = await atHeadings();
+    api.importWorkbook.stage.mockRejectedValueOnce(refusal(reject, "sheetsMissing"));
+    click(d, "Confirmar");
+    await text(/^No encontramos las hojas/);
     expect(everywhere()).not.toContain(FOLDER);
   });
 

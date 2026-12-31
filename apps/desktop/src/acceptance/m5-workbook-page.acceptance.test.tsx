@@ -6,6 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { api, balance, book, clp, db, FILE, holdUpdate, ID, label, loadBook, loose, month, report, resetBook, step, year } from "./m5-workbook-fixtures";
+import { tree } from "./m5-rules-fixtures";
 import {
   absent, accountIn, action, actions, button, card, checkbox, choose, click, combo, control, dialog, dialogGone, expectLocked, expectOrder, focused, go, LEAD, LOSES, open, openBook, optionsOf, pick, pickTarget, press, saved, sent, shown, targets, text, title, TITLE, type,
 } from "./m5-workbook-screen";
@@ -138,9 +139,12 @@ describe("C12: Crear categoría… from Va a", () => {
   };
 
   it("is the last option, keeps the row's kind and chooses what it made", async () => {
-    api.category.create.mockImplementation((input: { name: string; kind: "income" }) =>
-      Promise.resolve({ id: "c-salary", parentId: null, kind: input.kind, name: input.name, icon: null, isArchived: false, sortOrder: 9 }),
-    );
+    const made = { id: "c-new", parentId: null, icon: null, isArchived: false, sortOrder: 9 };
+    api.category.create.mockImplementation((input: { name: string; kind: "income" }) => {
+      tree.push({ ...made, ...input, children: [] } as unknown as (typeof tree)[number]);
+      return Promise.resolve({ ...made, ...input });
+    });
+    onTestFinished(() => void tree.splice(tree.findIndex((c) => c.id === "c-new"), 1));
     const d = await openCreate();
     expect(d.queryByRole("radio")).not.toBeInTheDocument();
     expect(d.getByText(/Ingreso/)).toBeInTheDocument();
@@ -149,8 +153,9 @@ describe("C12: Crear categoría… from Va a", () => {
     await dialogGone();
     expect(api.category.create).toHaveBeenCalledExactlyOnceWith({ name: "Bonos", kind: "income", parentId: null });
     await saved();
-    expect(sent()[0]).toEqual({ labels: [expect.objectContaining({ name: "Feria", categoryId: "c-salary" })] });
+    expect(sent()[0]).toEqual({ labels: [expect.objectContaining({ name: "Feria", categoryId: "c-new" })] });
     await focused(() => combo(screen, "Va a de Feria"));
+    expect(shown(combo(screen, "Va a de Feria"))).toBe("Bonos");
   });
 
   it("cancelled, changes nothing and returns to that row's target", async () => {
@@ -494,6 +499,17 @@ describe("C18: changing the account, the headings or the year", () => {
     click(within(screen.getByRole("dialog")), "Confirmar");
     await waitFor(() => expect(api.importWorkbook.stage).toHaveBeenCalledTimes(1));
     expect(api.importWorkbook.stage.mock.lastCall![0]).toMatchObject({ year: 2025, accountId: "a-home", replacesBatchId: ID });
+  });
+
+  it("a year without data is refused there, under Año", async () => {
+    loadBook();
+    await openBook();
+    await action("Cambiar año…");
+    const d = await dialog("Volver a leer el archivo");
+    type(d, "Año", "2024");
+    click(d, "Elegir archivo");
+    expect(await d.findByText("La planilla no tiene datos para 2024.")).toBeInTheDocument();
+    await focused(() => d.getByLabelText("Año"));
   });
 
   it("another file is refused there, and cancelled leaves the page as it was", async () => {

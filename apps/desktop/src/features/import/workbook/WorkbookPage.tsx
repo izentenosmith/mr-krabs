@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError, type ImportLabelKind } from "@mr-krabs/api-client";
@@ -18,6 +18,8 @@ import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { useLockedWhileRunning, useRunningImport, workbookPath } from "../ImportProvider";
 import { inLine } from "../inLine";
+import "../history";
+import { workbookQuery } from "../queries";
 import { ProgressBlock, StepAnnouncer } from "../ProgressBlock";
 import { RetryArea } from "../RetryArea";
 import { StaleNote } from "../review/StaleNote";
@@ -30,7 +32,6 @@ import { DefaultAccountDialog } from "./DefaultAccountDialog";
 import { type BookChange, gapOf, isArchivedAccount, labelKey, labelNames, losesChoices, rowAccounts } from "./labels";
 import { LabelsCard } from "./LabelsCard";
 import { MonthsCard } from "./MonthsCard";
-import { workbookQuery } from "./queries";
 import { useBookChanges } from "./useBookChanges";
 import { WorkbookDialog } from "./WorkbookDialog";
 
@@ -75,7 +76,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const stale = queries.filter((q) => q.isError && q.data !== undefined);
 
   // From the review, straight to what was archived since; from anywhere else the title keeps focus.
-  const [isFromReview] = useState(() => running.previousPath.current === `/import/${batchId}`);
+  const [isFromReview] = useState(useLocation({ select: (l) => l.state.isFromReview === true }));
   const hasArrived = useRef(false);
   useEffect(() => {
     if (!ready || hasArrived.current) return;
@@ -98,14 +99,20 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const isStopped = !ready || lock.locked || missing > 0;
   const goOn = async () => {
     if (!ready || lock.locked || isPreparing) return;
-    if (missing > 0) {
-      const first = ready.labels.find((l) => l.isMissing && gapOf(l, names) !== null);
-      if (first) focusRow(labelKey(first));
-      return;
-    }
+    const active = document.activeElement;
     setPreparing(true);
     setFailure(null);
     try {
+      // A change on its way may be refused, or decide what is missing.
+      const now = await changes.settled();
+      if (!now || !changes.isHere.current) return;
+      if (now.missingCount > 0) {
+        if (![active, primary.current, document.body].includes(document.activeElement)) return; // the user went on (R10)
+        const left = new Set(now.labels.filter((l) => l.isMissing).map(labelKey));
+        const first = [...rowLists.current].flatMap((list) => list.ids).find((row) => left.has(row));
+        if (first !== undefined) focusRow(first);
+        return;
+      }
       await changes.save({ isPrepared: true });
       if (changes.isHere.current) void navigate({ to: "/import/$batchId", params: { batchId } });
     } catch (raw) {
@@ -161,13 +168,15 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
               // A category is of one kind: another kind leaves it without one.
               change({ of: "label", label, field, patch: field === "kind" ? { kind: value as ImportLabelKind, categoryId: null } : { [field]: value } })
             }
+            // Another import may have started since the dialog opened.
+            onCreated={(label, categoryId) => running.afterRunning(() => changes.change({ of: "label", label, field: "categoryId", patch: { categoryId } }))}
           />
         </Section>
         <Section title={t("import.workbook.months.title")}>
           <MonthsCard months={ready.months} changes={changes} lock={lock} onChange={(period, isIncluded) => change({ of: "month", period, isIncluded })} />
         </Section>
         <Section title={t("import.workbook.balances.title")}>
-          <BalancesCard balances={ready.balances} names={names} isBusy={busy.size > 0} />
+          <BalancesCard balances={ready.balances} names={names} isBusy={busy.size > 0 || book.isFetching} />
         </Section>
       </>
     );
@@ -220,6 +229,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
           body={t("import.workbook.redo.body")}
           cancelLabel={t("import.cancel")}
           submitLabel={t("import.workbook.redo.submit")}
+          lock={lock}
           onCancel={() => setAsked(null)}
           onConfirm={async () => {
             void changes.change(asked.change);
@@ -250,7 +260,12 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
           }}
         />
       )}
-      {dialog === "discard" && <DiscardReview discard={discard} hasEnded={hasEnded} menu={menu} onClose={() => setDialog(null)} />}
+      {dialog === "discard" && <DiscardReview
+          discard={async () => {
+            await changes.settled(); // what is on its way would find no review
+            await discard();
+          }}
+          hasEnded={hasEnded} menu={menu} onClose={() => setDialog(null)} />}
       <WorkbookDialog home={workbookPath(batchId)} onCancelled={() => menu.current?.focus()} />
     </section>
   );

@@ -378,6 +378,75 @@ describe("C27: axe and English", () => {
     await expectNoAxeViolations();
   });
 
+  const english = () => act(async () => void (await i18n.changeLanguage("en")));
+
+  it("the dialog in English, with its refusals", async () => {
+    book.headings = [income, plant, none];
+    book.unused = [{ key: "Gas", name: "Gas" }];
+    await openImport();
+    await chooseFile();
+    const d = await dialog("Importar planilla del hogar");
+    await english();
+    expect(d.getByRole("heading", { name: "Import household workbook" })).toBeInTheDocument();
+    fireEvent.change(d.getByLabelText("Year"), { target: { value: "" } });
+    fireEvent.click(d.getByRole("button", { name: "Continue" }));
+    for (const line of ["Enter a year.", "Choose an account.", "Default account"]) expect(d.getByText(line)).toBeInTheDocument();
+    fireEvent.change(d.getByLabelText("Year"), { target: { value: "2024" } });
+    choose(combo(d, "Default account"), "Visa Hogar");
+    fireEvent.click(d.getByRole("button", { name: "Continue" }));
+    expect(await d.findByText("The workbook has no data for 2024.")).toBeInTheDocument();
+    fireEvent.change(d.getByLabelText("Year"), { target: { value: "2026" } });
+    fireEvent.click(d.getByRole("button", { name: "Continue" }));
+    expect(await d.findByText("Confirm what is under each heading.")).toBeInTheDocument();
+    const el = screen.getByRole("dialog");
+    for (const line of ["1 amount in 1 month", "No amounts this year:", "It's a heading", "Back", "Confirm", "No heading"]) expect(el).toHaveTextContent(line);
+    expect(optionsOf(combo(d, /^PLANTA/))).toEqual(["Choose", "Income", "Expenses", "Savings", "It depends on the row", "Not a heading"]);
+    for (const [reason, line] of [
+      ["sheetsMissing", "We couldn't find the twelve monthly sheets. Check that it is the household workbook."],
+      ["daysUnreadable", "We couldn't read the workbook's days. Each month needs a row with the days 1, 2, 3… and a name on every row with amounts."],
+      ["headingsChanged", "The workbook changed. Confirm the headings again."],
+      ["headingsMissing", "Say what is under each heading."],
+    ] as const)
+      expect(i18n.t(`errors.import.${reason}`)).toBe(line);
+  });
+
+  it("the question and the menu in English", async () => {
+    loadBook({ labels: [label("Feria"), label("Perro", { categoryId: "c-old" })] }, { hasChoices: true, accountId: "a-old" });
+    await openBook();
+    await english();
+    const main = screen.getByRole("main");
+    for (const line of ["It's archived; choose another option.", "The account Cuenta antigua is archived. Reactivate it or choose another in “Change account…”."]) expect(main).toHaveTextContent(line);
+    choose(combo(screen, "Type of Feria"), "Don't import");
+    const d = await screen.findByRole("alertdialog", { name: "Change “Feria”?" });
+    expect(d).toHaveTextContent("What you chose for its rows in the review is lost.");
+    fireEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), { key: "Enter" });
+    expect(within(await screen.findByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Change account…", "Change headings…", "Change year…", "Discard…"]);
+  });
+
+  it.each([
+    [["a-home"], [balance()], "Opening balance of Visa Hogar: $500.000 → $1.840.000"],
+    [["a-home"], [balance({ openingBefore: null, openingBeforeDate: null })], "New opening balance of Visa Hogar: $1.840.000"],
+    [["a-home", "a-mine"], [balance()], "2 opening balances change"],
+  ])("the review in English, with the balances of %j", async (accountIds, balances, line) => {
+    opened({ openingBalanceCount: accountIds.length, warnings: [warning("opening_balance_changes", { accountIds }), warning("account_archived", { accountIds: ["a-old"], rowIds: ["r-9"], rowCount: 1 })] }, undefined, { balances });
+    await openTable();
+    await english();
+    const main = screen.getByRole("main");
+    await waitFor(() => expect(main).toHaveTextContent(line));
+    for (const said of ["Workbook 2026", "See workbook", "Some rows go to Cuenta antigua, which is archived. Reactivate it or choose another account on those rows."]) expect(main).toHaveTextContent(said);
+    expect(await button("Import 1 transaction")).toBeInTheDocument();
+  });
+
+  it("an empty review in English", async () => {
+    opened({}, []);
+    open(`/import/${ID}`);
+    await title(REVIEW);
+    await english();
+    expect(await text("There are no transactions to import. Tick a month or choose a type in “See workbook”.")).toBeInTheDocument();
+  });
+
   it("in English, with its singular forms", async () => {
     loadBook({
       labels: [loose("Feria", { kind: null }), label("Bencina", { accountId: "a-mine" })],

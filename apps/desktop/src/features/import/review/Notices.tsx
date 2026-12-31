@@ -36,6 +36,7 @@ const archivedKey = (isOwn: boolean, isWorkbook: boolean) =>
 export function Notices({
   batch,
   balances,
+  isReadingBalances,
   names,
   archivedId,
   isBusy,
@@ -47,6 +48,8 @@ export function Notices({
   batch: ImportBatchDto;
   /** A workbook's, once they are read. */
   balances?: ImportBalanceDto[];
+  /** They are about to be others (R9 a). */
+  isReadingBalances: boolean;
   names: RuleNames;
   /** Of `archivedNotice`. */
   archivedId: string;
@@ -152,7 +155,7 @@ export function Notices({
             if (!balance) return null;
             const amounts = { account: account(balance.accountId), after: balance.openingAfter.display };
             return (
-              <Notice key={i} tone="info" isBusy={isBusy}>
+              <Notice key={i} tone="info" isBusy={isBusy || isReadingBalances}>
                 {balance.openingBefore ? t("import.review.balance", { ...amounts, before: balance.openingBefore.display }) : t("import.review.balanceNew", amounts)}
               </Notice>
             );

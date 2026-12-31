@@ -40,7 +40,8 @@ export function SummaryLine({
         <span aria-hidden>·</span>
         {isWorkbook && <span className="shrink-0">{t("import.workbook.pageTitle", { year: batch.year ?? "" })}</span>}
         {!isWorkbook && account && <CutText className="max-w-48 shrink-0">{account}</CutText>}
-        <LockedButton {...lock} ref={change} variant="ghost" size="sm" className="text-foreground -my-1.5 shrink-0" onClick={onChange}>
+        {/* The way to the workbook's page changes nothing. */}
+        <LockedButton {...(isWorkbook ? { locked: false } : lock)} ref={change} variant="ghost" size="sm" className="text-foreground -my-1.5 shrink-0" onClick={onChange}>
           {t(isWorkbook ? "import.review.seeBook" : "import.review.change")}
         </LockedButton>
         {rest.length > 0 && <span className="shrink-0">· {rest.join(" · ")}</span>}

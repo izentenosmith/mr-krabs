@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject, type SubmitEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject, type SubmitEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "@mr-krabs/api-client";
@@ -7,11 +7,13 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { controlClass, Field } from "@/components/form/Field";
 import { LockedButton } from "@/components/LockedButton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useRuleData } from "@/features/rules/queries";
 import { useSettings } from "@/features/settings/useSettings";
 import { fieldMessage } from "@/lib/api-errors";
 
 import { AccountField, useFileAccounts } from "../AccountField";
 import { useLockedWhileRunning, useRunningImport } from "../ImportProvider";
+import { inLine } from "../inLine";
 import { refusalKey } from "../refusal";
 import { type Answers, type BookForm, type BookStep, given } from "./bookStep";
 import { HeadingsStep } from "./HeadingsStep";
@@ -110,13 +112,18 @@ function Steps({ step, onCancel }: { step: BookStep; onCancel: () => void }) {
   };
 
   const yearError = asksYear ? yearProblem(t, form.year.trim()) : undefined;
+  const isChoosing = useRef(false);
   const chooseAgain = async () => {
+    if (isChoosing.current) return;
     if (yearError) return setErrors({ year: yearError });
     let path: string | null;
+    isChoosing.current = true;
     try {
       path = await api.dialog.openFile({ filters: [{ name: t("import.fileFilter"), extensions: ["xlsx"] }] });
     } catch (raw) {
       return setErrors({ form: t(refusalKey(raw)) });
+    } finally {
+      isChoosing.current = false;
     }
     if (!path) return;
     const chosen = path;
@@ -130,6 +137,14 @@ function Steps({ step, onCancel }: { step: BookStep; onCancel: () => void }) {
   };
 
   const isAgain = asks === "start" && replaces !== undefined;
+  // That step doesn't ask for the account: it says what is wrong with it, and where it is changed.
+  const { names } = useRuleData();
+  const isArchived = step.refusal?.fields?.accountId === "errors.field.archived";
+  const accountName = inLine(names.account(batch?.accountId ?? "").name);
+  const againErrors = useMemo<Errors>(() => {
+    const { year, account, form } = errors;
+    return { year, form: form ?? (account && (isArchived ? t("import.workbook.archivedDefault", { account: accountName }) : account)) };
+  }, [errors, isArchived, accountName, t]);
   const start = {
     form,
     errors,
@@ -185,7 +200,7 @@ function Steps({ step, onCancel }: { step: BookStep; onCancel: () => void }) {
             onConfirm={() => void prepareBook({ ...step, asks: "headings", form })}
           />
         ) : isAgain ? (
-          <AgainStep {...start} asksYear={asksYear} onSubmit={() => void chooseAgain()} />
+          <AgainStep {...start} errors={againErrors} asksYear={asksYear} onSubmit={() => void chooseAgain()} />
         ) : (
           <StartStep
             {...start}

@@ -13,6 +13,8 @@ export interface ConfirmDialogProps {
   cancelLabel: string;
   submitLabel: string;
   destructive?: boolean;
+  /** Something else runs: confirming waits, and says why. */
+  lock?: { locked: boolean; "aria-describedby"?: string };
   /** "alertdialog" when it interrupts what the user was doing with what they would lose. */
   role?: "alertdialog";
   onCancel: () => void;
@@ -35,6 +37,7 @@ export function ConfirmDialog({
   cancelLabel,
   submitLabel,
   destructive,
+  lock,
   role,
   onCancel,
   onConfirm,
@@ -44,7 +47,7 @@ export function ConfirmDialog({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ code: string; messageKey: string }>();
   const confirm = async () => {
-    if (busy) return;
+    if (busy || lock?.locked) return;
     setBusy(true);
     setFailure(undefined);
     try {
@@ -78,7 +81,8 @@ export function ConfirmDialog({
           <LockedButton
             type="button"
             variant={destructive ? "destructive" : "default"}
-            locked={busy}
+            locked={busy || lock?.locked === true}
+            aria-describedby={lock?.["aria-describedby"]}
             aria-busy={busy || undefined}
             onClick={() => void confirm()}
           >

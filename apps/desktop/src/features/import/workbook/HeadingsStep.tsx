@@ -68,19 +68,30 @@ export function HeadingsStep({
 
   /** The answers of the last list asked for; one at a time, and only the last one shows. */
   const wanted = useRef<Pick<BookForm, "answers" | "made"> | null>(null);
+  /** The names whose answers asked for it: if it can't be read, those alone go back. */
+  const askers = useRef<string[]>([]);
   const askAgain = async (next: Pick<BookForm, "answers" | "made">, key: string) => {
     const isAsking = wanted.current !== null;
     wanted.current = next;
     focusOn.current = key;
+    askers.current.push(key);
     onChange(next);
     if (isAsking) return;
-    const before = { answers: form.answers, made: form.made };
+    const before = form;
+    const goBack = () => {
+      const answers = new Map(wanted.current!.answers);
+      for (const name of askers.current) {
+        if (before.answers.has(name)) answers.set(name, before.answers.get(name)!);
+        else answers.delete(name);
+      }
+      onChange({ answers, made: before.made });
+    };
     onReading(true);
     try {
       for (;;) {
         const mine: Pick<BookForm, "answers" | "made"> = wanted.current;
         const read = await readList(mine.answers);
-        if (!read) return onChange(before);
+        if (!read) return goBack();
         if (read.fingerprint !== list.fingerprint) {
           const now = await readList(new Map());
           if (now) onChanged({ ...newForm(form), list: now, listYear: form.listYear });
@@ -90,10 +101,11 @@ export function HeadingsStep({
         return onChange({ list: read });
       }
     } catch (raw) {
-      onChange(before);
+      goBack();
       onError(ApiError.from(raw));
     } finally {
       wanted.current = null;
+      askers.current = [];
       onReading(false);
     }
   };
