@@ -5,9 +5,9 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, balance, book, db, deferred, holdUpdate, ID, label, loadBook, loose, month, refusal, report, resetBook, row, settle, step, warning, year } from "./m5-workbook-fixtures";
+import { api, balance, book, db, deferred, expenses, holdUpdate, ID, income, label, loadBook, loose, month, plant, refusal, report, resetBook, row, settle, step, warning, year } from "./m5-workbook-fixtures";
 import {
-  absent, action, button, checkbox, chooseFile, click, combo, control, dialog, dialogGone, expectLocked, focused, go, LEAD, LOSES, openBook, openImport, pick, pickTarget, press, saved, sent, shown, STEP, text, title, TITLE, toHeadings, type,
+  absent, action, button, checkbox, choose as chooseIn, chooseFile, click, combo, control, dialog, dialogGone, expectLocked, focused, go, LEAD, LOSES, openBook, openImport, pick, pickTarget, press, saved, sent, shown, STEP, text, title, TITLE, toHeadings, type,
 } from "./m5-workbook-screen";
 import { check, openTable, rowOf } from "./m5-review-screen";
 
@@ -456,6 +456,21 @@ describe("the headings or the year of an open review", () => {
     click(within(screen.getByRole("dialog")), "Cancelar");
     await dialogGone();
     expect(await control("Tipo de Feria")).toBeInTheDocument();
+  });
+
+  it("C61: Volver while the list is read again goes to Elegir archivo", async () => {
+    loadBook();
+    book.headings = [income, expenses, plant];
+    await openBook();
+    click(await again("Cambiar encabezados…"), "Elegir archivo");
+    await text(LEAD);
+    api.importWorkbook.headings.mockReturnValueOnce(deferred<unknown>().promise);
+    const d = within(screen.getByRole("dialog"));
+    chooseIn(combo(d, /^PLANTA/), "No es un encabezado");
+    await waitFor(() => expect(d.getByRole("button", { name: "Confirmar" })).toHaveAttribute("aria-busy", "true"));
+    click(d, "Volver");
+    await focused(() => within(screen.getByRole("dialog")).getByRole("button", { name: "Elegir archivo" }));
+    expect(api.import.cancel).toHaveBeenCalledTimes(1);
   });
 
   it("with the default account archived, says so and where to change it", async () => {

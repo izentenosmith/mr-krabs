@@ -324,6 +324,33 @@ describe("C6: Volver", () => {
     expect(stagedWith().at(-1)).toMatchObject({ answers: expect.arrayContaining([{ key: plant.key, answer: "not_heading" }, { key: "GASTOS FIJOS", answer: "savings" }]) as unknown });
   });
 
+  it.each(["the first reading", "the second one, of a file that changed"])("C62: %s ends although its cancellation failed, and changes nothing", async (which) => {
+    const { d, slow } = await readingAgain();
+    const other = { fingerprint: "f-other", headings: [income], unused: [] };
+    let end = slow;
+    if (which !== "the first reading") {
+      end = deferred<unknown>();
+      api.importWorkbook.headings.mockReturnValueOnce(end.promise);
+      await act(async () => slow.resolve(other));
+    }
+    api.import.cancel.mockRejectedValueOnce(reject("TRANSPORT"));
+    click(d, "Volver");
+    const year = d.getByLabelText("Año");
+    await focused(() => year);
+    fireEvent.change(year, { target: { value: "2025" } });
+    const asked = askedWith().length;
+    await act(async () => end.resolve(other));
+    expect(askedWith()).toHaveLength(asked);
+    expect(year).toHaveValue("2025");
+    expect(year).toHaveFocus();
+    expect(d.queryByText(/^La planilla cambió/)).not.toBeInTheDocument();
+    fireEvent.change(year, { target: { value: "2026" } });
+    await waitFor(() => expect(d.getByRole("button", { name: "Continuar" })).not.toHaveAttribute("aria-disabled", "true"));
+    click(d, "Continuar");
+    await d.findByText(LEAD);
+    expect(shown(combo(d, /^GASTOS FIJOS/))).toBe("Ahorro");
+  });
+
   it("closing loses them", async () => {
     const { d } = await atHeadings();
     choose(combo(d, /^GASTOS FIJOS/), "Ahorro");

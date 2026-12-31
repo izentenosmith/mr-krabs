@@ -96,6 +96,7 @@ export function HeadingsStep({
         if (!read) return goBack();
         if (read.fingerprint !== list.fingerprint) {
           const now = await readList(new Map());
+          if (hasLeft.current) return;
           if (now) onChanged({ ...newForm(form), list: now, listYear: form.listYear });
           return;
         }

@@ -327,7 +327,7 @@ before Commit (DEC-503).
 - The dialog back after a refusal: Año when the message is under it, else "Continuar". While the block shows and when cancelled:
   importar.md's rules.
 - The headings' step opens on the first empty select, else on "Confirmar". "Confirmar" is `aria-disabled` while one is empty; pressing it then
-  moves focus to the first. "Volver": Año. A list made again keeps focus on the select that asked, or on the new heading's.
+  moves focus to the first. "Volver": Año, or "Elegir archivo" with "Cambiar encabezados…". A list made again keeps focus on the select that asked, or on the new heading's.
 - "Crear categoría…" cancelled or created: that row's Va a. "¿Cambiar «{nombre}»?" cancelled or confirmed: the control that opened it.
 - Arriving from "Ver planilla" with a target archived or deleted: the first control that has to be chosen again.
 - Arriving at the page: its title (R13). Arriving at the review from it: the review's title (R13); "Ver planilla" back
