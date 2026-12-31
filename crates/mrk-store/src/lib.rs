@@ -3,6 +3,7 @@
 //! SQLite is used **only** for storage and querying (ADR-0002): migrations contain tables,
 //! indexes and integrity constraints — never triggers, views, procedures or UDFs.
 
+use std::cell::Cell;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -187,6 +188,8 @@ pub struct Store {
     local: Option<change_log::LocalClock>,
     /// See [`Store::position_counter`].
     position: Arc<AtomicU64>,
+    /// The open transaction logged a change: see [`Store::commit`].
+    has_logged: Cell<bool>,
     /// See [`Store::set_now_ms`].
     fixed_now_ms: Option<u64>,
 }
@@ -217,6 +220,7 @@ impl Store {
             path,
             local: None,
             position: Arc::default(),
+            has_logged: Cell::new(false),
             fixed_now_ms: None,
         })
     }

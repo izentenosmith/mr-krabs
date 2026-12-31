@@ -3,6 +3,8 @@
 //! [`Store::track`] (ADR-0010). Dropping the transaction on an error rolls everything back,
 //! so a refused command writes nothing.
 
+use std::sync::atomic::Ordering;
+
 use rusqlite::{ToSql, Transaction, params_from_iter};
 
 use crate::{Result, Store, StoreError, Visibility};
@@ -18,18 +20,31 @@ pub struct Write<'a> {
 }
 
 impl Store {
+    /// Every transaction that may log a change starts here and ends in [`Self::commit`].
+    pub fn begin(&self) -> Result<Transaction<'_>> {
+        self.has_logged.set(false);
+        Ok(self.conn.unchecked_transaction()?)
+    }
+
+    /// The position moves only now. It is read without waiting for this store, so one that moved
+    /// for a change undone later could not go back: whoever had read it would miss the next change.
+    pub fn commit(&self, tx: Transaction<'_>) -> Result<()> {
+        tx.commit()?;
+        if self.has_logged.take() {
+            self.position.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
     /// Runs `f` in one transaction, committed only when it returns `Ok`.
     pub fn write<T, E: From<StoreError>>(
         &self,
         f: impl FnOnce(&Write<'_>) -> std::result::Result<T, E>,
     ) -> std::result::Result<T, E> {
-        let tx = self
-            .conn
-            .unchecked_transaction()
-            .map_err(StoreError::from)?;
+        let tx = self.begin()?;
         let w = Write { store: self, tx };
         let out = f(&w)?;
-        w.tx.commit().map_err(StoreError::from)?;
+        self.commit(w.tx)?;
         Ok(out)
     }
 }

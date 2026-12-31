@@ -468,9 +468,23 @@ impl App {
         id: &str,
         answered: Option<&EntryConflictRow>,
     ) -> Result<(), ApiError> {
-        let (entry, legs) = self.editable(id)?;
+        let (entry, legs) = self.ensure_deletable(id)?;
         if entry.deleted {
             return Ok(());
+        }
+        // Deleting a reimbursement reopens the shares it closed (DEC-203 Q11 (3), DEC-244).
+        let reopened = self.store.shares_settled_by(&[id.to_owned()])?;
+        self.set_deleted(&entry, &legs, true, &reopened, answered)
+    }
+
+    /// The entry, if this Mac may delete it today or it is deleted already.
+    pub(crate) fn ensure_deletable(
+        &self,
+        id: &str,
+    ) -> Result<(EntryRow, Vec<StoredLeg>), ApiError> {
+        let (entry, legs) = self.editable(id)?;
+        if entry.deleted {
+            return Ok((entry, legs));
         }
         // Either member of a settlement may delete it, from the Mac with their side of it
         // (DEC-712); any other entry, only from the Mac with its account.
@@ -488,9 +502,7 @@ impl App {
         {
             return Err(reimbursed());
         }
-        // Deleting a reimbursement reopens the shares it closed (DEC-203 Q11 (3), DEC-244).
-        let reopened = self.store.shares_settled_by(&[id.to_owned()])?;
-        self.set_deleted(&entry, &legs, true, &reopened, answered)
+        Ok((entry, legs))
     }
 
     pub fn tx_restore(&mut self, id: String) -> Result<(), ApiError> {

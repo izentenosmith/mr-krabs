@@ -127,8 +127,8 @@ impl Store {
         self.fixed_now_ms = now_ms;
     }
 
-    /// A counter that moves whenever a change is logged, just before its commit. Reading it needs
-    /// no access to the store.
+    /// A counter that moves after each commit that logged a change, and never for one that was
+    /// undone. Reading it needs no access to the store.
     pub fn position_counter(&self) -> Arc<AtomicU64> {
         self.position.clone()
     }
@@ -306,7 +306,7 @@ impl Store {
         for field in fields {
             clock.execute(params![c.entity, c.id, field, stamp.hlc, stamp.device])?;
         }
-        self.position.fetch_add(1, Ordering::SeqCst);
+        self.has_logged.set(true);
         Ok(())
     }
 

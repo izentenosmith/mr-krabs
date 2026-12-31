@@ -698,7 +698,7 @@ impl Write<'_> {
         self.hold(&payload.to, me)?;
         let mut conflicts = 0;
         for (_, meeting, taken) in &met {
-            conflicts += u64::from(self.settle(meeting, taken)?);
+            conflicts += self.settle(meeting, taken)?;
         }
         Ok(Merged {
             conflicts,

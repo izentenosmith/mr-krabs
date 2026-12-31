@@ -210,7 +210,7 @@ impl Store {
 
     /// Soft-deletes a category nothing live references, and logs it.
     pub fn delete_category(&mut self, id: &str) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.begin()?;
         self.track(&tx, "category", id, Visibility::Household, |tx| {
             tx.execute("UPDATE category SET deleted = 1 WHERE id = ?1", [id])?;
             Ok(())
@@ -234,7 +234,7 @@ impl Store {
             "DELETE FROM ignored_suggestion WHERE category_id = ?1",
             [id],
         )?;
-        tx.commit()?;
+        self.commit(tx)?;
         Ok(())
     }
 
@@ -242,7 +242,7 @@ impl Store {
     /// `into`, then `from` is tombstoned with `merged_into_id = into` so references that
     /// arrive later (sync) can follow it (design D-18). Every touched row is logged.
     pub fn apply_category_merge(&mut self, m: &CategoryMergeWrite) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.begin()?;
         let set_as = |visibility,
                       tx: &Transaction<'_>,
                       table: &str,
@@ -359,7 +359,7 @@ impl Store {
             )?;
             Ok(())
         })?;
-        tx.commit()?;
+        self.commit(tx)?;
         Ok(())
     }
 }

@@ -2,7 +2,7 @@
 //! version that lost, and its answer. Which version holds is [`mrk_sync::entry::merge`]'s to say.
 
 use mrk_sync::entry::{
-    Copy, EntryMerge, EntryVersion, Holder, Lost, VersionPart, last_change, merge,
+    Copy, EntryMerge, EntryVersion, Holder, Lost, VersionPart, last_change, merge, money_changes,
 };
 
 use super::*;
@@ -21,6 +21,8 @@ pub struct EntryConflictRow {
     pub is_to_delete: bool,
     pub lost: EntryVersion,
     pub lost_change: Stamp,
+    /// Who made the version in force, and when.
+    pub in_force_change: Stamp,
 }
 
 /// An entry of a batch beside this Mac's copy of it, as they were before the batch.
@@ -33,7 +35,7 @@ pub(super) struct Meeting<'p> {
     is_retyped: bool,
     /// The changes that answered a conflict of this entry, on either Mac.
     answers: Vec<Stamp>,
-    was_open: Option<String>,
+    were_open: Vec<String>,
 }
 
 /// The fields a batch gives an entry's rows here, and the rows of this Mac that go.
@@ -67,7 +69,8 @@ impl<'p> Meeting<'p> {
         }
         let (_, mine) = split(mine);
         let mut conflicts = conflicts_of(conn, &entry.id)?;
-        let was_open = open_one(&conflicts, &mine).map(|c| c.id.clone());
+        let were_open = open_of(&conflicts, &mine);
+        let were_open = were_open.into_iter().map(|c| c.id.clone()).collect();
         conflicts.extend(their_conflicts);
         Ok(Some(Self {
             entry: &entry.id,
@@ -80,7 +83,7 @@ impl<'p> Meeting<'p> {
                 .iter()
                 .filter_map(|c| change(c, "answered"))
                 .collect(),
-            was_open,
+            were_open,
         }))
     }
 
@@ -149,13 +152,12 @@ impl<'p> Meeting<'p> {
 
 impl Write<'_> {
     /// Once the entry is merged: notes what this Mac has now known of it, and raises the conflict
-    /// of a version that the holder's Mac didn't know. Answers whether it left one open that
-    /// wasn't.
-    pub(super) fn settle(&self, met: &Meeting<'_>, taken: &Taken) -> SyncResult<bool> {
+    /// of a version that the holder's Mac didn't know. Answers how many it left open that weren't.
+    pub(super) fn settle(&self, met: &Meeting<'_>, taken: &Taken) -> SyncResult<u64> {
         let conn: &Connection = self.tx();
         self.note_seen(met)?;
         if taken.lost.is_none() && conflicts_of(conn, met.entry)?.is_empty() {
-            return Ok(false);
+            return Ok(0);
         }
 
         let rows = entry_rows(conn, met.entry)?;
@@ -175,24 +177,37 @@ impl Write<'_> {
                 };
                 (lost.change.clone(), EntryVersion::of(of))
             });
-            // One found before, that the Mac of the version in force hadn't heard of either.
+            // One found before, when the Mac of the version in force hadn't heard of it, or of its
+            // answer: unless that version is an answer too, and then the later one holds.
             let in_force = EntryVersion::of(&rows).ok_or(SyncError::Malformed)?;
-            let unheard = conflicts.iter().filter_map(|c| {
-                let change = change(c, "lost").filter(|s| !won_seen.holds(s))?;
+            let is_answer = last_change(&rows).is_some_and(|s| met.answers.contains(s));
+            let again = last_of_each(&conflicts).into_iter().filter_map(|c| {
+                let is_unheard = |s: &Stamp| !won_seen.holds(s);
+                let lost_change = change(c, "lost")?;
+                let answer = change(c, "answered").filter(|_| !is_answer);
                 let lost = lost_version(c)?;
-                (!lost.has_same_money(&in_force, false)).then_some((change, Some(lost)))
+                let is_again = is_unheard(&lost_change) || answer.as_ref().is_some_and(is_unheard);
+                (is_again && !lost.has_same_money(&in_force, false))
+                    .then_some((lost_change, Some(lost)))
             });
-            let last = found
-                .into_iter()
-                .chain(unheard)
-                .max_by(|a, b| a.0.cmp(&b.0));
-            if let Some((change, version)) = last {
+            // The last one of each Mac.
+            let mut last = BTreeMap::new();
+            for (change, version) in found.into_iter().chain(again) {
+                let of_its_mac = last
+                    .entry(change.device.clone())
+                    .or_insert_with(|| (change.clone(), version.clone()));
+                if change > of_its_mac.0 {
+                    *of_its_mac = (change, version);
+                }
+            }
+            for (change, version) in last.into_values() {
                 let version = version.ok_or(SyncError::Malformed)?;
                 self.raise(met.entry, &rows, &conflicts, &change, version)?;
             }
         }
-        let now_open = open_one(&conflicts_of(conn, met.entry)?, &rows).map(|c| c.id.clone());
-        Ok(now_open.is_some() && now_open != met.was_open)
+        let now = conflicts_of(conn, met.entry)?;
+        let is_new = |c: &&Row| !met.were_open.contains(&c.id);
+        Ok(open_of(&now, &rows).into_iter().filter(is_new).count() as u64)
     }
 
     fn raise(
@@ -205,7 +220,7 @@ impl Write<'_> {
     ) -> SyncResult<()> {
         let id = conflict_id(entry, change).ok_or(SyncError::Malformed)?;
         let earlier = conflicts.iter().find(|c| c.id == id);
-        if earlier.is_some_and(|c| is_open(c, rows)) {
+        if earlier.is_some_and(|c| self::change(c, "answered").is_none()) {
             return Ok(());
         }
         let against = last_change(rows).ok_or(SyncError::Storage)?;
@@ -227,6 +242,9 @@ impl Write<'_> {
                     ("kind", &kind),
                     ("against_hlc", &against_hlc),
                     ("against_device", &against.device),
+                    // The answer was about another version than the one in force.
+                    ("answered_hlc", &None::<i64>),
+                    ("answered_device", &None::<String>),
                 ],
             )?;
         } else {
@@ -363,7 +381,7 @@ impl Write<'_> {
         let mut missing = lost.shares.clone();
         for s in self.store().shares_of_entry(entry)? {
             let is_same = missing.iter().position(|m| {
-                Some(&m.member_id) == s.member_id.as_ref()
+                (&m.member_id, &m.participant_id) == (&s.member_id, &s.participant_id)
                     && m.amount_minor == s.amount_minor
                     && m.currency_code == s.currency_code
             });
@@ -376,8 +394,8 @@ impl Write<'_> {
             let share = EntryShareRow {
                 id: uuid::Uuid::now_v7().to_string(),
                 entry_id: entry.clone(),
-                member_id: Some(m.member_id),
-                participant_id: None,
+                member_id: m.member_id,
+                participant_id: m.participant_id,
                 amount_minor: m.amount_minor,
                 currency_code: m.currency_code,
                 settled_entry_id: None,
@@ -454,7 +472,7 @@ impl Write<'_> {
 }
 
 impl Store {
-    /// The open conflicts of entries, one per entry at most, oldest first.
+    /// The open conflicts of entries, oldest first: of each entry, one per Mac whose version lost.
     pub fn open_entry_conflicts(&self) -> Result<Vec<EntryConflictRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT entry_id FROM sync_conflict \
@@ -467,17 +485,21 @@ impl Store {
         for entry in entries {
             let conflicts = conflicts_of(&self.conn, &entry)?;
             let rows = entry_rows(&self.conn, &entry)?;
-            let Some(c) = open_one(&conflicts, &rows) else {
-                continue;
-            };
-            if let (Some(lost), Some(lost_change)) = (lost_version(c), change(c, "lost")) {
-                open.push(EntryConflictRow {
-                    id: c.id.clone(),
-                    entry_id: entry,
-                    is_to_delete: text(c, "kind") == Some(TO_DELETE),
-                    lost,
-                    lost_change,
-                });
+            let made = made(&self.conn, &rows)?;
+            for c in open_of(&conflicts, &rows) {
+                if let (Some(lost), Some(lost_change), Some(in_force_change)) =
+                    (lost_version(c), change(c, "lost"), made.clone())
+                {
+                    open.push(EntryConflictRow {
+                        id: c.id.clone(),
+                        entry_id: entry.clone(),
+                        // As it is now: the entry may have been deleted or restored since.
+                        is_to_delete: lost.is_deleted || rows.first().is_some_and(is_dead),
+                        lost,
+                        lost_change,
+                        in_force_change,
+                    });
+                }
             }
         }
         open.sort_by(|a, b| (&a.lost_change, &a.id).cmp(&(&b.lost_change, &b.id)));
@@ -517,6 +539,26 @@ fn entry_rows(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+/// The change that made this version of an entry: the last one that gave its money another value.
+/// Keeping it against the other Mac only stamps it again.
+fn made(conn: &Connection, rows: &[Row]) -> Result<Option<Stamp>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT fields_json FROM change_log \
+         WHERE entity = ?1 AND entity_id = ?2 AND hlc = ?3 AND device_id = ?4",
+    )?;
+    for (row, field, stamp) in money_changes(rows) {
+        let of = params![row.table, row.id, column_hlc(stamp.hlc), stamp.device];
+        let fields: Option<String> = stmt.query_row(of, |r| r.get(0)).optional()?;
+        let fields: Map<String, Json> = fields
+            .and_then(|f| serde_json::from_str(&f).ok())
+            .unwrap_or_default();
+        if fields.get(field).is_none_or(|c| c["old"] != c["new"]) {
+            return Ok(Some(stamp.clone()));
+        }
+    }
+    Ok(last_change(rows).cloned())
+}
+
 /// The change that a pair of columns names.
 fn change(conflict: &Row, what: &str) -> Option<Stamp> {
     match &conflict.fields.get(&format!("{what}_hlc"))?.value {
@@ -532,18 +574,33 @@ fn lost_version(conflict: &Row) -> Option<EntryVersion> {
     serde_json::from_str(text(conflict, "lost_json")?).ok()
 }
 
-/// It was raised after the last change of the version in force, and that change isn't its answer.
-fn is_open(conflict: &Row, rows: &[Row]) -> bool {
-    let raised = conflict.fields.get("against_hlc");
-    let raised = raised.and_then(|f| f.stamp.as_ref());
-    let last = last_change(rows);
-    !is_dead(conflict) && last < raised && last != change(conflict, "answered").as_ref()
+/// Nobody has answered it, and what it keeps isn't what is in force. Only an answer closes one: an
+/// edit, a deletion or a restore changes what it is against (DEC-776).
+fn is_open(conflict: &Row, in_force: &EntryVersion) -> bool {
+    let lost = lost_version(conflict);
+    change(conflict, "answered").is_none()
+        && lost.is_some_and(|lost| !lost.has_same_money(in_force, false))
 }
 
-/// The open conflict of an entry: of several, the one with the last version that lost.
-fn open_one<'c>(conflicts: &'c [Row], rows: &[Row]) -> Option<&'c Row> {
-    let open = conflicts.iter().filter(|c| is_open(c, rows));
-    open.max_by_key(|c| (change(c, "lost"), &c.id))
+/// Of the versions that each Mac lost, its last one: who made it had the earlier ones before them.
+fn last_of_each(conflicts: &[Row]) -> Vec<&Row> {
+    let key = |c: &Row| (change(c, "lost"), c.id.clone());
+    let is_same_mac = |a: &Row, b: &Row| text(a, "lost_device") == text(b, "lost_device");
+    let live = || conflicts.iter().filter(|c| !is_dead(c));
+    live()
+        .filter(|c| !live().any(|other| is_same_mac(c, other) && key(other) > key(c)))
+        .collect()
+}
+
+/// The open conflicts of an entry. Each Mac's lost version has its own, so that answering about one
+/// never hides the other from who hasn't seen it.
+fn open_of<'c>(conflicts: &'c [Row], rows: &[Row]) -> Vec<&'c Row> {
+    let Some(in_force) = EntryVersion::of(rows) else {
+        return Vec::new();
+    };
+    let mut open = last_of_each(conflicts);
+    open.retain(|c| is_open(c, &in_force));
+    open
 }
 
 /// The same on every Mac that finds it.
@@ -599,7 +656,8 @@ pub(super) fn check_conflict(conn: &Connection, conflict: &Row) -> SyncResult<()
     has("member", &lost.payer_member_id)?;
     has("member", &lost.attributed_member_id)?;
     for s in &lost.shares {
-        has("member", &Some(s.member_id.clone()))?;
+        has("member", &s.member_id)?;
+        has("external_participant", &s.participant_id)?;
     }
     for p in &lost.parts {
         let of: Option<String> = conn

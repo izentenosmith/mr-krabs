@@ -778,7 +778,11 @@ pub fn run(copies: usize, cases: u32) {
             let expected = first.shared();
             let open = |mac: &Mac| mac.app.lock().unwrap().open_conflicts().unwrap();
             let expected_open = open(first);
-            let of: BTreeSet<&String> = expected_open.iter().map(|c| &c.entry_id).collect();
+            // One per entry and Mac whose version lost.
+            let of: BTreeSet<(&String, &String)> = expected_open
+                .iter()
+                .map(|c| (&c.entry_id, &c.lost_device))
+                .collect();
             prop_assert_eq!(of.len(), expected_open.len());
             for other in others {
                 prop_assert_eq!(&other.shared(), &expected);

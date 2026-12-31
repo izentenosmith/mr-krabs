@@ -1,6 +1,7 @@
 //! One entry changed on two Macs: which version of its money holds, and the one that lost (docs/05).
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +23,7 @@ pub struct EntryVersion {
 
 impl EntryVersion {
     /// The version in these rows, the entry first; `None` when a column is missing or of another
-    /// type.
+    /// type. A deletion says nothing else: one Mac may know less of it than the other.
     pub fn of(rows: &[Row]) -> Option<Self> {
         let (entry, rest) = rows.split_first()?;
         let is_deleted = is_dead(rows);
@@ -33,11 +34,16 @@ impl EntryVersion {
                     && r.fields.get("deleted").map(|f| &f.value) == Some(&Value::Int(0))
             })
         };
+        let of_it = |name: &str| (!is_deleted).then(|| text(entry, name)).flatten();
         Some(Self {
             is_deleted,
-            kind: text(entry, "kind")?,
-            payer_member_id: text(entry, "payer_member_id"),
-            attributed_member_id: text(entry, "attributed_member_id"),
+            kind: if is_deleted {
+                String::new()
+            } else {
+                text(entry, "kind")?
+            },
+            payer_member_id: of_it("payer_member_id"),
+            attributed_member_id: of_it("attributed_member_id"),
             parts: live("posting")
                 .map(VersionPart::of)
                 .collect::<Option<_>>()?,
@@ -48,19 +54,34 @@ impl EntryVersion {
     }
 
     /// Whether both say the same, whatever ids their parts have. The category and the status count
-    /// only between versions of different types (`is_retyped`). Two deletions are the same.
+    /// only between versions of different types (`is_retyped`), and an account only where both say
+    /// which. Who reimbursed a friend doesn't count: it isn't of the version. Two deletions are the
+    /// same.
     pub fn has_same_money(&self, other: &Self, is_retyped: bool) -> bool {
         if self.is_deleted || other.is_deleted {
             return self.is_deleted == other.is_deleted;
         }
+        let hidden = |v: &Self| -> Vec<String> {
+            let parts = v.parts.iter().filter(|p| p.leg == "hidden");
+            parts.map(|p| p.id.clone()).collect()
+        };
+        let hidden = [hidden(self), hidden(other)].concat();
         let said = |version: &Self| {
             let mut version = version.clone();
             for part in &mut version.parts {
+                if hidden.contains(&part.id) {
+                    part.leg.clear();
+                    part.account_id = None;
+                    part.status = None;
+                }
                 part.id.clear();
                 if !is_retyped {
                     part.category_id = None;
                     part.status = None;
                 }
+            }
+            for share in &mut version.shares {
+                share.settled_entry_id = None;
             }
             version.parts.sort();
             version.shares.sort();
@@ -87,7 +108,9 @@ impl VersionPart {
 impl VersionShare {
     fn of(row: &Row) -> Option<Self> {
         Some(Self {
-            member_id: text(row, "member_id")?,
+            member_id: text(row, "member_id"),
+            participant_id: text(row, "participant_id"),
+            settled_entry_id: text(row, "settled_entry_id"),
             amount_minor: int(row, "amount_minor")?,
             currency_code: text(row, "currency_code")?,
         })
@@ -121,11 +144,14 @@ pub struct VersionPart {
     pub status: Option<String>,
 }
 
-/// What one member holds of a version.
+/// What one member, or a friend, holds of a version.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VersionShare {
-    pub member_id: String,
+    pub member_id: Option<String>,
+    pub participant_id: Option<String>,
+    /// The reimbursement that closed a friend's share.
+    pub settled_entry_id: Option<String>,
     pub amount_minor: i64,
     pub currency_code: String,
 }
@@ -180,23 +206,40 @@ pub struct Filled {
     /// The ids of those parts. Their account and status are this Mac's: they say nothing about when
     /// the version was made, and are never taken.
     pub parts: Vec<String>,
+    /// One of them came as money that left an account of this Mac's member for a hidden one of the
+    /// other: no app does that (DEC-764).
+    pub takes_own: bool,
 }
 
-/// Fills in the hidden parts of `theirs` from this Mac's copy; `None` when it can't, because this
-/// Mac has no account in that part or its currency is another one.
-pub fn fill(theirs: &[Row], mine: &[Row]) -> Option<Filled> {
+/// Fills in the hidden parts of `theirs` with the account that this Mac has for them. One that is
+/// hidden here too, or that never was here, is the other member's: it stays hidden and merges as
+/// usual (DEC-774). So does money that has just left the account it has here (DEC-758), unless that
+/// is of this Mac's member, whose postings are `own`. `None` when a part is in another currency than
+/// here: nobody could use it.
+pub fn fill(theirs: &[Row], mine: &[Row], own: &[&str]) -> Option<Filled> {
     let mut filled = Filled {
         rows: theirs.to_vec(),
         parts: Vec::new(),
+        takes_own: false,
     };
-    let is_hidden =
-        |r: &&mut Row| text(r, "leg").as_deref() == Some("hidden") && !is_only_a_deletion(r);
-    for row in filled.rows.iter_mut().filter(is_hidden) {
-        let mine = mine.iter().find(|m| is_same(m, row))?;
-        text(mine, "account_id")?;
-        if text(mine, "currency_code") != text(row, "currency_code") {
+    add_up(&mut filled.rows, mine);
+    for row in &mut filled.rows {
+        if !is_hidden(row) || is_only_a_deletion(row) {
+            continue;
+        }
+        let Some(mine) = mine.iter().find(|m| is_same(m, row) && !is_hidden(m)) else {
+            continue;
+        };
+        let has_left = moved_at(row) > moved_at(mine);
+        let is_own = own.contains(&row.id.as_str());
+        if has_left && !is_own {
+            continue;
+        }
+        let currency = text(row, "currency_code");
+        if currency.is_some() && currency != text(mine, "currency_code") {
             return None;
         }
+        filled.takes_own |= has_left;
         for name in OF_THE_ACCOUNT {
             let value = mine.fields.get(name)?.value.clone();
             row.fields.insert(name.into(), Field { value, stamp: None });
@@ -206,32 +249,138 @@ pub fn fill(theirs: &[Row], mine: &[Row]) -> Option<Filled> {
     Some(filled)
 }
 
+/// Gives the hidden parts that were deleted with their entry, which come without their amount
+/// (N-718), what the entry lacks to add up. This Mac then has the same under the deletion as the
+/// other one, and knows that a part is on an account it doesn't see: who has it restores the entry
+/// (DEC-790). Of two such parts it can't tell which has how much. A part that was gone before its
+/// entry adds nothing to it, and stays as it came.
+fn add_up(rows: &mut [Row], mine: &[Row]) {
+    let died = |r: &Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
+    if !is_dead(rows) {
+        return;
+    }
+    let entry_died = rows.first().and_then(died);
+    let is_of_it =
+        |r: &Row| r.table == "posting" && int(r, "deleted") == Some(1) && died(r) > entry_died;
+    let mut lacks: BTreeMap<String, i64> = BTreeMap::new();
+    for part in rows.iter().filter(|r| is_of_it(r)) {
+        if let Some((currency, amount)) = text(part, "currency_code").zip(int(part, "amount_minor"))
+        {
+            let sum = lacks.entry(currency).or_default();
+            *sum = sum.saturating_sub(amount);
+        }
+    }
+    let here = |r: &Row| mine.iter().find(|m| is_same(m, r));
+    let untold: Vec<usize> = (0..rows.len())
+        .filter(|i| is_of_it(&rows[*i]) && is_only_a_deletion(&rows[*i]))
+        .collect();
+    // What this Mac has of them may do.
+    let mut left = lacks.clone();
+    let is_right = untold.iter().all(|i| {
+        let known =
+            here(&rows[*i]).and_then(|m| text(m, "currency_code").zip(int(m, "amount_minor")));
+        known.is_some_and(|(currency, amount)| {
+            let sum = left.entry(currency).or_default();
+            *sum = sum.saturating_sub(amount);
+            true
+        })
+    });
+    if is_right && left.values().all(|sum| *sum == 0) {
+        return;
+    }
+    // One in each currency that lacks something, and the rest in the last. None is of nothing.
+    let mut lacking: Vec<(String, i64)> = lacks.iter().map(|(c, sum)| (c.clone(), *sum)).collect();
+    if lacks.values().any(|sum| *sum != 0) {
+        lacking.retain(|(_, sum)| *sum != 0);
+    } else {
+        lacking.truncate(1);
+    }
+    if lacking.is_empty() || untold.len() < lacking.len() {
+        return;
+    }
+    let others = i64::try_from(untold.len() - lacking.len()).unwrap_or(0);
+    let last = lacking.len() - 1;
+    let mut amounts = lacking;
+    let (currency, sum) = amounts[last].clone();
+    // 1 for each of the others, or 2 for one of them when that leaves nothing for the last.
+    let spare = others + i64::from(others > 0 && sum == others);
+    amounts[last].1 = sum.saturating_sub(spare);
+    for other in 0..others {
+        let amount = if other == 0 { 1 + spare - others } else { 1 };
+        amounts.push((currency.clone(), amount));
+    }
+    let given: Vec<_> = untold.into_iter().zip(amounts).collect();
+    let fits = given.iter().all(|(i, (currency, amount))| {
+        let known = here(&rows[*i]).and_then(|m| text(m, "currency_code"));
+        *amount != 0 && known.is_none_or(|known| known == *currency)
+    });
+    if !fits {
+        return;
+    }
+    for (i, (currency, amount)) in given {
+        let mut set = vec![("amount_minor", Value::Int(amount))];
+        if here(&rows[i]).is_none() {
+            set.push(("currency_code", Value::Text(currency)));
+            set.push(("memo", Value::Text(String::new())));
+        }
+        for (name, value) in set {
+            let field = Field { value, stamp: None };
+            rows[i].fields.insert(name.into(), field);
+        }
+    }
+}
+
+/// A posting whose account the Mac that has it as so doesn't know.
+fn is_hidden(row: &Row) -> bool {
+    text(row, "leg").as_deref() == Some("hidden")
+}
+
+/// When the money of a posting got to its account, or left for a hidden one.
+fn moved_at(row: &Row) -> Option<&Stamp> {
+    row.fields.get("account_id").and_then(|f| f.stamp.as_ref())
+}
+
 /// A part that comes without its amount says only that it is gone (N-718): it is marked so where it
-/// is known, and ignored where it isn't.
+/// is known, and ignored where it isn't, unless [`add_up`] gave it one.
 fn is_only_a_deletion(row: &Row) -> bool {
     row.table == "posting" && int(row, "deleted") == Some(1) && int(row, "amount_minor").is_none()
 }
 
-/// What a hidden part doesn't say.
+/// What a hidden part doesn't say. They mean nothing apart, so they go together.
 const OF_THE_ACCOUNT: [&str; 3] = ["leg", "account_id", "status"];
 
-/// As [`merge`], for a copy that had hidden parts (X-735). `hidden_since` is when the other member
-/// stopped seeing them whole, `None` when that can't be told: a change of the money made after it
-/// was made without knowing, and this Mac's money holds. A payment between members is deleted from
-/// either Mac at any time.
+/// What this Mac may see of an entry and the other member may not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Owner {
+    /// A part here is on an account that the other member doesn't see, a "Por cobrar" too (DEC-775).
+    /// Their copy may not show it: a part that they moved comes with the account they moved it to,
+    /// and they may not have known of a friend.
+    pub is_hidden: bool,
+    /// Either member may delete it all the same: a payment between the two, or a transfer between
+    /// their private accounts (DEC-712, DEC-768).
+    pub is_eithers: bool,
+}
+
+/// As [`merge`], for a copy that had hidden parts (X-735). When the entry has an account that only
+/// this Mac's member sees, the money that is here holds, whenever the other was changed, and that
+/// one waits in a conflict (DEC-765, DEC-770).
+///
+/// `told`: `mine` as the other member may see it. Which is later goes by that: a move between two
+/// accounts they don't see is nothing that they could have lost to.
 pub fn merge_filled<'a>(
     mine: Copy<'a>,
+    told: &[Row],
     theirs: &'a Filled,
     their_seen: &'a Position,
-    hidden_since: Option<&Stamp>,
+    owner: Owner,
     is_retyped: bool,
     answers: &[Stamp],
 ) -> EntryMerge<'a> {
     let rows = &theirs.rows;
-    let kind = rows.first().and_then(|entry| text(entry, "kind"));
-    let is_known = hidden_since.is_some_and(|since| last_change(rows) <= Some(since))
-        || (is_dead(rows) && kind.as_deref() == Some("settlement"));
-    let is_held = !theirs.parts.is_empty() && !is_known && version(rows) > version(mine.rows);
+    let is_owners = owner.is_hidden || theirs.takes_own;
+    let is_deletion = is_dead(rows) && owner.is_eithers;
+    let is_later = version(rows) > version(told);
+    let is_held = is_owners && !is_deletion && is_later && !is_same_money(mine.rows, rows, told);
     let copy = Copy {
         rows,
         seen: their_seen,
@@ -239,12 +388,20 @@ pub fn merge_filled<'a>(
     let holder = if is_held {
         Holder::Mine
     } else {
-        holder(mine, copy)
+        holder(told, rows)
     };
     EntryMerge {
         is_held,
-        ..merge_to(holder, mine, copy, &theirs.parts, is_retyped, answers)
+        ..merge_to(holder, mine, copy, theirs, is_owners, is_retyped, answers)
     }
+}
+
+/// Their later version says what is here: they kept it, answering a conflict (X-755). Who reimbursed
+/// a friend is only this Mac's to say.
+fn is_same_money(mine: &[Row], theirs: &[Row], told: &[Row]) -> bool {
+    let versions = EntryVersion::of(mine).zip(EntryVersion::of(theirs));
+    versions.is_some_and(|(mine, theirs)| mine.has_same_money(&theirs, false))
+        && version(theirs)[0] <= version(told)[0]
 }
 
 /// Merges two copies of one entry (ADR-0024). The money is one value: the later version is taken
@@ -259,47 +416,77 @@ pub fn merge<'a>(
     is_retyped: bool,
     answers: &[Stamp],
 ) -> EntryMerge<'a> {
-    merge_to(holder(mine, theirs), mine, theirs, &[], is_retyped, answers)
+    let nothing = Filled {
+        rows: Vec::new(),
+        parts: Vec::new(),
+        takes_own: false,
+    };
+    let holder = holder(mine.rows, theirs.rows);
+    merge_to(holder, mine, theirs, &nothing, false, is_retyped, answers)
 }
 
-fn holder(mine: Copy<'_>, theirs: Copy<'_>) -> Holder {
-    match version(theirs.rows).cmp(&version(mine.rows)) {
+fn holder(mine: &[Row], theirs: &[Row]) -> Holder {
+    match version(theirs).cmp(&version(mine)) {
         Ordering::Greater => Holder::Theirs,
         Ordering::Less => Holder::Mine,
         Ordering::Equal => Holder::Both,
     }
 }
 
-/// `filled`: the parts of `theirs` that were hidden.
+/// `filled`: which parts of `theirs` were hidden. `is_owners`: only this Mac changes its money.
 fn merge_to<'a>(
     holder: Holder,
     mine: Copy<'a>,
     theirs: Copy<'a>,
-    filled: &[String],
+    filled: &Filled,
+    is_owners: bool,
     is_retyped: bool,
     answers: &[Stamp],
 ) -> EntryMerge<'a> {
     let here = |r: &Row| mine.rows.iter().find(|m| is_same(m, r));
+    // From who may only delete it nothing else is taken, and this Mac's money stays under that.
+    let is_only_gone = is_dead(theirs.rows) && is_owners;
     let mut won = Vec::new();
     for row in theirs.rows {
         let Some(mine) = here(row) else {
-            if holder != Holder::Mine && !is_only_a_deletion(row) {
+            if holder != Holder::Mine && !is_only_a_deletion(row) && !is_only_gone {
                 won.push((row, row.fields.keys().map(String::as_str).collect()));
             }
             continue;
         };
+        let is_filled = filled.parts.contains(&row.id);
+        let is_moving = !is_filled && !is_only_a_deletion(row) && is_hidden(row) != is_hidden(mine);
+        // An account that only its owner saw was opened since, and nothing is later than that.
+        let is_opened = is_hidden(mine) && !is_hidden(row) && moved_at(row) >= moved_at(mine);
         let taken = row.fields.iter().filter(|(name, field)| {
-            if filled.contains(&row.id) && OF_THE_ACCOUNT.contains(&name.as_str()) {
+            let name = name.as_str();
+            let my = mine.fields.get(name);
+            let is_other = my != Some(field);
+            if row.table == "posting" && OF_THE_ACCOUNT.contains(&name) {
+                if is_filled {
+                    return false;
+                }
+                if is_opened {
+                    return is_other;
+                }
+                if is_moving {
+                    let is_gone_there = is_hidden(row) && holder == Holder::Theirs;
+                    return is_gone_there && !is_only_gone && is_other;
+                }
+            }
+            if is_only_a_deletion(row) && name != "deleted" {
                 return false;
             }
-            if is_only_a_deletion(row) && *name != "deleted" {
+            if row.table == "posting" && name == "currency_code" && field.value == Value::Null {
                 return false;
             }
-            let my = mine.fields.get(*name);
             match nature(row, name) {
+                // The note of a part that its author doesn't see isn't theirs either.
+                Nature::Free if is_filled && is_owners => false,
                 Nature::OfItsType if !is_retyped => my.is_none_or(|my| field.stamp > my.stamp),
                 Nature::Free => my.is_none_or(|my| field.stamp > my.stamp),
-                _ => holder == Holder::Theirs && my != Some(field),
+                _ if is_only_gone && name != "deleted" => false,
+                _ => holder == Holder::Theirs && is_other,
             }
         });
         let names: Vec<&str> = taken.map(|(name, _)| name.as_str()).collect();
@@ -307,7 +494,9 @@ fn merge_to<'a>(
             won.push((row, names));
         }
     }
-    let is_gone = |m: &&Row| holder == Holder::Theirs && !theirs.rows.iter().any(|r| is_same(m, r));
+    let is_gone = |m: &&Row| {
+        holder == Holder::Theirs && !is_only_gone && !theirs.rows.iter().any(|r| is_same(m, r))
+    };
     EntryMerge {
         holder,
         won,
@@ -336,7 +525,7 @@ fn lost(
     }
     let is_to_delete = is_dead(won.rows);
     let counts = |row: &Row, field: &str| match nature(row, field) {
-        Nature::Money => true,
+        Nature::Money | Nature::Reimbursement => true,
         Nature::OfItsType => is_retyped || is_to_delete,
         Nature::Free => is_to_delete,
     };
@@ -364,6 +553,8 @@ fn is_same(a: &Row, b: &Row) -> bool {
 enum Nature {
     /// With the rest of the money.
     Money,
+    /// With it too, but it is no change of it: a friend paid their share back, or didn't after all.
+    Reimbursement,
     /// One by one, unless the two versions are of different types: a transfer has no category.
     OfItsType,
     /// One by one.
@@ -376,20 +567,43 @@ fn nature(row: &Row, field: &str) -> Nature {
             Nature::Free
         }
         ("posting", "category_id" | "status") => Nature::OfItsType,
+        ("entry_share", "settled_entry_id") => Nature::Reimbursement,
         _ => Nature::Money,
     }
 }
 
-/// What orders the versions of an entry's money: when it was last deleted or restored, and then its
-/// last change. An order of every pair, so the way they arrive doesn't matter.
-fn version(rows: &[Row]) -> (Option<&Stamp>, Option<&Stamp>) {
+/// What orders the versions of an entry's money: when a friend's share was last closed or opened by
+/// a reimbursement, when the entry was last deleted or restored, and then its last change
+/// (DEC-756). An order of every pair, so the way they arrive doesn't matter.
+fn version(rows: &[Row]) -> [Option<&Stamp>; 3] {
     let deleted = rows.first().and_then(|entry| entry.fields.get("deleted"));
-    (deleted.and_then(|f| f.stamp.as_ref()), last_change(rows))
+    [
+        stamps(rows, |row, field| {
+            nature(row, field) == Nature::Reimbursement
+        })
+        .max(),
+        deleted.and_then(|f| f.stamp.as_ref()),
+        last_change(rows),
+    ]
 }
 
 /// The last change of an entry's money, its deletion included.
 pub fn last_change(rows: &[Row]) -> Option<&Stamp> {
     stamps(rows, |row, field| nature(row, field) == Nature::Money).max()
+}
+
+/// Each change of an entry's money that is in force, its deletion included, the last one first.
+pub fn money_changes(rows: &[Row]) -> Vec<(&Row, &str, &Stamp)> {
+    let fields = rows.iter().flat_map(|r| {
+        let fields = r
+            .fields
+            .iter()
+            .filter(|(name, _)| nature(r, name) == Nature::Money);
+        fields.filter_map(move |(name, f)| Some((r, name.as_str(), f.stamp.as_ref()?)))
+    });
+    let mut changes: Vec<_> = fields.collect();
+    changes.sort_by(|a, b| b.2.cmp(a.2));
+    changes
 }
 
 fn stamps(rows: &[Row], counts: impl Fn(&Row, &str) -> bool) -> impl Iterator<Item = &Stamp> {
@@ -495,6 +709,7 @@ mod tests {
     fn share(rows: &mut Vec<Row>, id: &str, member: &str, amount: i64, change: &str) {
         let fields = [
             ("member_id", text(member), change),
+            ("participant_id", Value::Null, change),
             ("amount_minor", Value::Int(amount), change),
             ("currency_code", text("CLP"), change),
             ("deleted", Value::Int(0), change),
@@ -502,6 +717,11 @@ mod tests {
         rows.push(row("entry_share", id, &fields));
     }
     /// This Mac's rows after the merge.
+    /// A part here is on an account that only this Mac's member sees.
+    const HIDDEN: Owner = Owner {
+        is_hidden: true,
+        is_eithers: false,
+    };
     fn result(mine: &[Row], merge: &EntryMerge<'_>) -> Vec<Row> {
         let mut rows: Vec<Row> = mine.to_vec();
         rows.retain(|r| !merge.removed.iter().any(|gone| gone.id == r.id));
@@ -750,40 +970,103 @@ mod tests {
     fn a_hidden_part_never_replaces_the_real_account_or_its_status() {
         let nothing = Position::default();
         let mut mine = expense();
+        set(&mut mine, "e", "kind", text("settlement"), "a1");
         set(&mut mine, "p1", "account_id", text("bank"), "a7");
         set(&mut mine, "p1", "status", text("pending"), "a7");
         // Later than all of this, also with a stamp that says so.
-        let mut theirs = hide(&expense());
-        spend(&mut theirs, 200, "b9");
+        let mut theirs = hide(&mine);
+        set(&mut theirs, "e", "deleted", Value::Int(1), "b9");
         set(&mut theirs, "p1", "status", Value::Null, "b9");
         set(&mut theirs, "p1", "leg", text("hidden"), "b9");
         set(&mut theirs, "p1", "account_id", Value::Null, "b9");
 
-        let filled = fill(&theirs, &mine).unwrap();
-        let since = stamp("a10");
-        let merged = merge_filled(
-            copy(&mine, &nothing),
-            &filled,
-            &nothing,
-            Some(&since),
-            false,
-            &[],
-        );
-        let mut expected = mine.clone();
-        spend(&mut expected, 200, "b9");
-        assert_eq!(result(&mine, &merged), expected);
+        // Either member deletes a payment between them, and changes nothing else of it.
+        spend(&mut theirs, 900, "b9");
+        let filled = fill(&theirs, &mine, &["p1"]).unwrap();
+        let mine = copy(&mine, &nothing);
+        let eithers = Owner {
+            is_eithers: true,
+            ..HIDDEN
+        };
+        let merged = merge_filled(mine, mine.rows, &filled, &nothing, eithers, false, &[]);
+        let mut expected = mine.rows.to_vec();
+        set(&mut expected, "e", "deleted", Value::Int(1), "b9");
+        assert!(!merged.is_held);
+        assert_eq!(result(mine.rows, &merged), expected);
     }
 
     #[test]
-    fn a_hidden_part_that_this_mac_cannot_fill_in_is_told() {
-        let theirs = hide(&expense());
+    fn a_hidden_part_is_filled_in_only_from_an_account_of_this_mac() {
+        let mine = expense();
+        let filled = fill(&hide(&mine), &mine, &["p1"]).unwrap();
+        assert_eq!(
+            (filled.rows.len(), filled.parts),
+            (3, vec!["p1".to_owned()])
+        );
         let mut dollars = expense();
         set(&mut dollars, "p1", "currency_code", text("USD"), "a3");
-        assert_eq!(fill(&theirs, &dollars), None);
-        assert_eq!(fill(&theirs, &hide(&expense())), None);
-        assert_eq!(fill(&theirs, &[]), None);
-        let whole = fill(&expense(), &[]).unwrap();
-        assert_eq!((whole.rows, whole.parts.len()), (expense(), 0));
+        assert_eq!(fill(&hide(&mine), &dollars, &["p1"]), None);
+        // Hidden here too: the other member's, and it stays so.
+        let hidden = hide(&mine);
+        let filled = fill(&hidden, &hidden, &[]).unwrap();
+        assert_eq!((filled.rows, filled.parts), (hidden, vec![]));
+        let whole = fill(&mine, &[], &["p1"]).unwrap();
+        assert_eq!((whole.rows, whole.parts), (mine, vec![]));
+    }
+
+    /// "ana" paid it from an account that "beto" doesn't see, and shared it. His app was modified:
+    /// it puts a hidden part of its own, with another amount, in the place of hers.
+    #[test]
+    fn a_forged_hidden_part_never_changes_the_money_of_an_account_of_this_mac() {
+        let nothing = Position::default();
+        let mut mine = expense();
+        set(&mut mine, "e", "payer_member_id", text("ana"), "a1");
+        share(&mut mine, "s1", "beto", 100, "a1");
+        for is_her_part_deleted in [false, true] {
+            for payer in ["ana", "beto"] {
+                let mut theirs = mine.clone();
+                if is_her_part_deleted {
+                    theirs[1] = gone("p1", "b9");
+                } else {
+                    theirs.remove(1);
+                }
+                let mut forged = hide(&mine).remove(1);
+                forged.id = "p9".into();
+                theirs.push(forged);
+                set(&mut theirs, "p9", "amount_minor", Value::Int(-900), "b9");
+                set(&mut theirs, "p2", "amount_minor", Value::Int(900), "b9");
+                set(&mut theirs, "s1", "amount_minor", Value::Int(900), "b9");
+                set(&mut theirs, "e", "payer_member_id", text(payer), "b9");
+
+                let filled = fill(&theirs, &mine, &["p1"]).unwrap();
+                let mine = copy(&mine, &nothing);
+                let merged = merge_filled(mine, mine.rows, &filled, &nothing, HIDDEN, false, &[]);
+                assert!(merged.is_held);
+                assert_eq!(result(mine.rows, &merged), mine.rows);
+            }
+        }
+    }
+
+    #[test]
+    fn the_other_members_edit_of_their_own_hidden_expense_arrives() {
+        let nothing = Position::default();
+        let mut mine = hide(&expense());
+        set(&mut mine, "e", "payer_member_id", text("beto"), "b1");
+        let mut theirs = mine.clone();
+        spend(&mut theirs, 200, "b5");
+        let filled = fill(&theirs, &mine, &["p1"]).unwrap();
+        let mine = copy(&mine, &nothing);
+        let merged = merge_filled(
+            mine,
+            mine.rows,
+            &filled,
+            &nothing,
+            Owner::default(),
+            false,
+            &[],
+        );
+        assert_eq!((merged.holder, merged.is_held), (Holder::Theirs, false));
+        assert_eq!(result(mine.rows, &merged), theirs);
     }
 
     /// A hidden part that says only that it is gone (N-718): the rest of its columns are empty.
@@ -810,17 +1093,17 @@ mod tests {
         theirs[1] = gone("p1", "b5");
         theirs.push(gone("p9", "b5"));
 
-        let filled = fill(&theirs, &mine).expect("nothing is missing in it");
+        let filled = fill(&theirs, &mine, &["p1"]).expect("nothing is missing in it");
         let mut expected = mine.clone();
         set(&mut expected, "p1", "deleted", Value::Int(1), "b5");
         let whole = merge(copy(&mine, &nothing), copy(&theirs, &nothing), false, &[]);
         assert_eq!(result(&mine, &whole), expected);
-        let since = stamp("a6");
         let merged = merge_filled(
             copy(&mine, &nothing),
+            &mine,
             &filled,
             &nothing,
-            Some(&since),
+            Owner::default(),
             false,
             &[],
         );
@@ -837,46 +1120,365 @@ mod tests {
     }
 
     #[test]
-    fn money_changed_after_the_account_was_hidden_loses_to_the_owners_and_is_kept() {
+    fn any_other_money_on_a_hidden_account_waits_in_a_conflict() {
         let nothing = Position::default();
         let mine = expense();
-        let mut theirs = hide(&mine);
-        spend(&mut theirs, 200, "b5");
-        let filled = fill(&theirs, &mine).unwrap();
-        let on = |since: Option<&Stamp>| {
-            merge_filled(copy(&mine, &nothing), &filled, &nothing, since, false, &[])
-        };
-        // Before: a correction like any other, on the real account.
-        let (before, after) = (stamp("a4"), stamp("a6"));
-        let merged = on(Some(&after));
-        let mut corrected = mine.clone();
-        spend(&mut corrected, 200, "b5");
-        assert_eq!(result(&mine, &merged), corrected);
-        assert!(!merged.is_held);
-        // After, or nobody knows when.
-        for since in [Some(&before), None] {
-            let merged = on(since);
-            assert_eq!(result(&mine, &merged), mine);
+        for what in ["amount", "split", "deletion", "move"] {
+            let mut theirs = if what == "move" {
+                // It no longer has the hidden part.
+                mine.clone()
+            } else {
+                hide(&mine)
+            };
+            match what {
+                "amount" => spend(&mut theirs, 200, "b5"),
+                "split" => share(&mut theirs, "s1", "beto", 100, "b5"),
+                "deletion" => set(&mut theirs, "e", "deleted", Value::Int(1), "b5"),
+                _ => set(&mut theirs, "p1", "account_id", text("bank"), "b5"),
+            }
+            let filled = fill(&theirs, &mine, &["p1"]).unwrap();
+            let mine = copy(&mine, &nothing);
+            let merged = merge_filled(mine, mine.rows, &filled, &nothing, HIDDEN, false, &[]);
+            assert_eq!(result(mine.rows, &merged), mine.rows, "{what}");
             assert_eq!((merged.holder, merged.is_held), (Holder::Mine, true));
             let lost = merged.lost.unwrap();
             assert_eq!((lost.holder, lost.change), (Holder::Theirs, stamp("b5")));
         }
-        // Either member deletes a payment between them.
-        for (kind, is_held) in [("settlement", false), ("regular", true)] {
-            let mut paid = mine.clone();
-            set(&mut paid, "e", "kind", text(kind), "a1");
-            let mut gone = hide(&paid);
-            set(&mut gone, "e", "deleted", Value::Int(1), "b5");
-            let filled = fill(&gone, &paid).unwrap();
-            let merged = merge_filled(copy(&paid, &nothing), &filled, &nothing, None, false, &[]);
-            assert_eq!(merged.is_held, is_held, "{kind}");
-        }
         // Nothing to hold when the money is the one that is here.
-        let same = fill(&hide(&mine), &mine).unwrap();
-        let merged = merge_filled(copy(&mine, &nothing), &same, &nothing, None, false, &[]);
+        let same = fill(&hide(&mine), &mine, &["p1"]).unwrap();
+        let merged = merge_filled(
+            copy(&mine, &nothing),
+            &mine,
+            &same,
+            &nothing,
+            HIDDEN,
+            false,
+            &[],
+        );
         assert_eq!(
             (merged.holder, merged.is_held, merged.lost),
             (Holder::Both, false, None)
         );
+    }
+    #[test]
+    fn the_category_and_the_notes_arrive_though_the_amount_waits() {
+        let nothing = Position::default();
+        let mine = expense();
+        let mut theirs = hide(&mine);
+        spend(&mut theirs, 200, "b5");
+        // With the amount, and in a later edit that still brings it.
+        for change in ["b5", "b9"] {
+            let mut expected = mine.clone();
+            for rows in [&mut theirs, &mut expected] {
+                set(rows, "p2", "category_id", text("pets"), change);
+                set(rows, "p1", "memo", text("de b"), change);
+                set(rows, "p2", "memo", text("de b"), change);
+                set(rows, "e", "memo", text("de b"), change);
+            }
+            let filled = fill(&theirs, &mine, &["p1"]).unwrap();
+            let mine = copy(&mine, &nothing);
+            let merged = merge_filled(mine, mine.rows, &filled, &nothing, HIDDEN, false, &[]);
+            assert!(merged.is_held);
+            assert_eq!(result(mine.rows, &merged), expected);
+        }
+    }
+
+    /// DEC-758: the money left an account both see for a hidden one, and later that one is opened.
+    #[test]
+    fn money_leaves_for_a_hidden_account_and_is_seen_again_when_it_is_opened() {
+        let nothing = Position::default();
+        let mine = expense();
+        let mut theirs = hide(&mine);
+        set(&mut theirs, "p1", "account_id", Value::Null, "b5");
+        // Not of an account of this Mac's member: no app does it (DEC-764).
+        let taking = fill(&theirs, &mine, &["p1"]).unwrap();
+        assert!(taking.takes_own);
+        let merged = merge_filled(
+            copy(&mine, &nothing),
+            &mine,
+            &taking,
+            &nothing,
+            Owner::default(),
+            false,
+            &[],
+        );
+        assert!(merged.is_held);
+        assert_eq!(result(&mine, &merged), mine);
+
+        let filled = fill(&theirs, &mine, &[]).unwrap();
+        assert_eq!((filled.parts.len(), filled.takes_own), (0, false));
+        let merged = merge_filled(
+            copy(&mine, &nothing),
+            &mine,
+            &filled,
+            &nothing,
+            Owner::default(),
+            false,
+            &[],
+        );
+        let gone = result(&mine, &merged);
+        assert_eq!(gone, theirs);
+
+        // Opened: it comes with the same date, also beside a later change made here.
+        let mut opened = mine.clone();
+        set(&mut opened, "p1", "account_id", text("bank"), "b5");
+        set(&mut opened, "p1", "status", text("cleared"), "b3");
+        for is_changed_here in [false, true] {
+            let mut here = gone.clone();
+            if is_changed_here {
+                set(&mut here, "e", "payer_member_id", text("ana"), "a9");
+            }
+            let merged = merge(copy(&here, &nothing), copy(&opened, &nothing), false, &[]);
+            let part = &result(&here, &merged)[1];
+            assert_eq!(part, &opened[1]);
+        }
+        // An older copy that comes late takes nothing back.
+        let merged = merge(copy(&gone, &nothing), copy(&mine, &nothing), false, &[]);
+        assert_eq!(result(&gone, &merged), gone);
+    }
+
+    /// X-755: they keep what is in force, which stamps it again. It is what this Mac has, so there
+    /// is nothing to hold, and their answer is the last word. Not when it isn't the same any more, or
+    /// says that a friend paid.
+    #[test]
+    fn the_same_money_stamped_later_by_who_may_not_change_it_is_taken() {
+        let nothing = Position::default();
+        let mut mine = expense();
+        share(&mut mine, "s1", "ana", 50, "a1");
+        let told = hide(&mine);
+        let mut kept = told.clone();
+        set(&mut kept, "e", "kind", text("regular"), "b9");
+        let mut other = kept.clone();
+        spend(&mut other, 200, "b8");
+        let mut paid = kept.clone();
+        let settled = Field {
+            value: text("paid"),
+            stamp: Some(stamp("b9")),
+        };
+        let share = paid.last_mut().unwrap();
+        share.fields.insert("settled_entry_id".into(), settled);
+        for (theirs, is_held) in [(&kept, false), (&other, true), (&paid, true)] {
+            let filled = fill(theirs, &mine, &["p1"]).unwrap();
+            let on = copy(&mine, &nothing);
+            let merged = merge_filled(on, &told, &filled, &nothing, HIDDEN, false, &[]);
+            assert_eq!(merged.is_held, is_held);
+            let mut expected = mine.clone();
+            if !is_held {
+                set(&mut expected, "e", "kind", text("regular"), "b9");
+                assert_eq!((merged.holder, merged.lost.clone()), (Holder::Theirs, None));
+            }
+            assert_eq!(result(&mine, &merged), expected);
+        }
+    }
+
+    /// The money moved between two accounts that the other member doesn't see, after their change.
+    #[test]
+    fn a_move_that_the_other_member_is_not_told_of_hides_no_later_change() {
+        let nothing = Position::default();
+        let mut mine = expense();
+        set(&mut mine, "p1", "account_id", text("bank"), "a9");
+        let told = hide(&mine);
+        let mut theirs = told.clone();
+        spend(&mut theirs, 200, "b5");
+        let filled = fill(&theirs, &mine, &["p1"]).unwrap();
+        let mine = copy(&mine, &nothing);
+        let merged = merge_filled(mine, &told, &filled, &nothing, HIDDEN, false, &[]);
+        assert!(merged.is_held);
+        assert_eq!(result(mine.rows, &merged), mine.rows);
+        assert_eq!(merged.lost.unwrap().change, stamp("b5"));
+    }
+
+    /// X-750: one confirmed their side while the account was private, and the other theirs before
+    /// hearing that it was opened.
+    #[test]
+    fn both_sides_of_a_payment_confirmed_around_an_opened_account_survive() {
+        let nothing = Position::default();
+        let mut mine = expense();
+        set(&mut mine, "p1", "status", text("cleared"), "a5");
+        let mut theirs = hide(&expense());
+        set(&mut theirs, "p2", "status", text("cleared"), "b7");
+
+        let filled = fill(&theirs, &mine, &["p1"]).unwrap();
+        let on_mine = merge_filled(
+            copy(&mine, &nothing),
+            &mine,
+            &filled,
+            &nothing,
+            Owner::default(),
+            false,
+            &[],
+        );
+        let on_theirs = merge(copy(&theirs, &nothing), copy(&mine, &nothing), false, &[]);
+        let mut both = mine.clone();
+        set(&mut both, "p2", "status", text("cleared"), "b7");
+        assert_eq!(result(&mine, &on_mine), both);
+        assert_eq!(result(&theirs, &on_theirs), both);
+        assert_eq!((on_mine.lost, on_theirs.lost), (None, None));
+    }
+
+    /// An expense of 100 that "a" deleted at 6 with what `change` did to it before. What is hidden
+    /// comes without its amount.
+    fn deleted_with(change: impl FnOnce(&mut Vec<Row>)) -> Vec<Row> {
+        let mut rows = expense();
+        change(&mut rows);
+        set(&mut rows, "e", "deleted", Value::Int(1), "a6");
+        for row in rows.iter_mut().filter(|r| r.table == "posting") {
+            let is_told = row.fields["leg"].value != text("hidden");
+            if is_told {
+                let deleted = Field {
+                    value: Value::Int(1),
+                    stamp: Some(stamp("a7")),
+                };
+                row.fields.insert("deleted".into(), deleted);
+            } else {
+                *row = gone(&row.id.clone(), "a7");
+            }
+        }
+        rows
+    }
+    fn amounts(rows: &[Row]) -> Vec<(String, Option<i64>)> {
+        let parts = rows.iter().filter(|r| r.table == "posting");
+        parts
+            .map(|r| (r.id.clone(), int(r, "amount_minor")))
+            .collect()
+    }
+    fn hidden_part(rows: &mut Vec<Row>, id: &str) {
+        let mut part = hide(&expense()).remove(1);
+        part.id = id.into();
+        rows.push(part);
+    }
+
+    /// N-718, DEC-790: "a" added a friend, or changed the amount of a part that "b" doesn't see, and
+    /// deleted it before "b" had that.
+    #[test]
+    fn a_hidden_part_deleted_with_its_entry_gets_what_the_entry_lacks() {
+        let nothing = Position::default();
+        let mine = expense();
+        let theirs = deleted_with(|rows| {
+            set(rows, "p2", "amount_minor", Value::Int(40), "a5");
+            hidden_part(rows, "p9");
+        });
+        let filled = fill(&theirs, &mine, &[]).unwrap();
+        let on = copy(&mine, &nothing);
+        let merged = merge_filled(on, &mine, &filled, &nothing, Owner::default(), false, &[]);
+        let here = result(&mine, &merged);
+        let of = |id: &str, amount| (id.to_owned(), Some(amount));
+        assert_eq!(amounts(&here), [of("p1", -100), of("p2", 40), of("p9", 60)]);
+        let part = &here[3];
+        assert_eq!(part.fields["leg"].value, text("hidden"));
+        assert_eq!(part.fields["deleted"], theirs[3].fields["deleted"]);
+        assert_eq!(part.fields["currency_code"].value, text("CLP"));
+        // The same again changes nothing.
+        let on = copy(&here, &nothing);
+        let filled = fill(&theirs, &here, &[]).unwrap();
+        let again = merge_filled(on, &here, &filled, &nothing, Owner::default(), false, &[]);
+        assert_eq!((again.won, again.lost), (vec![], None));
+
+        // One that is here, with another amount than before; its account stays.
+        let theirs = deleted_with(|rows| {
+            *rows = hide(rows);
+            set(rows, "p2", "amount_minor", Value::Int(70), "a5");
+        });
+        let filled = fill(&theirs, &mine, &[]).unwrap();
+        let on = copy(&mine, &nothing);
+        let merged = merge_filled(on, &mine, &filled, &nothing, Owner::default(), false, &[]);
+        let here = result(&mine, &merged);
+        assert_eq!(amounts(&here), [of("p1", -70), of("p2", 70)]);
+        assert_eq!(here[1].fields["account_id"], mine[1].fields["account_id"]);
+    }
+
+    #[test]
+    fn what_an_entry_lacks_goes_to_its_hidden_parts_and_to_no_other() {
+        let sum = |rows: &[Row]| amounts(rows).iter().filter_map(|(_, a)| *a).sum::<i64>();
+        for (known, parts) in [(100, 1), (100, 2), (100, 3), (102, 3), (99, 2), (101, 2)] {
+            let theirs = deleted_with(|rows| {
+                set(rows, "p2", "amount_minor", Value::Int(known), "a5");
+                for i in 0..parts {
+                    hidden_part(rows, &format!("h{i}"));
+                }
+            });
+            let filled = fill(&theirs, &[], &[]).unwrap().rows;
+            let told = amounts(&filled).into_iter().skip(2);
+            let told: Vec<Option<i64>> = told.map(|(_, amount)| amount).collect();
+            if (known, parts) == (100, 1) {
+                // It lacks nothing, and no part is of nothing: it stays as it came.
+                assert_eq!(told, [None]);
+                continue;
+            }
+            assert_eq!(sum(&filled), 0, "{known} {parts}");
+            assert!(told.iter().all(|a| a.is_some_and(|a| a != 0)), "{told:?}");
+        }
+        // One that was gone before the entry adds nothing to it.
+        let mut theirs = deleted_with(|rows| {
+            set(rows, "p2", "amount_minor", Value::Int(40), "a5");
+            hidden_part(rows, "p9");
+        });
+        theirs.push(gone("p8", "a3"));
+        let filled = fill(&theirs, &[], &[]).unwrap().rows;
+        let last = &amounts(&filled)[2..];
+        assert_eq!(last, [("p9".to_owned(), Some(60)), ("p8".to_owned(), None)]);
+        // Nor does a live entry get any.
+        let mut live = expense();
+        live.push(gone("p9", "a7"));
+        assert_eq!(fill(&live, &[], &[]).unwrap().rows, live);
+    }
+
+    /// DEC-756, with the circle that the shorter rule had: a reimbursement at 2, and the expense
+    /// deleted at 3 and restored at 4 without knowing of it.
+    #[test]
+    fn a_reimbursement_comes_before_a_deletion_and_a_deletion_before_the_money() {
+        let nothing = Position::default();
+        let with = |settled: Option<(Value, &str)>| {
+            let mut rows = expense();
+            share(&mut rows, "s1", "", 50, "a1");
+            let share = rows.last_mut().unwrap();
+            let stamp = settled.as_ref().map(|(_, at)| stamp(at));
+            let value = settled.map_or(Value::Null, |(value, _)| value);
+            let field = Field { value, stamp };
+            share.fields.insert("settled_entry_id".into(), field);
+            share.fields.get_mut("member_id").unwrap().value = Value::Null;
+            share.fields.get_mut("participant_id").unwrap().value = text("friend");
+            rows
+        };
+        let mut edited = with(None);
+        spend(&mut edited, 200, "b9");
+        let mut deleted = with(None);
+        set(&mut deleted, "e", "deleted", Value::Int(1), "b3");
+        let mut restored = with(None);
+        set(&mut restored, "e", "deleted", Value::Int(0), "b4");
+        let paid = with(Some((text("paid"), "a2")));
+        let reopened = with(Some((Value::Null, "a5")));
+        let in_order = [with(None), edited, deleted, restored, paid, reopened];
+        for (i, a) in in_order.iter().enumerate() {
+            for (j, b) in in_order.iter().enumerate() {
+                let holder = merge(copy(a, &nothing), copy(b, &nothing), false, &[]).holder;
+                let expected = match j.cmp(&i) {
+                    Ordering::Greater => Holder::Theirs,
+                    Ordering::Less => Holder::Mine,
+                    Ordering::Equal => Holder::Both,
+                };
+                assert_eq!(holder, expected, "{i} {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn who_reimbursed_a_friend_or_sees_an_account_makes_no_other_version() {
+        let mut mine = expense();
+        share(&mut mine, "s1", "ana", 50, "a1");
+        let mut paid = mine.clone();
+        let settled = Field {
+            value: text("paid"),
+            stamp: Some(stamp("a5")),
+        };
+        let share = paid.last_mut().unwrap();
+        share.fields.insert("settled_entry_id".into(), settled);
+        let of = |rows: &[Row]| EntryVersion::of(rows).unwrap();
+        for other in [&paid, &hide(&mine)] {
+            assert!(of(&mine).has_same_money(&of(other), false));
+        }
+        assert_eq!(last_change(&paid), last_change(&mine));
+        spend(&mut paid, 200, "a6");
+        assert!(!of(&mine).has_same_money(&of(&paid), false));
     }
 }

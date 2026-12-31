@@ -43,14 +43,14 @@ impl Mac {
 
     /// Runs `sql`, which writes the row `id` of `entity`, and logs it as this Mac's change.
     fn write(&self, entity: &str, id: &str, sql: &str) {
-        let tx = self.store.connection().unchecked_transaction().unwrap();
+        let tx = self.store.begin().unwrap();
         self.store
             .track(&tx, entity, id, Visibility::Household, |tx| {
                 tx.execute_batch(sql)?;
                 Ok(())
             })
             .unwrap();
-        tx.commit().unwrap();
+        self.store.commit(tx).unwrap();
     }
 
     fn entry(&self, id: &str) {
@@ -517,6 +517,18 @@ fn the_position_counter_moves_with_the_log_and_passes_to_the_next_store() {
     moved("a change there");
     let written = next.int("SELECT max(hlc) FROM change_log");
     assert_eq!(Hlc::from_u64(written as u64).millis(), T0, "the test clock");
+    // One that is undone was never there, whoever reads the counter meanwhile.
+    let before = counter.load(SeqCst);
+    let tx = next.store.begin().unwrap();
+    let sql = "UPDATE category SET icon = 'z' WHERE id = 'food'";
+    let visibility = Visibility::Household;
+    let write = |tx: &rusqlite::Transaction<'_>| Ok(tx.execute_batch(sql)?);
+    next.store
+        .track(&tx, "category", "food", visibility, write)
+        .unwrap();
+    assert_eq!(counter.load(SeqCst), before);
+    drop(tx);
+    assert_eq!(counter.load(SeqCst), before);
     assert_eq!(a.batch(&b), None);
 }
 
