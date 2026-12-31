@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::wire::{Group, Payload};
+use crate::wire::{Group, Payload, Row};
 use crate::{Batch, Hlc, MAX_BATCH_BYTES, MAX_BATCH_ROWS, Position, Stamp, SyncError};
 
 /// A batch being filled: the catalogue, then the groups from the one with the oldest change the
@@ -66,19 +66,40 @@ impl Filling {
         })
     }
 
-    /// Adds a group; `lacks` are its changes the peer doesn't have. An error names it `id`, or the
-    /// household when it is the catalogue that leaves it no room.
-    /// `false` when it doesn't fit: the caller tells [`Self::leave`] of it and of all after it.
-    pub fn add(&mut self, id: &str, group: Group, lacks: &[Stamp]) -> Result<bool, SyncError> {
-        let rows = self.group_rows + group.rows.len();
-        let group_bytes =
-            self.group_bytes + usize::from(!self.payload.groups.is_empty()) + json_len(&group)?;
+    /// Adds groups that go together or not at all, and the catalogue rows they `names` that are not
+    /// in the batch yet; `lacks` are the groups' changes the peer doesn't have. An error names them
+    /// `id`, or the household when it is the catalogue that leaves them no room.
+    /// `false` when they don't fit: the caller tells [`Self::leave`] of them and of all after them.
+    pub fn add(
+        &mut self,
+        id: &str,
+        groups: Vec<Group>,
+        mut names: Vec<Row>,
+        lacks: &[Stamp],
+    ) -> Result<bool, SyncError> {
+        let is_in = |r: &Row| {
+            let mut catalogue = self.payload.catalogue.iter();
+            catalogue.any(|c| c.table == r.table && c.id == r.id)
+        };
+        names.retain(|r| !is_in(r));
+        let rows = self.group_rows + groups.iter().map(|g| g.rows.len()).sum::<usize>();
+        let mut group_bytes = self.group_bytes;
+        for (i, group) in groups.iter().enumerate() {
+            let is_first = i == 0 && self.payload.groups.is_empty();
+            group_bytes += usize::from(!is_first) + json_len(group)?;
+        }
+        // Each with a comma, needed or not: only the first of all has none before it.
+        let mut name_bytes = 0;
+        for row in &names {
+            name_bytes += json_len(row)? + 1;
+        }
         // The reach at its longest, as if nothing were left out: a batch never comes out larger.
         let mut last_sent = self.last_sent.clone();
         last_sent.raise_to(lacks);
-        let bytes = self.base_bytes + json_len(&last_sent)? + group_bytes;
+        let bytes = self.base_bytes + name_bytes + json_len(&last_sent)? + group_bytes;
 
-        let fits = self.base_rows + rows <= MAX_BATCH_ROWS && bytes <= MAX_BATCH_BYTES;
+        let fits =
+            self.base_rows + names.len() + rows <= MAX_BATCH_ROWS && bytes <= MAX_BATCH_BYTES;
         if self.is_first && !fits {
             let fits_alone =
                 rows <= MAX_BATCH_ROWS && bytes - self.catalogue_bytes <= MAX_BATCH_BYTES;
@@ -95,7 +116,10 @@ impl Filling {
         if !fits || (!self.is_first && rows > self.max_rows) {
             return Ok(false);
         }
-        self.payload.groups.push(group);
+        self.base_rows += names.len();
+        self.base_bytes += name_bytes;
+        self.payload.catalogue.extend(names);
+        self.payload.groups.extend(groups);
         self.is_first = false;
         self.group_rows = rows;
         self.group_bytes = group_bytes;
@@ -104,13 +128,20 @@ impl Filling {
         Ok(true)
     }
 
-    /// Counts a group that is not in this batch.
+    /// Counts a group, or a change of one, that is not in this batch.
     pub fn leave(&mut self, rows: usize, lacks: &[Stamp]) {
         self.remaining += rows as u64;
         for s in lacks {
             let first = self.first_left.entry(s.device.clone()).or_insert(s.hlc);
             *first = s.hlc.min(*first);
         }
+    }
+
+    /// The latest change of `device` in the rows added so far. [`Payload::to`] may be lower: it
+    /// stops before the first change left out.
+    pub fn last_of(&self, device: &str) -> Option<Hlc> {
+        let stamps = self.payload.rows().flat_map(Row::stamps);
+        stamps.filter(|s| s.device == device).map(|s| s.hlc).max()
     }
 
     /// `None` when there is nothing to send.
@@ -142,7 +173,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::wire::{FORMAT, Field, Row, Value};
+    use crate::wire::{FORMAT, Field, Value};
 
     const SCHEMA: u32 = 11;
 
@@ -200,7 +231,7 @@ mod tests {
     fn fill(mut f: Filling, groups: &[(Vec<Stamp>, usize)]) -> Result<Option<Batch>, SyncError> {
         let mut is_open = true;
         for (stamps, size) in groups {
-            is_open = is_open && f.add("g", group(stamps, *size), stamps)?;
+            is_open = is_open && f.add("g", vec![group(stamps, *size)], Vec::new(), stamps)?;
             if !is_open {
                 f.leave(stamps.len(), stamps);
             }
@@ -212,6 +243,25 @@ mod tests {
     }
     fn run(device: &str, hlcs: std::ops::Range<u64>) -> Vec<Stamp> {
         hlcs.map(|hlc| stamp(hlc, device)).collect()
+    }
+
+    /// The friends a group names go in the catalogue, once, and only with a group that fits.
+    #[test]
+    fn what_a_group_names_goes_once_and_with_it() {
+        let named = |id: &str| Row {
+            table: "external_participant".into(),
+            id: id.into(),
+            fields: BTreeMap::new(),
+        };
+        let mut f = filling(2);
+        for (hlc, friend, fits) in [(1, "f1", true), (2, "f1", true), (3, "f2", false)] {
+            let lacks = [stamp(hlc, "a")];
+            let added = f.add("g", vec![group(&lacks, 1)], vec![named(friend)], &lacks);
+            assert_eq!(added, Ok(fits));
+        }
+        let sent = read(&f.finish().unwrap().unwrap());
+        let ids: Vec<&str> = sent.catalogue.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["f1"]);
     }
 
     #[test]
@@ -293,6 +343,52 @@ mod tests {
         assert_eq!((read(&batch).groups.len(), batch.remaining), (2, 2));
     }
 
+    /// The first ones go in whatever `max_rows` says, and never without each other.
+    #[test]
+    fn groups_that_go_together_go_in_whole_or_not_at_all() {
+        let (one, two) = (run("a", 1..4), run("a", 4..6));
+        let both = || vec![group(&one, 1), group(&two, 1)];
+        let lacks = run("a", 1..6);
+        let mut f = filling(1);
+        assert_eq!(f.add("g", both(), vec![], &lacks), Ok(true));
+        assert_eq!(read(&f.finish().unwrap().unwrap()).groups.len(), 2);
+
+        let mut f = filling(5);
+        let before = run("b", 1..2);
+        assert_eq!(
+            f.add("f", vec![group(&before, 1)], vec![], &before),
+            Ok(true)
+        );
+        assert_eq!(f.add("g", both(), vec![], &lacks), Ok(false));
+        f.leave(5, &lacks);
+        let batch = f.finish().unwrap().unwrap();
+        assert_eq!((read(&batch).groups.len(), batch.remaining), (1, 5));
+
+        let large = vec![
+            group(&run("a", 1..1_000), 1),
+            group(&run("a", 1_000..1_002), 1),
+        ];
+        let refused = filling(MAX_BATCH_ROWS).add("g", large, vec![], &lacks);
+        assert!(matches!(refused, Err(SyncError::TooLarge { id, .. }) if id == "g"));
+    }
+
+    /// To the last byte, with the comma between them.
+    #[test]
+    fn groups_that_go_together_count_every_byte() {
+        let with = |size: usize| {
+            let (one, two) = ([stamp(1, "a")], [stamp(2, "a")]);
+            let mut f = filling(MAX_BATCH_ROWS);
+            let both = vec![group(&one, 0), group(&two, size)];
+            f.add("g", both, vec![], &[one, two].concat())?;
+            f.finish()
+        };
+        let around = with(0).unwrap().unwrap().bytes.len();
+        let batch = with(MAX_BATCH_BYTES - around).unwrap().unwrap();
+        assert_eq!(batch.bytes.len(), MAX_BATCH_BYTES);
+        let refused = with(MAX_BATCH_BYTES - around + 1);
+        assert!(matches!(refused, Err(SyncError::TooLarge { .. })));
+    }
+
     #[test]
     fn a_group_with_too_many_rows_is_named() {
         let groups = [(run("a", 1..1_002), 0)];
@@ -347,6 +443,21 @@ mod tests {
         assert_eq!(read(&batch).to, position(&[("a", 1), ("b", 2)]));
         let batch = fill(filling(9), &groups).unwrap().unwrap();
         assert_eq!(read(&batch).to, position(&[("a", 9), ("b", 2)]));
+    }
+
+    #[test]
+    fn the_last_change_in_the_rows_counts_also_where_the_batch_doesnt_reach_it() {
+        let mut f = filling(1);
+        assert_eq!(f.last_of("a"), None);
+        let first = [stamp(1, "a"), stamp(9, "a"), stamp(12, "b")];
+        assert_eq!(f.add("g", vec![group(&first, 1)], vec![], &first), Ok(true));
+        let left = [stamp(5, "a")];
+        assert_eq!(f.add("h", vec![group(&left, 1)], vec![], &left), Ok(false));
+        f.leave(1, &left);
+        assert_eq!(f.last_of("a"), Some(Hlc::from_u64(9)));
+        assert_eq!(f.last_of("c"), None);
+        let batch = f.finish().unwrap().unwrap();
+        assert_eq!(read(&batch).to, position(&[("a", 1), ("b", 12)]));
     }
 
     proptest! {

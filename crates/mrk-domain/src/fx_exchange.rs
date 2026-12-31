@@ -67,12 +67,12 @@ impl FxExchange {
     }
 }
 
-/// The (from, to) account legs of a stored FX exchange: exactly two account legs, the
-/// negative one first, two FX legs and nothing else.
+/// The (from, to) account legs of a stored FX exchange: exactly two account legs, one of
+/// them perhaps hidden, the negative one first, two FX legs and nothing else.
 pub fn fx_exchange_legs(legs: &[StoredLeg]) -> Result<(&StoredLeg, &StoredLeg), DomainError> {
     let accounts: Vec<&StoredLeg> = legs
         .iter()
-        .filter(|l| matches!(l.posting.leg, Leg::Account(_)))
+        .filter(|l| matches!(l.posting.leg, Leg::Account(_) | Leg::Hidden))
         .collect();
     let fx = legs
         .iter()

@@ -88,7 +88,8 @@ pub(crate) struct Categorized {
     pub(crate) category_leg: PostingRow,
     /// Any of its parts is, which locks it whole (as `tx_update` does).
     is_reconciled: bool,
-    /// Part of it is on an account this Mac doesn't have.
+    /// Part of it is on an account this Mac doesn't have, or whose entries only its owner changes
+    /// but for their words: a rule leaves both alone.
     has_hidden_part: bool,
     vis: Visibility,
 }
@@ -284,6 +285,12 @@ impl App {
                 legs.entry(p.entry_id.clone()).or_default().push(p);
             }
         }
+        let mut closed = BTreeSet::new();
+        for account in accounts.values() {
+            if self.is_closed_to_me(account)? {
+                closed.insert(account.id.as_str());
+            }
+        }
         let mut categorized = Vec::new();
         for entry in entries {
             let legs = legs.remove(&entry.id).unwrap_or_default();
@@ -298,7 +305,10 @@ impl App {
             };
             categorized.push(Categorized {
                 is_reconciled: legs.iter().any(|p| p.status.as_deref() == Some(RECONCILED)),
-                has_hidden_part: legs.iter().any(|p| p.leg == "hidden"),
+                has_hidden_part: legs.iter().any(|p| {
+                    let account = p.account_id.as_deref();
+                    p.leg == "hidden" || account.is_some_and(|a| closed.contains(a))
+                }),
                 vis: legs
                     .iter()
                     .filter_map(|p| accounts.get(p.account_id.as_deref()?))
