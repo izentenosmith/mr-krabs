@@ -34,6 +34,19 @@ pub struct ImportPayment {
     pub hlc: i64,
 }
 
+/// One field of what a workbook's import did to an account's opening balance.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OpeningChangeRow {
+    pub batch_id: String,
+    pub account_id: String,
+    pub field: String,
+    pub old_json: String,
+    pub new_json: String,
+    /// The stamps of the import's record: its first, and that of its undo.
+    pub recorded_hlc: i64,
+    pub undone_hlc: Option<i64>,
+}
+
 impl Store {
     /// The stamp of an import's record, once it was committed: what came later has a larger one.
     pub fn import_stamp(&self, batch_id: &str) -> Result<Option<i64>> {
@@ -59,6 +72,34 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// What the imports of this Mac did to the opening balances of these accounts, those undone
+    /// since too (X-510): by account and import, each one's fields in order.
+    pub fn opening_changes_of(&self, account_ids: &[String]) -> Result<Vec<OpeningChangeRow>> {
+        self.rows_by_ids(
+            "SELECT c.batch_id, c.entity_id, c.field, c.old_json, c.new_json, \
+                    (SELECT min(l.hlc) FROM change_log l \
+                     WHERE l.entity = 'import_batch' AND l.entity_id = c.batch_id), \
+                    CASE b.status WHEN 'reverted' THEN x.committed_hlc END \
+             FROM import_change c JOIN import_batch b ON b.id = c.batch_id \
+             JOIN import_batch_local x ON x.batch_id = b.id \
+             WHERE c.entity = 'account' AND c.entity_id IN ({ids}) \
+               AND b.status IN ('committed', 'reverted') \
+             ORDER BY c.entity_id, c.batch_id, c.seq",
+            account_ids,
+            |r| {
+                Ok(OpeningChangeRow {
+                    batch_id: r.get(0)?,
+                    account_id: r.get(1)?,
+                    field: r.get(2)?,
+                    old_json: r.get(3)?,
+                    new_json: r.get(4)?,
+                    recorded_hlc: r.get(5)?,
+                    undone_hlc: r.get(6)?,
+                })
+            },
+        )
     }
 
     /// The live transactions an import created, by id (`ix_entry_batch`).

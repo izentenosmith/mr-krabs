@@ -157,7 +157,7 @@ impl Places {
 
 impl App {
     /// Of a review. Once a workbook is recorded its rows no longer say their label nor their month,
-    /// so this gives every one of them the default account.
+    /// but each says its own account.
     pub(crate) fn places(&self, batch: &ImportBatchRow) -> Result<Places, ApiError> {
         if batch.workbook_year.is_none() {
             return Ok(Places {
