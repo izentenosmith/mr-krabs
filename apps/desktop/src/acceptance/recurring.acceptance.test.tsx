@@ -20,6 +20,7 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
+import { setField } from "@/test/setField";
 
 import { account, renderApp, testQueryClient, withHousehold } from "./harness";
 
@@ -163,7 +164,7 @@ const candidate: TxRowDto = {
   categoryName: "Servicios básicos",
   counterAccountId: null,
   counterAccountName: null,
-  amount: money("-$58.200"),
+  amount: money("−$58.200"),
   status: "cleared",
   installments: null,
   payerMemberId: null,
@@ -284,9 +285,8 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
     const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
     fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Agua" } });
-    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    await waitFor(() => setField(within(dialog).getByLabelText("Categoría"), "cat-util"));
     fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
-    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
     fireEvent.change(within(dialog).getByLabelText("Día"), { target: { value: "-1" } });
     fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-31" } });
     fireEvent.click(within(dialog).getByLabelText("Aproximado"));
@@ -342,7 +342,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     fireEvent.click(within(card).getAllByRole("button", { name: /^Registrar / })[1]!);
     const dialog = await screen.findByRole("dialog", { name: "Registrar Luz · 12 dic" });
     expect(within(dialog).getByLabelText("Monto")).toHaveValue("");
-    const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200");
+    const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · −$58.200");
     fireEvent.click(pick);
     expect(within(dialog).queryByLabelText("Monto")).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
@@ -357,7 +357,7 @@ describe("REQ-52 step 1: create a rule, post an occurrence from since last run",
     await page();
     fireEvent.click((await within(sinceCard()).findAllByRole("button", { name: /^Registrar / }))[1]!);
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · −$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
     expect(await within(dialog).findByText("Ese movimiento ya está vinculado. Elige otro.")).toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Registrar" })).toBeInTheDocument());
@@ -471,14 +471,13 @@ describe("editor details (AC3, AC4)", () => {
     await within(rulesCard()).findByRole("button", { name: "Editar Arriendo" });
     fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
     const dialog = await screen.findByRole("dialog");
-    await within(dialog).findByRole("option", { name: "Vivienda" });
-    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-house" } });
+    await waitFor(() => setField(within(dialog).getByLabelText("Categoría"), "cat-house"));
     fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "subscription" } });
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("cat-house");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Vivienda");
     fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "transfer" } });
     expect(within(dialog).getByLabelText("Desde")).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "income" } });
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Elige una opción");
 
     fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "transfer" } });
     fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Ahorro" } });
@@ -654,7 +653,7 @@ describe("Resumen 'Próximos' (AC10)", () => {
   });
 
   it.each(["Visa Banco — pago", "Refrigerador 3 de 6"])("%s lands focus on the card page's title (R13)", async (name) => {
-    const visa = account("card-1", "Visa Banco", "credit_card", "-$500.000");
+    const visa = account("card-1", "Visa Banco", "credit_card", "−$500.000");
     api.account.list.mockResolvedValue([checking, visa]);
     api.account.get.mockResolvedValue({ account: visa.account, balance: visa.balance, openingBalance: null });
     api.card.summary.mockRejectedValue(NA());
@@ -716,7 +715,7 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
     await page();
     const dialog = await openPost();
-    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · −$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
     // DEC-127: notCandidate reads as its own copy, not the generic VALIDATION one.
     expect(
@@ -733,7 +732,7 @@ describe("Iteration 2 remediation (ledger slices)", () => {
     api.recurring.link.mockRejectedValueOnce(new ApiError("VALIDATION", "nc", { entryId: "errors.field.notCandidate" }));
     await page();
     const dialog = await openPost();
-    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · −$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
     expect(
       await within(dialog).findByText(
@@ -946,7 +945,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     renderApp("/recurring", qc);
     await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     const dialog = await openPost(1);
-    const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200");
+    const pick = await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · −$58.200");
     fireEvent.click(pick);
     await act(() => qc.invalidateQueries({ queryKey: ["recurring", "candidates"] }));
     expect(await within(dialog).findByText("Ese movimiento ya no está disponible.")).toBeInTheDocument();
@@ -964,7 +963,7 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     expect(
       await within(dialog).findByText("Primero registra u omite la fecha pendiente más antigua de esta regla"),
     ).toBeInTheDocument();
-    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · −$58.200"));
     api.recurring.candidates.mockResolvedValue([]);
     await act(() => qc.invalidateQueries({ queryKey: ["recurring", "candidates"] }));
     expect(await within(dialog).findByText("Ese movimiento ya no está disponible.")).toBeInTheDocument();
@@ -978,14 +977,14 @@ describe("F7: criteria sub-clauses (AC2–AC10)", () => {
     renderApp("/recurring", qc);
     await screen.findByRole("heading", { level: 1, name: "Recurrentes" });
     const dialog = await openPost(1);
-    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · -$58.200"));
+    fireEvent.click(await within(dialog).findByLabelText("13 nov · ENEL PAGO EN LINEA · −$58.200"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Vincular" }));
     expect(
       await within(dialog).findByText(
         "Ese movimiento no coincide con la cuenta, la categoría o las fechas de la regla; elige otro",
       ),
     ).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByLabelText("14 nov · ENEL OTRO · -$58.200"));
+    fireEvent.click(within(dialog).getByLabelText("14 nov · ENEL OTRO · −$58.200"));
     api.recurring.candidates.mockResolvedValue([candidate]);
     await act(() => qc.invalidateQueries({ queryKey: ["recurring", "candidates"] }));
     expect(await within(dialog).findByText("Ese movimiento ya no está disponible.")).toBeInTheDocument();
@@ -1268,9 +1267,8 @@ describe("Iteration 2 minors", () => {
     fireEvent.click(opener);
     const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
     fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Agua" } });
-    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    await waitFor(() => setField(within(dialog).getByLabelText("Categoría"), "cat-util"));
     fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
-    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
     fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
     api.recurring.list.mockRejectedValue(new ApiError("INTERNAL", "x"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
@@ -1348,9 +1346,8 @@ describe("Iteration 2 minors", () => {
       accountsArrive();
       treesArrive();
     });
-    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Servicios básicos"));
     await waitFor(() => expect(within(dialog).getByLabelText("Cuenta")).toHaveValue("acc-1"));
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("cat-util");
   });
 
   it("F18: saving an edit of a rule in the middle of the list focuses that rule's name, by its id", async () => {
@@ -1536,9 +1533,8 @@ describe("Iteration 2 minors", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Nueva regla" }));
       const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
       fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Última" } });
-      await within(dialog).findByRole("option", { name: "Servicios básicos" });
+      await waitFor(() => setField(within(dialog).getByLabelText("Categoría"), "cat-util"));
       fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
-      fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
       fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-31" } });
       fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
       fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
@@ -1558,9 +1554,8 @@ describe("fix/recurring-focus: D2, focus rests on the opener once a dialog close
     fireEvent.click(opener);
     const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
     fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Agua" } });
-    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    await waitFor(() => setField(within(dialog).getByLabelText("Categoría"), "cat-util"));
     fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "acc-1" } });
-    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-util" } });
     fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-28" } });
     fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "18.500" } });
     holdRules();
@@ -1766,7 +1761,7 @@ describe("fix/recurring-focus: D1, a write in flight keeps focus on what sent it
     await page();
     fireEvent.click(await within(rulesCard()).findByRole("button", { name: "Editar Luz" }));
     const dialog = await screen.findByRole("dialog", { name: "Editar regla" });
-    await within(dialog).findByRole("option", { name: "Servicios básicos" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Servicios básicos"));
     api.recurring.upsert.mockImplementation(() => new Promise(() => {}));
     const save = within(dialog).getByRole("button", { name: "Guardar" });
     save.focus();

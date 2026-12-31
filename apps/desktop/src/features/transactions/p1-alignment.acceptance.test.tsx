@@ -11,6 +11,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { expectNoAxeViolations } from "@/test/axe";
 import { stubCut } from "@/test/cutText";
 import { percent } from "@/test/percent";
+import { setField } from "@/test/setField";
 
 import { TransactionsPage, type TransactionsPageProps } from "./TransactionsPage";
 
@@ -100,8 +101,8 @@ type Scope = ReturnType<typeof within>;
 const button = (name: string, d: Scope = screen as unknown as Scope) => d.getByRole("button", { name });
 const row = (name: RegExp) => screen.findByRole("row", { name });
 const fill = (d: Scope, label: string, value: string) => {
-  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select"))!;
-  fireEvent.change(el, { target: { value } });
+  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, [role=combobox]"))!;
+  setField(el, value);
 };
 const pressable = async () => {
   await screen.findByRole("table");

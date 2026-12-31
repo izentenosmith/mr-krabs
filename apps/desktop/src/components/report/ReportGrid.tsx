@@ -83,6 +83,8 @@ export interface ReportGridProps<R> {
   /** An in-cell edit is open: the grid handles no keys and doesn't move focus. */
   editing?: boolean;
   busy?: boolean;
+  /** As it is mounted, scrolls sideways so the `current` column is the last whole one (calendar.md). */
+  startAtCurrent?: boolean;
   className?: string;
 }
 
@@ -129,6 +131,7 @@ export function ReportGrid<R>({
   onCellActivate,
   editing = false,
   busy = false,
+  startAtCurrent = false,
   className,
   handleRef,
 }: ReportGridProps<R>) {
@@ -327,6 +330,15 @@ export function ReportGrid<R>({
     const end = region?.querySelector("[data-end-column]")?.getBoundingClientRect().width ?? 0;
     if (region) region.style.scrollPaddingRight = `${Math.ceil(end)}px`;
   });
+  // Once: a refetch or a new day keeps the position the user has.
+  useLayoutEffect(() => {
+    const region = scrollRef.current;
+    const current = region?.querySelector('[aria-current="date"]')?.getBoundingClientRect();
+    if (!startAtCurrent || !region || !current) return;
+    const end = region.querySelector("[data-end-column]")?.getBoundingClientRect().width ?? 0;
+    const hidden = current.right - (region.getBoundingClientRect().left + region.clientLeft + region.clientWidth - end);
+    if (hidden > 0) region.scrollLeft = Math.ceil(hidden);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- as it is mounted
 
   // The grid's own scroll region (DEC-48): it fills the rest of a grid page and scrolls inside.
   return (

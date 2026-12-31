@@ -17,6 +17,7 @@ import { Section } from "@/features/recurring/Section";
 import { TransactionsTable } from "@/features/transactions/TransactionsTable";
 import { TxDialog } from "@/features/transactions/TxDialog";
 import { useRuleOffer } from "@/features/transactions/useRuleOffer";
+import { setField } from "@/test/setField";
 import type { TxRowDto } from "@mr-krabs/api-client";
 
 import { account, detail } from "./harness";
@@ -294,7 +295,8 @@ it("En cuotas: Cuotas' error shows under both fields, still named by Cuotas (15)
   expect(shown).not.toContain(message); // the first field refused is another
   // Once Cuotas is the first one refused, its message comes into view with it.
   for (const [name, value] of [["Tarjeta", "k1"], ["Categoría", "c1"], ["Precio", "600.000"]] as const)
-    fireEvent.change(d.getByLabelText(name, { selector: "input, select" }), { target: { value } });
+    setField(d.getByLabelText(name, { selector: "input, select, [role=combobox]" }), value);
+  await waitFor(() => expect(d.getByLabelText("Categoría")).toHaveFocus());
   shown.length = 0;
   fireEvent.click(d.getByRole("button", { name: "Guardar" }));
   await waitFor(() => expect(shown).toContain(document.getElementById("tx-count-error")));

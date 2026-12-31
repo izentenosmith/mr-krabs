@@ -15,6 +15,8 @@ export interface SearchSelectOption {
   label: string;
   /** The heading it is listed under; options of one group come together. */
   group?: string;
+  /** What tells two groups with the same heading apart; else the heading does. */
+  groupId?: string;
 }
 
 export interface SearchSelectProps
@@ -66,7 +68,14 @@ export function SearchSelect({
       {o.label}
     </CommandItem>
   );
-  const groups = [...new Set(options.flatMap((o) => o.group ?? []))];
+  const groups = new Map<string, { heading: string; items: SearchSelectOption[] }>();
+  for (const o of options) {
+    if (o.group === undefined) continue;
+    const key = o.groupId ?? o.group;
+    const group = groups.get(key);
+    if (group) group.items.push(o);
+    else groups.set(key, { heading: o.group, items: [o] });
+  }
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -91,9 +100,10 @@ export function SearchSelect({
           </div>
           <CommandList {...named} label={label}>
             {options.filter((o) => o.group === undefined).map(item)}
-            {groups.map((group) => (
-              <CommandGroup key={group} heading={group}>
-                {options.filter((o) => o.group === group).map(item)}
+            {[...groups].map(([key, { heading, items }]) => (
+              // cmdk takes its value from the heading, which two groups may share.
+              <CommandGroup key={key} value={key} heading={heading}>
+                {items.map(item)}
               </CommandGroup>
             ))}
           </CommandList>

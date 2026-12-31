@@ -57,12 +57,12 @@ it("C2: the sentence covers every condition and result, in both languages", asyn
   ];
   await openRules();
   expect(await rowOf("Todo")).toHaveTextContent(
-    "Descripción es una de «LUZ», «GAS», cuenta Visa Hogar, cuenta es una de Visa Hogar, Cuenta propia, fecha del 1 nov 2026 al 30 nov 2026 y monto de $5.000 a $20.000 → Salud, nota «Y», estado Pendiente",
+    "Descripción es una de «LUZ», «GAS», cuenta Visa Hogar, cuenta es una de Visa Hogar, Cuenta propia, fecha del 1 nov al 30 nov y monto de $5.000 a $20.000 → Salud, nota «Y», estado Pendiente",
   );
-  expect(await rowOf("Exacta")).toHaveTextContent("Monto $9.990, fecha 5 nov 2026 y descripción empieza con «PAGO» → Supermercado");
+  expect(await rowOf("Exacta")).toHaveTextContent("Monto $9.990, fecha 5 nov y descripción empieza con «PAGO» → Supermercado");
   await act(() => i18n.changeLanguage("en"));
   expect(await rowOf("Todo")).toHaveTextContent(
-    "Description is one of “LUZ”, “GAS”, account Visa Hogar, account is one of Visa Hogar, Cuenta propia, date from Nov 1, 2026 to Nov 30, 2026 and amount from $5.000 to $20.000 → Salud, note “Y”, status Pending",
+    "Description is one of “LUZ”, “GAS”, account Visa Hogar, account is one of Visa Hogar, Cuenta propia, date from Nov 1 to Nov 30 and amount from $5.000 to $20.000 → Salud, note “Y”, status Pending",
   );
 });
 

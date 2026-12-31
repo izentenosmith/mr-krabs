@@ -3,6 +3,7 @@ import { ApiError, type AccountDto } from "@mr-krabs/api-client";
 
 import { categoryOptions } from "./categoryOptions";
 import { TxDialog, type TxDialogProps } from "./TxDialog";
+import { setField } from "@/test/setField";
 
 const account: AccountDto = {
   id: "a1",
@@ -43,9 +44,9 @@ describe("TxDialog", () => {
   it("switching expense → income clears a category the income list doesn't have (F15)", async () => {
     const { d, onSubmit } = renderDialog();
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Categoría"), "c1");
     fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
-    expect(d.getByLabelText("Categoría")).toHaveValue("");
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Elige una opción");
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await d.findByText("Este campo es obligatorio")).toBeInTheDocument();
@@ -96,7 +97,7 @@ describe("TxDialog", () => {
       .mockRejectedValue(new ApiError("VALIDATION", "dev", { recurringLink: "errors.field.notTemplate" }));
     const { d } = renderDialog({ onSubmit });
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Categoría"), "c1");
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await d.findByRole("alert")).toHaveTextContent(
@@ -108,7 +109,7 @@ describe("TxDialog", () => {
     const onSubmit = vi.fn().mockRejectedValue(new ApiError("VALIDATION", "dev", { amount: "tx.title" }));
     const { d } = renderDialog({ onSubmit });
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Categoría"), "c1");
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await d.findByText("Revisa este campo")).toBeInTheDocument();
@@ -119,7 +120,7 @@ describe("TxDialog", () => {
     const onSubmit = vi.fn().mockRejectedValue(new ApiError("NOT_IMPLEMENTED", "tx_create"));
     const { d } = renderDialog({ onSubmit });
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Categoría"), "c1");
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     const status = await d.findByRole("status");
@@ -131,7 +132,7 @@ describe("TxDialog", () => {
   it("a whitespace-only amount is blocked as required (F24)", async () => {
     const { d, onSubmit } = renderDialog();
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Categoría"), "c1");
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "   " } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(d.getByLabelText("Monto")).toHaveAttribute("aria-invalid", "true"));
@@ -141,10 +142,10 @@ describe("TxDialog", () => {
   it("switching to transfer and back keeps the original type's category (F41)", () => {
     const { d } = renderDialog();
     fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c2" } });
+    setField(d.getByLabelText("Categoría"), "c2");
     fireEvent.click(d.getByRole("radio", { name: "Transferencia" }));
     fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
-    expect(d.getByLabelText("Categoría")).toHaveValue("c2");
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Sueldo");
   });
 
   it("CURRENCY_MISMATCH whose field key has no copy also shows the code's own copy (X-13)", async () => {
@@ -153,7 +154,7 @@ describe("TxDialog", () => {
       .mockRejectedValue(new ApiError("CURRENCY_MISMATCH", "dev", { "amount.amount": "errors.currencyMismatch" }));
     const { d } = renderDialog({ onSubmit });
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Categoría"), "c1");
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await d.findByRole("alert")).toHaveTextContent("La moneda no coincide con la de la cuenta.");
@@ -186,7 +187,7 @@ describe("TxDialog", () => {
         isSettlement: false,
       },
     });
-    expect(d.getByLabelText("Categoría")).toHaveValue("");
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Elige una opción");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await d.findByText("Este campo es obligatorio")).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
@@ -198,7 +199,7 @@ describe("TxDialog", () => {
       .mockRejectedValue(new ApiError("CURRENCY_MISMATCH", "dev", { "amount.amount": "errors.field.currencyMismatch" }));
     const { d } = renderDialog({ onSubmit });
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Categoría"), "c1");
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await d.findByText("No coincide con la moneda de la cuenta")).toBeInTheDocument();
@@ -234,8 +235,7 @@ describe("TxDialog", () => {
       categories: { expense: undefined, income: [{ id: "c2", name: "Sueldo" }] },
       initial: editExpense("c1"),
     });
-    expect(d.getByLabelText("Categoría")).toHaveValue("c1");
-    expect(d.getByRole("option", { name: "Categoría actual" })).toBeInTheDocument();
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Categoría actual");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "c1" })));
   });
@@ -252,14 +252,14 @@ describe("TxDialog preset (calendar quick-add, calendar.md)", () => {
     const { d } = renderDialog({ preset: { date: "2026-11-12", kind: "income", categoryId: "c2" } });
     expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-12");
     expect(d.getByRole("radio", { name: "Ingreso" })).toBeChecked();
-    expect(d.getByLabelText("Categoría")).toHaveValue("c2");
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Sueldo");
   });
 
   it("drops a preset category the kind's list doesn't offer (an archived row passes none)", () => {
     const { d } = renderDialog({ preset: { date: "2026-11-03", kind: "expense", categoryId: "gone" } });
     expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-03");
     expect(d.getByRole("radio", { name: "Gasto" })).toBeChecked();
-    expect(d.getByLabelText("Categoría")).toHaveValue("");
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Elige una opción");
   });
 
   it("a date-only preset keeps the expense default", () => {
@@ -288,7 +288,7 @@ describe("M1 follow-ups in the dialog (X-14)", () => {
     const select = d.getByLabelText("Categoría");
     expect(select).toHaveAttribute("aria-invalid", "true");
     expect(d.getByText("Está archivada; elige otra opción")).toBeInTheDocument();
-    fireEvent.change(select, { target: { value: "c1" } });
+    setField(select, "c1");
     expect(d.queryByText("Está archivada; elige otra opción")).toBeNull();
     expect(select).not.toHaveAttribute("aria-invalid", "true");
   });
@@ -311,10 +311,9 @@ describe("M1 follow-ups in the dialog (X-14)", () => {
     };
     const { rerender } = render(<TxDialog {...props} categories={{ expense: undefined, income: undefined }} />);
     const d = within(screen.getByRole("dialog"));
-    expect(d.getByLabelText("Categoría")).toHaveValue("c1"); // "Categoría actual"
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Categoría actual");
     rerender(<TxDialog {...props} categories={{ expense: [{ id: "c1", name: "Supermercado" }], income: [] }} />);
-    expect(d.getByLabelText("Categoría")).toHaveValue("c1");
-    expect(d.getByRole("option", { name: "Supermercado" })).toHaveProperty("selected", true);
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Supermercado");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ categoryId: "c1" })));
   });
@@ -334,7 +333,7 @@ describe("M1 follow-ups in the dialog (X-14)", () => {
     const onOpenChange = vi.fn();
     const { d } = renderDialog({ onSubmit, onOpenChange });
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Categoría"), "c1");
     fireEvent.change(d.getByLabelText("Monto"), { target: { value: "1" } });
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
@@ -369,9 +368,10 @@ describe("root groups are pickable (DEC-55)", () => {
       } as never,
     });
     expect(d.queryByText("Está archivada; elige otra opción")).toBeNull();
-    expect(d.getByLabelText("Categoría")).toHaveValue("g1");
-    // The group is the first option inside its own optgroup.
-    const group = d.getByRole("group", { name: "Comida" });
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Comida");
+    // The group is the first option under its own heading.
+    fireEvent.click(d.getByLabelText("Categoría"));
+    const group = screen.getByRole("group", { name: "Comida" });
     expect(within(group).getAllByRole("option").map((o) => o.textContent)).toEqual(["Comida", "Supermercado"]);
   });
 });

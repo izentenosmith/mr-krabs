@@ -5,6 +5,7 @@ import { ApiError, type RuleInput, type TxDetailDto } from "@mr-krabs/api-client
 import { renderApp } from "./harness";
 import { api, resetApi, txDetail } from "./m5-rules-fixtures";
 import { condition, dialogGone, save, type } from "./m5-rules-screen";
+import { setField } from "@/test/setField";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -19,7 +20,7 @@ async function edit(change: { categoryId?: string; memo?: string }, detail: TxDe
   api.tx.update.mockImplementation((_id: string, input: { categoryId: string }) => Promise.resolve({ ...detail, categoryId: input.categoryId }));
   fireEvent.click(await screen.findByRole("row", { name: /COMPRA 1234 LIDER/ }));
   const d = within(await screen.findByRole("dialog"));
-  if (change.categoryId) type(d.getByLabelText("Categoría"), change.categoryId);
+  if (change.categoryId) setField(d.getByLabelText("Categoría"), change.categoryId);
   if (change.memo) type(d.getByLabelText("Nota"), change.memo);
   save(d);
   await dialogGone();
@@ -101,7 +102,7 @@ describe("C18: no offer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Nuevo" }));
     const d = within(await screen.findByRole("dialog"));
     type(d.getByLabelText("Cuenta"), "a-home");
-    type(d.getByLabelText("Categoría"), "c-food");
+    setField(d.getByLabelText("Categoría"), "c-food");
     type(d.getByLabelText("Monto"), "1.000");
     save(d);
     await waitFor(() => expect(api.tx.create).toHaveBeenCalled());

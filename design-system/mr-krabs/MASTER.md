@@ -93,7 +93,7 @@ enforces it.
 | Out-of-range bill | `warning` + alert icon + "Fuera de rango" |
 | Report grids and tiles (M2) | `foreground` for every plain amount, `display` as received (state cells keep their state color: `VarianceCell`, "déficit"): the row's section or the tile's caption names the kind, so income is not `success` there. A credit (a negative actual in an expense category, or a negative expense total; never a Planificado or Diferencia cell) adds a visible `text-xs text-muted-foreground` "crédito" (`pages/budget.md`). |
 
-**One minus sign** *(not built)*: every negative number on screen, money or percentage, leads with `−` (U+2212), before the currency
+**One minus sign**: every negative number on screen, money or percentage, leads with `−` (U+2212), before the currency
 symbol: `−$45.990`, `−US$12,50`, `−12,8 %`. Rust writes it; the UI never adds, changes or removes a
 sign to fix one. A field that takes an amount accepts both `−` and `-`, so a copied amount can be pasted.
 
@@ -419,7 +419,7 @@ Lists over 50 rows are virtualized (NFR-05).
   the macOS popup menu is the native feel (§1.4). Searchable or
   long lists use `SearchSelect` (a `Popover` with a `Command` inside). Its popover is named by the
   field's label, and "Sin resultados" is announced outside the list.
-  A category is always chosen with `SearchSelect`, on every page *(not built)*. Accounts, members, currencies and other
+  A category is always chosen with `SearchSelect`, on every page. Accounts, members, currencies and other
   short lists stay native.
 - `MoneyInput`: text input, `inputMode="decimal"`, right-aligned `tabular-nums`, the currency
   as text names it ("CLP"; "UF", never "CLF") as a `muted-foreground` suffix. Text goes to Rust as typed.
@@ -549,7 +549,7 @@ the app's dark mode is `prefers-color-scheme`). Tailwind utilities are `fill-cha
 - Every text a person reads or hears, `aria-label` and the like included, comes from the i18n catalogues, in es-CL and en. Lint rejects hard-coded text.
 - Counts are grouped for the active language (1.234 in es-CL, 1,234 in en): write `{{count, number}}`, never a bare `{{count}}`. Money arrives formatted from Rust.
 - Calculated percentages always show one decimal, written for the active language: 12,5 % in es-CL (no-break space before the sign), 12.5% in en (no space). Rust sends both texts and the UI picks one.
-- **Dates** *(not built)* are written in words, in the active language, from the i18n catalogue. An ISO date
+- **Dates** are written in words, in the active language, from the i18n catalogue. An ISO date
   (`2026-12-28`) is never shown.
 
   | Where | es-CL | en |

@@ -20,7 +20,7 @@ function joinAnd(t: TFunction, parts: string[]) {
 
 function useSentence(names: RuleNames) {
   const { t, i18n } = useTranslation();
-  const { dayShortYear } = usePeriodNames();
+  const { date } = usePeriodNames();
   const list = (parts: string[]) => parts.join(t("rules.listSeparator"));
   const named = (n: Named) => (n.archived ? n.name + ARCHIVED : n.name);
   const condition = (c: RuleConditionDto): string => {
@@ -39,8 +39,8 @@ function useSentence(names: RuleNames) {
         return t("rules.sentence.accountOneOf", { accounts: list(c.accountIds.map((id) => named(names.account(id)))) });
       case "date":
         return c.from === c.to
-          ? t("rules.sentence.date", { date: dayShortYear(c.from) })
-          : t("rules.sentence.dateBetween", { from: dayShortYear(c.from), to: dayShortYear(c.to) });
+          ? t("rules.sentence.date", { date: date(c.from) })
+          : t("rules.sentence.dateBetween", { from: date(c.from), to: date(c.to) });
     }
   };
   const result = (a: RuleActionDto): string => {

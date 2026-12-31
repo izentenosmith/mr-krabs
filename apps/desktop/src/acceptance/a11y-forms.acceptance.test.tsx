@@ -147,8 +147,8 @@ describe("F12, F19 · tables and rows", () => {
     expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "3");
     const named = [...document.querySelectorAll("tr[data-row-id]")];
     expect(named[0]).toHaveAttribute("aria-labelledby");
-    expect(named[0]).toHaveAccessibleName("2026-12-30 Pan Supermercado Cuenta Prueba −$1.000");
-    expect(named[1]).toHaveAccessibleName("2026-12-29 Ahorro Transferencia con Fondo Cuenta Prueba $5.000");
+    expect(named[0]).toHaveAccessibleName("30 dic Pan Supermercado Cuenta Prueba −$1.000");
+    expect(named[1]).toHaveAccessibleName("29 dic Ahorro Transferencia con Fondo Cuenta Prueba $5.000");
   });
 
   it("Recurrentes and Tasas: their tables have names", () => {

@@ -128,7 +128,7 @@ export function PostDialog({
       <DialogContent saving={busy} showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>
-            {t("recurring.postDialog.title", { name: occurrence.ruleName, date: names.dayShort(occurrence.date) })}
+            {t("recurring.postDialog.title", { name: occurrence.ruleName, date: names.date(occurrence.date) })}
           </DialogTitle>
         </DialogHeader>
         <form ref={form} onSubmit={(e) => void submit(e)} noValidate className="flex min-h-0 flex-col gap-4">
@@ -145,7 +145,7 @@ export function PostDialog({
                 {[{ id: NEW, label: t("recurring.postDialog.postNew") }, ...items.map((c) => ({
                   id: c.id,
                   label: t("recurring.postDialog.candidate", {
-                    date: names.dayShort(c.date),
+                    date: names.date(c.date),
                     description: c.description,
                     amount: c.amount.display,
                   }),

@@ -37,7 +37,7 @@ it("C19: lists each change ticked, with what is left out, and sends the ticked i
   expect(await d.findByText("3 movimientos cambiarían:")).toBeInTheDocument();
   expect(api.rule.applyPreview).toHaveBeenCalledWith({ ruleId: "r-1" });
   const [first, second] = d.getAllByRole("listitem");
-  expect(first).toHaveTextContent(/12 nov 2026.*FARMACIA SUR.*−\$12\.500.*Salud → Farmacia/);
+  expect(first).toHaveTextContent(/12 nov.*FARMACIA SUR.*−\$12\.500.*Salud → Farmacia/);
   expect(second).toHaveTextContent(/Nota: vieja → nueva.*Estado: Pendiente → Liquidado/);
   expect(d.getByText("2 conciliados no se tocan.")).toBeInTheDocument();
   expect(d.getByText("1 compra en cuotas no se puede cambiar.")).toBeInTheDocument();

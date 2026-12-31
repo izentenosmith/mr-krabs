@@ -352,7 +352,7 @@ describe("S6 accounts sidebar", () => {
 
   it("shows names and balance display strings verbatim, grouped by kind in MASTER order", async () => {
     api.account.list.mockResolvedValue([
-      account("a-card", "Visa Prueba", "credit_card", "-$45.990"),
+      account("a-card", "Visa Prueba", "credit_card", "−$45.990"),
       account("a-chk", "Corriente Prueba", "checking", "$500.000"),
       account("a-usd", "Ahorro Dólares", "savings", "US$1.234,56", { currency: "USD" }),
       account("a-inv", "Fondo Prueba", "investment", "$0"),
@@ -361,7 +361,7 @@ describe("S6 accounts sidebar", () => {
     const s = await sidebar();
 
     expect(await s.findByText("$500.000")).toBeInTheDocument();
-    expect(s.getByText("-$45.990")).toBeInTheDocument();
+    expect(s.getByText("−$45.990")).toBeInTheDocument();
     expect(s.getByText("US$1.234,56")).toBeInTheDocument();
     expect(s.getByText("Corriente Prueba")).toBeInTheDocument();
     // No client formatting of `minor` ("1") anywhere.

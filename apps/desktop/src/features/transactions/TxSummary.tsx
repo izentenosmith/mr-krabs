@@ -64,7 +64,7 @@ export function TxSummary({
         [t("tx.form.installmentAmount"), plan.installmentAmount.display],
         [t("tx.form.interestCategory"), categoryName(plan.interestCategoryId)],
         [t("tx.form.budgetMode"), t(plan.budgetMode === "per_installment" ? "tx.form.perInstallment" : "tx.form.atPurchase")],
-        [t("tx.form.purchaseDate"), names.dayInText(detail.date)],
+        [t("tx.form.purchaseDate"), names.dateInText(detail.date)],
       ]
     : detail.toAmount
       ? [
@@ -72,14 +72,14 @@ export function TxSummary({
           [t("tx.form.outAmount"), detail.amount.display],
           [t("tx.form.to"), to],
           [t("tx.form.inAmount"), detail.toAmount.display],
-          [t("tx.form.date"), names.dayInText(detail.date)],
+          [t("tx.form.date"), names.dateInText(detail.date)],
         ]
       : // A settlement or reimbursement: one currency, one amount.
         [
           [t("tx.form.from"), from],
           [t("tx.form.to"), to],
           [t("tx.form.amount"), detail.amount.display],
-          [t("tx.form.date"), names.dayInText(detail.date)],
+          [t("tx.form.date"), names.dateInText(detail.date)],
         ];
   if (detail.description) rows.push([t("tx.form.description"), detail.description]);
   if (detail.memo) rows.push([t("tx.form.memo"), detail.memo]);

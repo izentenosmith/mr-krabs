@@ -22,6 +22,7 @@ import { leafWith, stubCut } from "@/test/cutText";
 import { expectNoAxeViolations } from "@/test/axe";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
+import { setField } from "@/test/setField";
 
 import { account, afterTurns, renderApp } from "./harness";
 
@@ -180,9 +181,8 @@ async function newBill(accountId = "pa") {
   fireEvent.click(screen.getByRole("button", { name: "Nueva regla" }));
   const dialog = await screen.findByRole("dialog", { name: "Nueva regla" });
   fireEvent.change(within(dialog).getByLabelText("Nombre"), { target: { value: "Gas" } });
-  await afterTurns(() => within(dialog).getByRole("option", { name: "Vivienda" }));
+  await afterTurns(() => setField(within(dialog).getByLabelText("Categoría"), "cat-house"));
   fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: accountId } });
-  fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-house" } });
   fireEvent.change(within(dialog).getByLabelText("Próxima fecha"), { target: { value: "2026-12-10" } });
   fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "30.000" } });
   return dialog;
@@ -307,8 +307,7 @@ describe("AC17: Compartir only where a rule can be shared", () => {
     expect(shareSwitch(dialog)).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText("Tipo"), { target: { value: "bill" } });
     fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "hh" } });
-    await afterTurns(() => within(dialog).getByRole("option", { name: "Vivienda" }));
-    fireEvent.change(within(dialog).getByLabelText("Categoría"), { target: { value: "cat-house" } });
+    await afterTurns(() => setField(within(dialog).getByLabelText("Categoría"), "cat-house"));
     save(dialog);
     await waitFor(() => expect(api.recurring.upsert).toHaveBeenCalled());
     expect(sentInput().split ?? null).toBeNull();

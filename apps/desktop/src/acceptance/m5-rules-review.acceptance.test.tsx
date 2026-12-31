@@ -8,6 +8,7 @@ import { ApiError, type RuleInput } from "@mr-krabs/api-client";
 import App from "@/App";
 import { rulesQuery } from "@/features/rules/queries";
 import i18n from "@/i18n";
+import { setField } from "@/test/setField";
 
 import { renderApp, testQueryClient } from "./harness";
 import { api, applyRow, db, deferred, mapping, money, preview, resetApi, rule, stored, txDetail } from "./m5-rules-fixtures";
@@ -241,7 +242,7 @@ describe("the offer in Transacciones", () => {
   const change = async (categoryId: string) => {
     fireEvent.click(await screen.findByRole("row", { name: /COMPRA 1234 LIDER/ }));
     const d = within(await screen.findByRole("dialog"));
-    type(d.getByLabelText("Categoría"), categoryId);
+    setField(d.getByLabelText("Categoría"), categoryId);
     save(d);
   };
   const offer = () => screen.queryByRole("button", { name: "Crear regla" });
@@ -576,11 +577,11 @@ describe("F20: what the first tests let through", () => {
       rule("r-3", "Tres", { conditions: [{ type: "description", op: "starts_with", text: "PAGO" }] }),
     ];
     await openRules();
-    expect(await rowOf("Uno")).toHaveTextContent("Descripción es «LUZ», monto $9.990 y fecha 5 nov 2026 → estado Liquidado");
+    expect(await rowOf("Uno")).toHaveTextContent("Descripción es «LUZ», monto $9.990 y fecha 5 nov → estado Liquidado");
     expect(await rowOf("Dos")).toHaveTextContent("Descripción coincide con (expresión regular) «^A» → Supermercado");
     await act(() => i18n.changeLanguage("en"));
     try {
-      expect(await rowOf("Uno")).toHaveTextContent("Description is “LUZ”, amount $9.990 and date Nov 5, 2026 → status Cleared");
+      expect(await rowOf("Uno")).toHaveTextContent("Description is “LUZ”, amount $9.990 and date Nov 5 → status Cleared");
       expect(await rowOf("Dos")).toHaveTextContent("Description matches (regular expression) “^A” → Supermercado");
       expect(await rowOf("Tres")).toHaveTextContent("Description starts with “PAGO” → Supermercado");
     } finally {

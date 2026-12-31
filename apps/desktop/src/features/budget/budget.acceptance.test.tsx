@@ -100,23 +100,23 @@ function matrix(overrides: Partial<BudgetMatrixDto> = {}): BudgetMatrixDto {
       // income below plan (state 6)
       row(cSalary, pa(m("3000000", "$3.000.000"), m("2900000", "$2.900.000"), m("100000", "$100.000"))),
       // income above plan (state 5)
-      row(cBonus, pa(m("200000", "$200.000"), m("250000", "$250.000"), m("-50000", "-$50.000"))),
+      row(cBonus, pa(m("200000", "$200.000"), m("250000", "$250.000"), m("-50000", "−$50.000"))),
       row(cFood, pa(m("530000", "$530.000"), m("508000", "$508.000"), m("22000", "$22.000")), { own: zero }),
       // expense over budget (state 3)
-      row(cMarket, pa(m("450000", "$450.000"), m("520000", "$520.000"), m("-70000", "-$70.000"))),
+      row(cMarket, pa(m("450000", "$450.000"), m("520000", "$520.000"), m("-70000", "−$70.000"))),
       // expense under budget with a credit actual (state 4)
-      row(cDelivery, pa(m("80000", "$80.000"), m("-12000", "-$12.000"), m("92000", "$92.000"))),
+      row(cDelivery, pa(m("80000", "$80.000"), m("-12000", "−$12.000"), m("92000", "$92.000"))),
       // archived, on plan (state 2)
       row(cOld, pa(m("5000", "$5.000"), m("5000", "$5.000"), zero)),
       // unplanned (state 1)
-      row(cTransport, pa(zero, m("41000", "$41.000"), m("-41000", "-$41.000"))),
+      row(cTransport, pa(zero, m("41000", "$41.000"), m("-41000", "−$41.000"))),
       row(cHome, pa(m("60000", "$60.000"), m("60000", "$60.001"), zero)),
     ],
     summary: {
       income: summaryRow(pa(m("3200000", "$3.200.000"), m("3150000", "$3.150.000"), m("50000", "$50.000"))),
-      expense: summaryRow(pa(m("590000", "$590.000"), m("-9000", "-$9.000"), m("599000", "$599.000"))),
+      expense: summaryRow(pa(m("590000", "$590.000"), m("-9000", "−$9.000"), m("599000", "$599.000"))),
       saved: summaryRow(pa(zero, m("400000", "$400.000"), zero)),
-      freeCashFlow: summaryRow(pa(zero, m("-340000", "-$340.000"), zero)),
+      freeCashFlow: summaryRow(pa(zero, m("-340000", "−$340.000"), zero)),
     },
     excluded: [],
     converted: [],
@@ -235,7 +235,7 @@ describe("U2 budget matrix", () => {
     const diff = cell("Supermercado", 2);
     expect(planned).toHaveTextContent("$450.000");
     expect(actual).toHaveTextContent("$520.000");
-    expect(diff).toHaveTextContent("-$70.000");
+    expect(diff).toHaveTextContent("−$70.000");
   });
 
   it("AC2 rows keep the DTO order under section rows, with tree levels and collapsible groups", async () => {
@@ -292,7 +292,7 @@ describe("U2 budget matrix", () => {
     const diff = (name: string) => cell(name, 2);
 
     // 1 unplanned
-    expect(diff("Transporte")).toHaveTextContent("-$41.000");
+    expect(diff("Transporte")).toHaveTextContent("−$41.000");
     expect(within(diff("Transporte")).getByText("sin presupuesto")).toHaveClass("sr-only");
     expect(within(diff("Transporte")).queryByText("excedido")).not.toBeInTheDocument();
     // 2 on plan
@@ -316,7 +316,7 @@ describe("U2 budget matrix", () => {
   it("AC5 a negative expense actual is a 'crédito'; a negative income actual or diff is not", async () => {
     await openBudget();
     const actual = cell("Delivery", 1);
-    expect(actual).toHaveTextContent("-$12.000");
+    expect(actual).toHaveTextContent("−$12.000");
     expect(within(actual).getByText("crédito")).not.toHaveClass("sr-only");
     // Its hint is the app's tooltip, on hover and on the cell's keyboard focus; no tab stop of its own (DS-16).
     expect(actual.querySelector("[title]")).toBeNull();
@@ -351,7 +351,7 @@ describe("U2 budget matrix", () => {
     expect(sa).toHaveTextContent("$400.000");
     expect(sd).toHaveTextContent("—");
     const free = cell("Flujo libre", 1);
-    expect(free).toHaveTextContent("-$340.000");
+    expect(free).toHaveTextContent("−$340.000");
     expect(within(free).getByText("déficit")).not.toHaveClass("sr-only");
     expect(free.firstElementChild).toHaveClass("text-destructive");
     for (const name of ["Total ingresos", "Total gastos", "Ahorro e inversión", "Flujo libre"]) {
@@ -483,7 +483,7 @@ describe("U2 budget matrix", () => {
     const link = screen.getByRole("link", {
       name: "$520.000, ver movimientos de Supermercado, noviembre 2026",
     });
-    expect(screen.getByRole("link", { name: "-$12.000 crédito, ver movimientos de Delivery, noviembre 2026" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "−$12.000 crédito, ver movimientos de Delivery, noviembre 2026" })).toBeInTheDocument();
     expect(within(cell("Supermercado", 0)).queryByRole("link")).not.toBeInTheDocument();
     fireEvent.click(link);
     await screen.findByRole("heading", { name: "Transacciones" });

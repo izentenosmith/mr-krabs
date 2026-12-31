@@ -24,6 +24,7 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
+import { setField } from "@/test/setField";
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },
@@ -210,13 +211,13 @@ const main = () => within(screen.getByRole("main"));
 
 /** The form control with that label ("Cuotas" also names the preview region). */
 function control(d: ReturnType<typeof within>, label: string) {
-  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea"));
+  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea, [role=combobox]"));
   if (!el) throw new Error(`no form control labelled ${label}`);
   return el;
 }
 
 function fill(d: ReturnType<typeof within>, label: string, value: string) {
-  fireEvent.change(control(d, label), { target: { value } });
+  setField(control(d, label), value);
 }
 
 /** A promise the test resolves later (late results). */
@@ -386,7 +387,7 @@ describe("U1 card fields and card page — acceptance", () => {
 
     expect(await m.findByText("$412.300")).toBeInTheDocument();
     expect(m.getByText(/Pagar hasta el 5 de diciembre/)).toBeInTheDocument();
-    expect(m.getByText(/Ciclo 21 de octubre – 20 de noviembre/)).toBeInTheDocument();
+    expect(m.getByText(/Ciclo 21 oct – 20 nov 2026/)).toBeInTheDocument();
     expect(m.getByText("$96.000")).toBeInTheDocument();
     expect(m.getByText(/cierra el 20 de diciembre/)).toBeInTheDocument();
     expect(m.getByText("Cupo utilizado")).toBeInTheDocument();
@@ -457,7 +458,7 @@ describe("U1 card fields and card page — acceptance", () => {
     const rows = table.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
     const first = within(rows[0]!);
-    expect(first.getByRole("button", { name: /^Ver compra Refrigerador, 12 de noviembre de 2026$/ })).toBeInTheDocument();
+    expect(first.getByRole("button", { name: /^Ver compra Refrigerador, 12 de noviembre$/ })).toBeInTheDocument();
     expect(first.getByText("Hogar")).toBeInTheDocument();
     expect(first.getByText("2 de 6")).toBeInTheDocument();
     expect(first.getByText("$104.500")).toBeInTheDocument();
@@ -1104,13 +1105,13 @@ describe("Design P4 — card page", () => {
     renderAt("/cards/k1");
     const table = await plansTable();
     await within(table).findByText(group);
-    const button = within(table).getByRole("button", { name: `Ver compra ${long}, 12 de noviembre de 2026` });
+    const button = within(table).getByRole("button", { name: `Ver compra ${long}, 12 de noviembre` });
     fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => button.focus());
     expect(await screen.findByRole("tooltip")).toHaveTextContent(`Compra: ${long}Categoría: ${group}`);
     // The date is not part of what is cut.
     expect(leafWith(long, table)).toHaveClass("truncate");
-    expect(within(button).getByText("12 de noviembre")).not.toHaveClass("truncate");
+    expect(within(button).getByText("12 nov")).not.toHaveClass("truncate");
   });
 
   it("SC-10, SC-13: column headers are weight 500 and card titles 16/24, 600", async () => {

@@ -31,6 +31,7 @@ import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
 
 import { bootstrapKey } from "@/features/shell/bootstrap";
+import { setField } from "@/test/setField";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -226,11 +227,11 @@ async function openNew(): Promise<Scope> {
 }
 
 function control(d: Scope, label: string) {
-  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea"));
+  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea, [role=combobox]"));
   if (!el) throw new Error(`no form control labelled ${label}`);
   return el;
 }
-const fill = (d: Scope, label: string, value: string) => fireEvent.change(control(d, label), { target: { value } });
+const fill = (d: Scope, label: string, value: string) => setField(control(d, label), value);
 
 /** A new Gasto from Ana's personal card, 30.000, with Compartir switched on. */
 async function sharedExpense(accountId = "pa"): Promise<Scope> {
@@ -786,6 +787,8 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     const d = await sharedExpense();
     fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
     fill(d, "Categoría", "c9");
+    // Picking returns focus to the field a moment later.
+    await waitFor(() => expect(d.getByLabelText("Categoría")).toHaveFocus());
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
     expect(createdInput()).toMatchObject({ type: "income", split: { mode: "equal" } });

@@ -30,7 +30,8 @@ import { SplitEditor } from "@/features/transactions/SplitEditor";
 import { ruleSplitState, splitText, toSplitInput, wholeSplitMessage } from "@/features/transactions/splitForm";
 import type { LivePreview } from "@/features/transactions/useLivePreview";
 import { useSplitField } from "@/features/transactions/useSplitField";
-import type { CategoryOption, CategoryOptions, HouseholdState } from "@/features/transactions/TxDialog";
+import { CategorySelect } from "@/features/transactions/CategorySelect";
+import type { CategoryOptions, HouseholdState } from "@/features/transactions/TxDialog";
 import { AccountOptions } from "@/features/transactions/TxDialog";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { today } from "@/lib/period";
@@ -245,31 +246,6 @@ export function toRuleInput(v: RuleFormValues, accounts: AccountDto[], id?: stri
   };
 }
 
-function CategorySelectOptions({ options }: { options: CategoryOption[] }) {
-  // One `<optgroup>` per root, as the transaction dialog's picker (REQ-13).
-  const groups: Array<{ key: string; label?: string; items: CategoryOption[] }> = [];
-  for (const o of options) {
-    const key = o.groupId ?? o.group ?? "";
-    const last = groups.at(-1);
-    if (last && o.group && last.key === key) last.items.push(o);
-    else groups.push({ key, label: o.group, items: [o] });
-  }
-  return groups.map((g, i) => {
-    const items = g.items.map((c) => (
-      <option key={c.id} value={c.id}>
-        {c.name}
-      </option>
-    ));
-    return g.label ? (
-      <optgroup key={`${g.key}-${i}`} label={g.label}>
-        {items}
-      </optgroup>
-    ) : (
-      items
-    );
-  });
-}
-
 /** A short whole number with its unit beside it ("Cada [1] meses"). */
 function UnitInput({ unit, "aria-describedby": describedBy, ...props }: ComponentProps<"input"> & { unit: string }) {
   const unitId = useId();
@@ -345,13 +321,13 @@ export function RuleEditor({
       if (next) lastPicker.current = next;
     },
   });
-  // Options that arrive after the editor opened (accounts, category trees): the uncontrolled
+  // Options that arrive after the editor opened (accounts): the uncontrolled
   // selects show the form's values once their options exist (R9: a late answer keeps input).
   useEffect(() => {
-    for (const f of ["accountId", "fromAccountId", "toAccountId", "categoryId"] as const) {
+    for (const f of ["accountId", "fromAccountId", "toAccountId"] as const) {
       setValue(f, getValues(f));
     }
-  }, [accounts, categoryList, setValue, getValues]);
+  }, [accounts, setValue, getValues]);
 
   // ... and Monto, Mínimo and Máximo are cleared when the amount's currency changes.
   const lastCurrency = useRef(currency);
@@ -451,10 +427,14 @@ export function RuleEditor({
                   </select>
                 </Field>
                 <Field label={t("recurring.editor.category")} error={err("categoryId")}>
-                  <select {...register("categoryId")} className={controlClass}>
-                    <option value="">{t("recurring.editor.choose")}</option>
-                    <CategorySelectOptions options={categoryList ?? []} />
-                  </select>
+                  <CategorySelect
+                    value={watch("categoryId")}
+                    onChange={(id) => {
+                      setValue("categoryId", id);
+                      clearErrors("categoryId");
+                    }}
+                    options={categoryList}
+                  />
                 </Field>
               </div>
             )}

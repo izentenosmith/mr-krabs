@@ -9,7 +9,7 @@ use mrk_domain::{
     LegStatus, NewTx, Participant, Posting, StoredLeg, TxType, classify, ensure_unlocked,
     fold_receivable, fx_exchange_legs, plan_update, roles, validate_civil_date,
 };
-use mrk_money::{Currency, Money};
+use mrk_money::{Currency, MINUS, Money};
 use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility, Write};
 
 use crate::FieldReason;
@@ -43,8 +43,6 @@ const LIMIT_DEFAULT: u32 = 100;
 const LIMIT_MAX: u32 = 500;
 /// Separates the date and the id in a page cursor.
 const CURSOR_SEP: char = '~';
-/// MASTER §2: expenses lead with U+2212, never an ASCII hyphen.
-const MINUS: char = '\u{2212}';
 
 /// A checked `NewTxInput`: the transaction, its legs and its header.
 pub(crate) struct Checked {

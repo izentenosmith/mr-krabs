@@ -54,8 +54,8 @@ const pendingOccurrence = {
   ruleNextDate: "2026-11-05",
 };
 
-const OLD = "El último respaldo es del 28 de noviembre de 2026, hace más de 30 días.";
-const OLD_EN = "The last backup is from November 28, 2026, more than 30 days ago.";
+const OLD = "El último respaldo es del 28 de noviembre, hace más de 30 días.";
+const OLD_EN = "The last backup is from November 28, more than 30 days ago.";
 const NEVER = "No hay ningún respaldo registrado de los datos de este Mac.";
 const NEVER_EN = "There is no recorded backup of this Mac's data.";
 const RECURRING = "Tienes 1 movimiento recurrente pendiente desde la última vez.";
@@ -119,11 +119,11 @@ describe("REQ-910 — the last backup in Ajustes → Respaldo", () => {
   it("the card shows the last backup's date, or that none is recorded, in both languages", async () => {
     status("2026-11-28", false);
     const first = await launch("/settings");
-    expect(await within(await card()).findByText("28 de noviembre de 2026")).toBeInTheDocument();
+    expect(await within(await card()).findByText("28 de noviembre")).toBeInTheDocument();
     expect(within(await card()).getByText("Último respaldo")).toBeInTheDocument();
     await inEnglish(async () => {
       expect(within(await card("Backup")).getByText("Last backup")).toBeInTheDocument();
-      expect(within(await card("Backup")).getByText("November 28, 2026")).toBeInTheDocument();
+      expect(within(await card("Backup")).getByText("November 28")).toBeInTheDocument();
     });
     first.unmount();
 
@@ -138,14 +138,14 @@ describe("REQ-910 — the last backup in Ajustes → Respaldo", () => {
     answers("backup.create", { fileName: "mrkrabs-20261230-130000.mrkbackup", schemaVersion: 11, appVersion: "0.1.0" });
     await launch("/settings");
     const c = await card();
-    await within(c).findByText("28 de noviembre de 2026");
+    await within(c).findByText("28 de noviembre");
     await makeBackup();
     await within(c).findByText(/^Respaldo guardado: /);
     const order = [
       /^Guarda una copia cifrada/,
       /^Si creas un respaldo con una importación/,
       /^Último respaldo$/,
-      /^28 de noviembre de 2026$/,
+      /^28 de noviembre$/,
       /^Crear respaldo…$/,
       /^Restaurar…$/,
       /^Respaldo guardado: /,
@@ -162,9 +162,9 @@ describe("REQ-910 — the last backup in Ajustes → Respaldo", () => {
     await launch("/");
     await findNotice(OLD);
     await goTo("Ajustes");
-    await within(await card()).findByText("28 de noviembre de 2026");
+    await within(await card()).findByText("28 de noviembre");
     await makeBackup();
-    expect(await within(await card()).findByText("30 de diciembre de 2026")).toBeInTheDocument();
+    expect(await within(await card()).findByText("30 de diciembre")).toBeInTheDocument();
     await goTo("Resumen");
     await settled();
     expect(notice(OLD)).not.toBeInTheDocument();
@@ -186,7 +186,7 @@ describe("REQ-910 — the last backup in Ajustes → Respaldo", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     status("2026-11-28", false);
     fireEvent.click(await within(c).findByRole("button", { name: "Reintentar" }));
-    expect(await within(c).findByText("28 de noviembre de 2026")).toBeInTheDocument();
+    expect(await within(c).findByText("28 de noviembre")).toBeInTheDocument();
     expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
   });
 });
@@ -384,7 +384,7 @@ describe("REQ-910 — the notice", () => {
     await findNotice(OLD);
     await expectNoAxeViolations();
     await goTo("Ajustes");
-    await within(await card()).findByText("28 de noviembre de 2026");
+    await within(await card()).findByText("28 de noviembre");
     await expectNoAxeViolations();
   });
 });

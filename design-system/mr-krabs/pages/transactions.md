@@ -63,7 +63,7 @@ rows with no way to tell why, or to widen the list again, except by leaving the 
 
 ## Category picker
 
-*(approved by the owner, 2026-12-31; not built. It replaces the native list of DEC-55, which also ruled that a
+*(approved by the owner, 2026-12-31. It replaces the native list of DEC-55, which also ruled that a
 group can be chosen and comes first.)*
 
 - "Categoría" is a `SearchSelect`. Each root group with live children is a heading, and its **first option is
@@ -189,7 +189,7 @@ again (DEC-109: there is no update path for these kinds in M4).
   - In a narrow list only its icon shows. The word moves to the row's tooltip and is still read by screen readers
     (as "Compartido", Design/DEC-1040).
   - The freed width goes to the description, category and account columns, in their present proportions.
-- **Fecha** follows MASTER §9's date rule (not built).
+- **Fecha** follows MASTER §9's date rule.
 - **Installment purchase:** as an expense row (MASTER §2) on the card, category = the purchase
   category, amount = the card leg's `display` (what the card owes for it: price + interest; a
   drill-down row shows the matched leg instead, budget.md Drill-down); after the description a

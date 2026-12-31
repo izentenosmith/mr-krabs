@@ -2309,7 +2309,7 @@ mod tests {
     fn account_summary_wire_shape() {
         let dto = AccountSummaryDto {
             account: account(),
-            balance: money("-12500", "-$12.500"),
+            balance: money("-12500", "−$12.500"),
         };
         insta::assert_json_snapshot!(dto, @r#"
         {
@@ -2334,7 +2334,7 @@ mod tests {
           "balance": {
             "minor": "-12500",
             "currency": "CLP",
-            "display": "-$12.500"
+            "display": "−$12.500"
           }
         }
         "#);
@@ -2354,7 +2354,7 @@ mod tests {
                 category_name: None,
                 counter_account_id: Some("acc-2".into()),
                 counter_account_name: Some("Ahorro".into()),
-                amount: money("-100000", "-$100.000"),
+                amount: money("-100000", "−$100.000"),
                 status: LegStatus::Cleared,
                 installments: None,
                 fx_amounts: None,
@@ -2388,7 +2388,7 @@ mod tests {
               "amount": {
                 "minor": "-100000",
                 "currency": "CLP",
-                "display": "-$100.000"
+                "display": "−$100.000"
               },
               "status": "cleared",
               "installments": null,
@@ -2823,11 +2823,11 @@ mod tests {
             (0, "0,0\u{a0}%", "0.0%"),
             (10000, "100,0\u{a0}%", "100.0%"),
             (5, "0,1\u{a0}%", "0.1%"),
-            (-1275, "-12,8\u{a0}%", "-12.8%"),
+            (-1275, "−12,8\u{a0}%", "−12.8%"),
             (-4, "0,0\u{a0}%", "0.0%"),
             (1_234_567, "12.345,7\u{a0}%", "12,345.7%"),
             (i32::MAX, "21.474.836,5\u{a0}%", "21,474,836.5%"),
-            (i32::MIN, "-21.474.836,5\u{a0}%", "-21,474,836.5%"),
+            (i32::MIN, "−21.474.836,5\u{a0}%", "−21,474,836.5%"),
         ] {
             assert_eq!(
                 serde_json::to_value(PercentDto::from_bp(bp)).unwrap(),
@@ -2945,8 +2945,8 @@ mod tests {
                     free_cash_flow: money("200000", "$200.000"),
                     plot: CashFlowPlotDto {
                         income: money("2000000", "$2.000.000"),
-                        expense: money("-1500000", "-$1.500.000"),
-                        saved: money("-300000", "-$300.000"),
+                        expense: money("-1500000", "−$1.500.000"),
+                        saved: money("-300000", "−$300.000"),
                         free_cash_flow: money("200000", "$200.000"),
                     },
                     savings_rate: Some(PercentDto::from_bp(1500)),
@@ -2984,8 +2984,8 @@ mod tests {
                         "freeCashFlow": m("200000", "$200.000"),
                         "plot": {
                             "income": m("2000000", "$2.000.000"),
-                            "expense": m("-1500000", "-$1.500.000"),
-                            "saved": m("-300000", "-$300.000"),
+                            "expense": m("-1500000", "−$1.500.000"),
+                            "saved": m("-300000", "−$300.000"),
                             "freeCashFlow": m("200000", "$200.000")
                         },
                         "savingsRate": { "bp": 1500, "display": { "es-CL": "15,0\u{a0}%", "en": "15.0%" } }
@@ -3011,7 +3011,7 @@ mod tests {
             rows: vec![BreakdownRowDto {
                 category: category(),
                 amount: money("45000", "$45.000"),
-                plot: money("-45000", "-$45.000"),
+                plot: money("-45000", "−$45.000"),
                 share: Some(PercentDto::from_bp(10000)),
             }],
             total: money("45000", "$45.000"),
@@ -3029,7 +3029,7 @@ mod tests {
                 "rows": [{
                     "category": category_json(),
                     "amount": m("45000", "$45.000"),
-                    "plot": m("-45000", "-$45.000"),
+                    "plot": m("-45000", "−$45.000"),
                     "share": { "bp": 10000, "display": { "es-CL": "100,0\u{a0}%", "en": "100.0%" } }
                 }],
                 "total": m("45000", "$45.000"),
@@ -3824,7 +3824,7 @@ mod tests {
                 net_worth: money("4200000", "$4.200.000"),
                 plot: NetWorthPlotDto {
                     assets: money("5000000", "$5.000.000"),
-                    liabilities: money("-800000", "-$800.000"),
+                    liabilities: money("-800000", "−$800.000"),
                     net_worth: money("4200000", "$4.200.000"),
                 },
             }],
@@ -3846,7 +3846,7 @@ mod tests {
                     "netWorth": m("4200000", "$4.200.000"),
                     "plot": {
                         "assets": m("5000000", "$5.000.000"),
-                        "liabilities": m("-800000", "-$800.000"),
+                        "liabilities": m("-800000", "−$800.000"),
                         "netWorth": m("4200000", "$4.200.000")
                     }
                 }],

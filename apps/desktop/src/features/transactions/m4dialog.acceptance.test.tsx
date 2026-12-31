@@ -19,6 +19,7 @@ import type {
 
 import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
+import { setField } from "@/test/setField";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -221,13 +222,13 @@ async function openInstallments() {
 
 /** The form control with that label ("Cuotas" also names the preview region). */
 function control(d: ReturnType<typeof within>, label: string) {
-  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea"));
+  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea, [role=combobox]"));
   if (!el) throw new Error(`no form control labelled ${label}`);
   return el;
 }
 
 function fill(d: ReturnType<typeof within>, label: string, value: string) {
-  fireEvent.change(control(d, label), { target: { value } });
+  setField(control(d, label), value);
 }
 
 function fillPurchase(d: ReturnType<typeof within>) {
@@ -398,7 +399,7 @@ describe("U1 transaction dialog M4 types — acceptance", () => {
     let d = await openInstallments();
     expect(d.getByLabelText("Categoría de intereses")).toHaveValue("");
     fillPurchase(d);
-    await waitFor(() => expect(d.getByLabelText("Categoría de intereses")).toHaveValue("c3"));
+    await waitFor(() => expect(d.getByLabelText("Categoría de intereses")).toHaveTextContent("Intereses"));
 
     fireEvent.click(d.getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -407,7 +408,7 @@ describe("U1 transaction dialog M4 types — acceptance", () => {
     fillPurchase(d);
     await waitFor(() => expect(api.installment.preview).toHaveBeenCalledTimes(2));
     await pause(10);
-    expect(d.getByLabelText("Categoría de intereses")).toHaveValue("c1");
+    expect(d.getByLabelText("Categoría de intereses")).toHaveTextContent("Hogar");
   });
 
   it("Cambio de moneda: sends the fx_exchange input in each account's currency; VALIDATION shows under the named field", async () => {
@@ -454,7 +455,7 @@ describe("U1 transaction dialog M4 types — acceptance", () => {
     expect(d.getByLabelText("Precio")).toHaveValue("600.000");
     expect(control(d, "Cuotas")).toHaveValue("6");
     expect(d.getByLabelText("Valor cuota")).toHaveValue("104.500");
-    expect(d.getByLabelText("Categoría")).toHaveValue("c1");
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Hogar");
     expect(d.getByRole("radio", { name: "En cuotas" })).toHaveFocus();
   });
 
@@ -716,10 +717,10 @@ describe("U1 transaction dialog M4 types — remediation", () => {
     renderPage();
     const d = await openInstallments();
     fillPurchase(d);
-    await waitFor(() => expect(d.getByLabelText("Categoría de intereses")).toHaveValue("c3"));
+    await waitFor(() => expect(d.getByLabelText("Categoría de intereses")).toHaveTextContent("Intereses"));
     fill(d, "Cuotas", "12");
     await waitFor(() => expect(api.installment.preview).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(d.getByLabelText("Categoría de intereses")).toHaveValue("c1"));
+    await waitFor(() => expect(d.getByLabelText("Categoría de intereses")).toHaveTextContent("Hogar"));
   });
 
   it.each([

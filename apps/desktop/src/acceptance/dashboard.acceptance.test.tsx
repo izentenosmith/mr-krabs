@@ -90,10 +90,10 @@ function spendingFor(): BreakdownDto {
     excluded: [],
     converted: [],
     rows: [
-      { category: cat("Comida", 0, null), amount: money(60_000, "$600"), plot: money(-60_000, "-$600"), share: percent(7500, "75,0 %") },
-      { category: cat("Supermercado", 1, "Comida"), amount: money(60_000, "$600"), plot: money(-60_000, "-$600"), share: percent(7500, "75,0 %") },
-      { category: cat("Hogar", 0, null), amount: money(20_000, "$200"), plot: money(-20_000, "-$200"), share: percent(2500, "25,0 %") },
-      { category: cat("Delivery", 0, null), amount: money(-2_000, "-$20"), plot: money(2_000, "$20"), share: percent(0, "0,0 %") },
+      { category: cat("Comida", 0, null), amount: money(60_000, "$600"), plot: money(-60_000, "−$600"), share: percent(7500, "75,0 %") },
+      { category: cat("Supermercado", 1, "Comida"), amount: money(60_000, "$600"), plot: money(-60_000, "−$600"), share: percent(7500, "75,0 %") },
+      { category: cat("Hogar", 0, null), amount: money(20_000, "$200"), plot: money(-20_000, "−$200"), share: percent(2500, "25,0 %") },
+      { category: cat("Delivery", 0, null), amount: money(-2_000, "−$20"), plot: money(2_000, "$20"), share: percent(0, "0,0 %") },
     ],
   };
 }
@@ -153,8 +153,8 @@ describe("Resumen (REQ-30)", () => {
       cf.months[last] = {
         ...cf.months[last]!,
         income: zero,
-        expense: money(-5_000, "-$50"),
-        freeCashFlow: money(-90_000, "-$900"),
+        expense: money(-5_000, "−$50"),
+        freeCashFlow: money(-90_000, "−$900"),
         savingsRate: null,
       };
       return Promise.resolve(cf);
@@ -163,7 +163,7 @@ describe("Resumen (REQ-30)", () => {
     await plot();
     const deficit = screen.getByText("déficit");
     expect(deficit.closest("p")).toHaveClass("text-destructive");
-    expect(deficit.closest("p")).toHaveTextContent("-$900");
+    expect(deficit.closest("p")).toHaveTextContent("−$900");
     expect(screen.getAllByText("crédito").length).toBeGreaterThan(0);
     expect(screen.getByText("—")).toBeInTheDocument();
   });
@@ -404,7 +404,7 @@ describe("Resumen (REQ-30)", () => {
     api.report.cashFlow.mockImplementation(({ from, to }: { from: string; to: string }) => {
       const cf = cashFlowFor(from, to);
       const last = cf.months.length - 1;
-      cf.months[last] = { ...cf.months[last]!, expense: money(-5_000, "-$50") };
+      cf.months[last] = { ...cf.months[last]!, expense: money(-5_000, "−$50") };
       return Promise.resolve(cf);
     });
     api.report.spending.mockResolvedValue({ ...spendingFor(), rows: spendingFor().rows.slice(0, 2) });

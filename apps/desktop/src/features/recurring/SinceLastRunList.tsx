@@ -37,7 +37,7 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, re
       {rows.indices.map((index) => {
         const o = occurrences[index]!;
         const sub = accountsText(o.ruleId);
-        const about = { name: o.ruleName, date: names.dayShort(o.date) };
+        const about = { name: o.ruleName, date: names.date(o.date) };
         return (
           <li
             key={occurrenceId(o)}
@@ -55,7 +55,7 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, re
                     {t("recurring.overdue")}
                   </span>
                 )}
-                <span className="whitespace-nowrap">{names.dayShort(o.date)}</span>
+                <span className="whitespace-nowrap">{names.date(o.date)}</span>
                 <CutText className="font-medium">
                   {t("recurring.nameAndKind", { name: o.ruleName, kind: text.kind(o.kind) })}
                 </CutText>
@@ -79,7 +79,7 @@ export function SinceLastRunList({ occurrences, accountsText, onPost, onSkip, re
                 </>
               ) : (
                 <p className="text-muted-foreground text-right text-xs">
-                  {t("recurring.oldestFirst", { date: names.dayShort(o.ruleNextDate) })}
+                  {t("recurring.oldestFirst", { date: names.date(o.ruleNextDate) })}
                 </p>
               )}
             </div>

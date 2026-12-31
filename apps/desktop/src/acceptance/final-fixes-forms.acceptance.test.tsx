@@ -8,6 +8,7 @@ import { BLANK_START, newCondition } from "@/features/rules/ruleForm";
 import { MemberDialog } from "@/features/settings/MemberDialog";
 import { ReimbursementDialog } from "@/features/settle-up/ReimbursementDialog";
 import { TxDialog } from "@/features/transactions/TxDialog";
+import { setField } from "@/test/setField";
 
 import { account } from "./harness";
 import { deferred, me, partner } from "./m3-fixtures";
@@ -152,7 +153,9 @@ describe("FB-3 · the household message shows once under Cuenta and is read once
     const cuenta = screen.getByLabelText("Cuenta");
     fireEvent.change(cuenta, { target: { value: "h1" } });
     expect(screen.getByText(MESSAGE)).toHaveClass("text-muted-foreground");
-    fireEvent.change(screen.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(screen.getByLabelText("Categoría"), "c1");
+    // Picking returns focus to the field a moment later.
+    await waitFor(() => expect(screen.getByLabelText("Categoría")).toHaveFocus());
     fireEvent.change(screen.getByLabelText("Monto"), { target: { value: "1000" } });
     fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Pan" } });
     guardar();
@@ -182,7 +185,7 @@ describe("FB-3 · the household message shows once under Cuenta and is read once
     const tarjeta = screen.getByLabelText("Tarjeta");
     fireEvent.change(tarjeta, { target: { value: "k1" } });
     expect(screen.getByText(MESSAGE)).toHaveClass("text-muted-foreground");
-    fireEvent.change(screen.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(screen.getByLabelText("Categoría"), "c1");
     fireEvent.change(screen.getByLabelText("Precio"), { target: { value: "1000" } });
     fireEvent.change(screen.getByRole("textbox", { name: "Cuotas" }), { target: { value: "3" } });
     fireEvent.change(screen.getByLabelText("Valor cuota"), { target: { value: "400" } });
@@ -197,7 +200,7 @@ describe("FB-3 · the household message shows once under Cuenta and is read once
     openTx(refuse({ accountId: "errors.field.archived" }) as never);
     const cuenta = screen.getByLabelText("Cuenta");
     fireEvent.change(cuenta, { target: { value: "h1" } });
-    fireEvent.change(screen.getByLabelText("Categoría"), { target: { value: "c1" } });
+    setField(screen.getByLabelText("Categoría"), "c1");
     fireEvent.change(screen.getByLabelText("Monto"), { target: { value: "1000" } });
     fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Pan" } });
     guardar();

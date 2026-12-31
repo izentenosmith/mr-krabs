@@ -268,10 +268,13 @@ pub fn format_percent_es_cl(bp: u32) -> String {
     }
 }
 
+/// The sign of every negative number on screen (MASTER §2 "One minus sign").
+pub const MINUS: char = '\u{2212}';
+
 /// Parses an amount written in Chilean format into minor units.
 ///
 /// * Thousands separator `.`, decimal separator `,` (`"1.234.567"`, `"12,50"`).
-/// * Accepts spaces, wrapping parentheses, then a leading `-`, then at most one marker of
+/// * Accepts spaces, wrapping parentheses, then a leading `-` or [`MINUS`], then at most one marker of
 ///   `currency` itself: its symbol (`$`, `US$`, `€`, `UF`) or ISO code (`CLP`), in any ASCII
 ///   case. The ISO code may instead follow the number (`27.990 CLP`). Another currency's
 ///   marker is an error (`€10` is not a CLP amount); no marker is fine.
@@ -286,7 +289,7 @@ pub fn parse_es_cl(input: &str, currency: Currency) -> Result<i64, MoneyError> {
         negative = true;
         s = s[1..s.len() - 1].to_owned();
     }
-    if let Some(rest) = s.strip_prefix('-') {
+    if let Some(rest) = s.strip_prefix(['-', MINUS]) {
         negative = !negative;
         s = rest.to_owned();
     }
@@ -363,12 +366,16 @@ fn strip_currency_marker(s: &str, currency: Currency) -> &str {
         .unwrap_or(s)
 }
 
-/// `minor` split for display: its sign, the integer digits, and the fraction padded to
-/// `minor_units` digits (`None` for a currency without minor units).
-fn digits(minor: i64, minor_units: u8) -> (&'static str, String, Option<String>) {
+/// `minor` split for display: `minus` when negative, the integer digits, and the fraction padded
+/// to `minor_units` digits (`None` for a currency without minor units).
+fn digits(minor: i64, minor_units: u8, minus: char) -> (String, String, Option<String>) {
     let abs = minor.unsigned_abs();
     let divisor = 10u64.pow(u32::from(minor_units));
-    let sign = if minor < 0 { "-" } else { "" };
+    let sign = if minor < 0 {
+        minus.into()
+    } else {
+        String::new()
+    };
     let frac = (minor_units > 0).then(|| {
         format!(
             "{:0width$}",
@@ -379,9 +386,9 @@ fn digits(minor: i64, minor_units: u8) -> (&'static str, String, Option<String>)
     (sign, (abs / divisor).to_string(), frac)
 }
 
-/// Formats minor units in Chilean style: `$1.234.567`, `-US$12,50`, `UF 1.234,5678`.
+/// Formats minor units in Chilean style: `$1.234.567`, `−US$12,50`, `UF 1.234,5678`.
 pub fn format_es_cl(minor: i64, minor_units: u8, symbol: &str) -> String {
-    let (sign, raw, frac) = digits(minor, minor_units);
+    let (sign, raw, frac) = digits(minor, minor_units, MINUS);
     let grouped = grouped(&raw, '.');
     match frac {
         Some(frac) => format!("{sign}{symbol}{grouped},{frac}"),
@@ -389,10 +396,10 @@ pub fn format_es_cl(minor: i64, minor_units: u8, symbol: &str) -> String {
     }
 }
 
-/// Formats a number held in minor units in English style: `1,234.5`, `-12.8`. For numbers that
+/// Formats a number held in minor units in English style: `1,234.5`, `−12.8`. For numbers that
 /// follow the UI's language, like percentages; money is always [`format_es_cl`] (MASTER §5.3).
 pub fn format_en(minor: i64, minor_units: u8) -> String {
-    let (sign, raw, frac) = digits(minor, minor_units);
+    let (sign, raw, frac) = digits(minor, minor_units, MINUS);
     let grouped = grouped(&raw, ',');
     match frac {
         Some(frac) => format!("{sign}{grouped}.{frac}"),
@@ -412,11 +419,11 @@ fn grouped(raw: &str, separator: char) -> String {
     out
 }
 
-/// Minor units as a spreadsheet reads them in es-CL (M9/DEC-902 Q5): the sign, the integer
+/// Minor units as a spreadsheet reads them in es-CL (M9/DEC-902 Q5): a hyphen sign, the integer
 /// digits with no grouping, then a decimal comma and the zero-padded fraction when the
 /// currency has minor units: `-45990`, `-12,50`, `1234,5678`. No currency symbol.
 pub fn format_plain_es_cl(minor: i64, minor_units: u8) -> String {
-    let (sign, int, frac) = digits(minor, minor_units);
+    let (sign, int, frac) = digits(minor, minor_units, '-');
     match frac {
         Some(frac) => format!("{sign}{int},{frac}"),
         None => format!("{sign}{int}"),
@@ -529,6 +536,17 @@ mod tests {
         assert_eq!(parse_es_cl("CLP 27.990", Currency::CLP), Ok(27_990));
     }
 
+    /// MASTER §2 "One minus sign": what the app shows can be typed or pasted back.
+    #[test]
+    fn parse_accepts_the_minus_on_screen_and_the_typed_hyphen() {
+        for text in ["−$45.990", "-$45.990", "− 45.990", "−45990 CLP"] {
+            assert_eq!(parse_es_cl(text, Currency::CLP), Ok(-45_990), "{text}");
+        }
+        for text in ["−", "−−5", "−-5", "-−5", "$−5", "5−"] {
+            assert!(parse_es_cl(text, Currency::CLP).is_err(), "{text}");
+        }
+    }
+
     #[test]
     fn parse_with_decimals() {
         assert_eq!(parse_es_cl("12,5", Currency::USD), Ok(1_250));
@@ -639,7 +657,7 @@ mod tests {
     #[test]
     fn format_round_trips() {
         assert_eq!(format_es_cl(1_234_567, 0, "$"), "$1.234.567");
-        assert_eq!(format_es_cl(-45_990, 0, "$"), "-$45.990");
+        assert_eq!(format_es_cl(-45_990, 0, "$"), "−$45.990");
         assert_eq!(format_es_cl(0, 0, "$"), "$0");
         assert_eq!(format_es_cl(123_456, 2, "US$"), "US$1.234,56");
         assert_eq!(format_es_cl(5, 2, "US$"), "US$0,05");
@@ -654,11 +672,11 @@ mod tests {
     fn english_groups_with_commas_and_a_decimal_point() {
         assert_eq!(format_en(125, 1), "12.5");
         assert_eq!(format_en(100, 1), "10.0");
-        assert_eq!(format_en(-128, 1), "-12.8");
+        assert_eq!(format_en(-128, 1), "−12.8");
         assert_eq!(format_en(0, 1), "0.0");
         assert_eq!(format_en(123_457, 1), "12,345.7");
         assert_eq!(format_en(1_234_567, 0), "1,234,567");
-        assert_eq!(format_en(i64::MIN, 0), "-9,223,372,036,854,775,808");
+        assert_eq!(format_en(i64::MIN, 0), "−9,223,372,036,854,775,808");
     }
 
     #[test]

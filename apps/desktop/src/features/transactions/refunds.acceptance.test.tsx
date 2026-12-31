@@ -23,6 +23,7 @@ import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 import { percent } from "@/test/percent";
+import { setField } from "@/test/setField";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -199,11 +200,11 @@ async function openNew(): Promise<Scope> {
 }
 
 function control(d: Scope, label: string) {
-  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea"));
+  const el = d.getAllByLabelText(label).find((e: HTMLElement) => e.matches("input, select, textarea, [role=combobox]"));
   if (!el) throw new Error(`no form control labelled ${label}`);
   return el;
 }
-const fill = (d: Scope, label: string, value: string) => fireEvent.change(control(d, label), { target: { value } });
+const fill = (d: Scope, label: string, value: string) => setField(control(d, label), value);
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -248,6 +249,8 @@ async function newExpense(accountId = "pa"): Promise<Scope> {
   await d.findByLabelText("Atribuir a"); // the members have answered
   fill(d, "Cuenta", accountId);
   fill(d, "Categoría", "c1");
+  // Picking returns focus to the field a moment later.
+  await waitFor(() => expect(control(d, "Categoría")).toHaveFocus());
   fill(d, "Monto", "12.000");
   fill(d, "Fecha", "2026-12-20");
   return d;
@@ -316,7 +319,7 @@ describe("M5 F1 refunds — the dialog", () => {
     expect(d.getByRole("radio", { name: "Gasto" })).toBeChecked();
     expect(refundSwitch(d)).toBeChecked();
     expect(control(d, "Cuenta")).toHaveValue("pa");
-    expect(control(d, "Categoría")).toHaveValue("c1");
+    expect(control(d, "Categoría")).toHaveTextContent("Supermercado");
     expect(control(d, "Monto")).toHaveValue("$12.000");
     expect(control(d, "Nota")).toHaveValue("boleta");
     api.tx.update.mockRejectedValueOnce(new ApiError("VALIDATION", "x"));
@@ -569,7 +572,7 @@ describe("M5 F1 refunds — the list", () => {
     const d = within(await screen.findByRole("dialog"));
     const attribute = (await d.findByLabelText("Attribute to")) as HTMLSelectElement;
     fireEvent.change(d.getByLabelText("Account"), { target: { value: "pa" } });
-    fireEvent.change(d.getByLabelText("Category"), { target: { value: "c1" } });
+    setField(d.getByLabelText("Category"), "c1");
     fireEvent.change(d.getByLabelText("Amount"), { target: { value: "12.000" } });
     fireEvent.change(attribute, { target: { value: "m-2" } });
     fireEvent.click(d.getByRole("switch", { name: "It is a refund" }));

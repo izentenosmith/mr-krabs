@@ -124,7 +124,7 @@ export function ReimbursementDialog({ group, people, accounts, today, onOpenChan
                         aria-invalid={partesError ? true : undefined}
                         {...register("shareIds")}
                       />
-                      <span className="text-muted-foreground w-14 shrink-0 tabular-nums">{names.dayShort(s.date)}</span>
+                      <span className="text-muted-foreground w-22 shrink-0 whitespace-nowrap tabular-nums">{names.date(s.date)}</span>
                       <CutText className="flex-1">{shareDescription(t, s.description)}</CutText>
                       <span className="tabular-nums">{s.amount.display}</span>
                     </label>

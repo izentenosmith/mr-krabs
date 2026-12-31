@@ -212,7 +212,7 @@ function RowFields({
               <Hint>
                 {t(matched.amount && !isNegative(matched.amount) ? "import.review.row.convertIncome" : "import.review.row.convertExpense", {
                   name: inLine(matched.description),
-                  date: matched.date ? dates.dayShort(matched.date) : "",
+                  date: matched.date ? dates.dayShortYear(matched.date) : "",
                 })}
               </Hint>
             )}
@@ -317,7 +317,7 @@ function RowFields({
                   n: cuota?.number,
                   name: inLine(c.description),
                   amount: c.amount?.display,
-                  date: c.date ? dates.dayShort(c.date) : "",
+                  date: c.date ? dates.dayShortYear(c.date) : "",
                 })}
               </p>
             ))}

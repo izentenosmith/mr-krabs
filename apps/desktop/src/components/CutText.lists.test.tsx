@@ -204,7 +204,7 @@ describe("ReportGrid", () => {
 describe("ReportGrid, credits", () => {
   const why = "Las devoluciones superaron los gastos";
   const long = "Transporte público y estacionamientos";
-  const credit: MoneyDto = { minor: "-1", currency: "CLP", display: "-$1" };
+  const credit: MoneyDto = { minor: "-1", currency: "CLP", display: "−$1" };
   const amounts: Record<string, MoneyDto> = { plain: money("$5"), first: credit, last: credit };
   const grid = (shown = amounts) => (
     <ReportGrid

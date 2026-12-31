@@ -22,7 +22,7 @@ export function useRowWords(names: RuleNames) {
   const dates = usePeriodNames();
   const cuota = (row: ImportRowDto) => row.installment && t("import.review.installment", { n: row.installment.number, total: row.installment.total });
   const cuotas = (count: number | null | undefined) => (count == null ? undefined : t("import.review.installments", { count }));
-  const recorded = (c?: ImportCandidateDto) => c && joined(c.description, c.date && dates.dayShort(c.date));
+  const recorded = (c?: ImportCandidateDto) => c && joined(c.description, c.date && dates.dayShortYear(c.date));
   const candidateOf = (row: ImportRowDto, ok: (c: ImportCandidateDto) => boolean) => row.candidates.find(ok);
   const matched = (row: ImportRowDto) => recorded(candidateOf(row, (c) => c.entryId !== null && c.entryId === row.matchedEntryId));
 
@@ -93,7 +93,7 @@ export function useRowWords(names: RuleNames) {
   const notes = (row: ImportRowDto) =>
     joined(cuota(row), row.memo !== "" && t("import.review.hasNote"), row.seenBefore === "skipped" && t("import.review.skippedBefore"));
 
-  return { decision, category, notes, date: (row: ImportRowDto) => (row.date ? dates.dayShort(row.date) : "—") };
+  return { decision, category, notes, date: (row: ImportRowDto) => (row.date ? dates.dayShortYear(row.date) : "—") };
 }
 export type RowWords = ReturnType<typeof useRowWords>;
 
@@ -105,7 +105,7 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
   const labelOf = ({ is, candidate }: Answer) => {
     switch (is) {
       case "create":
-        if (candidate) return t("import.review.row.recurring", { name: inLine(candidate.description), date: candidate.date ? dates.dayShort(candidate.date) : "" });
+        if (candidate) return t("import.review.row.recurring", { name: inLine(candidate.description), date: candidate.date ? dates.dayShortYear(candidate.date) : "" });
         return t(row.mayBePayment ? "import.review.row.cardPurchase" : "import.review.row.create");
       case "transfer":
         return t(isPayment ? "import.review.row.cardPayment" : "import.review.row.transfer");
@@ -124,10 +124,10 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
     }
   };
   const describe = (c: ImportCandidateDto) =>
-    joined(c.date && dates.dayShort(c.date), c.description, c.categoryId && names.category(c.categoryId).name, c.amount?.display);
+    joined(c.date && dates.dayShortYear(c.date), c.description, c.categoryId && names.category(c.categoryId).name, c.amount?.display);
   const takenBy = (c: ImportCandidateDto) =>
     c.takenByDate
-      ? t("import.review.row.takenByRow", { date: dates.dayShort(c.takenByDate) })
+      ? t("import.review.row.takenByRow", { date: dates.dayShortYear(c.takenByDate) })
       : c.isUsedByAnotherReview
         ? t("import.review.row.takenByReview")
         : c.isUsedByEarlierImport
@@ -135,7 +135,7 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
           : undefined;
   /** The other side of a transfer, in a review. */
   const sideOf = (c: ImportCandidateDto) =>
-    joined(t("import.review.row.side", { account: names.account(c.accountId ?? "").name, date: c.date ? dates.dayShort(c.date) : "" }), c.fileName);
+    joined(t("import.review.row.side", { account: names.account(c.accountId ?? "").name, date: c.date ? dates.dayShortYear(c.date) : "" }), c.fileName);
   return { labelOf, describe, takenBy, sideOf };
 }
 export type AnswerWords = ReturnType<typeof useAnswerWords>;

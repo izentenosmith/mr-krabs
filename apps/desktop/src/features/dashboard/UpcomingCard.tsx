@@ -16,6 +16,7 @@ import { RECURRING_PATH } from "@/features/recurring/LaunchBanner";
 import { Loading } from "@/features/recurring/Section";
 import { amountText } from "@/features/recurring/text";
 import { isNotImplemented } from "@/lib/api-errors";
+import { useToday } from "@/lib/civilDay";
 import { requestTitleFocusOnArrival } from "@/lib/page-focus";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,7 @@ const kindOf = (i: UpcomingItemDto) => (i.type === "occurrence" ? i.kind : i.typ
 export function UpcomingCard() {
   const { t, i18n } = useTranslation();
   const names = usePeriodNames();
+  const thisYear = useToday().slice(0, 4);
   // The lens's items (DEC-202 Q7, DEC-229): a switch asks again and swaps the card to
   // "Cargando…"; an answer for a previous lens is never shown (its key is not this one).
   const view = useLens();
@@ -49,7 +51,9 @@ export function UpcomingCard() {
   const short = (ym: string) => t(`period.monthShort.${String(Number(ym.slice(5, 7))) as MonthKey}`);
   /** A window's dates: "20–25 dic", or "30 nov–2 dic" across months. */
   const dateText = (i: UpcomingItemDto) => {
-    if (i.type !== "occurrence" || i.windowEnd === i.date) return names.dayShort(i.date);
+    if (i.type !== "occurrence" || i.windowEnd === i.date) return names.date(i.date);
+    // Another year in the window: it says it.
+    if ([i.date, i.windowEnd].some((d) => d.slice(0, 4) !== thisYear)) return names.range(i.date, i.windowEnd);
     const d1 = Number(i.date.slice(8));
     const d2 = Number(i.windowEnd.slice(8));
     return i.date.slice(0, 7) === i.windowEnd.slice(0, 7)

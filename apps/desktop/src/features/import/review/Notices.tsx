@@ -75,7 +75,7 @@ export function Notices({
         .map((c) => (
           <Notice key={c.kind} tone="warning">
             {t("import.review.sumDiffers", {
-              what: t(`import.review.sum.${c.kind}`, { date: c.date ? dates.dayShort(c.date) : "" }),
+              what: t(`import.review.sum.${c.kind}`, { date: c.date ? dates.dayShortYear(c.date) : "" }),
               file: c.file.display,
               read: c.read.display,
             })}
@@ -105,7 +105,7 @@ export function Notices({
                 {t("import.review.beforeOpening", {
                   count: w.rowCount,
                   account: account(w.accountIds[0]),
-                  date: w.date ? dates.dayShort(w.date) : "",
+                  date: w.date ? dates.dayShortYear(w.date) : "",
                 })}
               </Notice>
             );

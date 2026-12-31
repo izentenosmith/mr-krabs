@@ -13,7 +13,7 @@ import { DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 
-import { CategoryOptionList } from "./CategoryOptionList";
+import { CategorySelect } from "./CategorySelect";
 import { keepsCategory, listFor } from "./categoryOptions";
 import { HiddenAccount } from "./HiddenAccount";
 import { hiddenOwnerId, nameOf } from "./hiddenEntry";
@@ -76,7 +76,7 @@ export function DetailsForm({
     const categoryId = typed && options?.some((c) => c.id === typed) ? typed : keepsCategory(categories, detail) ? (detail.categoryId ?? "") : "";
     return { ...(draft ?? { date: detail.date, description: detail.description, memo: detail.memo }), categoryId };
   });
-  const { register, handleSubmit, setError, clearErrors, setValue, getValues, setFocus, watch, formState } = useForm<DetailsDraft>({
+  const { register, handleSubmit, setError, clearErrors, setValue, setFocus, watch, formState } = useForm<DetailsDraft>({
     resolver: zodResolver(schema),
     shouldFocusError: false,
     defaultValues: start,
@@ -91,8 +91,6 @@ export function DetailsForm({
     if (draft) setFocus("date");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it opens
   }, []);
-  // A list that arrives late shows the value that will be sent (#33 F19).
-  useEffect(() => setValue("categoryId", getValues("categoryId")), [options, setValue, getValues]);
   const categoryId = watch("categoryId");
 
   const submit = handleSubmit(async (v) => {
@@ -112,14 +110,14 @@ export function DetailsForm({
           {detail.isAccountHidden ? <HiddenAccount name={owner} isTabStop /> : (accountName ?? "—")}
         </Fixed>
         <Field label={t("tx.form.category")} error={err("categoryId")}>
-          <select {...register("categoryId", { onChange: () => clearErrors("categoryId") })} className={controlClass}>
-            <option value="">{t("tx.form.choose")}</option>
-            {options === undefined && categoryId ? (
-              <option value={categoryId}>{t("tx.form.currentCategory")}</option>
-            ) : (
-              <CategoryOptionList options={options ?? []} />
-            )}
-          </select>
+          <CategorySelect
+            value={categoryId}
+            onChange={(id) => {
+              setValue("categoryId", id);
+              clearErrors("categoryId");
+            }}
+            options={options}
+          />
         </Field>
         <div className="grid grid-cols-2 items-start gap-4">
           <Fixed label={t("tx.form.amount")}>

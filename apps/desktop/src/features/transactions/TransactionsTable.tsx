@@ -7,6 +7,7 @@ import type { LegStatus, MemberDto, TxKind, TxRowDto } from "@mr-krabs/api-clien
 
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { MemberDot, memberInitials } from "@/components/MemberDot";
+import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { focusByKey } from "@/lib/focusByKey";
 import { cn } from "@/lib/utils";
 
@@ -101,6 +102,10 @@ const STATUS_ICON: Record<LegStatus, typeof Clock> = {
   cleared: Check,
   reconciled: CircleCheck,
 };
+
+function DateCell({ date }: { date: string }) {
+  return <span className="tabular-nums">{usePeriodNames().date(date)}</span>;
+}
 
 function StatusCell({ status }: { status: LegStatus }) {
   const { t } = useTranslation();
@@ -230,7 +235,10 @@ function DescriptionCell({ row }: { row: TxRowDto }) {
 }
 
 const columns = column.columns([
-  column.accessor("date", { header: () => <Header k="date" /> }),
+  column.accessor("date", {
+    header: () => <Header k="date" />,
+    cell: ({ row }) => <DateCell date={row.original.date} />,
+  }),
   column.accessor("description", {
     header: () => <Header k="description" />,
     cell: ({ row }) => <DescriptionCell row={row.original} />,

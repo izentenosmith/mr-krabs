@@ -85,7 +85,7 @@ export function BackupNotice() {
   const due = !isHidden && !status.isError && (status.data?.reminderDue ?? false);
   const shown = due && !waits && path !== SETTINGS_PATH;
   const lastBackup = status.data?.lastBackup;
-  const text = lastBackup ? t("backup.notice.old", { date: names.dayInText(lastBackup) }) : t("backup.notice.none");
+  const text = lastBackup ? t("backup.notice.old", { date: names.dateInText(lastBackup) }) : t("backup.notice.none");
 
   const isSaid = useAnnouncedOnce(shown, due ? (lastBackup ?? "none") : null);
   const focus = useTitleFocusWhenGone(shown, path);

@@ -37,7 +37,6 @@ export function CardTiles({
 }) {
   const { t, i18n } = useTranslation();
   const names = usePeriodNames();
-  const day = names.dayOfMonth;
   const state = summary.limitState ?? "ok";
   const tone = LIMIT_TONE[state];
   return (
@@ -46,8 +45,8 @@ export function CardTiles({
         {summary.closed ? (
           <>
             <p className={heroFigure}>{summary.closed.billed.display}</p>
-            <p className={extra}>{t("cards.payBefore", { date: day(summary.closed.dueDate) })}</p>
-            <p className={extra}>{t("cards.cycle", { from: day(summary.closed.from), to: day(summary.closed.to) })}</p>
+            <p className={extra}>{t("cards.payBefore", { date: names.dateInText(summary.closed.dueDate) })}</p>
+            <p className={extra}>{t("cards.cycle", { cycle: names.range(summary.closed.from, summary.closed.to) })}</p>
           </>
         ) : (
           <>
@@ -64,7 +63,7 @@ export function CardTiles({
           <>
             <p className={heroFigure}>{summary.open.billed.display}</p>
             <p className={extra}>
-              {t("cards.closes", { from: day(summary.open.from), to: day(summary.open.to), date: day(summary.open.to) })}
+              {t("cards.closes", { cycle: names.range(summary.open.from, summary.open.to), date: names.dateInText(summary.open.to) })}
             </p>
           </>
         ) : (
@@ -206,7 +205,7 @@ export function PlansCard({
           <tbody ref={rows.ref}>
             {rows.items.map(({ index: i, padBefore }) => {
               const plan = plans[i]!;
-              const date = names.dayInText(plan.purchaseDate);
+              const date = names.dateInText(plan.purchaseDate);
               return (
                 <Fragment key={plan.entryId}>
                   {padBefore > 0 && <tr aria-hidden style={{ height: padBefore }} />}
@@ -221,7 +220,7 @@ export function PlansCard({
                         className="focus-visible:ring-focus-ring flex max-w-full items-baseline gap-1 rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px]"
                       >
                         <CutText label={t("cards.colPurchase")}>{plan.description}</CutText>{" "}
-                        <span className="text-muted-foreground text-xs">{names.dayOfMonth(plan.purchaseDate)}</span>
+                        <span className="text-muted-foreground text-xs">{names.date(plan.purchaseDate)}</span>
                       </button>
                     </td>
                     <td className="max-w-0 px-2">

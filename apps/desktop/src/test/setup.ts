@@ -1,8 +1,23 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
 
 import "@/i18n";
+
+// Dates show their year only outside the current one (MASTER §9), so every test starts on the same day.
+// The clock still runs: a finished refetch is told by its time. A test about another day sets its own.
+const RealDate = Date;
+const shift = new RealDate(2026, 11, 31, 12).getTime() - RealDate.now();
+class TestDate extends RealDate {
+  constructor(...args: [] | ConstructorParameters<DateConstructor>) {
+    if (args.length === 0) super(RealDate.now() + shift);
+    else super(...args);
+  }
+  static override now = () => RealDate.now() + shift;
+}
+const startToday = () => void (globalThis.Date = TestDate as DateConstructor);
+startToday();
+beforeEach(startToday); // `vi.useRealTimers` may have put the real one back
 
 afterEach(() => cleanup());
 

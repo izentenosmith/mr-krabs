@@ -57,11 +57,11 @@ describe("ExcludedNotice (budget.md other-currency notes)", () => {
 
 describe("ReportAmount (credit rule)", () => {
   it("shows display as received and a visible crédito only on a negative expense", () => {
-    const { rerender } = render(<ReportAmount money={money("-1200000", "-$12.000")} expense />);
-    expect(screen.getByText("-$12.000")).toBeInTheDocument();
+    const { rerender } = render(<ReportAmount money={money("-1200000", "−$12.000")} expense />);
+    expect(screen.getByText("−$12.000")).toBeInTheDocument();
     expect(screen.getByText("crédito")).toHaveAttribute("data-cut-explanation", "Las devoluciones superaron los gastos");
     expect(screen.getByText("crédito")).not.toHaveAttribute("title");
-    rerender(<ReportAmount money={money("-1200000", "-$12.000")} />);
+    rerender(<ReportAmount money={money("-1200000", "−$12.000")} />);
     expect(screen.queryByText("crédito")).not.toBeInTheDocument();
     rerender(<ReportAmount money={money("1200000", "$12.000")} expense />);
     expect(screen.queryByText("crédito")).not.toBeInTheDocument();
@@ -87,8 +87,8 @@ describe("creditSuffix", () => {
   it("adds crédito to an accessible name only for a credit", async () => {
     const { creditSuffix } = await import("./ReportAmount");
     const i18n = (await import("@/i18n")).default;
-    expect(creditSuffix(money("-1", "-$1"), true, i18n.t)).toBe(" crédito");
-    expect(creditSuffix(money("-1", "-$1"), false, i18n.t)).toBe("");
+    expect(creditSuffix(money("-1", "−$1"), true, i18n.t)).toBe(" crédito");
+    expect(creditSuffix(money("-1", "−$1"), false, i18n.t)).toBe("");
     expect(creditSuffix(money("1", "$1"), true, i18n.t)).toBe("");
   });
 });

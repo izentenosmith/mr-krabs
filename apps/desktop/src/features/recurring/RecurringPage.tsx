@@ -538,7 +538,7 @@ export function RecurringPage() {
         <ConfirmDialog
           title={t("recurring.skipDialog.title", {
             name: occurrenceDialog.occurrence.ruleName,
-            date: names.dayShort(occurrenceDialog.occurrence.date),
+            date: names.date(occurrenceDialog.occurrence.date),
           })}
           body={t("recurring.skipDialog.body")}
           cancelLabel={t("recurring.skipDialog.cancel")}

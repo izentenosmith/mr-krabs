@@ -18,6 +18,7 @@ import type {
 import App from "@/App";
 import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
+import { setField } from "@/test/setField";
 
 import { TransactionsPage } from "./TransactionsPage";
 
@@ -226,7 +227,7 @@ async function openRow(description: string) {
 }
 
 function fill(d: ReturnType<typeof within>, label: string, value: string) {
-  fireEvent.change(d.getByLabelText(label), { target: { value } });
+  setField(d.getByLabelText(label), value);
 }
 
 beforeEach(() => {
@@ -398,7 +399,7 @@ describe("S7 transactions — acceptance", () => {
     expect(api.tx.get).toHaveBeenCalledWith("t1");
     expect(d.getByRole("radio", { name: "Gasto" })).toBeChecked();
     expect(d.getByLabelText("Cuenta")).toHaveValue("a1");
-    expect(d.getByLabelText("Categoría")).toHaveValue("c1");
+    expect(d.getByLabelText("Categoría")).toHaveTextContent("Supermercado");
     expect(d.getByLabelText("Monto")).toHaveValue("$45.990");
     expect(d.getByLabelText("Fecha")).toHaveValue("2026-11-20");
     expect(d.getByLabelText("Nota")).toHaveValue("nota previa");
@@ -614,7 +615,8 @@ describe("S7 transactions — acceptance", () => {
   it("categories: the picker lists the selected type's live tree from category_tree (REQ-13)", async () => {
     renderPage();
     const d = await openNew();
-    const select = d.getByLabelText("Categoría");
+    fireEvent.click(d.getByLabelText("Categoría"));
+    const select = await screen.findByRole("listbox", { name: "Categoría" });
     const group = await within(select).findByRole("group", { name: "Alimentación" });
     // The group itself is its first option (DEC-55), then its live children.
     expect(within(group).getAllByRole("option").map((o) => o.textContent)).toEqual([
@@ -627,11 +629,14 @@ describe("S7 transactions — acceptance", () => {
     expect(within(select).queryByRole("option", { name: "Sueldo" })).not.toBeInTheDocument();
     expect(api.category.tree).toHaveBeenCalledWith({ kind: "expense" });
 
+    fireEvent.click(within(select).getByRole("option", { name: "Transporte" }));
+
     fireEvent.click(d.getByRole("radio", { name: "Ingreso" }));
-    expect(await within(d.getByLabelText("Categoría")).findByRole("option", { name: "Sueldo" })).toBeInTheDocument();
+    fireEvent.click(d.getByLabelText("Categoría"));
+    expect(await screen.findByRole("option", { name: "Sueldo" })).toBeInTheDocument();
     expect(api.category.tree).toHaveBeenCalledWith({ kind: "income" });
     fireEvent.change(d.getByLabelText("Cuenta"), { target: { value: "a1" } });
-    fireEvent.change(d.getByLabelText("Categoría"), { target: { value: "c9" } });
+    setField(d.getByLabelText("Categoría"), "c9");
     fill(d, "Monto", "1.000");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() =>

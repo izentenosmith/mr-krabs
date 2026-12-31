@@ -36,7 +36,7 @@ import { applyServerErrors, errorCopyKey, fieldMessage } from "@/lib/api-errors"
 import { focusByKey } from "@/lib/focusByKey";
 import { cn } from "@/lib/utils";
 
-import { CategoryOptionList } from "./CategoryOptionList";
+import { CategorySelect } from "./CategorySelect";
 import { keepsCategory, listFor } from "./categoryOptions";
 import { DetailsForm, type DetailsDraft } from "./DetailsForm";
 import { hasHiddenAccount, hiddenOwnerId, isDetailsOnly, isHalfHiddenPayment, nameOf } from "./hiddenEntry";
@@ -67,7 +67,7 @@ export type { TxPreset, TxType } from "./txForm";
 export interface CategoryOption {
   id: string;
   name: string;
-  /** The root it belongs to, shown as an `<optgroup>`; none for a childless root. */
+  /** The root it belongs to, its heading in the list; none for a childless root. */
   group?: string;
   /** That root's id: options group by it, so two roots with one name stay apart. */
   groupId?: string;
@@ -203,7 +203,7 @@ export function TxDialog(props: TxDialogProps) {
           if (detailsOnly) {
             // Not on the hidden account's label, which comes first.
             e.preventDefault();
-            return (e.currentTarget as HTMLElement).querySelector<HTMLElement>("select, input")?.focus();
+            return (e.currentTarget as HTMLElement).querySelector<HTMLElement>("[role=combobox], select, input")?.focus();
           }
           if (!readOnly) return;
           e.preventDefault();
@@ -432,8 +432,7 @@ function TxForm({
   const cardId = watch("cardId");
   const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency ?? "";
   const cards = useMemo(() => accounts.filter((a) => a.kind === "credit_card"), [accounts]);
-  // Memoised: the F19 effect below runs when the list changes, not on every render.
-  const categoryOptions = useMemo(() => listFor(categories, type), [categories, type]);
+  const categoryOptions = listFor(categories, type);
   const expenseOptions = categories.expense;
   const categoryId = watch("categoryId");
   // A stored category dropped because its list no longer offers it is explained at once
@@ -605,12 +604,6 @@ function TxForm({
   const busy = deleting || saving;
   useLayoutEffect(() => onBusy(busy), [busy, onBusy]);
 
-  // When the picker's list arrives or changes while open (a tree that failed and recovered),
-  // the select shows the value that will be sent (#33 F19).
-  useEffect(() => {
-    setValue("categoryId", getValues("categoryId"));
-  }, [categoryOptions, setValue, getValues]);
-
   // While app_bootstrap is pending or failed, an edit would resend without its split: only a new
   // Gasto from a household account (which can't be shared) saves (transactions.md States).
   const membersBlockSave =
@@ -698,15 +691,14 @@ function TxForm({
       label={label}
       error={wrongRefundCategory ? t("tx.refund.wrongCategory") : err("categoryId")}
     >
-      <select {...register("categoryId", { onChange: () => clearErrors("categoryId") })} className={controlClass}>
-        <option value="">{t("tx.form.choose")}</option>
-        {options === undefined && categoryId ? (
-          // The list is unavailable: keep showing what will be sent (F10).
-          <option value={categoryId}>{t("tx.form.currentCategory")}</option>
-        ) : (
-          <CategoryOptionList options={options ?? []} />
-        )}
-      </select>
+      <CategorySelect
+        value={categoryId}
+        onChange={(id) => {
+          setValue("categoryId", id);
+          clearErrors("categoryId");
+        }}
+        options={options}
+      />
     </Field>
   );
   // Refused with the same words, the field's error says it in the note's place (once).
@@ -929,13 +921,15 @@ function TxForm({
             )}
             <p id="tx-installment-hint" className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
             <Field label={t("tx.form.interestCategory")} error={err("interestCategoryId")}>
-              <select
-                {...register("interestCategoryId", { onChange: () => (interestTouched.current = true) })}
-                className={controlClass}
-              >
-                <option value="">{t("tx.form.choose")}</option>
-                <CategoryOptionList options={expenseOptions ?? []} />
-              </select>
+              <CategorySelect
+                value={watch("interestCategoryId")}
+                onChange={(id) => {
+                  interestTouched.current = true;
+                  setValue("interestCategoryId", id);
+                  clearErrors("interestCategoryId");
+                }}
+                options={expenseOptions}
+              />
             </Field>
             <Field label={t("tx.form.budgetMode")} hint={t("tx.form.budgetModeHint")} error={err("budgetMode")}>
               <select

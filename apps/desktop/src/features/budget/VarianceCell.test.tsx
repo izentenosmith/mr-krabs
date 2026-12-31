@@ -14,9 +14,9 @@ function show(kind: CategoryKind, planned: string, diff: string, display = "$X")
 
 describe("VarianceCell (pages/budget.md, first match wins)", () => {
   it("1 unplanned wins over every other state, even with a diff", () => {
-    const el = show("expense", "0", "-5", "-$5");
+    const el = show("expense", "0", "-5", "−$5");
     expect(el).toHaveClass("text-muted-foreground");
-    expect(el).toHaveTextContent("-$5");
+    expect(el).toHaveTextContent("−$5");
     expect(screen.getByText("sin presupuesto")).toHaveClass("sr-only");
     expect(el.querySelector("svg")).toBeNull();
   });

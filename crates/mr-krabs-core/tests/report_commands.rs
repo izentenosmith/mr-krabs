@@ -323,7 +323,7 @@ fn matrix_counts_a_transfer_to_savings_as_saved_never_expense() {
     assert_eq!(
         s["saved"]["months"][NOV],
         json!({ "planned": money(0, "$0"), "actual": money(100_000, "$100.000"),
-                "diff": money(-100_000, "-$100.000") })
+                "diff": money(-100_000, "−$100.000") })
     );
     assert_eq!(
         s["freeCashFlow"]["months"][NOV]["actual"],
@@ -444,8 +444,8 @@ fn cash_flow_gives_free_cash_flow_and_savings_rate() {
             "freeCashFlow": money(600_000, "$600.000"),
             "plot": {
                 "income": money(1_000_000, "$1.000.000"),
-                "expense": money(-300_000, "-$300.000"),
-                "saved": money(-100_000, "-$100.000"),
+                "expense": money(-300_000, "−$300.000"),
+                "saved": money(-100_000, "−$100.000"),
                 "freeCashFlow": money(600_000, "$600.000"),
             },
             "savingsRate": { "bp": 1000, "display": { "es-CL": "10,0\u{a0}%", "en": "10.0%" } },
@@ -734,12 +734,12 @@ fn savings_rate_clamps_and_withdrawals_read_negative() {
     let cf = env.cash_flow("2026-10", "2026-11", "combined");
     assert_eq!(cf["months"][0]["savingsRate"]["bp"], i64::from(i32::MAX));
     let nov = &cf["months"][1];
-    assert_eq!(nov["saved"], money(-300_000, "-$300.000"));
+    assert_eq!(nov["saved"], money(-300_000, "−$300.000"));
     assert_eq!(nov["plot"]["saved"], money(300_000, "$300.000"));
     assert_eq!(nov["freeCashFlow"], money(1_300_000, "$1.300.000"));
     assert_eq!(
         nov["savingsRate"],
-        json!({ "bp": -3000, "display": { "es-CL": "-30,0\u{a0}%", "en": "-30.0%" } })
+        json!({ "bp": -3000, "display": { "es-CL": "−30,0\u{a0}%", "en": "−30.0%" } })
     );
 }
 
@@ -754,7 +754,7 @@ fn a_net_refunded_category_is_negative_with_a_zero_share() {
 
     let s = env.spending("2026-11", "2026-11", "combined");
     let f = row(&s, &fuel());
-    assert_eq!(f["amount"], money(-2_000, "-$2.000"));
+    assert_eq!(f["amount"], money(-2_000, "−$2.000"));
     assert_eq!(f["plot"], money(2_000, "$2.000"));
     assert_eq!(f["share"]["bp"], 0);
     assert_eq!(s["total"], money(8_000, "$8.000"));

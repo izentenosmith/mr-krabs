@@ -78,7 +78,7 @@ function LastBackup({ afterRetry }: { /** Reintentar worked and took itself, and
     return (
       <p aria-busy={status.isFetching || undefined} className="flex gap-6 text-sm">
         <span className="text-muted-foreground">{t("backup.last")}</span>
-        <span>{lastBackup ? names.dayInText(lastBackup) : t("backup.lastNone")}</span>
+        <span>{lastBackup ? names.dateInText(lastBackup) : t("backup.lastNone")}</span>
       </p>
     );
   }

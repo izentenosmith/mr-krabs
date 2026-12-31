@@ -139,7 +139,7 @@ function EntryList({ entries, people }: { entries: SettleUpEntryDto[]; people: P
             style={padBefore > 0 && index !== rows.items[0]?.index ? { marginTop: padBefore } : undefined}
             className="flex h-9 items-center gap-3 text-sm"
           >
-            <span className="text-muted-foreground w-14 shrink-0 tabular-nums">{names.dayShort(e.date)}</span>
+            <span className="text-muted-foreground w-22 shrink-0 whitespace-nowrap tabular-nums">{names.date(e.date)}</span>
             <Link
               to="/transactions"
               search={{ entryId: e.entryId }}
@@ -265,7 +265,7 @@ export function ReceivableGroups({
               {r.shares.map((s) => (
                 // Hover only: the row holds nothing to focus or act on (N-208).
                 <li key={s.shareId} {...CUT_ROW} className="text-muted-foreground flex h-7 items-center gap-3 pl-4 text-sm">
-                  <span className="w-14 shrink-0 tabular-nums">{names.dayShort(s.date)}</span>
+                  <span className="w-22 shrink-0 whitespace-nowrap tabular-nums">{names.date(s.date)}</span>
                   <CutText className="flex-1">{shareDescription(t, s.description)}</CutText>
                   <span className="tabular-nums">{s.amount.display}</span>
                 </li>

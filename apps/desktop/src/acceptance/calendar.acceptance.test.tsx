@@ -44,10 +44,10 @@ function calendarFor(month: string, overrides: Partial<CalendarDto> = {}): Calen
       { category: cat("Sueldo", "income", 0, null), days: daysWith({ 30: money(300_000_000, "$3.000.000") }), total: money(300_000_000, "$3.000.000") },
       { category: cat("Comida", "expense", 0, null, { isGroup: true }), days: daysWith({ 3: money(350_000, "$3.500") }), total: money(350_000, "$3.500") },
       { category: cat("Supermercado", "expense", 1, "Comida"), days: daysWith({ 3: money(350_000, "$3.500") }), total: money(350_000, "$3.500") },
-      { category: cat("Viejo", "expense", 0, null, { isArchived: true }), days: daysWith({ 5: money(-100_000, "-$1.000") }), total: money(-100_000, "-$1.000") },
+      { category: cat("Viejo", "expense", 0, null, { isArchived: true }), days: daysWith({ 5: money(-100_000, "−$1.000") }), total: money(-100_000, "−$1.000") },
     ],
     dayTotals: {
-      expense: daysWith({ 3: money(350_000, "$3.500"), 5: money(-100_000, "-$1.000") }),
+      expense: daysWith({ 3: money(350_000, "$3.500"), 5: money(-100_000, "−$1.000") }),
       income: daysWith({ 30: money(300_000_000, "$3.000.000") }),
     },
     excluded: [],
@@ -131,8 +131,8 @@ describe("Calendario (REQ-29)", () => {
     await grid();
     const viejo = screen.getByRole("row", { name: /^Viejo/ });
     const day5 = within(viejo).getAllByRole("gridcell")[4]!;
-    expect(day5).toHaveTextContent("-$1.000crédito");
-    expect(within(day5).getByRole("button", { name: "-$1.000 crédito, agregar movimiento el 5 de noviembre, Viejo" })).toBeInTheDocument();
+    expect(day5).toHaveTextContent("−$1.000crédito");
+    expect(within(day5).getByRole("button", { name: "−$1.000 crédito, agregar movimiento el 5 de noviembre, Viejo" })).toBeInTheDocument();
   });
 
   it("a day cell quick-adds with its date, kind and category; an archived row passes no category", async () => {
@@ -142,14 +142,14 @@ describe("Calendario (REQ-29)", () => {
     let dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Fecha")).toHaveValue("2026-11-03");
     expect(within(dialog).getByRole("radio", { name: "Gasto" })).toBeChecked();
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("Supermercado");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Supermercado");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 20 de noviembre, Sueldo/ }));
     dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: "Ingreso" })).toBeChecked();
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("Sueldo");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Sueldo");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
@@ -157,7 +157,7 @@ describe("Calendario (REQ-29)", () => {
     dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Fecha")).toHaveValue("2026-11-09");
     expect(within(dialog).getByRole("radio", { name: "Gasto" })).toBeChecked();
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Elige una opción");
   });
 
   it("Enter on a focused day cell opens the quick-add", async () => {
@@ -201,7 +201,7 @@ describe("Calendario (REQ-29)", () => {
     await grid();
     const total = screen.getByRole("link", { name: "$3.500, ver movimientos de Supermercado, noviembre 2026" });
     expect(total).toHaveAttribute("href", expect.stringMatching(/categoryId=Supermercado.*month=2026-11|month=2026-11.*categoryId=Supermercado/));
-    const credit = screen.getByRole("link", { name: "-$1.000 crédito, ver movimientos del 5 de noviembre" });
+    const credit = screen.getByRole("link", { name: "−$1.000 crédito, ver movimientos del 5 de noviembre" });
     expect(credit).toHaveAttribute("href", expect.stringContaining("day=2026-11-05"));
     const expenseDay = screen.getByRole("row", { name: /^Gastos del día/ });
     expect(within(expenseDay).getAllByRole("gridcell")[0]).not.toHaveAttribute("tabindex"); // zero: blank, not focusable
@@ -290,8 +290,7 @@ describe("Calendario (REQ-29)", () => {
     await grid();
     fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Comida/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("Comida");
-    expect(within(dialog).getByRole("option", { name: "Comida" })).toHaveProperty("selected", true);
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Comida");
     fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "a1" } });
     fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "1.000" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
@@ -341,11 +340,10 @@ describe("Calendario — quick-add against the live trees (tyr iteration 2)", ()
     fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Comida/ }));
     const dialog = await screen.findByRole("dialog");
     const picker = within(dialog).getByLabelText("Categoría");
-    expect(picker).toHaveValue(groupId);
-    expect(within(dialog).getByRole("option", { name: "Comida" })).toHaveProperty("selected", true);
+    expect(picker).toHaveTextContent("Comida");
     fireEvent.click(within(dialog).getByRole("radio", { name: "Transferencia" }));
     fireEvent.click(within(dialog).getByRole("radio", { name: "Gasto" }));
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue(groupId);
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Comida");
     fireEvent.change(within(dialog).getByLabelText("Cuenta"), { target: { value: "a1" } });
     fireEvent.change(within(dialog).getByLabelText("Monto"), { target: { value: "1.000" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
@@ -362,7 +360,7 @@ describe("Calendario — quick-add against the live trees (tyr iteration 2)", ()
     await grid();
     fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 9 de noviembre, Supermercado/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Elige una opción");
   });
 
   it("F56: with the kind's tree failed, a quick-add preselects nothing it cannot name", async () => {
@@ -373,7 +371,7 @@ describe("Calendario — quick-add against the live trees (tyr iteration 2)", ()
     await grid();
     fireEvent.click(screen.getByRole("button", { name: /agregar movimiento el 4 de noviembre, Comida/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Elige una opción");
   });
 
   it("F32 (DEC-64): a failed tree fetched again on window focus keeps the open quick-add and what was typed", async () => {
@@ -425,7 +423,7 @@ describe("Calendario — quick-add against the live trees (tyr iteration 2)", ()
     await act(async () => {});
     expect(screen.queryByRole("dialog")).toBeNull();
     act(() => answer(tree("expense")));
-    expect(within(await screen.findByRole("dialog")).getByLabelText("Categoría")).toHaveValue("Supermercado");
+    expect(within(await screen.findByRole("dialog")).getByLabelText("Categoría")).toHaveTextContent("Supermercado");
   });
 
   it("F32 (DEC-64): a quick-add asked for while a failed tree is fetched again waits for it and keeps its preset", async () => {
@@ -447,7 +445,7 @@ describe("Calendario — quick-add against the live trees (tyr iteration 2)", ()
     expect(screen.queryByRole("dialog")).toBeNull();
     act(() => answer(tree("expense")));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("Categoría")).toHaveValue("Supermercado");
+    expect(within(dialog).getByLabelText("Categoría")).toHaveTextContent("Supermercado");
   });
 
   it("F60: a failed accounts list shows the alert with a retry too", async () => {

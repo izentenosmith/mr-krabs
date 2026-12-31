@@ -158,7 +158,7 @@ function Plot({
             >
               <p className="mb-1 font-medium">
                 {activeMonth.month === thisMonth
-                  ? t("netWorth.today", { day: names.dayInText(activeMonth.date) })
+                  ? t("netWorth.today", { day: names.dateInText(activeMonth.date) })
                   : names.label(activeMonth.month)}
               </p>
               <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5">

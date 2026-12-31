@@ -45,7 +45,7 @@ it("after Reintentar works, focus is on the card's first button", async () => {
   await within(await card()).findByRole("alert");
   api.backup.status.mockResolvedValue({ lastBackup: "2026-11-28", reminderDue: false });
   await pressRetry();
-  await within(await card()).findByText("28 de noviembre de 2026");
+  await within(await card()).findByText("28 de noviembre");
   await waitFor(() => expect(screen.getByRole("button", { name: "Crear respaldo…" })).toHaveFocus());
 });
 
@@ -93,7 +93,7 @@ it("with the app left open past midnight, the notice appears when the new day ma
 });
 
 it("due again in the same launch (an old backup restored), the notice shows but is not announced again", async () => {
-  const text = "El último respaldo es del 28 de noviembre de 2026, hace más de 30 días.";
+  const text = "El último respaldo es del 28 de noviembre, hace más de 30 días.";
   const answer = (reminderDue: boolean) => {
     api.backup.status.mockResolvedValue({ lastBackup: "2026-11-28", reminderDue });
     act(() => void window.dispatchEvent(new Event("visibilitychange")));
@@ -129,11 +129,11 @@ it("a later read that fails shows no notice, and the card shows its error instea
 
   status("2026-11-28", true);
   renderApp("/settings");
-  await within(await card()).findByText("28 de noviembre de 2026");
+  await within(await card()).findByText("28 de noviembre");
   api.backup.status.mockRejectedValue(new ApiError("INTERNAL", "x"));
   readAgain();
   expect(await within(await card()).findByRole("alert")).toBeInTheDocument();
-  expect(within(await card()).queryByText("28 de noviembre de 2026")).not.toBeInTheDocument();
+  expect(within(await card()).queryByText("28 de noviembre")).not.toBeInTheDocument();
 });
 
 it.each([
@@ -158,7 +158,7 @@ it.each([
 
 it("the date is marked busy while it is read again", async () => {
   renderApp("/settings");
-  const date = await within(await card()).findByText("28 de noviembre de 2026");
+  const date = await within(await card()).findByText("28 de noviembre");
   await waitFor(() => expect(date.closest("p")).not.toHaveAttribute("aria-busy"));
   let answer!: (v: unknown) => void;
   api.backup.status.mockImplementation(() => new Promise((r) => (answer = r)));
@@ -177,7 +177,7 @@ it("another old date in the same launch (an older backup restored) is not announ
   await waitFor(() => expect(spoken()).toHaveLength(1));
   status("2026-10-01", true);
   readAgain();
-  await screen.findByText("El último respaldo es del 1 de octubre de 2026, hace más de 30 días.", { selector: "p" });
+  await screen.findByText("El último respaldo es del 1 de octubre, hace más de 30 días.", { selector: "p" });
   await settled();
   expect(spoken()).toHaveLength(0);
 });
@@ -235,7 +235,7 @@ const works = () => Promise.resolve({ lastBackup: "2026-11-28", reminderDue: fal
 
 it("Reintentar after a failed later read shows that it is loading, as after a failed first one", async () => {
   renderApp("/settings");
-  await within(await card()).findByText("28 de noviembre de 2026");
+  await within(await card()).findByText("28 de noviembre");
   failed();
   readAgain();
   const retry = await within(await card()).findByRole("button", { name: "Reintentar" });
@@ -276,7 +276,7 @@ it("focus the user moved while Reintentar runs stays where it is", async () => {
   await waitFor(() => expect(retry).not.toBeInTheDocument());
   const restore = screen.getByRole("button", { name: "Restaurar…" });
   act(() => restore.focus());
-  await within(await card()).findByText("28 de noviembre de 2026");
+  await within(await card()).findByText("28 de noviembre");
   await settled();
   expect(restore).toHaveFocus();
 });

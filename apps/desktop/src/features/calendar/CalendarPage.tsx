@@ -91,6 +91,8 @@ export function CalendarPage() {
             <p className="text-muted-foreground text-sm">{t("calendar.noAmounts", { month: names.inText(month) })}</p>
           )}
           <CalendarGrid
+            // Another month or lens is another grid, also when its data is already here.
+            key={`${month} ${view}`}
             calendar={calendar.data}
             today={today}
             onQuickAdd={openQuickAdd}

@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { ApiError, type MemberDto, type TxDetailDto } from "@mr-krabs/api-client";
 
 import { Toaster } from "@/components/ui/sonner";
+import { setField } from "@/test/setField";
 
 import { TxDialog, type TxDialogProps } from "./TxDialog";
 
@@ -66,7 +67,7 @@ describe("an entry whose account is hidden", () => {
     const onSubmit = vi.fn().mockRejectedValue(new ApiError("CONFLICT", "x"));
     const { d, onEditDetails } = renderDialog({ initial: open, onSubmit, reread: () => Promise.resolve(hidden) });
     type(d.getByLabelText("Descripción"), "Feria");
-    type(d.getByLabelText("Categoría"), "c2");
+    setField(d.getByLabelText("Categoría"), "c2");
     type(d.getByLabelText("Monto"), "1");
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     expect(await d.findByText(notSaved)).toBeInTheDocument();

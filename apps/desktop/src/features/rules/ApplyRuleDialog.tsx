@@ -211,13 +211,13 @@ export function ApplyRuleDialog({ ruleId, name, names, onApply, onGone, onClose,
 /** One transaction and what the rule would change in it. */
 function ApplyRow({ row, names, checked, onToggle }: { row: RuleApplyRowDto; names: RuleNames; checked: boolean; onToggle: () => void }) {
   const { t } = useTranslation();
-  const { dayShortYear } = usePeriodNames();
+  const { date } = usePeriodNames();
   const { category, memo, status } = row;
   const noMemo = t("rules.apply.noMemo");
   return (
     <label className="grid grid-cols-[1rem_6rem_minmax(0,1fr)_auto] items-start gap-x-3 p-2">
       <input type="checkbox" checked={checked} onChange={onToggle} className="mt-0.5 size-4" />
-      <span className="whitespace-nowrap tabular-nums">{dayShortYear(row.date)}</span> <CutText>{row.description}</CutText>{" "}
+      <span className="whitespace-nowrap tabular-nums">{date(row.date)}</span> <CutText>{row.description}</CutText>{" "}
       <span className="text-right whitespace-nowrap tabular-nums">{row.amount.display}</span>{" "}
       <span className="text-muted-foreground col-span-2 col-start-3 text-xs break-words">
         {category && (

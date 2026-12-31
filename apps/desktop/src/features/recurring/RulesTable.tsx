@@ -82,7 +82,7 @@ export function RulesTable({ rules, onEdit, onDelete, reveal }: RulesTableProps)
                     </CutText>
                   )}
                 </td>
-                <td className="py-1.5 pr-3 whitespace-nowrap">{names.dayShort(rule.nextDate)}</td>
+                <td className="py-1.5 pr-3 whitespace-nowrap tabular-nums">{names.date(rule.nextDate)}</td>
                 <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">{expected}</td>
                 <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
                   {rule.lastPaid ? (

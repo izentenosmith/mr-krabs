@@ -95,7 +95,7 @@ export function CalendarGrid({ calendar, today, onQuickAdd, handleRef, busy }: C
     const days = Array.from({ length: daysInMonth }, (_, i) => i + 1).map(
       (d): ReportGridColumn<CalendarRowData> => {
         const date = dayOf(month, d);
-        const dayName = names.day(month, d);
+        const dayName = names.dateInText(date);
         const columnId = dayColumn(d);
         return {
           id: columnId,
@@ -205,6 +205,7 @@ export function CalendarGrid({ calendar, today, onQuickAdd, handleRef, busy }: C
       summaryRows={summaryRows}
       handleRef={handleRef}
       busy={busy}
+      startAtCurrent
     />
   );
 }
