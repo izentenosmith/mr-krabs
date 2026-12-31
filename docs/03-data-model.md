@@ -249,7 +249,7 @@ Migrations:
 - `0010_import_row_item`: what a row took from the recurring item it pays (`item_json`).
 - `0011_hidden_leg`: a posting on an account this Mac doesn't have, and a purchase in *cuotas* with no card here (M7, REQ-704).
 - `0012_import_label_asks`: a workbook's label can wait for its type, have no part of the sheet, and keeps the file's order; how many rows of sums were left out (`sums_left_out`).
-- `0012_account_creator` (M7, DEC-766): `account.created_by_member_id`, the member who created the
+- `0013_account_creator` (M7, DEC-766): `account.created_by_member_id`, the member who created the
   account, written once.
 
 "Synced" tables carry `hlc`, `hlc_device` and `deleted`; local ones never enter the change log (DEC-504). What is deleted is overwritten with zeros in the database file (`secure_delete`), and the write-ahead log is emptied after a review is discarded, so its texts don't stay behind; copies made before, such as backups, keep them (DEC-549).

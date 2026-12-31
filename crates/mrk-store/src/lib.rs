@@ -108,8 +108,8 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0012_import_label_asks.sql"),
     ),
     (
-        "0012_account_creator",
-        include_str!("../migrations/0012_account_creator.sql"),
+        "0013_account_creator",
+        include_str!("../migrations/0013_account_creator.sql"),
     ),
 ];
 
