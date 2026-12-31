@@ -324,10 +324,10 @@ async fn req903_payload_decrypts_to_sqlite_at_current_schema() {
     let out = f.dir.0.join("decrypted.sqlite");
     std::fs::write(&out, &plain).unwrap();
     let c = rusqlite::Connection::open(&out).unwrap();
-    let v: u64 = c
+    let v: u32 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, health["schemaVersion"].as_u64().unwrap());
+    assert_eq!(u64::from(v), health["schemaVersion"].as_u64().unwrap());
     let name: String = c
         .query_row("SELECT name FROM household", [], |r| r.get(0))
         .unwrap();

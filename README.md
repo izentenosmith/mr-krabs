@@ -48,7 +48,7 @@ So Mr Krabs is also a project we build together — shaped around our own needs 
 
 ## Status
 
-🏗️ **M0–M4 ✅ · M5 (import) and M9 (release) in progress.** One Mac runs accounts, transactions, budgets with plan-vs-real, shared expenses with settle-up, credit cards with cuotas, recurring items, exchange rates, net worth, category rules, CSV export, and encrypted backup and restore. A bank file can be opened and its columns matched, but the page to review and record it is not built yet. Two Macs can't sync yet; see the [roadmap](docs/07-roadmap.md#status).
+🏗️ **M0–M4 ✅ · M5 (import) and M9 (release) in progress.** One Mac runs accounts, transactions, budgets with plan-vs-real, shared expenses with settle-up, credit cards with cuotas, recurring items, exchange rates, net worth, category rules, CSV export, and encrypted backup and restore. A bank file can be imported: its columns matched, its rows reviewed and recorded, and all of it undone. The household's yearly workbook can't be imported yet. Two Macs can't sync yet; see the [roadmap](docs/07-roadmap.md#status).
 
 ## Quick start (Docker)
 

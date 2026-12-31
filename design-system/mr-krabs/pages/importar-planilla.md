@@ -159,7 +159,7 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
 
 ### Saldos
 
-- Every account that receives rows: its opening balance before and after, with its date under each amount
+- Every account that receives rows, or the other side of a transfer that no row of an open statement brings: its opening balance before and after, with its date under each amount
   (`text-xs text-muted-foreground`) because it moves to before the first movement, and today's balance, the same before and
   after (DEC-503 Q8, X-503). An account without an opening balance shows "Sin saldo inicial" before. The amounts are
   asked again after each change to Filas or Meses, keeping the old ones `aria-busy` (R9 a).
@@ -235,6 +235,7 @@ before Commit (DEC-503).
 | headings none | Sin encabezado | No heading |
 | headings last line | Sin montos en el año: {nombres} · Es un encabezado | No amounts this year: {names} · It's a heading |
 | headings changed | La planilla cambió. Confirma los encabezados de nuevo. | The workbook changed. Confirm the headings again. |
+| headings missing | Falta decir qué hay bajo algún encabezado. | Say what is under each heading. |
 | headings buttons | Volver / Confirmar | Back / Confirm |
 | change headings | Cambiar encabezados… | Change headings… |
 | year missing | Escribe un año. | Enter a year. |
@@ -272,7 +273,7 @@ before Commit (DEC-503).
 | redo title | ¿Cambiar «{nombre}»? | Change “{name}”? |
 | redo body | Se pierde lo que elegiste en sus filas en la revisión. | What you chose for its rows in the review is lost. |
 | redo confirm | Cambiar | Change |
-| archived target | Está archivada; elige otra opción. | It is archived; choose another option. |
+| archived target | Está archivada; elige otra opción. | It's archived; choose another option. |
 | archived default account | La cuenta {cuenta} está archivada. Reactívala o elige otra en «Cambiar cuenta…». | The account {account} is archived. Reactivate it or choose another in “Change account…”. |
 | year empty | La planilla no tiene datos para {año}. | The workbook has no data for {year}. |
 | sheets missing | No encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar. | We couldn't find the twelve monthly sheets. Check that it is the household workbook. |
@@ -290,6 +291,8 @@ before Commit (DEC-503).
 | commit transactions only | Importar {n} movimiento | Import {n} transaction |
 | sums left out | Se dejó fuera {n} fila que solo suma otras. | {n} row that only adds others up was left out. |
 | undo balances | A {n} saldo inicial se le devuelve lo que movió esta importación. | {n} opening balance gets back what this import moved. |
+
+**Year empty:** the screen shows the text above, with the year. `errors.import.yearEmpty` says "ese año" / "that year" because an error carries no year; it is only the general message.
 
 ## Keyboard
 

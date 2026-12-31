@@ -30,7 +30,6 @@ pub struct ImportBatchRow {
     pub created_count: i64,
     pub merged_count: i64,
     pub skipped_count: i64,
-    pub budget_count: i64,
     /// This Mac made it.
     pub is_local: bool,
     pub workbook_year: Option<i64>,
@@ -42,6 +41,8 @@ pub struct ImportBatchRow {
     /// A PDF's own sums beside those of its rows, as JSON; `None` for another file, or a
     /// review from before they were kept.
     pub checks_json: Option<String>,
+    /// The rows of a workbook that only add others up, which were not read (DEC-571).
+    pub sums_left_out: Option<i64>,
 }
 
 /// A line of a file under review.
@@ -51,8 +52,14 @@ pub struct ImportRowRow {
     pub batch_id: String,
     /// The line of the file.
     pub row_no: i64,
-    /// The file's category name.
+    /// The file's category name, or the name of a workbook's label.
     pub source_category: Option<String>,
+    /// Of a workbook's label; `None` also when it has none.
+    pub sheet_part: Option<String>,
+    /// What a workbook says of the row besides its cells, as JSON.
+    pub raw_json: Option<String>,
+    /// Its own, in a workbook; `None` = its label's, else the batch's.
+    pub account_id: Option<String>,
     pub txn_date: Option<String>,
     pub description: String,
     /// The user's.
@@ -150,10 +157,10 @@ pub struct ImportCandidateRow {
 const BATCH_COLS: &str = "b.id, b.account_id, b.profile_id, b.file_name, b.file_sha256, b.status, \
                           b.statement_period_start, b.statement_period_end, \
                           b.statement_closing_minor, b.created_at, b.committed_at, b.reverted_at, \
-                          b.created_count, b.merged_count, b.skipped_count, b.budget_count, \
+                          b.created_count, b.merged_count, b.skipped_count, \
                           l.batch_id IS NOT NULL, l.workbook_year, ifnull(l.is_prepared, 0), \
                           ifnull(l.has_choices, 0), l.arrived_split_json, \
-                          b.extractor, l.checks_json";
+                          b.extractor, l.checks_json, l.sums_left_out";
 const BATCHES: &str = "import_batch b LEFT JOIN import_batch_local l ON l.batch_id = b.id";
 
 fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
@@ -173,14 +180,14 @@ fn batch(r: &Row<'_>) -> rusqlite::Result<ImportBatchRow> {
         created_count: r.get(12)?,
         merged_count: r.get(13)?,
         skipped_count: r.get(14)?,
-        budget_count: r.get(15)?,
-        is_local: r.get(16)?,
-        workbook_year: r.get(17)?,
-        is_prepared: r.get(18)?,
-        has_choices: r.get(19)?,
-        arrived_split_json: r.get(20)?,
-        extractor: r.get(21)?,
-        checks_json: r.get(22)?,
+        is_local: r.get(15)?,
+        workbook_year: r.get(16)?,
+        is_prepared: r.get(17)?,
+        has_choices: r.get(18)?,
+        arrived_split_json: r.get(19)?,
+        extractor: r.get(20)?,
+        checks_json: r.get(21)?,
+        sums_left_out: r.get(22)?,
     })
 }
 
@@ -191,7 +198,8 @@ const ROW_COLS: &str = "id, batch_id, row_no, source_category, txn_date, \
                         decision, pending_reason, decided_by, matched_entry_id, \
                         transfer_account_id, paired_row_id, installment_id, recurring_rule_id, \
                         first_due_month, edited_description, is_flipped, cash_price_minor, \
-                        interest_category_id, share_mode, is_share_edited, item_json";
+                        interest_category_id, share_mode, is_share_edited, item_json, \
+                        sheet_part, raw_json, account_id";
 
 /// Leaves undecided a row that lost the other side of its transfer. A line that the app would
 /// leave out keeps being the user's, who brought it back (F19). Each use says which others wait
@@ -226,6 +234,9 @@ fn row(r: &Row<'_>) -> rusqlite::Result<ImportRowRow> {
         share_mode: r.get(32)?,
         is_share_edited: r.get(33)?,
         item_json: r.get(34)?,
+        sheet_part: r.get(35)?,
+        raw_json: r.get(36)?,
+        account_id: r.get(37)?,
         issues_json: r.get(15)?,
         is_set_aside: r.get(16)?,
         outcome: ImportOutcome {
@@ -358,7 +369,7 @@ impl Store {
 }
 
 impl Write<'_> {
-    /// Opens the review of a statement. Local-only: not logged.
+    /// Opens the review of a file. Local-only: not logged.
     pub fn insert_import_batch(&self, b: &ImportBatchRow) -> Result<()> {
         self.tx().execute(
             "INSERT INTO import_batch (id, account_id, profile_id, file_name, file_sha256, \
@@ -380,9 +391,15 @@ impl Write<'_> {
             ],
         )?;
         self.tx().execute(
-            "INSERT INTO import_batch_local (batch_id, arrived_split_json, checks_json) \
-             VALUES (?1, ?2, ?3)",
-            params![b.id, b.arrived_split_json, b.checks_json],
+            "INSERT INTO import_batch_local (batch_id, arrived_split_json, checks_json, \
+                 workbook_year, sums_left_out) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                b.id,
+                b.arrived_split_json,
+                b.checks_json,
+                b.workbook_year,
+                b.sums_left_out
+            ],
         )?;
         Ok(())
     }
@@ -449,6 +466,15 @@ impl Write<'_> {
         Ok(())
     }
 
+    /// Nothing the user changed in the review is left. Local-only: not logged.
+    pub fn clear_import_choices(&self, batch_id: &str) -> Result<()> {
+        self.tx().execute(
+            "UPDATE import_batch_local SET has_choices = 0 WHERE batch_id = ?1",
+            [batch_id],
+        )?;
+        Ok(())
+    }
+
     /// Writes everything of a row that can change after it is read. Local-only: not logged.
     pub fn update_import_row(&self, r: &ImportRowRow) -> Result<()> {
         self.tx()
@@ -480,15 +506,17 @@ impl Write<'_> {
         // Apart, for the reason in `update_import_outcome`.
         self.tx()
             .prepare_cached(
-                "UPDATE import_row SET category_id = ?2, rule_id = ?3, interest_category_id = ?4 \
-                 WHERE id = ?1 \
-                     AND (category_id, rule_id, interest_category_id) IS NOT (?2, ?3, ?4)",
+                "UPDATE import_row SET category_id = ?2, rule_id = ?3, interest_category_id = ?4, \
+                     account_id = ?5 \
+                 WHERE id = ?1 AND (category_id, rule_id, interest_category_id, account_id) \
+                     IS NOT (?2, ?3, ?4, ?5)",
             )?
             .execute(params![
                 r.id,
                 r.category_id,
                 r.rule_id,
-                r.interest_category_id
+                r.interest_category_id,
+                r.account_id
             ])?;
         self.update_import_outcome(&r.id, &r.outcome)
     }
@@ -583,9 +611,9 @@ impl Write<'_> {
             "INSERT INTO import_row (id, batch_id, row_no, source_category, txn_date, description, \
                  amount_minor, currency_code, category_id, category_source, rule_id, memo, status, \
                  installment_no, installment_total, issues_json, is_set_aside, decision, \
-                 decided_by, share_mode) \
+                 decided_by, share_mode, sheet_part, raw_json, account_id) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19, ?20)",
+                 ?18, ?19, ?20, ?21, ?22, ?23)",
         )?;
         for r in rows {
             stmt.execute(params![
@@ -608,7 +636,10 @@ impl Write<'_> {
                 r.is_set_aside,
                 r.outcome.decision,
                 r.outcome.decided_by,
-                r.share_mode
+                r.share_mode,
+                r.sheet_part,
+                r.raw_json,
+                r.account_id
             ])?;
         }
         Ok(())

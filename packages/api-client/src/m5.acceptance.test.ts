@@ -56,7 +56,8 @@ const CALLS: [string, string, unknown[], string, Record<string, unknown> | undef
   ["importProfile", "list", [], "import_profile_list", undefined],
   ["importProfile", "save", [{ name: "X", scope: "device", mapping }], "import_profile_save", { input: { name: "X", scope: "device", mapping } }],
   ["importProfile", "delete", ["p"], "import_profile_delete", { id: "p" }],
-  ["importWorkbook", "stage", [{ path: "/x.xlsx", year: 2026, accountId: "a", budgetScope: "household" }], "import_workbook_stage", { input: { path: "/x.xlsx", year: 2026, accountId: "a", budgetScope: "household" } }],
+  ["importWorkbook", "headings", [{ path: "/x.xlsx", year: 2026, answers: [{ key: "COMIDA", answer: null }] }], "import_workbook_headings", { input: { path: "/x.xlsx", year: 2026, answers: [{ key: "COMIDA", answer: null }] } }],
+  ["importWorkbook", "stage", [{ path: "/x.xlsx", year: 2026, accountId: "a", answers: [{ key: "COMIDA", answer: "expense" }], fingerprint: "00" }], "import_workbook_stage", { input: { path: "/x.xlsx", year: 2026, accountId: "a", answers: [{ key: "COMIDA", answer: "expense" }], fingerprint: "00" } }],
   ["importWorkbook", "get", ["b"], "import_workbook_get", { id: "b" }],
   ["importWorkbook", "update", [{ batchId: "b" }], "import_workbook_update", { input: { batchId: "b" } }],
   ["importMapping", "list", [], "import_mapping_list", undefined],
@@ -86,7 +87,7 @@ describe("M5 commands (C0, REQ-500)", () => {
     expect(missing).toEqual([]);
     for (const [a, method, passed] of CALLS) await area(api, a)[method]!(...passed);
     expect(sent).toEqual(CALLS.map(([, , , command, args]) => [command, args]));
-    expect(new Set(CALLS.map((c) => c[3])).size).toBe(36);
+    expect(new Set(CALLS.map((c) => c[3])).size).toBe(37);
   });
 
   it("onProgress asks over HTTP, listens to import:progress in the desktop app, and stops when told", async () => {
