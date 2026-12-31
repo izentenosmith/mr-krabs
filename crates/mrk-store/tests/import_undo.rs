@@ -206,3 +206,25 @@ fn what_each_import_did_to_an_opening_balance_stays_after_its_undo() {
         ]
     );
 }
+
+/// What can come back fixes an opening balance, and nothing of an undone import can.
+#[test]
+fn a_deleted_transaction_counts_unless_its_import_was_undone() {
+    let s = store();
+    let set = |sql: &str| s.connection().execute_batch(sql).unwrap();
+    let counts = |except| s.account_has_transactions_outside("chk", except).unwrap();
+    assert!(counts(None));
+    assert!(!counts(Some("e1")));
+    set("UPDATE journal_entry SET deleted = 1 WHERE id = 'e1'; UPDATE posting SET deleted = 1");
+    assert!(counts(None));
+    set("UPDATE import_batch SET status = 'reverted' WHERE id = 'b1'");
+    assert!(!counts(None));
+    // Its amount is still there, in the account's currency.
+    assert!(s.account_has_postings_outside("chk", None).unwrap());
+    // One that is there counts, whatever its import says.
+    set("UPDATE journal_entry SET deleted = 0 WHERE id = 'e1'");
+    assert!(counts(None));
+    // One made by hand has no import to be undone.
+    set("UPDATE journal_entry SET deleted = 1, import_batch_id = NULL WHERE id = 'e1'");
+    assert!(counts(None));
+}
