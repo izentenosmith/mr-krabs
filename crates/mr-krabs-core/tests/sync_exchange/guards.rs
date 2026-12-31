@@ -2690,11 +2690,14 @@ fn has_opened(mac: &Mac, account: &str) -> (i64, i64) {
 /// cut and the app closed.
 #[test]
 fn a_reimbursement_from_before_the_partner_joined_closes_the_debt_on_their_mac() {
-    for is_cut in [false, true] {
+    // With one to three before it, the expense would still fit in that batch, and not with what
+    // closed it.
+    for (is_cut, before) in [(false, 1), (false, 2), (false, 3), (false, 4), (true, 4)] {
         let mut entry = String::new();
-        let (a, mut b) = about_to_join(&format!("f86-{is_cut}"), FEW_ROWS, |a, beto| {
+        let test = format!("f86-{is_cut}-{before}");
+        let (a, mut b) = about_to_join(&test, FEW_ROWS, |a, beto| {
             let theirs = account_of(a, beto, "De Beto", "shared_full", json!({}));
-            for note in ["pan", "leche", "queso", "fruta"] {
+            for note in &["pan", "leche", "queso", "fruta"][..before] {
                 a.spend(&theirs, &food(), "1000", note);
             }
             entry = split_expense(a, &theirs, "9000", &with_everyone(a, "Caro"));
@@ -2716,7 +2719,7 @@ fn a_reimbursement_from_before_the_partner_joined_closes_the_debt_on_their_mac()
         link_partner(&a, &b);
         for mac in [&a, &b] {
             let owed = mac.ok("settle_up_summary", json!({}))["receivables"].clone();
-            assert_eq!(owed, json!([]), "{is_cut}");
+            assert_eq!(owed, json!([]), "{test}");
         }
         assert_eq!(get(&b, &entry)["split"], get(&a, &entry)["split"]);
     }
@@ -2849,6 +2852,51 @@ fn two_hundred_and_forty_accounts_for_the_partner_fit_with_their_opening_balance
     // What is over goes once the rest is there.
     assert_eq!(try_push(&a, &b).err(), None);
     assert_eq!(b.int(opened), 241);
+}
+
+/// F114. An expense and what closed it that don't fit beside what is never cut: 991 rows of it, and
+/// 8 and 3 more. On his account the share could never be closed later, so nothing goes. On hers it
+/// goes as open, and the next batch closes it.
+#[test]
+fn an_expense_that_fits_only_without_its_reimbursement_waits_on_the_partners_account() {
+    for is_his in [true, false] {
+        let mut accounts = Vec::new();
+        let (a, b) = about_to_join(&format!("f114-{is_his}"), MAX_BATCH_ROWS, |a, beto| {
+            // Four rows either way: one account with its opening balance, or four without.
+            for n in 0..if is_his { 238 } else { 237 } {
+                let name = format!("De Beto {n}");
+                accounts.push(account_of(a, beto, &name, "private", with_opening("5000")));
+            }
+            if !is_his {
+                accounts.insert(0, a.account("Corriente", "shared_full"));
+                for n in 0..3 {
+                    a.account(&format!("Otra {n}"), "shared_full");
+                }
+            }
+            split_expense(a, &accounts[0], "9000", &with_everyone(a, "Caro"));
+            let share = a.text("SELECT id FROM entry_share WHERE participant_id IS NOT NULL");
+            a.ok(
+                "reimbursement_create",
+                json!({ "input": { "participantId": friend_id(a, "Caro"), "shareIds": [share],
+                    "toAccountId": accounts[0], "date": "2026-11-25" } }),
+            );
+        });
+        if is_his {
+            let refused = a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err();
+            assert!(
+                matches!(refused, Some(SyncError::TooLarge { .. })),
+                "{refused:?}"
+            );
+            // The way out (docs/05).
+            change(&a, &accounts[1], json!({ "openingBalance": null })).unwrap();
+        } else {
+            assert!(take_one(&a, &b), "the reimbursement waits");
+        }
+        assert_eq!(try_push(&a, &b).err(), None);
+        link_partner(&a, &b);
+        let owed = b.ok("settle_up_summary", json!({}))["receivables"].clone();
+        assert_eq!(owed, json!([]), "{is_his}");
+    }
 }
 
 /// Why F86 needs no more between two linked Macs, nor F87 an opening balance of the next day: the

@@ -368,9 +368,13 @@ impl Store {
 
         let from = payload.from.clone();
         let mut filling = Filling::new(payload, &lacks, max_rows)?;
-        fill(conn, &mut filling, &pending, viewer, |s| {
-            s.device == peer || from.holds(s)
-        })?;
+        fill(
+            conn,
+            &mut filling,
+            &pending,
+            (mine.as_deref(), viewer),
+            |s| s.device == peer || from.holds(s),
+        )?;
         let last = filling.last_of(me);
         if last > self.last_sent(me)?
             && let Some(last) = last
@@ -389,7 +393,7 @@ fn fill(
     conn: &Connection,
     filling: &mut Filling,
     pending: &[Pending],
-    viewer: Viewer<'_>,
+    (mine, viewer): (Viewer<'_>, Viewer<'_>),
     has: impl Fn(&Stamp) -> bool,
 ) -> SyncResult<()> {
     let by_id: HashMap<&str, &Pending> = pending.iter().map(|p| (p.id.as_str(), p)).collect();
@@ -399,29 +403,22 @@ fn fill(
         if added.contains(p.id.as_str()) {
             continue;
         }
-        let paid: Vec<&Pending> = if is_open {
+        if is_open {
             let ids = payments_of(conn, &p.id)?;
             let of = ids.iter().filter_map(|id| by_id.get(id.as_str()).copied());
-            of.filter(|paid| !added.contains(paid.id.as_str()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if !paid.is_empty() {
-            let before = (filling.clone(), added.clone());
-            let mut fits = true;
-            for one in paid.into_iter().chain([p]) {
-                fits = fits && add_group(conn, filling, one, viewer, &mut added, &has)?;
+            let mut together: Vec<&Pending> =
+                of.filter(|o| !added.contains(o.id.as_str())).collect();
+            together.push(p);
+            let mut fitted = add_groups(conn, filling, &together, viewer, &mut added, &has);
+            // Too much for a batch of their own. On an account whose money this Mac may change, the
+            // share goes as open and the next batch closes it.
+            if together.len() > 1
+                && matches!(fitted, Err(SyncError::TooLarge { .. }))
+                && !is_on_anothers(conn, &p.id, mine)?
+            {
+                fitted = add_groups(conn, filling, &[p], viewer, &mut added, &has);
             }
-            if fits {
-                continue;
-            }
-            (*filling, added) = before;
-            // By itself in a batch and still too much for it: the share goes as open.
-            is_open = added.is_empty();
-        }
-        if is_open {
-            is_open = add_group(conn, filling, p, viewer, &mut added, &has)?;
+            is_open = fitted?;
         }
         if !is_open {
             filling.leave(p.rows, &p.lacks);
@@ -430,27 +427,55 @@ fn fill(
     Ok(())
 }
 
-/// Whether the group fitted.
-fn add_group<'p>(
+/// Adds an entry after the reimbursements that go with it. Whether they fitted.
+fn add_groups<'p>(
     conn: &Connection,
     filling: &mut Filling,
-    p: &'p Pending,
+    together: &[&'p Pending],
     viewer: Viewer<'_>,
     added: &mut HashSet<&'p str>,
     has: impl Fn(&Stamp) -> bool,
 ) -> SyncResult<bool> {
-    let mut rows = shared_rows(conn, p.table, &p.id, viewer)?.ok_or(SyncError::Storage)?;
-    let seen = seen(conn, &rows)?;
-    let early = hold_back_settlements(conn, &mut rows, added, has)?;
-    let lacks = p.lacks.iter().filter(|s| !early.contains(s));
-    let lacks: Vec<Stamp> = lacks.cloned().collect();
-    let names = named_participants(conn, &rows)?;
-    let fits = filling.add(&p.id, Group { seen, rows }, names, &lacks)?;
+    let (mut groups, mut lacks, mut early) = (Vec::new(), Vec::new(), Vec::new());
+    let is_here = |id: &str| added.contains(id) || together.iter().any(|p| p.id == id);
+    for p in together {
+        let mut rows = shared_rows(conn, p.table, &p.id, viewer)?.ok_or(SyncError::Storage)?;
+        let seen = seen(conn, &rows)?;
+        let held_back = hold_back_settlements(conn, &mut rows, is_here, &has)?;
+        lacks.extend(p.lacks.iter().filter(|s| !held_back.contains(s)).cloned());
+        early.extend(held_back);
+        groups.push(Group { seen, rows });
+    }
+    let named = groups.iter().flat_map(|g| &g.rows);
+    let named = named.filter_map(|r| text(r, "participant_id"));
+    // They go with whatever names them: the position doesn't say whether the other Mac has one that
+    // nothing sent had named.
+    let names = participants(conn, named.map(str::to_owned).collect())?;
+    let id = together.last().map_or("", |p| p.id.as_str());
+    let fits = filling.add(id, groups, names, &lacks)?;
     if fits {
         filling.leave(early.len(), &early);
-        added.insert(p.id.as_str());
+        added.extend(together.iter().map(|p| p.id.as_str()));
     }
     Ok(fits)
+}
+
+/// Some money of this entry is on an account that `mine` doesn't see whole, so that only the other
+/// Mac changes it: what arrives there later is left out (see `keep_money`).
+fn is_on_anothers(conn: &Connection, entry: &str, mine: Viewer<'_>) -> Result<bool> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT account_id FROM posting \
+         WHERE entry_id = ?1 AND account_id IS NOT NULL AND deleted = 0",
+    )?;
+    let ids: Vec<String> = stmt
+        .query_map([entry], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for id in ids {
+        if account(conn, &id)?.is_some_and(|a| !a.is_whole_for(mine)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The reimbursements that closed the shares of an entry.
@@ -469,7 +494,7 @@ fn payments_of(conn: &Connection, entry: &str) -> Result<Vec<String>> {
 fn hold_back_settlements(
     conn: &Connection,
     rows: &mut [Row],
-    added: &HashSet<&str>,
+    is_here: impl Fn(&str) -> bool,
     has: impl Fn(&Stamp) -> bool,
 ) -> Result<Vec<Stamp>> {
     let mut early = Vec::new();
@@ -490,20 +515,13 @@ fn hold_back_settlements(
                 })
             })
             .optional()?;
-        if added.contains(paid) || made.is_none_or(|s| has(&s)) {
+        if is_here(paid) || made.is_none_or(|s| has(&s)) {
             continue;
         }
         early.extend(share.fields["settled_entry_id"].stamp.clone());
         mask(share, &["settled_entry_id"]);
     }
     Ok(early)
-}
-
-/// The friends these rows name. They go with whatever names them: the position doesn't say whether
-/// the other Mac has one that nothing sent had named.
-fn named_participants(conn: &Connection, rows: &[Row]) -> Result<Vec<Row>> {
-    let ids = rows.iter().filter_map(|r| text(r, "participant_id"));
-    participants(conn, ids.map(str::to_owned).collect())
 }
 
 /// The friends these usual splits name, which hold ids inside their text.
