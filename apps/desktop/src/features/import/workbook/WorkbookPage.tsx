@@ -16,6 +16,7 @@ import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
 import { useRuleData } from "@/features/rules/queries";
 import { useRowFocus } from "@/features/rules/RowList";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { focusPressed } from "@/lib/focusPressed";
 
 import { useLockedWhileRunning, useRunningImport, workbookPath } from "../ImportProvider";
 import { inLine } from "../inLine";
@@ -29,7 +30,7 @@ import { AlreadyOpenNote, DiscardReview, LockedItem, ReviewMenu } from "../Revie
 import { useOpenReview } from "../useOpenReview";
 import { BalancesCard } from "./BalancesCard";
 import { DefaultAccountDialog } from "./DefaultAccountDialog";
-import { type BookChange, gapOf, isArchivedAccount, labelKey, labelNames, losesChoices, rowAccounts } from "./labels";
+import { archivedOf, type BookChange, labelKey, labelNames, losesChoices, rowAccounts } from "./labels";
 import { LabelsCard } from "./LabelsCard";
 import { MonthsCard } from "./MonthsCard";
 import { useBookChanges } from "./useBookChanges";
@@ -77,6 +78,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   // From the review, straight to what was archived since; from anywhere else the title keeps focus.
   const [isFromReview] = useState(useLocation({ select: (l) => l.state.isFromReview === true }));
   const hasArrived = useRef(false);
+  const [isArchivedFirst, setArchivedFirst] = useState(isFromReview);
   useEffect(() => {
     if (!ready || hasArrived.current) return;
     hasArrived.current = true;
@@ -84,7 +86,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
     if (isFromReview) void navigate({ to: ".", replace: true, resetScroll: false, state: (state) => ({ ...state, isFromReview: undefined }) });
     const active = document.activeElement;
     if (!isFromReview || (active !== document.body && !active?.hasAttribute("data-page-title"))) return;
-    const archived = ready.labels.find((l) => l.kind !== null && (l.categoryId !== null || isArchivedAccount(l.accountId, names)) && gapOf(l, names) !== null);
+    const archived = ready.labels.find((l) => archivedOf(l, names) !== null);
     if (archived) focusRow(labelKey(archived));
   }, [ready, isFromReview, names, focusRow, navigate]);
 
@@ -105,8 +107,10 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const isStopped = !ready || lock.locked || isWaiting || missing > 0;
   const goOn = async () => {
     if (!ready || lock.locked || isWaiting) return;
+    focusPressed(primary.current!);
     const active = document.activeElement;
     setPreparing(true);
+    setArchivedFirst(false);
     setFailure(null);
     try {
       // A change on its way may be refused, or decide what is missing.
@@ -120,7 +124,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         return;
       }
       await changes.save({ isPrepared: true });
-      if (changes.isHere.current) void navigate({ to: "/import/$batchId", params: { batchId } });
+      if (changes.isHere.current) await navigate({ to: "/import/$batchId", params: { batchId } }); // locked until the review is here
     } catch (raw) {
       const error = await changes.explain(raw);
       // A row was left without a target meanwhile: the page, read again, says how many.
@@ -170,6 +174,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
             accounts={offered}
             lock={lock}
             lists={rowLists}
+            isArchivedFirst={isArchivedFirst}
             onChange={(label, field, value) =>
               // A category is of one kind: another kind leaves it without one.
               change({ of: "label", label, field, patch: field === "kind" ? { kind: value as ImportLabelKind, categoryId: null } : { [field]: value } })
