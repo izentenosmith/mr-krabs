@@ -63,22 +63,6 @@ describe("Revisar movimientos pressed with changes still being saved", () => {
     expect(at()).toBe(`/import/${ID}`);
   });
 
-  it("stays when one made while it waited is refused", async () => {
-    loadBook({ labels: [label("Feria"), label("Bencina")] });
-    const { at } = await openBook();
-    const answer = holdUpdate();
-    await pickTarget("Va a de Bencina", "Salud");
-    await press("Revisar movimientos");
-    const refuse = holdRefusal();
-    const target = await pickTarget("Va a de Feria", "Salud");
-    await act(async () => answer());
-    await refuse();
-    await waitFor(() => expect(target).toHaveAttribute("aria-invalid", "true"));
-    await act(() => new Promise<void>((r) => setTimeout(r, 30)));
-    expect(at()).toBe(`/import/${ID}/workbook`);
-    expect(sent()).not.toContainEqual({ isPrepared: true });
-  });
-
   it("goes on when the refused one was already chosen again", async () => {
     loadBook();
     const { at } = await openBook();
@@ -112,38 +96,10 @@ describe("Revisar movimientos pressed with changes still being saved", () => {
   });
 });
 
-describe("two at once wait for the changes", () => {
-  /** Two that wait for each other would never yield: past this many steps, it fails instead of hanging. */
-  const capped = (qc: Awaited<ReturnType<typeof openBook>>["qc"]) => {
-    const cache = qc.getMutationCache();
-    const build = cache.build.bind(cache);
-    let left = 50;
-    vi.spyOn(cache, "build").mockImplementation(((...args: Parameters<typeof build>) => {
-      if (left-- === 0) throw new Error("the waits never end");
-      return build(...args);
-    }) as typeof cache.build);
-  };
-
-  it("Revisar movimientos and then Descartar: it is discarded, and not prepared", async () => {
+describe("the wait, left or refused", () => {
+  it("Revisar movimientos, another page, back: pressed again it does nothing until the wait ends, and then opens the review", async () => {
     loadBook();
-    const { qc, at } = await openBook();
-    capped(qc);
-    const answer = holdUpdate();
-    await pickTarget("Va a de Feria", "Salud");
-    await press("Revisar movimientos");
-    await action("Descartar…");
-    click(await dialog("¿Descartar esta revisión?"), "Descartar");
-    await act(async () => answer());
-    await title("Importar");
-    expect(api.import.discard).toHaveBeenCalledTimes(1);
-    expect(sent()).not.toContainEqual({ isPrepared: true });
-    expect(at()).toBe("/import");
-  });
-
-  it("Revisar movimientos, another page, back and Revisar movimientos again: the review opens", async () => {
-    loadBook();
-    const { qc, at, back } = await openBook();
-    capped(qc);
+    const { at, back } = await openBook();
     const answer = holdUpdate();
     await pickTarget("Va a de Feria", "Salud");
     await press("Revisar movimientos");
@@ -153,25 +109,25 @@ describe("two at once wait for the changes", () => {
     await control("Va a de Feria");
     await press("Revisar movimientos");
     await act(async () => answer());
+    await waitFor(async () => expect(await button("Revisar movimientos")).not.toHaveAttribute("aria-disabled", "true"));
+    expect(at()).toBe(`/import/${ID}/workbook`);
+    expect(sent()).toHaveLength(1);
+    await press("Revisar movimientos");
     await title(REVIEW);
-    expect(at()).toBe(`/import/${ID}`);
     expect(sent().filter((s) => "isPrepared" in s)).toHaveLength(1);
   });
 
-  it("a discard that is refused leaves the page as it was, and Revisar movimientos goes on when pressed again", async () => {
+  it("a discard that is refused with a change on its way leaves the page as it was", async () => {
     loadBook();
-    const { qc } = await openBook();
-    capped(qc);
+    await openBook();
     const answer = holdUpdate();
     await pickTarget("Va a de Feria", "Salud");
-    await press("Revisar movimientos");
     await action("Descartar…");
     api.import.discard.mockRejectedValueOnce(reject("INTERNAL"));
     const d = await dialog("¿Descartar esta revisión?");
     click(d, "Descartar");
     await act(async () => answer());
     await d.findByRole("alert");
-    expect(sent()).not.toContainEqual({ isPrepared: true });
     click(d, "Cancelar");
     await dialogGone();
     await press("Revisar movimientos");

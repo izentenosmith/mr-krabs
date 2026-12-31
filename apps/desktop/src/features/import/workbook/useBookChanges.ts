@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Mutation, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { api, ApiError, type ImportWorkbookDto, type ImportWorkbookUpdateInput } from "@mr-krabs/api-client";
@@ -96,19 +96,12 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
   };
 
   /**
-   * Once every change has its answer, those made meanwhile too: the workbook as it is then, or `null` when one wasn't saved
-   * and nothing saved after it took its place.
+   * Once every change made so far has its answer: the workbook as it is then, or `null` when one wasn't saved and nothing
+   * saved after it took its place. Nothing is added meanwhile: the page is locked, or behind a dialog.
    */
   const settled = async (): Promise<ImportWorkbookDto | null> => {
-    const cache = qc.getMutationCache();
-    const made = new Set<Mutation>();
-    for (;;) {
-      // Not who else waits: two would wait for each other for ever.
-      const pending = cache.findAll({ mutationKey, status: "pending", predicate: (m) => m.state.variables !== WAIT });
-      if (pending.length === 0) break;
-      pending.forEach((m) => made.add(m));
-      await mutateAsync(WAIT);
-    }
+    const made = qc.getMutationCache().findAll({ mutationKey, status: "pending" });
+    if (made.length > 0) await mutateAsync(WAIT);
     /** The controls whose last change was refused. */
     const left = new Set<string>();
     for (const { state } of made) {
@@ -121,6 +114,7 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
     return qc.getQueryData<ImportWorkbookDto>(workbookQuery(batchId).queryKey) ?? null;
   };
 
+  const isWaiting = steps.some((s) => s === "wait" || ("update" in s && s.update.isPrepared));
   const waiting = useMemo(() => steps.flatMap((s) => (s !== "wait" && "change" in s ? [s.change] : [])), [steps]);
   const busy = useMemo(() => new Set(waiting.map(controlOfChange)), [waiting]);
   const refused = useMemo(() => new Map(refusals.map((r) => [r.at, r.error])), [refusals]);
@@ -128,6 +122,8 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
   return {
     /** The workbook as the user left it, with what isn't saved yet. */
     shown,
+    /** What is being saved is waited for, or the review is being prepared: also when who asked has left and come back. */
+    isWaiting,
     /** The controls whose change isn't saved yet. */
     busy,
     /** Why the last change of each control was refused. */

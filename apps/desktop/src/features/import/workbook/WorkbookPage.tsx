@@ -10,6 +10,7 @@ import { NotAvailable } from "@/components/NotAvailable";
 import { focusPageTitle, PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { useSavingLock } from "@/components/ui/useSavingLock";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { ConfirmDialog } from "@/features/recurring/ConfirmDialog";
 import { useRuleData } from "@/features/rules/queries";
@@ -65,8 +66,6 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const hasSaved = useRef(false);
   const [asked, setAsked] = useState<{ change: BookChange; name: string; opener: Element | null } | null>(null);
   const [isPreparing, setPreparing] = useState(false);
-  /** "Descartar" was confirmed: what still waits to go on to the review doesn't. */
-  const isDiscarding = useRef(false);
   const [failure, setFailure] = useState<ApiError | null>(null);
 
   const queries = [book, ...lists];
@@ -90,8 +89,12 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   }, [ready, isFromReview, names, focusRow, navigate]);
 
   const isChoosing = useIsMutating({ mutationKey: rowChangesKey(batchId) }) > 0;
+  // At once here, and from what is being saved for who comes back.
+  const isWaiting = isPreparing || changes.isWaiting;
+  const cardsLock = useSavingLock<HTMLDivElement>(isWaiting);
+  const menuLock = useSavingLock<HTMLDivElement>(isWaiting);
   const change = (next: BookChange) => {
-    if (lock.locked || !ready) return;
+    if (lock.locked || isWaiting || !ready) return;
     setFailure(null);
     if (!(ready.batch.hasChoices || isChoosing) || !losesChoices(ready, next)) return void changes.change(next);
     const name = next.of === "month" ? months.monthOnly(next.period) : labelNames(t, ready.labels).get(next.label)!;
@@ -99,16 +102,16 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   };
 
   const missing = ready?.missingCount ?? 0;
-  const isStopped = !ready || lock.locked || missing > 0;
+  const isStopped = !ready || lock.locked || isWaiting || missing > 0;
   const goOn = async () => {
-    if (!ready || lock.locked || isPreparing) return;
+    if (!ready || lock.locked || isWaiting) return;
     const active = document.activeElement;
     setPreparing(true);
     setFailure(null);
     try {
       // A change on its way may be refused, or decide what is missing.
       const now = await changes.settled();
-      if (!now || !changes.isHere.current || isDiscarding.current) return;
+      if (!now || !changes.isHere.current) return;
       if (now.missingCount > 0) {
         if (![active, primary.current, document.body].includes(document.activeElement)) return; // the user went on (R10)
         const left = new Set(now.labels.filter((l) => l.isMissing).map(labelKey));
@@ -117,7 +120,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         return;
       }
       await changes.save({ isPrepared: true });
-      if (changes.isHere.current && !isDiscarding.current) void navigate({ to: "/import/$batchId", params: { batchId } });
+      if (changes.isHere.current) void navigate({ to: "/import/$batchId", params: { batchId } });
     } catch (raw) {
       const error = await changes.explain(raw);
       // A row was left without a target meanwhile: the page, read again, says how many.
@@ -157,7 +160,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         </Section>
       ));
     return (
-      <>
+      <div ref={cardsLock.ref} {...cardsLock.handlers} className="contents">
         <Section title={t("import.workbook.rows.title")}>
           <LabelsCard
             book={ready}
@@ -181,7 +184,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         <Section title={t("import.workbook.balances.title")}>
           <BalancesCard balances={ready.balances} names={names} isBusy={busy.size > 0 || book.isFetching} />
         </Section>
-      </>
+      </div>
     );
   };
 
@@ -191,17 +194,19 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         <PageTitle takeLostFocus>{t("import.workbook.pageTitle", { year: batch?.year ?? "" }).trim()}</PageTitle>
         <div className="ml-auto flex items-center gap-2">
           {batch && !isGone && (
-            <ReviewMenu button={menu}>
-              <LockedItem onSelect={() => setDialog("account")}>{t("import.workbook.changeAccount")}</LockedItem>
-              <LockedItem onSelect={() => running.changeBook(batch, { asksYear: false })}>{t("import.workbook.changeHeadings")}</LockedItem>
-              <LockedItem onSelect={() => running.changeBook(batch, { asksYear: true })}>{t("import.workbook.changeYear")}</LockedItem>
-              <LockedItem destructive onSelect={() => setDialog("discard")}>
-                {t("import.discard.menu")}
-              </LockedItem>
-            </ReviewMenu>
+            <div ref={menuLock.ref} {...menuLock.handlers} className="contents">
+              <ReviewMenu button={menu}>
+                <LockedItem onSelect={() => setDialog("account")}>{t("import.workbook.changeAccount")}</LockedItem>
+                <LockedItem onSelect={() => running.changeBook(batch, { asksYear: false })}>{t("import.workbook.changeHeadings")}</LockedItem>
+                <LockedItem onSelect={() => running.changeBook(batch, { asksYear: true })}>{t("import.workbook.changeYear")}</LockedItem>
+                <LockedItem destructive onSelect={() => setDialog("discard")}>
+                  {t("import.discard.menu")}
+                </LockedItem>
+              </ReviewMenu>
+            </div>
           )}
           {/* Not a `LockedButton`: while rows are missing, a press goes to the first. */}
-          <Button ref={primary} aria-disabled={isStopped || undefined} aria-busy={isPreparing || undefined} aria-describedby={reasons.filter(Boolean).join(" ") || undefined} onClick={() => void goOn()}>
+          <Button ref={primary} aria-disabled={isStopped || undefined} aria-busy={isWaiting || undefined} aria-describedby={reasons.filter(Boolean).join(" ") || undefined} onClick={() => void goOn()}>
             {t("import.workbook.review")}
           </Button>
         </div>
@@ -265,13 +270,8 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
       )}
       {dialog === "discard" && <DiscardReview
           discard={async () => {
-            isDiscarding.current = true;
-            try {
-              await changes.settled(); // what is on its way would find no review
-              await discard();
-            } finally {
-              isDiscarding.current = false;
-            }
+            await changes.settled(); // what is on its way would find no review
+            await discard();
           }}
           hasEnded={hasEnded} menu={menu} onClose={() => setDialog(null)} />}
       <WorkbookDialog home={workbookPath(batchId)} onCancelled={() => menu.current?.focus()} />
