@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 
 import { inLine } from "../inLine";
 import type { Lock } from "../ImportProvider";
-import { useCount } from "../useCount";
 
 const ICONS = { ok: Check, info: Info, warning: TriangleAlert } as const;
 
@@ -64,7 +63,6 @@ export function Notices({
 }) {
   const { t, i18n } = useTranslation();
   const dates = usePeriodNames();
-  const n = useCount();
   const isWorkbook = batch.kind === "workbook";
   const { closing, checks, warnings } = batch;
   const wrong = checks?.filter((c) => !c.matches) ?? [];
@@ -148,7 +146,7 @@ export function Notices({
                     </LockedButton>
                   }
                 >
-                  {t("import.review.balances", { n: n(w.accountIds.length) })}
+                  {t("import.review.balances", { n: w.accountIds.length })}
                 </Notice>
               );
             const balance = balances?.find((b) => b.accountId === w.accountIds[0]);

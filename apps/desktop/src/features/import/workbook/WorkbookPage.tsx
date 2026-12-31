@@ -25,7 +25,6 @@ import { RetryArea } from "../RetryArea";
 import { StaleNote } from "../review/StaleNote";
 import { useLeaveWhenGone } from "../review/useIsGone";
 import { AlreadyOpenNote, DiscardReview, LockedItem, ReviewMenu } from "../ReviewParts";
-import { useCount } from "../useCount";
 import { useOpenReview } from "../useOpenReview";
 import { BalancesCard } from "./BalancesCard";
 import { DefaultAccountDialog } from "./DefaultAccountDialog";
@@ -42,7 +41,6 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const id = useId();
-  const n = useCount();
   const months = usePeriodNames();
   const running = useRunningImport();
   const lock = useLockedWhileRunning();
@@ -208,7 +206,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
           <p className="min-w-0 break-words">{batch.fileName}</p>
           {missing > 0 && (
             <p id={`${id}-missing`} className="text-foreground shrink-0">
-              {t("import.workbook.missing", { count: missing, n: n(missing) })}
+              {t("import.workbook.missing", { count: missing })}
             </p>
           )}
         </div>

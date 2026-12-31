@@ -10,7 +10,6 @@ import { answerCopyKey } from "@/lib/api-errors";
 import { focusPressed } from "@/lib/focusPressed";
 
 import type { Lock } from "../ImportProvider";
-import { useCount } from "../useCount";
 import type { BookChanges } from "./useBookChanges";
 
 /** "Meses": which months of the workbook come in. */
@@ -38,7 +37,6 @@ export function MonthsCard({
 
 function MonthRow({ month, isBusy, error, lock, onChange }: { month: ImportMonthDto; isBusy: boolean; error?: ApiError; lock: Lock; onChange: (isIncluded: boolean) => void }) {
   const { t } = useTranslation();
-  const n = useCount();
   const names = usePeriodNames();
   const id = useId();
   const { rowCount, existingCount, isIncluded, sheetTotal } = month;
@@ -71,9 +69,9 @@ function MonthRow({ month, isBusy, error, lock, onChange }: { month: ImportMonth
         <span>{name}</span>
       </label>
       <div id={`${id}-says`} className="flex min-w-0 flex-1 items-start gap-3">
-        <span className="w-36 shrink-0 tabular-nums">{t("import.workbook.months.count", { count: rowCount, n: n(rowCount) })}</span>
+        <span className="w-36 shrink-0 tabular-nums">{t("import.workbook.months.count", { count: rowCount })}</span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          {existingCount > 0 && <p>{t("import.workbook.months.inUse", { count: existingCount, n: n(existingCount) })}</p>}
+          {existingCount > 0 && <p>{t("import.workbook.months.inUse", { count: existingCount })}</p>}
           {existingCount > 0 && isIncluded && <p className="text-muted-foreground text-xs">{t("import.workbook.months.duplicates")}</p>}
           {!month.agrees && sheetTotal && (
             <>

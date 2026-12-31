@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 
 import { useLockedWhileRunning } from "../ImportProvider";
 import { inLine } from "../inLine";
-import { useCount } from "../useCount";
 import { type Answers, answerOf, type BookForm, newForm } from "./bookStep";
 
 /** What is under each heading, as Rust says it, and the user's answer for each (DEC-576 to DEC-582). */
@@ -184,13 +183,12 @@ export function HeadingsStep({
 
 function Heading({ heading, value, onChange }: { heading: ImportHeadingDto; value: ImportHeadingAnswer | null; onChange: (value: ImportHeadingAnswer) => void }) {
   const { t } = useTranslation();
-  const count = useCount();
   const id = useId();
   const names = heading.rows.map(inLine).join(", ");
   const { amountCount, monthCount, moreRowCount } = heading;
   const detail = [
-    moreRowCount > 0 ? t("import.workbook.headings.more", { names, n: count(moreRowCount) }) : names,
-    t("import.workbook.headings.amounts", { count: amountCount, n: count(amountCount), months: t("import.workbook.headings.months", { count: monthCount }) }),
+    moreRowCount > 0 ? t("import.workbook.headings.more", { names, n: moreRowCount }) : names,
+    t("import.workbook.headings.amounts", { count: amountCount, months: t("import.workbook.headings.months", { count: monthCount }) }),
     heading.total?.display,
   ];
   const choices: ImportHeadingAnswer[] = ["income", "expense", "savings"];

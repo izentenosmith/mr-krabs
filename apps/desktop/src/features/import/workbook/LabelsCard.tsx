@@ -17,7 +17,6 @@ import { focusPressed } from "@/lib/focusPressed";
 import { cn } from "@/lib/utils";
 
 import type { Lock } from "../ImportProvider";
-import { useCount } from "../useCount";
 import { controlOf, gapOf, isArchivedAccount, type LabelField, labelKey, labelNames, partName } from "./labels";
 import type { BookChanges } from "./useBookChanges";
 
@@ -54,7 +53,6 @@ export function LabelsCard({
   onCreated: (label: string, categoryId: string) => void;
 }) {
   const { t } = useTranslation();
-  const n = useCount();
   const { labels, sumsLeftOutCount } = book;
   // A row that is no longer missing keeps its place until the page is opened again.
   const [places] = useState(() => new Map(labels.map((l, at) => [labelKey(l), at])));
@@ -95,7 +93,7 @@ export function LabelsCard({
           )}
         </WindowList>
         {sumsLeftOutCount > 0 && (
-          <p className="text-muted-foreground border-t p-2 text-xs">{t("import.workbook.rows.sums", { count: sumsLeftOutCount, n: n(sumsLeftOutCount) })}</p>
+          <p className="text-muted-foreground border-t p-2 text-xs">{t("import.workbook.rows.sums", { count: sumsLeftOutCount })}</p>
         )}
       </Card>
       {creating && (

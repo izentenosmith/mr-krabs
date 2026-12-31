@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { CUT_ROW, CutText } from "@/components/CutText";
 import { Button } from "@/components/ui/button";
 
-import { useCount } from "../useCount";
 
 /**
  * "Importar {n} en {cuenta}", or without the account for a workbook, which can write to several.
@@ -30,11 +29,10 @@ export function PrimaryButton({
   ref: Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
-  const n = useCount();
   const nameFor = (shown: string) =>
     transactions > 0 ? t("import.review.commit", { n: transactions, account: shown }) : t("import.review.commitNone", { account: shown });
   const isNothing = transactions === 0 && unresolved === 0;
-  const inBook = () => (transactions > 0 ? t("import.review.commitBook", { count: transactions, n: n(transactions) }) : t("import.review.commitLoading"));
+  const inBook = () => (transactions > 0 ? t("import.review.commitBook", { count: transactions }) : t("import.review.commitLoading"));
   return (
     <Button
       {...described}
