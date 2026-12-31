@@ -76,20 +76,22 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const stale = queries.filter((q) => q.isError && q.data !== undefined);
 
   const isOwn = running.batchId === batchId && running.shown !== null;
-  // From the review, straight to what was archived since; from anywhere else the title keeps focus.
+  const isRefreshing = queries.some((q) => q.isFetching);
+  // From the review, straight to what was archived or deleted since; from anywhere else the title keeps focus.
   const [isFromReview] = useState(useLocation({ select: (l) => l.state.isFromReview === true }));
   const hasArrived = useRef(false);
   const [isArchivedFirst, setArchivedFirst] = useState(isFromReview);
   useEffect(() => {
     if (!ready || isOwn || hasArrived.current) return; // its rows are not on screen while it runs
+    if (isFromReview && isRefreshing) return; // what the app kept may be from before it was archived
     hasArrived.current = true;
     // Coming back to this entry later isn't arriving from the review.
     if (isFromReview) void navigate({ to: ".", replace: true, resetScroll: false, state: (state) => ({ ...state, isFromReview: undefined }) });
     const active = document.activeElement;
     if (!isFromReview || (active !== document.body && !active?.hasAttribute("data-page-title"))) return;
-    const archived = ready.labels.find((l) => archivedOf(l, names) !== null);
-    if (archived) focusRow(labelKey(archived));
-  }, [ready, isOwn, isFromReview, names, focusRow, navigate]);
+    const lost = ready.labels.find((l) => archivedOf(l, names) !== null) ?? ready.labels.find((l) => l.isMissing);
+    if (lost) focusRow(labelKey(lost));
+  }, [ready, isOwn, isRefreshing, isFromReview, names, focusRow, navigate]);
 
   const isChoosing = useIsMutating({ mutationKey: rowChangesKey(batchId) }) > 0;
   // At once here, and from what is being saved for who comes back.
@@ -231,7 +233,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
       {account?.isArchived && ready && <ErrorAlert>{t("import.workbook.archivedDefault", { account: inLine(account.name) })}</ErrorAlert>}
       {failure && <ErrorAlert>{t(answerCopyKey(failure))}</ErrorAlert>}
       <StaleNote queries={stale} id={`${id}-stale`} primary={primary} />
-      <RetryArea isBusy={queries.some((q) => q.isFetching) || review.isFetching} primary={primary}>
+      <RetryArea isBusy={isRefreshing || review.isFetching} primary={primary}>
         {cards()}
       </RetryArea>
 
@@ -261,7 +263,12 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
           warns={batch.hasChoices || isChoosing}
           onCancel={() => setDialog(null)}
           onSave={async (accountId) => {
-            await changes.save({ accountId });
+            try {
+              await changes.save({ accountId });
+            } catch (raw) {
+              if (!changes.isHere.current) void changes.explain(raw); // the dialog that would say it is gone
+              throw raw;
+            }
             hasSaved.current = true;
             setDialog(null);
           }}

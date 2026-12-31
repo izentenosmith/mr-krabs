@@ -12,7 +12,7 @@ import { record } from "./m5-review-fixtures";
 import { filter, rowOf } from "./m5-review-screen";
 import { menuItem } from "./m5-import-screen";
 import { api, book, change, committed, db, deferred, FILE, holdUpdate, ID, label, loadBook, loose, resetBook, row, settle } from "./m5-workbook-fixtures";
-import { absent, button, click, combo, control, dialog, dialogGone, focused, go, open, openBook, openImport, pick, pickTarget, press, saved, sent, text, title, TITLE, type } from "./m5-workbook-screen";
+import { absent, accountIn, action, button, choose, click, combo, control, dialog, dialogGone, focused, go, open, openBook, openImport, pick, pickTarget, press, saved, sent, text, title, TITLE, type } from "./m5-workbook-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -55,10 +55,10 @@ describe("C28: recording", () => {
     fireEvent.click(await button("Importar 2 movimientos"));
     fireEvent.click(await button("Importar 2 movimientos"));
     expect(await button("Importar 2 movimientos")).toHaveFocus(); // C43: a mouse press gives none in WebKit, nor here
-    await act(async () => answer.resolve(recorded()));
+    await act(async () => answer.resolve(record({ kind: "workbook", year: 2026, fileName: FILE, transactionCount: 3 })));
     await title("Importar");
     expect(at()).toBe("/import");
-    await text("Se importaron 2 movimientos");
+    await text("Se importaron 3 movimientos"); // Rust's, not what the review counted
     await focused(() => screen.getByRole("button", { name: `Deshacer la importación de ${FILE}` }));
     expect(api.import.commit).toHaveBeenCalledExactlyOnceWith(ID);
   });
@@ -95,6 +95,29 @@ describe("C29: nothing was recorded", () => {
     await focused(() => combo(screen, "Cuenta de Feria"));
     expect(combo(screen, "Cuenta de Feria")).toHaveAccessibleDescription(expect.stringContaining("Está archivada; elige otra opción.") as unknown as string);
     absent(/Tus elecciones siguen aquí/);
+  });
+
+  it("a label lost its category, deleted meanwhile: the workbook's page, at the control that is empty", async () => {
+    await openReview();
+    api.import.commit.mockImplementationOnce(() => {
+      book.labels = [label("Bencina"), loose("Feria")];
+      settle();
+      return Promise.reject(reject("VALIDATION"));
+    });
+    await press("Importar 2 movimientos");
+    await title(TITLE);
+    await text(NOTHING);
+    await focused(() => combo(screen, "Va a de Feria"));
+  });
+
+  it("isn't available: says so, and keeps everything", async () => {
+    const { at } = await openReview();
+    api.import.commit.mockRejectedValueOnce(reject("NOT_IMPLEMENTED"));
+    await press("Importar 2 movimientos");
+    await text("Aún no disponible");
+    absent(/^No se importó nada/);
+    expect(at()).toBe(`/import/${ID}`);
+    await rowOf("Feria");
   });
 
   it("the same after preparing it on its page, when Rust takes long enough to show its progress", async () => {
@@ -179,6 +202,21 @@ describe("C30: the opening balances in the undo's preview", () => {
 });
 
 describe("C38: one request, with the last saved state", () => {
+  it("and the rows on screen are the ones that state has", async () => {
+    loadBook({ isPrepared: true, labels: [label("Feria"), label("Bencina")] }, {}, [row(9, "Feria")]);
+    const app = open(`/import/${ID}?filter=all`);
+    await rowOf("Feria");
+    await press("Ver planilla");
+    await title(TITLE);
+    const answer = holdUpdate();
+    await pickTarget("Va a de Bencina", "Salud");
+    app.back();
+    await rowOf("Feria");
+    change("r-9", { fileDescription: "Feria de los sábados" });
+    await act(async () => answer());
+    await rowOf("Feria de los sábados");
+  });
+
   it("waits for a change of the workbook's page that is still being saved", async () => {
     loadBook({ isPrepared: true, labels: [label("Feria"), label("Bencina")] }, {}, [row(9, "Feria")]);
     const app = open(`/import/${ID}?filter=all`);
@@ -256,6 +294,28 @@ describe("the lock of the workbook's page", () => {
     act(() => kind.focus());
     fireEvent.keyDown(kind, { key: "z", metaKey: true });
     expect(undo).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays when the default account saved from a page the user had left is refused, and says so", async () => {
+    loadBook();
+    const app = await openImport();
+    await press(`Continuar con ${FILE}`);
+    await title(TITLE);
+    await action("Cambiar cuenta…");
+    const d = await dialog("Cuenta por defecto");
+    choose(accountIn(d), "Cuenta propia");
+    const answer = deferred<never>();
+    api.importWorkbook.update.mockReturnValueOnce(answer.promise);
+    click(d, "Guardar");
+    app.back();
+    await title("Importar");
+    await press(`Continuar con ${FILE}`);
+    await press("Revisar movimientos");
+    await act(async () => answer.reject(reject("INTERNAL")));
+    await text("Algo salió mal. Intenta de nuevo.");
+    await settle30();
+    expect(app.at()).toBe(BOOK);
+    expect(sent().some((s) => s.isPrepared)).toBe(false);
   });
 
   it("C50: waits too for a category that arrives late, and stays when its row is refused", async () => {

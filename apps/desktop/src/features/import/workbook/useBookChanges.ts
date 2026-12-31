@@ -8,7 +8,7 @@ import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { bookChangesKey, importsQuery, keepBatch, workbookQuery } from "../queries";
-import { forgetRows } from "../review/queries";
+import { refreshRows } from "../review/queries";
 import { useIsGone } from "../review/useIsGone";
 import { type BookChange, controlOf, controlOfChange, controlsOf, inputOf, type LabelField, withChanges } from "./labels";
 
@@ -20,6 +20,8 @@ const WAIT = "wait" satisfies Step;
 /** Why a change was refused: `at` the control that says so, `of` the one that asked. */
 type Refusal = { at: string; of: string; error: ApiError };
 
+/** The default account, among the controls. */
+const ACCOUNT = "account";
 const LABEL_FIELDS: readonly LabelField[] = ["categoryId", "accountId"];
 /** The control that shows why a change was refused: the one Rust names, else the one that asked. */
 function refusedControl(change: BookChange, error: ApiError) {
@@ -59,8 +61,8 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
         await qc.cancelQueries({ queryKey: query.queryKey });
         qc.setQueryData(query.queryKey, answer);
         await keepBatch(qc, answer.batch);
-        forgetRows(qc, batchId);
         void qc.invalidateQueries({ queryKey: importsQuery.queryKey });
+        await refreshRows(qc, batchId); // the user may be on the review by now: it waits for the rows this leaves
       } catch (raw) {
         // What it was refused for may have changed, or only its answer failed: the next one starts from what there is.
         await qc.cancelQueries({ queryKey: query.queryKey });
@@ -109,13 +111,14 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
       made.push(...pending);
       await mutateAsync(WAIT);
     }
-    /** The controls whose last change was refused. */
+    /** What was last refused: a control, or the default account. */
     const left = new Set<string>();
     for (const { state } of made) {
       const step = state.variables as Step;
-      if (step === "wait" || !("change" in step)) continue;
-      if (state.status === "error") left.add(controlOfChange(step.change));
-      else controlsOf(step.change).forEach((control) => left.delete(control));
+      if (step === "wait") continue;
+      const [of, settles] = "change" in step ? [controlOfChange(step.change), controlsOf(step.change)] : step.update.accountId ? [ACCOUNT, [ACCOUNT]] : [null, []];
+      if (of !== null && state.status === "error") left.add(of);
+      else settles.forEach((control) => left.delete(control));
     }
     if (left.size > 0) return null;
     return qc.getQueryData<ImportWorkbookDto>(workbookQuery(batchId).queryKey) ?? null;
