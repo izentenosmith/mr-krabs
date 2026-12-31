@@ -8,6 +8,9 @@ use crate::{Result, Store, Write};
 /// Set when a restored backup ended a pairing, until the next pairing or unpairing.
 const PAIR_AGAIN: &str = "sync.pair_again";
 
+/// When the last sync with the paired Mac ended.
+const LAST_SYNC: &str = "sync.last";
+
 const DEVICE_COLS: &str = "id, name, public_key, member_id, paired_at, revoked_at";
 
 #[derive(Clone, PartialEq, Eq)]
@@ -55,6 +58,10 @@ impl Store {
     pub fn must_pair_again(&self) -> Result<bool> {
         Ok(self.local_setting(PAIR_AGAIN)?.is_some())
     }
+
+    pub fn last_sync(&self) -> Result<Option<String>> {
+        self.local_setting(LAST_SYNC)
+    }
 }
 
 impl Write<'_> {
@@ -101,11 +108,19 @@ impl Write<'_> {
     }
 
     pub fn set_must_pair_again(&self, must: bool) -> Result<()> {
-        if must {
-            return self.set_local_setting(PAIR_AGAIN, "1");
+        self.put_or_forget(PAIR_AGAIN, must.then_some("1"))
+    }
+
+    pub fn set_last_sync(&self, at: Option<&str>) -> Result<()> {
+        self.put_or_forget(LAST_SYNC, at)
+    }
+
+    fn put_or_forget(&self, key: &str, value: Option<&str>) -> Result<()> {
+        if let Some(value) = value {
+            return self.set_local_setting(key, value);
         }
         let sql = "DELETE FROM local_setting WHERE key = ?1";
-        self.tx().execute(sql, [PAIR_AGAIN])?;
+        self.tx().execute(sql, [key])?;
         Ok(())
     }
 }
