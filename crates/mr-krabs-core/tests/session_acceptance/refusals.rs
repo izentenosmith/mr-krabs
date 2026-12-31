@@ -1,14 +1,16 @@
 //! What stops a sync: what this Mac says of it, and what the other one can learn.
 
+use std::thread;
+
 use mrk_net::{Farewell, Frame, Stop};
 use mrk_sync::SyncError;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use crate::air::ms;
+use crate::air::{ms, quick};
 use crate::fake::{APPLY, HELLO, NEXT, holds};
 use crate::mac::Net;
-use crate::wire::{Bridge, Cable, batch, within};
+use crate::wire::{Bridge, Cable, batch, knock, within};
 
 fn too_large(id: &str) -> SyncError {
     SyncError::TooLarge {
@@ -208,6 +210,21 @@ fn why_the_other_mac_closed_shows_also_when_an_answer_was_due() {
     mac.has_problem("updateThisMac");
     // What it had taken is kept all the same.
     assert_eq!(mac.engine.received(), [b"ajeno"]);
+}
+
+/// Its batch was halfway, and who writes it only knows that it couldn't.
+#[test]
+fn why_the_other_mac_closed_shows_also_when_a_batch_was_cut_by_it() {
+    let net = Net::new("told-halfway");
+    let mac = net.mac(1, 2);
+    mac.engine.add(&vec![7; 4_000_000]);
+    let (mut sender, mut receiver) = knock(mac.address, 2, 1, quick()).unwrap().split();
+    sender.send(Frame::Hello(holds(0))).unwrap();
+    assert!(matches!(receiver.recv(), Ok(Frame::Hello(_))));
+    // Nobody reads, so the system's buffers fill up.
+    thread::sleep(ms(1_500));
+    sender.send(Frame::Closing(Farewell::UpdateYours)).unwrap();
+    mac.has_problem("updateThisMac");
 }
 
 /// The hellos alone don't settle it: it would come and go with each connection.

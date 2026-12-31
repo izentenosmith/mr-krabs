@@ -77,6 +77,7 @@ impl Line {
 pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver: Receiver) {
     // Another link's may still be waiting for the engine.
     let _one_at_a_time = lock(&shared.serving);
+    let since = Instant::now();
     let listening = line.clone();
     let reading = thread::Builder::new().spawn(move || {
         listening.talk.listen(|| receiver.recv());
@@ -100,11 +101,13 @@ pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver
         position: 0,
         stopped: [false; 2],
         stopped_since: None,
+        batches: [0; 2],
     };
     let end = match side.go_on() {
         Err(end @ (End::Told(_) | End::Lost)) => Err(side.hear_the_last(end)),
         end => end,
     };
+    let ([taken, sent], is_dialer) = (side.batches, line.is_dialer);
     // Whoever unpaired it cuts it, once the other Mac has been told.
     if !line.talk.is_unpaired() {
         line.cut();
@@ -122,7 +125,8 @@ pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver
         health.failed_whole(problem);
     }
     drop(health);
-    tracing::info!(?end, "exchange ended");
+    let seconds = since.elapsed().as_secs();
+    tracing::info!(?end, is_dialer, seconds, taken, sent, "exchange ended");
 }
 
 /// What the other Mac's last message means here.
@@ -155,6 +159,8 @@ struct Side<'a> {
     /// By either Mac: what this one takes, and what it sends.
     stopped: [bool; 2],
     stopped_since: Option<Instant>,
+    /// Taken and sent.
+    batches: [u32; 2],
 }
 
 /// `Ok` when this Mac ended it.
@@ -205,11 +211,8 @@ impl Side<'_> {
                 self.look()?;
             }
             self.note_phase();
-            let after = self.terms.renew_after;
-            if self
-                .stopped_since
-                .is_some_and(|since| since.elapsed() >= after)
-            {
+            let is_due = |since: Instant| since.elapsed() >= self.terms.renew_after;
+            if self.stopped_since.is_some_and(is_due) {
                 return Ok(());
             }
         }
@@ -251,6 +254,7 @@ impl Side<'_> {
         let applied = self.terms.engine.apply(&self.terms.peer, batch);
         match applied.and_then(|applied| within(applied.receipt, MAX_RECEIPT_BYTES)) {
             Ok(receipt) => {
+                self.batches[at(Stop::Taking)] += 1;
                 self.went_well(Stop::Taking);
                 lock(&self.terms.health).got_through();
                 self.say(Frame::Receipt(receipt))
@@ -346,6 +350,7 @@ impl Side<'_> {
                 self.stop(Stop::Sending, SyncProblem::Unreadable)
             }
             Ok(Some(batch)) => {
+                self.batches[at(Stop::Sending)] += 1;
                 self.in_flight = Some(batch.bytes.clone());
                 self.say(Frame::Batch {
                     bytes: batch.bytes,
