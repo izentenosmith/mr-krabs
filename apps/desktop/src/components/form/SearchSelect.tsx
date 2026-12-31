@@ -45,6 +45,7 @@ export function SearchSelect({
   searchPlaceholder,
   emptyText,
   className,
+  onMouseDown,
   ...trigger
 }: SearchSelectProps) {
   const [open, setOpen] = useState(false);
@@ -80,6 +81,12 @@ export function SearchSelect({
           {...CUT_ROW}
           className={cn(controlClass, "flex items-center justify-between gap-2 text-left aria-disabled:opacity-50", className)}
           {...trigger}
+          onMouseDown={(e) => {
+            if (!isLocked) return onMouseDown?.(e);
+            // WebKit would take focus to the page (X-1023).
+            e.preventDefault();
+            e.currentTarget.focus();
+          }}
         >
           <CutText className={cn(!selected && "text-muted-foreground")}>{selected?.label ?? placeholder}</CutText>
           <ChevronsUpDownIcon aria-hidden className="size-4 shrink-0 opacity-50" />

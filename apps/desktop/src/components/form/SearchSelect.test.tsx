@@ -175,3 +175,13 @@ describe("SearchSelect list (SB-3, SB-19)", () => {
     await expectNoAxeViolations(popover);
   });
 });
+
+it("pressed while locked keeps focus on itself (WebKit gives a pressed button none)", () => {
+  render(
+    <SearchSelect aria-label="Cuenta" aria-disabled value="" onChange={() => {}} options={[]} placeholder="Elige" searchPlaceholder="Buscar" emptyText="Sin resultados" />,
+  );
+  const trigger = screen.getByRole("combobox", { name: "Cuenta" });
+  // The browser's own move of focus is stopped, or WebKit would send it to the page.
+  expect(fireEvent.mouseDown(trigger)).toBe(false);
+  expect(trigger).toHaveFocus();
+});
