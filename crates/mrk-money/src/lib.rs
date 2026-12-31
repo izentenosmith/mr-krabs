@@ -28,6 +28,9 @@ pub enum MoneyError {
     },
     #[error("amount overflow")]
     Overflow,
+    /// Further from zero than [`MAX_AMOUNT_MINOR`].
+    #[error("the amount is over the limit")]
+    OverLimit,
     #[error("allocation needs at least one positive weight")]
     EmptyAllocation,
     #[error("invalid amount: {0:?}")]
@@ -265,6 +268,27 @@ pub fn format_percent_es_cl(bp: u32) -> String {
         0 => whole.to_string(),
         h if h % 10 == 0 => format!("{whole},{}", h / 10),
         h => format!("{whole},{h:02}"),
+    }
+}
+
+/// The largest amount that is typed, imported or added up into something new, in minor units and
+/// on either side of zero (DEC-771). One from before the limit stays valid: it opens, and is
+/// restored, undone and deleted.
+pub const MAX_AMOUNT_MINOR: i64 = 1_000_000_000_000_000;
+
+/// No further from zero than [`MAX_AMOUNT_MINOR`].
+pub fn is_within_limit(minor: i64) -> bool {
+    minor.unsigned_abs() <= MAX_AMOUNT_MINOR.unsigned_abs()
+}
+
+/// Reads an amount as [`parse_es_cl`] does, and refuses one over [`MAX_AMOUNT_MINOR`]: for amounts
+/// that come from a person or a file.
+pub fn parse_new_amount(input: &str, currency: Currency) -> Result<i64, MoneyError> {
+    let minor = parse_es_cl(input, currency)?;
+    if is_within_limit(minor) {
+        Ok(minor)
+    } else {
+        Err(MoneyError::OverLimit)
     }
 }
 
@@ -605,6 +629,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_new_amount_reaches_the_limit_and_goes_no_further_on_either_side() {
+        let most = MAX_AMOUNT_MINOR;
+        for (minor, expected) in [
+            (most, Ok(most)),
+            (-most, Ok(-most)),
+            (most + 1, Err(MoneyError::OverLimit)),
+            (-most - 1, Err(MoneyError::OverLimit)),
+            (i64::MIN, Err(MoneyError::OverLimit)),
+        ] {
+            let text = format_es_cl(minor, 0, "$");
+            assert_eq!(parse_new_amount(&text, Currency::CLP), expected, "{text}");
+            assert_eq!(is_within_limit(minor), expected.is_ok(), "{text}");
+        }
+        // In minor units: ten million million dollars, not a thousand million million.
+        assert_eq!(
+            parse_new_amount("10.000.000.000.000,00", Currency::USD),
+            Ok(most)
+        );
+        assert_eq!(
+            parse_new_amount("10.000.000.000.000,01", Currency::USD),
+            Err(MoneyError::OverLimit)
+        );
+        assert!(matches!(
+            parse_new_amount("doce lucas", Currency::CLP),
+            Err(MoneyError::InvalidAmount(_))
+        ));
     }
 
     #[test]

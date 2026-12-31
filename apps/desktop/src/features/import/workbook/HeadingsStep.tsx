@@ -146,7 +146,8 @@ export function HeadingsStep({
       {warns && <p className="text-sm">{t("import.review.changeBody")}</p>}
       {formError && <ErrorAlert>{formError}</ErrorAlert>}
       <DialogDescription>{t("import.workbook.headings.lead")}</DialogDescription>
-      <DialogBody aria-busy={isReading || undefined}>
+      {/* The first select is at the very top: its focus ring needs the room. */}
+      <DialogBody aria-busy={isReading || undefined} className="-mt-1 pt-1">
         <ul role="list" className="flex flex-col gap-3">
           {list.headings.map((heading) => (
             <Heading key={heading.key} heading={heading} value={answerOf(heading, form.answers)} onChange={(value) => answer(heading, value)} />

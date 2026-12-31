@@ -63,6 +63,8 @@ impl App {
             let message = "a transaction keeps the import from being undone";
             return Err(ApiError::new(ErrorCode::Conflict, message));
         }
+        // One that only its owner corrects now (DEC-759), with no transaction left to say so.
+        self.ensure_open_to_me(undo.openings.iter().map(|o| o.account_id.as_str()))?;
         let total = u32::try_from(undo.created.len() + undo.restored.len()).ok();
         let run = self.imports.begin(ImportStep::Undoing, total);
         self.store.write(|w| {
@@ -320,7 +322,10 @@ impl App {
             if tx.legs.iter().any(|l| l.status == reconciled) {
                 blockers.push(block(UndoBlockReason::Reconciled, None));
             }
-            if tx.legs.iter().any(|l| l.leg == "hidden") {
+            // Also one that only its owner corrects now (DEC-759).
+            let accounts = tx.legs.iter().filter_map(|l| l.account_id.as_deref());
+            let is_open = self.ensure_open_to_me(accounts).is_ok();
+            if !is_open || tx.legs.iter().any(|l| l.leg == "hidden") {
                 blockers.push(block(UndoBlockReason::AccountHidden, None));
             }
             for friend in friends.get(tx.id()).into_iter().flatten() {

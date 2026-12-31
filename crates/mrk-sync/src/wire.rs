@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Hlc, MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_HELLO_BYTES, Position, Stamp, SyncError};
 
 /// Grows when these shapes change without a migration.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// A column's value, as SQLite stores it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(Payload::decode(&bytes, SCHEMA), Ok(payload()));
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
-            r#"{"format":1,"schema":11,"household":"h1","from":{"a":5},"to":{"a":7},"held":{"b":3},"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
+            r#"{"format":2,"schema":11,"household":"h1","from":{"a":5},"to":{"a":7},"held":{"b":3},"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
         );
     }
 

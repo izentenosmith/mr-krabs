@@ -34,7 +34,7 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
 | M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
-| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; the household's workbook is read, prepared and reviewed in the app, and the commands also record and undo it; the app's screens for that are not finished |
+| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; the household's workbook too, from its own page; still to come: the journeys and time budgets (J1) |
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
@@ -159,7 +159,7 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
   - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); the review page shows them.
   - K2, Commit and undo, answers `import_commit`, `import_undo_preview` and `import_undo`. Undoing opening balances comes with W1.
   - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Then its commands: the headings, preparing the review and its page, and last recording and undoing it, which give each account's opening balance back what they move (DEC-509, DEC-510) ✅
-  - U4 in two PRs: the workbook's dialog, its page and its review first. The review's button and the list's "Deshacer" already call W1's commands; what the app says of recording and undoing a workbook, and four small fixes of the review, come next.
+  - U4 in two PRs: the workbook's dialog, its page and its review first; then recording and undoing it, with small fixes of the review and what Design's look at the first one found ✅
   - Not started: J1. No M5 command answers `NOT_IMPLEMENTED`.
 
 ### Reconciliation (after M5, not scheduled)
