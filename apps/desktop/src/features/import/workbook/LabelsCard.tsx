@@ -149,7 +149,11 @@ function LabelRow({
     const error = errorOf(field);
     const controlId = `${dom}-${field}`;
     return {
-      error,
+      note: error && (
+        <FieldError key={error} id={`${controlId}-error`} controlId={controlId}>
+          {error}
+        </FieldError>
+      ),
       props: {
         id: controlId,
         "aria-label": t(`import.workbook.rows.${called}`, { row: name }),
@@ -180,7 +184,7 @@ function LabelRow({
             </option>
           ))}
         </Select>
-        {type.error && <FieldError key={type.error} id={`${dom}-kind-error`} controlId={type.props.id}>{type.error}</FieldError>}
+        {type.note}
       </div>
       {kind !== null && kind !== "skip" && (
         <>
@@ -202,7 +206,7 @@ function LabelRow({
                 {t("import.workbook.rows.onlyHere")}
               </span>
             )}
-            {target.error && <FieldError key={target.error} id={`${dom}-categoryId-error`} controlId={target.props.id}>{target.error}</FieldError>}
+            {target.note}
           </div>
           <div className="flex min-w-0 flex-col gap-1">
             <Select {...account.props} value={accountId ?? ""} onPick={(value) => onChange(id, "accountId", value || null)}>
@@ -214,7 +218,7 @@ function LabelRow({
                 </option>
               ))}
             </Select>
-            {account.error && <FieldError key={account.error} id={`${dom}-accountId-error`} controlId={account.props.id}>{account.error}</FieldError>}
+            {account.note}
           </div>
         </>
       )}
