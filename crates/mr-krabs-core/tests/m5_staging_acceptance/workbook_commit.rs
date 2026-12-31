@@ -780,7 +780,12 @@ fn workbook_ac38_the_rows_left_out_go_even_when_a_closed_workbook_knew_them() {
     let january = json!([{ "period": "2026-01", "isIncluded": false }]);
     let out = env.update(&out, json!({ "months": january }));
     env.record(&out["batch"]);
-    env.update(&side, json!({ "isPrepared": true }));
+    let side = env.update(&side, json!({ "isPrepared": true }));
+    // Its other side is in no review now, so the user says what it was.
+    assert_eq!(side["batch"]["counts"]["unresolved"], 1, "{side}");
+    let left = env.first_of(&side, SALARY);
+    assert_eq!(left["decision"], "pending", "{left}");
+    env.patch(&side, &left, json!({ "choice": { "type": "create" } }));
     env.record(&side["batch"]);
 }
 
