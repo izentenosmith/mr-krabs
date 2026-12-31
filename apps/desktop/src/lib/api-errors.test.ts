@@ -36,6 +36,13 @@ describe("applyServerErrors", () => {
     expect(setError).toHaveBeenCalledWith("root.server", { type: "VALIDATION" });
   });
 
+  it("the reason and the account of an owner-only refusal land on no field (DEC-593)", () => {
+    const setError = vi.fn();
+    const refusal = new ApiError("CONFLICT", "x", { reason: "ownerOnly", account: "0190d000-0000-7000-8000-0000000000b2" });
+    applyServerErrors(refusal, setError, { accountId: "accountId" });
+    expect(setError.mock.calls).toEqual([["root.server", { type: "CONFLICT" }]]);
+  });
+
   it("an error without fields, or a non-ApiError, is form-level with its code", () => {
     const setError = vi.fn();
     applyServerErrors(new ApiError("CONFLICT", "x"), setError, {});

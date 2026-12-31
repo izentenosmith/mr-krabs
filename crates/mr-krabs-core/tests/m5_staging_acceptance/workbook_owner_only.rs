@@ -1,0 +1,493 @@
+//! An account of the other person that isn't shared as "Completa", once their Mac is paired
+//! (DEC-589, DEC-593): the workbook treats it as an archived one, with its own reason.
+
+use mrk_fixtures::household_mixed;
+use pretty_assertions::assert_eq;
+
+use super::undo::with;
+use super::workbook::{MARKET, SALARY, all_labels, label_of};
+use super::*;
+
+const PAN: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n";
+
+impl Env {
+    /// What this person may see of the partner's account from now on.
+    fn sees(&self, visibility: &str) {
+        self.sql(&format!(
+            "UPDATE account SET visibility = '{visibility}' WHERE id = '{}'",
+            self.accounts["theirs"]
+        ));
+    }
+    /// As when its owner makes it private: this Mac doesn't have it any more.
+    fn hide(&self, account: &str, is_hidden: bool) {
+        self.sql(&format!(
+            "UPDATE account SET deleted = {} WHERE id = '{}'",
+            u8::from(is_hidden),
+            self.accounts[account]
+        ));
+    }
+    /// Another account of the partner's, seen like the first one.
+    fn segunda(&mut self, partner: &str) {
+        let input = json!({ "kind": "savings", "scope": "personal", "ownerMemberId": partner,
+            "visibility": "shared_summary" });
+        self.account("segunda", input);
+    }
+    /// `[ownerOnly, isArchived]` of an account in the user's list.
+    fn listed(&mut self, account: &str) -> Value {
+        let id = json!(self.accounts[account]);
+        let list = self.ok("account_list", json!({ "query": { "view": "combined" } }));
+        let list = array(&list);
+        let found = list.iter().find(|a| a["account"]["id"] == id);
+        let found = &found.expect("the account is listed")["account"];
+        json!([found["ownerOnly"], found["isArchived"]])
+    }
+    fn page(&mut self, book: &Value) -> Value {
+        self.ok("import_workbook_get", json!({ "id": book["batch"]["id"] }))
+    }
+    /// An opened workbook with this default account.
+    fn book_in(&mut self, account: &str) -> Value {
+        let mut input = self.workbook_input(&household_mixed(3));
+        input["accountId"] = json!(self.accounts[account]);
+        let book = self.ok("import_workbook_stage", json!({ "input": input }));
+        self.update(&book, json!({ "labels": all_labels(), "isPrepared": true }))
+    }
+    /// The rows of a label.
+    fn rows_of(&mut self, book: &Value, name: &str) -> Vec<Value> {
+        let mut rows = self.rows(&book["batch"]);
+        rows.retain(|r| r["fileDescription"] == name);
+        rows
+    }
+    /// A workbook with one row of its own in an account.
+    fn book_with_a_row_in(&mut self, account: &str) -> (Value, Value) {
+        let book = self.book_in("checking");
+        let row = self.first_of(&book, MARKET);
+        let to = json!({ "accountId": self.accounts[account], "choice": { "type": "create" } });
+        self.patch(&book, &row, to);
+        (book, row)
+    }
+    /// The review's warnings of accounts that only their owner corrects.
+    fn owner_only(&mut self, book: &Value) -> Vec<Value> {
+        let mut warnings = array(&self.get(&book["batch"])["warnings"]);
+        warnings.retain(|w| w["code"] == "account_owner_only");
+        warnings
+    }
+    fn can_commit(&mut self, book: &Value) -> bool {
+        self.get(&book["batch"])["canCommit"] == true
+    }
+    /// The refusal of a commit that leaves the review and the ledger as they were.
+    fn stopped(&mut self, book: &Value) -> ApiError {
+        let before = self.ledger();
+        let error = self.commit_error(book);
+        assert_eq!(self.ledger(), before);
+        assert_eq!(self.get(&book["batch"])["status"], "staged");
+        assert_eq!(error.code, ErrorCode::Conflict);
+        error
+    }
+}
+
+fn theirs_only(env: &Env) -> Value {
+    json!({ "reason": "ownerOnly", "account": env.accounts["theirs"] })
+}
+
+fn ids_in(rows: &Value) -> BTreeSet<String> {
+    array(rows).iter().map(text).collect()
+}
+
+#[test]
+fn owner_only_ac01_a_label_that_goes_there_waits_and_its_account_says_why() {
+    let mut env = Env::new("oo-01");
+    let partner = env.partners();
+    let mut labels = all_labels();
+    labels[2]["accountId"] = json!(env.accounts["theirs"]);
+    let book = env.opened_whole(&household_mixed(3), labels);
+    assert_eq!(book["missingCount"], 0);
+    assert_eq!(env.listed("theirs"), json!([false, false]));
+    let market = |book: &Value| {
+        let label = label_of(book, MARKET, "expense");
+        json!([label["accountId"], label["isMissing"]])
+    };
+
+    env.paired(&partner);
+    let closed = env.page(&book);
+    assert_eq!(market(&closed), json!([env.accounts["theirs"], true]));
+    assert_eq!(closed["missingCount"], 1);
+    assert_eq!(env.listed("theirs"), json!([true, false]));
+    let closed = env.update(&book, json!({ "isPrepared": true }));
+    assert_eq!(closed["batch"]["isPrepared"], false);
+
+    env.sees("shared_full");
+    let open = env.page(&book);
+    assert_eq!(market(&open), json!([env.accounts["theirs"], false]));
+    assert_eq!(env.listed("theirs"), json!([false, false]));
+    let open = env.update(&book, json!({ "isPrepared": true }));
+    assert_eq!(open["batch"]["isPrepared"], true);
+}
+
+#[test]
+fn owner_only_ac02_it_cannot_be_chosen_anywhere_in_a_workbook() {
+    for place in ["stage", "default", "label", "row", "transfer"] {
+        let mut env = Env::new(&format!("oo-02-{place}"));
+        let partner = env.partners();
+        env.paired(&partner);
+        let theirs = json!(env.accounts["theirs"]);
+        let (command, input, field) = if place == "stage" {
+            let mut input = env.workbook_input(&household_mixed(3));
+            input["accountId"] = theirs;
+            ("import_workbook_stage", input, "accountId")
+        } else {
+            let book = env.book_in("checking");
+            let id = &book["batch"]["id"];
+            let row = env.first_of(&book, MARKET);
+            let of_row = |patch: Value| {
+                json!({ "batchId": id, "patch": patch,
+                        "rows": { "type": "ids", "ids": [row["id"]] } })
+            };
+            match place {
+                "default" => (
+                    "import_workbook_update",
+                    json!({ "batchId": id, "accountId": theirs }),
+                    "accountId",
+                ),
+                "label" => {
+                    let mut label = all_labels()[2].clone();
+                    label["accountId"] = theirs;
+                    let input = json!({ "batchId": id, "labels": [label] });
+                    ("import_workbook_update", input, "labels.0.accountId")
+                }
+                "row" => (
+                    "import_rows_update",
+                    of_row(json!({ "accountId": theirs })),
+                    "accountId",
+                ),
+                _ => {
+                    let choice = json!({ "type": "transfer", "accountId": theirs });
+                    let input = of_row(json!({ "choice": choice }));
+                    ("import_rows_update", input, "choice.accountId")
+                }
+            }
+        };
+        let args = json!({ "input": input });
+        let error = env.refused(command, args.clone());
+        assert_eq!(error.code, ErrorCode::Validation, "{place}");
+        assert_eq!(
+            json!(error.fields),
+            json!({ field: "errors.field.ownerOnly" }),
+            "{place}"
+        );
+        env.sees("shared_full");
+        env.ok(command, args);
+    }
+}
+
+#[test]
+fn owner_only_ac03_a_default_account_closed_since_holds_the_review() {
+    let mut env = Env::new("oo-03");
+    let partner = env.partners();
+    let book = env.book_in("theirs");
+    assert!(env.can_commit(&book));
+    env.paired(&partner);
+    assert!(!env.can_commit(&book));
+    let warnings = env.owner_only(&book);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        json!([
+            warnings[0]["accountIds"],
+            warnings[0]["rowIds"],
+            warnings[0]["rowCount"]
+        ]),
+        json!([[env.accounts["theirs"]], [], 0])
+    );
+    env.sees("shared_full");
+    assert!(env.can_commit(&book));
+    assert_eq!(env.owner_only(&book), Vec::<Value>::new());
+}
+
+#[test]
+fn owner_only_ac04_the_rows_that_go_there_are_named_and_ac05_those_left_out_are_not() {
+    let mut env = Env::new("oo-04");
+    let partner = env.partners();
+    let book = env.book_in("checking");
+    let rows = env.rows_of(&book, MARKET);
+    let theirs = json!(env.accounts["theirs"]);
+    let own = json!({ "accountId": theirs, "choice": { "type": "create" } });
+    env.patch(&book, &rows[0], own);
+    let sent = json!({ "choice": { "type": "transfer", "accountId": theirs } });
+    env.patch(&book, &rows[1], sent);
+    assert!(env.can_commit(&book));
+
+    env.paired(&partner);
+    assert!(!env.can_commit(&book));
+    let warnings = env.owner_only(&book);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["accountIds"], json!([theirs]));
+    let both = [&rows[0], &rows[1]].map(|r| text(&r["id"]));
+    assert_eq!(ids_in(&warnings[0]["rowIds"]), BTreeSet::from(both.clone()));
+    assert_eq!(warnings[0]["rowCount"], 2);
+
+    env.patch(&book, &rows[0], json!({ "choice": { "type": "skip" } }));
+    assert_eq!(
+        ids_in(&env.owner_only(&book)[0]["rowIds"]),
+        BTreeSet::from([both[1].clone()])
+    );
+    env.patch(&book, &rows[1], json!({ "choice": { "type": "skip" } }));
+    assert_eq!(env.owner_only(&book), Vec::<Value>::new());
+    env.record(&book["batch"]);
+}
+
+/// Two rows that add up to nothing leave its opening balance as it is, and it is closed all the
+/// same.
+#[test]
+fn owner_only_ac05_an_opening_balance_that_stays_does_not_let_it_in() {
+    let mut env = Env::new("oo-05");
+    let partner = env.partners();
+    let book = env.book_in("checking");
+    for (name, amount) in [(SALARY, 5_000), (MARKET, -5_000)] {
+        let row = env.first_of(&book, name);
+        let to = json!({ "accountId": env.accounts["theirs"], "choice": { "type": "create" } });
+        env.patch(&book, &row, to);
+        env.sql(&format!(
+            "UPDATE import_row SET amount_minor = {amount} WHERE id = '{}'",
+            text(&row["id"])
+        ));
+    }
+    let warnings = array(&env.get(&book["batch"])["warnings"]);
+    let moved = warnings
+        .iter()
+        .find(|w| w["code"] == "opening_balance_changes");
+    let moved = ids_in(&moved.expect("the others change")["accountIds"]);
+    assert!(!moved.contains(&env.accounts["theirs"]));
+    env.paired(&partner);
+    assert!(!env.can_commit(&book));
+    let error = env.stopped(&book);
+    assert_eq!(json!(error.fields), theirs_only(&env));
+}
+
+#[test]
+fn owner_only_ac06_commit_says_the_reason_and_writes_nothing() {
+    for place in ["default", "row", "transfer"] {
+        for is_paired in [true, false] {
+            let mut env = Env::new(&format!("oo-06-{place}-{is_paired}"));
+            let partner = env.partners();
+            let book = match place {
+                "default" => env.book_in("theirs"),
+                "row" => env.book_with_a_row_in("theirs").0,
+                _ => {
+                    let book = env.book_in("checking");
+                    let row = env.first_of(&book, MARKET);
+                    let to = json!({ "type": "transfer", "accountId": env.accounts["theirs"] });
+                    env.patch(&book, &row, json!({ "choice": to }));
+                    book
+                }
+            };
+            if is_paired {
+                env.paired(&partner);
+                let error = env.stopped(&book);
+                assert_eq!(json!(error.fields), theirs_only(&env), "{place}");
+            } else {
+                env.record(&book["batch"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn owner_only_ac06_its_owner_records_it() {
+    let mut env = Env::new("oo-06-owner");
+    env.own("mine", "checking", "shared_summary");
+    let partner = env.partners();
+    env.paired(&partner);
+    assert_eq!(env.listed("mine"), json!([false, false]));
+    let (book, _) = env.book_with_a_row_in("mine");
+    env.record(&book["batch"]);
+}
+
+#[test]
+fn owner_only_ac07_an_undo_says_which_account_stops_it() {
+    for is_deleted in [false, true] {
+        let mut env = Env::new(&format!("oo-07-{is_deleted}"));
+        let partner = env.partners();
+        let (book, row) = env.book_with_a_row_in("theirs");
+        env.record(&book["batch"]);
+        let entry = env.line(&book, &row)["matchedEntryId"].clone();
+        if is_deleted {
+            env.ok("tx_delete", json!({ "id": entry }));
+        }
+        env.paired(&partner);
+        let preview = env.ok("import_undo_preview", json!({ "id": book["batch"]["id"] }));
+        let blockers = array(&preview["blockers"]);
+        let blockers: Vec<_> = blockers
+            .iter()
+            .map(|b| json!([b["entryId"], b["reason"], b["accountId"]]))
+            .collect();
+        let error = env.refused("import_undo", with(&preview));
+        assert_eq!(error.code, ErrorCode::Conflict);
+        if is_deleted {
+            // Only its opening balance is left, and no transaction to say so.
+            assert_eq!(blockers, Vec::<Value>::new());
+            assert_eq!(json!(error.fields), theirs_only(&env));
+        } else {
+            let theirs = json!(env.accounts["theirs"]);
+            assert_eq!(blockers, [json!([entry, "owner_only", theirs])]);
+            assert_eq!(error.fields, None);
+        }
+    }
+}
+
+#[test]
+fn owner_only_ac07_another_reason_is_not_this_one() {
+    let mut env = Env::new("oo-07-other");
+    let partner = env.partners();
+    let book = env.book_in("checking");
+    let rows = env.rows_of(&book, MARKET);
+    // One in an account that is open, and a transfer between theirs and one hidden later.
+    env.patch(
+        &book,
+        &rows[1],
+        json!({ "accountId": env.accounts["theirs"] }),
+    );
+    let to = json!({ "type": "transfer", "accountId": env.accounts["savings"] });
+    env.patch(&book, &rows[1], json!({ "choice": to }));
+    env.record(&book["batch"]);
+    let [open, both] = [&rows[0], &rows[1]].map(|r| text(&env.line(&book, r)["matchedEntryId"]));
+    env.reconcile(&open);
+    env.sql(&format!(
+        "UPDATE posting SET leg = 'hidden', account_id = NULL, status = NULL
+             WHERE entry_id = '{both}' AND account_id = '{}'",
+        env.accounts["savings"]
+    ));
+    env.paired(&partner);
+    let preview = env.ok("import_undo_preview", json!({ "id": book["batch"]["id"] }));
+    let blockers = array(&preview["blockers"]);
+    let blockers: BTreeSet<_> = blockers
+        .iter()
+        .map(|b| json!([b["entryId"], b["reason"], b["accountId"]]).to_string())
+        .collect();
+    let wanted = [
+        json!([open, "reconciled", null]),
+        json!([both, "account_hidden", null]),
+    ];
+    assert_eq!(blockers, wanted.map(|b| b.to_string()).into());
+    let error = env.refused("import_undo", with(&preview));
+    assert_eq!(error.fields, None);
+}
+
+#[test]
+fn owner_only_ac08_a_hidden_account_is_never_named_nor_counted() {
+    let mut env = Env::new("oo-08");
+    let partner = env.partners();
+    env.segunda(&partner);
+    let book = env.book_in("checking");
+    let rows = env.rows_of(&book, MARKET);
+    for (row, account) in rows.iter().zip(["theirs", "segunda"]) {
+        let to = json!({ "accountId": env.accounts[account], "choice": { "type": "create" } });
+        env.patch(&book, row, to);
+    }
+    env.paired(&partner);
+    let named = |warnings: &[Value]| -> BTreeSet<String> {
+        warnings
+            .iter()
+            .flat_map(|w| ids_in(&w["accountIds"]))
+            .collect()
+    };
+    let both = ["theirs", "segunda"].map(|a| env.accounts[a].clone());
+    assert_eq!(named(&env.owner_only(&book)), both.clone().into());
+
+    env.hide("theirs", true);
+    env.hide("segunda", true);
+    let log = Sink::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    let (warnings, error) = tracing::subscriber::with_default(subscriber, || {
+        (env.owner_only(&book), env.stopped(&book))
+    });
+    // One for both, with the user's own rows.
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["accountIds"], json!([]));
+    let ids = [&rows[0], &rows[1]].map(|r| text(&r["id"]));
+    assert_eq!(ids_in(&warnings[0]["rowIds"]), ids.into());
+    assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("\"import_commit\""));
+    let said = format!("{log}{error:?}{}{warnings:?}", json!(error));
+    for word in both.iter().map(String::as_str).chain(["theirs", "segunda"]) {
+        assert!(!said.contains(word), "{word}");
+    }
+
+    env.hide("theirs", false);
+    env.hide("segunda", false);
+    assert_eq!(named(&env.owner_only(&book)), both.into());
+}
+
+#[test]
+fn owner_only_ac08_an_undo_does_not_name_a_hidden_account() {
+    let mut env = Env::new("oo-08-undo");
+    let partner = env.partners();
+    let (book, row) = env.book_with_a_row_in("theirs");
+    env.record(&book["batch"]);
+    let entry = env.line(&book, &row)["matchedEntryId"].clone();
+    env.ok("tx_delete", json!({ "id": entry }));
+    env.paired(&partner);
+    env.hide("theirs", true);
+    let preview = env.ok("import_undo_preview", json!({ "id": book["batch"]["id"] }));
+    let theirs = env.accounts["theirs"].clone();
+    assert!(!preview.to_string().contains(&theirs));
+    let error = env.refused("import_undo", with(&preview));
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
+    assert!(!format!("{error:?}").contains(&theirs));
+}
+
+#[test]
+fn owner_only_ac09_of_two_accounts_the_refusal_names_one() {
+    let mut env = Env::new("oo-09");
+    let partner = env.partners();
+    env.segunda(&partner);
+    let book = env.book_in("checking");
+    let rows = env.rows_of(&book, MARKET);
+    for (row, account) in rows.iter().zip(["theirs", "segunda"]) {
+        let to = json!({ "accountId": env.accounts[account], "choice": { "type": "create" } });
+        env.patch(&book, row, to);
+    }
+    env.paired(&partner);
+    let error = env.stopped(&book);
+    assert_eq!(field_of(&error), ["account", "reason"]);
+    let named = &error.fields.unwrap()["account"];
+    assert!([&env.accounts["theirs"], &env.accounts["segunda"]].contains(&named));
+}
+
+/// DEC-759: new transactions still go in, so it isn't an archived one everywhere.
+#[test]
+fn owner_only_ac10_a_new_transaction_and_a_statement_still_go_in() {
+    let mut env = Env::new("oo-10");
+    env.category_rule("kiosco");
+    let partner = env.partners();
+    env.paired(&partner);
+    assert_eq!(env.listed("theirs"), json!([true, false]));
+    env.spend("theirs", "2026-11-09", "Pan", 1_000);
+
+    let batch = env.stage_csv("suya.csv", "theirs", PAN);
+    assert_eq!(
+        json!([batch["canCommit"], batch["warnings"]]),
+        json!([true, []])
+    );
+    env.record(&batch);
+
+    let batch = env.stage_csv("mia.csv", "checking", PAN);
+    let row = env.rows(&batch)[0].clone();
+    let to = json!({ "type": "transfer", "accountId": env.accounts["theirs"] });
+    let input = json!({ "batchId": batch["id"], "patch": { "choice": to },
+        "rows": { "type": "ids", "ids": [row["id"]] } });
+    env.ok("import_rows_update", json!({ "input": input }));
+    let batch = env.get(&batch);
+    assert_eq!(
+        json!([batch["canCommit"], batch["warnings"]]),
+        json!([true, []])
+    );
+    env.record(&batch);
+}

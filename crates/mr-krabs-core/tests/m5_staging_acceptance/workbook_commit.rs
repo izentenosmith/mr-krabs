@@ -65,7 +65,7 @@ impl Env {
             text(&book["batch"]["id"])
         ))
     }
-    fn commit_error(&mut self, book: &Value) -> ApiError {
+    pub(super) fn commit_error(&mut self, book: &Value) -> ApiError {
         let id = json!({ "id": book["batch"]["id"] });
         self.call("import_commit", id).expect_err("a refusal")
     }
@@ -1003,7 +1003,7 @@ impl Env {
 
 impl Env {
     /// An account of the partner's of which this person sees only the balance.
-    fn partners(&mut self) -> String {
+    pub(super) fn partners(&mut self) -> String {
         let partner = json!({ "input": { "displayName": "Pareja", "color": "member_b" } });
         let partner = text(&self.ok("member_add", partner)["id"]);
         let theirs = json!({ "kind": "checking", "scope": "personal", "ownerMemberId": partner,
@@ -1012,7 +1012,7 @@ impl Env {
         partner
     }
     /// Their Mac is paired: what is on that account is theirs to correct (DEC-759).
-    fn paired(&self, partner: &str) {
+    pub(super) fn paired(&self, partner: &str) {
         self.sql(&format!(
             "INSERT INTO device (id, member_id, name, is_local, paired_at) VALUES
                  ('0190d000-0000-7000-8000-0000000000b2', '{partner}', 'otro Mac', 0,
@@ -1043,11 +1043,7 @@ fn workbook_a_row_doesnt_change_what_is_on_an_account_only_its_owner_corrects() 
         env.patch(&book, &row, json!({ "choice": choice }));
         env.paired(&partner);
         let before = env.ledger();
-        let answer = env.call("import_commit", json!({ "id": book["batch"]["id"] }));
-        match joins {
-            true => assert_eq!(answer.unwrap()["type"], "needs_review"),
-            false => assert_eq!(answer.unwrap_err().code, ErrorCode::Conflict),
-        }
+        assert_eq!(env.commit_error(&book).code, ErrorCode::Conflict);
         assert_eq!(env.ledger(), before, "{joins}");
     }
 }

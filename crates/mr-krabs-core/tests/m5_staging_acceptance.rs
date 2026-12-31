@@ -36,6 +36,8 @@ mod undo_orders;
 mod workbook;
 #[path = "m5_staging_acceptance/workbook_commit.rs"]
 mod workbook_commit;
+#[path = "m5_staging_acceptance/workbook_owner_only.rs"]
+mod workbook_owner_only;
 #[path = "m5_staging_acceptance/workbook_undo.rs"]
 mod workbook_undo;
 
