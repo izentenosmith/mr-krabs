@@ -125,6 +125,24 @@ impl App {
         Ok(account)
     }
 
+    /// The same for a workbook, which moves the opening balance of each account it goes to.
+    pub(crate) fn account_for_workbook(
+        &self,
+        field: &str,
+        id: &str,
+    ) -> Result<AccountRow, ApiError> {
+        let account = self.importable_account(field, id)?;
+        if self.is_closed_to_me(&account)? {
+            return Err(field_error(
+                ErrorCode::Validation,
+                field,
+                FieldReason::OwnerOnly,
+                "only its owner changes what is on this account",
+            ));
+        }
+        Ok(account)
+    }
+
     /// An open review; `NOT_FOUND` for any other id.
     pub(crate) fn open_review(&self, id: &str) -> Result<ImportBatchRow, ApiError> {
         let batch = self.batch(id)?;

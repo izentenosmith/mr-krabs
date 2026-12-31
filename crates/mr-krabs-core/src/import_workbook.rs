@@ -50,6 +50,8 @@ struct Prepared {
 struct Targets {
     categories: Categories,
     accounts: HashMap<String, AccountRow>,
+    /// Of `accounts`, those that a label can go to: not archived, nor only their owner's to correct.
+    usable: HashSet<String>,
 }
 
 impl Targets {
@@ -61,9 +63,8 @@ impl Targets {
             Some(ImportLabelKind::Skip) => false,
             Some(ImportLabelKind::Expense | ImportLabelKind::Income) => {
                 let account = label.account_id.as_ref();
-                let account = account.and_then(|id| self.accounts.get(id));
                 !label.category_id.as_ref().is_some_and(is_usable)
-                    || account.is_some_and(|a| a.is_archived)
+                    || account.is_some_and(|id| !self.usable.contains(id))
             }
         })
     }
@@ -342,7 +343,7 @@ impl App {
         id: &str,
         currency: Currency,
     ) -> Result<AccountRow, ApiError> {
-        let account = self.importable_account(field, id)?;
+        let account = self.account_for_workbook(field, id)?;
         if account.currency_code != currency.code.as_str() {
             return Err(field_error(
                 ErrorCode::CurrencyMismatch,
@@ -383,11 +384,34 @@ impl App {
     }
 
     fn targets(&self) -> Result<Targets, ApiError> {
-        let accounts = self.store.accounts()?.into_iter();
+        let accounts = self.store.accounts()?;
+        let mut usable = HashSet::new();
+        for account in accounts.iter().filter(|a| !a.is_archived) {
+            if !self.is_closed_to_me(account)? {
+                usable.insert(account.id.clone());
+            }
+        }
         Ok(Targets {
             categories: self.categories()?,
-            accounts: accounts.map(|a| (a.id.clone(), a)).collect(),
+            accounts: accounts.into_iter().map(|a| (a.id.clone(), a)).collect(),
+            usable,
         })
+    }
+
+    /// Refuses a workbook that waits because one of its labels goes to an account that only its
+    /// owner corrects.
+    pub(crate) fn ensure_labels_shared_whole(&self, batch_id: &str) -> Result<(), ApiError> {
+        let prepared = Prepared {
+            labels: self.store.import_labels(batch_id)?,
+            months: self.store.import_months(batch_id)?,
+        };
+        let rows = self.store.import_rows(batch_id)?;
+        let missing = prepared.missing(&rows, &self.targets()?)?;
+        let missing = prepared
+            .labels
+            .iter()
+            .filter(|l| missing.contains(&key_of(l)));
+        self.ensure_shared_whole(missing.filter_map(|l| l.account_id.as_deref()))
     }
 
     /// What each label starts as. One that asks waits, whatever is remembered of it: the doubt is

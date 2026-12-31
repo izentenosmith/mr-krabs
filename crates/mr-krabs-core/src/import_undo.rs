@@ -30,6 +30,8 @@ struct Undo {
     unpaid: Vec<RuleWrite>,
     /// The opening balances that a workbook moved.
     openings: Vec<OpeningUndo>,
+    /// The accounts of those that this Mac doesn't have any more.
+    gone: Vec<String>,
     /// Of the import's record, by its account as it is now.
     vis: Visibility,
 }
@@ -64,7 +66,8 @@ impl App {
             return Err(ApiError::new(ErrorCode::Conflict, message));
         }
         // One that only its owner corrects now (DEC-759), with no transaction left to say so.
-        self.ensure_open_to_me(undo.openings.iter().map(|o| o.account_id.as_str()))?;
+        let moved = undo.openings.iter().map(|o| &o.account_id);
+        self.ensure_shared_whole(moved.chain(&undo.gone).map(String::as_str))?;
         let total = u32::try_from(undo.created.len() + undo.restored.len()).ok();
         let run = self.imports.begin(ImportStep::Undoing, total);
         self.store.write(|w| {
@@ -108,6 +111,9 @@ impl App {
             .partition(|c| c.entity == "recurring_rule");
         let (openings, changes): (Vec<_>, Vec<_>) =
             changes.into_iter().partition(|c| c.entity == ACCOUNT);
+        let (openings, gone): (Vec<_>, Vec<_>) = openings
+            .into_iter()
+            .partition(|c| accounts.contains_key(&c.entity_id));
         let mut openings = self.opening_undos(&batch.id, &openings)?;
         openings.retain(|o| o.before != o.after);
 
@@ -206,6 +212,7 @@ impl App {
             restored,
             unpaid,
             openings,
+            gone: gone.into_iter().map(|c| c.entity_id).collect(),
             vis,
         })
     }
@@ -311,27 +318,28 @@ impl App {
         let names = self.store.participants()?;
         let mut blockers = Vec::new();
         for tx in txs {
-            let block = |reason, participant_name| UndoBlockerDto {
+            let block = |reason, participant_name, account_id| UndoBlockerDto {
                 entry_id: tx.entry.id.clone(),
                 date: tx.entry.entry_date.clone(),
                 description: tx.entry.description.clone(),
                 reason,
                 participant_name,
+                account_id,
             };
             let reconciled = Some(wire(LegStatus::Reconciled));
             if tx.legs.iter().any(|l| l.status == reconciled) {
-                blockers.push(block(UndoBlockReason::Reconciled, None));
+                blockers.push(block(UndoBlockReason::Reconciled, None, None));
             }
-            // Also one that only its owner corrects now (DEC-759).
             let accounts = tx.legs.iter().filter_map(|l| l.account_id.as_deref());
-            let is_open = self.ensure_open_to_me(accounts).is_ok();
-            if !is_open || tx.legs.iter().any(|l| l.leg == "hidden") {
-                blockers.push(block(UndoBlockReason::AccountHidden, None));
+            if tx.legs.iter().any(|l| l.leg == "hidden") {
+                blockers.push(block(UndoBlockReason::AccountHidden, None, None));
+            } else if let Some(closed) = self.owner_only_among(accounts)? {
+                blockers.push(block(UndoBlockReason::OwnerOnly, None, closed.account_id));
             }
             for friend in friends.get(tx.id()).into_iter().flatten() {
                 let name = names.iter().find(|n| Some(n.id.as_str()) == *friend);
                 let name = name.map(|n| n.name.clone());
-                blockers.push(block(UndoBlockReason::Reimbursed, name));
+                blockers.push(block(UndoBlockReason::Reimbursed, name, None));
             }
         }
         blockers.sort_by(|a, b| (&a.date, &a.entry_id).cmp(&(&b.date, &b.entry_id)));

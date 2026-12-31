@@ -18,7 +18,7 @@ use crate::cards::plan_error;
 use crate::import_edit::{OpenReview, by_the_user};
 use crate::import_opening::ACCOUNT;
 use crate::import_review::{back_to_the_user, is_free};
-use crate::import_review_read::{Shown, show_all};
+use crate::import_review_read::{Shown, accounts_written, show_all};
 use crate::imports::built_in;
 use crate::support::wire;
 use crate::transactions::{accounts_of, check_input};
@@ -90,10 +90,14 @@ impl App {
         }
         let review = self.review_to_change(id)?;
         if is_workbook && review.rows.is_empty() {
+            self.ensure_labels_shared_whole(id)?;
             let message = "the workbook's page still needs the user";
             return Err(ApiError::new(ErrorCode::Validation, message));
         }
         let rows = show_all(&review.rows, &review.context)?;
+        if is_workbook {
+            self.ensure_shared_whole(accounts_written(&review.context, &rows).into_keys())?;
+        }
         let lost = lost_since(&rows)?;
         // Of any account that a row is of: the review says which, and its rows stay as they are. The
         // other one of a transfer sends its row back.
@@ -197,9 +201,6 @@ impl App {
             true => self.openings_to_record(&review.context, &rows)?,
             false => Vec::new(),
         };
-        // An opening balance is what is there already, also when a new row moves it.
-        let moved = openings.iter().filter(|o| o.is_one());
-        self.ensure_open_to_me(moved.map(|o| o.account_id.as_str()))?;
         run.step(ImportStep::Saving, u32::try_from(rows.len()).ok())?;
         let mut batch = ImportBatchRow {
             status: wire(ImportStatus::Committed),
@@ -240,7 +241,8 @@ impl App {
 
     /// The rows that would change what is on an account that only its owner corrects (DEC-759): of
     /// the row's own account when it joins a transaction, and of any of the transaction's when it
-    /// converts one.
+    /// converts one. The user can still record a statement's as new ones; a workbook is refused
+    /// (DEC-593).
     fn closed_to_me(
         &self,
         review: &OpenReview,
@@ -248,20 +250,20 @@ impl App {
     ) -> Result<Vec<String>, ApiError> {
         let mut closed = Vec::new();
         for shown in rows {
-            let is_open = match shown.decision {
-                ImportDecision::Merge => {
-                    self.ensure_open_to_me([review.account_of(shown.row)?.id.as_str()])
-                }
+            let accounts: Vec<String> = match shown.decision {
+                ImportDecision::Merge => vec![review.account_of(shown.row)?.id.clone()],
                 ImportDecision::Convert => {
                     let (_, stored) = self.stored_entry(&matched(shown)?)?;
-                    self.ensure_open_to_me(accounts_of(&stored))
+                    accounts_of(&stored).map(str::to_owned).collect()
                 }
-                _ => Ok(()),
+                _ => continue,
             };
-            match is_open {
-                Ok(()) => {}
-                Err(e) if e.code == ErrorCode::Conflict => closed.push(shown.row.id.clone()),
-                Err(e) => return Err(e),
+            match self.owner_only_among(accounts.iter().map(String::as_str))? {
+                Some(account) if review.batch.workbook_year.is_some() => {
+                    return Err(account.refusal());
+                }
+                Some(_) => closed.push(shown.row.id.clone()),
+                None => {}
             }
         }
         Ok(closed)

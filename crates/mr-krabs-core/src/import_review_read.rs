@@ -4,7 +4,7 @@
 //! it still lacks are worked out here on each reading, so they are never out of date. Commit has
 //! to ask the same [`Shown`].
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mrk_domain::import_match::may_be_card_payment;
 use mrk_import::statement::PdfLayout;
@@ -283,8 +283,9 @@ impl App {
             dto.totals_exclude_payments =
                 self.totals_exclude_payments(batch, context, dto.checks.as_deref())?;
             dto.warnings = self.warnings(batch, context, shown, openings)?;
-            let is_archived = |w: &ImportWarningDto| w.code == ImportWarningCode::AccountArchived;
-            dto.can_commit &= !dto.warnings.iter().any(is_archived);
+            let blocked = self.blocked_accounts(batch, context, shown)?;
+            dto.can_commit &= blocked.is_empty();
+            dto.warnings.extend(blocked);
             let changes =
                 |w: &&ImportWarningDto| w.code == ImportWarningCode::OpeningBalanceChanges;
             let changed = dto.warnings.iter().find(changes);
@@ -302,7 +303,7 @@ impl App {
             let shown = show_all(&rows, &context)?;
             let mut dto = batch_dto(batch, &context, &shown)?;
             if dto.can_commit {
-                dto.can_commit = self.archived_accounts(&context, &shown)?.is_empty();
+                dto.can_commit = self.blocked_accounts(batch, &context, &shown)?.is_empty();
             }
             Ok(dto)
         });
@@ -418,7 +419,6 @@ impl App {
                 warnings.extend(self.before_opening_balance(account_id, rows)?);
             }
         }
-        warnings.extend(self.archived_accounts(context, rows)?);
         Ok(warnings)
     }
 
@@ -465,38 +465,44 @@ impl App {
         }))
     }
 
-    /// The review's account, those of a workbook's rows and those of its transfers, when archived:
-    /// one for each, with the rows that go there (DEC-571).
-    fn archived_accounts(
+    /// The accounts that Commit waits for: archived ones and, of a workbook, those that only their
+    /// owner corrects. The review's own has no rows.
+    fn blocked_accounts(
         &self,
+        batch: &ImportBatchRow,
         context: &Context,
         rows: &[Shown<'_>],
     ) -> Result<Vec<ImportWarningDto>, ApiError> {
-        let own = context.places.default_account();
-        let mut going: HashMap<&str, Vec<String>> =
-            own.map(|id| (id, Vec::new())).into_iter().collect();
-        for s in rows.iter().filter(|s| s.is_written()) {
-            let account = context
-                .places
-                .account_of(s.row)
-                .filter(|id| Some(*id) != own);
-            if let Some(id) = account {
-                going.entry(id).or_default().push(s.row.id.clone());
-            }
-            if let Some(id) = s.row.outcome.transfer_account_id.as_deref() {
-                going.entry(id).or_default().push(s.row.id.clone());
-            }
-        }
+        let mut going = accounts_written(context, rows);
+        let about = |code, account_ids, row_ids: Vec<String>| {
+            Ok::<_, ApiError>(ImportWarningDto {
+                row_count: u32::try_from(row_ids.len()).map_err(ApiError::internal)?,
+                row_ids,
+                account_ids,
+                ..warning(code)
+            })
+        };
+        let is_workbook = batch.workbook_year.is_some();
         let mut warnings = Vec::new();
-        for account in self.store.accounts()?.into_iter().filter(|a| a.is_archived) {
-            if let Some(row_ids) = going.remove(account.id.as_str()) {
-                warnings.push(ImportWarningDto {
-                    row_count: u32::try_from(row_ids.len()).map_err(ApiError::internal)?,
-                    row_ids,
-                    account_ids: vec![account.id],
-                    ..warning(ImportWarningCode::AccountArchived)
-                });
-            }
+        for account in self.store.accounts()? {
+            let Some(row_ids) = going.remove(account.id.as_str()) else {
+                continue;
+            };
+            // Archived too, it says this: bringing it back would not be enough.
+            let code = if is_workbook && self.is_closed_to_me(&account)? {
+                ImportWarningCode::AccountOwnerOnly
+            } else if account.is_archived {
+                ImportWarningCode::AccountArchived
+            } else {
+                continue;
+            };
+            warnings.push(about(code, vec![account.id], row_ids)?);
+        }
+        // What is left goes to accounts that this Mac doesn't have any more.
+        if is_workbook && !going.is_empty() {
+            let row_ids: BTreeSet<String> = going.into_values().flatten().collect();
+            let code = ImportWarningCode::AccountOwnerOnly;
+            warnings.push(about(code, Vec::new(), row_ids.into_iter().collect())?);
         }
         Ok(warnings)
     }
@@ -914,6 +920,27 @@ impl CandidateFacts {
         dto.amount = item.amount.map(MoneyDto::from_money);
         true
     }
+}
+
+/// The accounts that Commit would write to, each with the rows that go there on their own: the
+/// review's own is always one, without them.
+pub(crate) fn accounts_written<'a>(
+    context: &'a Context,
+    rows: &[Shown<'a>],
+) -> BTreeMap<&'a str, Vec<String>> {
+    let own = context.places.default_account();
+    let mut going: BTreeMap<&str, Vec<String>> =
+        own.map(|id| (id, Vec::new())).into_iter().collect();
+    for s in rows.iter().filter(|s| s.is_written()) {
+        let account = context.places.account_of(s.row);
+        if let Some(id) = account.filter(|id| Some(*id) != own) {
+            going.entry(id).or_default().push(s.row.id.clone());
+        }
+        if let Some(id) = s.row.outcome.transfer_account_id.as_deref() {
+            going.entry(id).or_default().push(s.row.id.clone());
+        }
+    }
+    going
 }
 
 impl Shown<'_> {

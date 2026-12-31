@@ -41,6 +41,8 @@ field_reasons! {
     SameAccount => "sameAccount",
     NotFound => "notFound",
     Archived => "archived",
+    /// Only its owner corrects what is on the account (DEC-593).
+    OwnerOnly => "ownerOnly",
     NotAllowed => "notAllowed",
     WrongKind => "wrongKind",
     Mismatch => "mismatch",

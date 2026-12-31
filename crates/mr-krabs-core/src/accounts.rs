@@ -82,7 +82,7 @@ impl App {
                 Ok::<_, ApiError>(())
             })?;
             tracing::debug!(account = %row.id, "account created");
-            account_dto(&row)
+            self.account_dto(&row)
         })
     }
 
@@ -169,7 +169,7 @@ impl App {
                 w.update_account(&row)?;
                 save_opening(w, &row, stored, opening.as_ref())
             })?;
-            account_dto(&row)
+            self.account_dto(&row)
         })
     }
 
@@ -246,6 +246,68 @@ impl App {
         Ok(())
     }
 
+    /// Of these accounts, one that a workbook can't change (DEC-589): only its owner corrects it,
+    /// or this Mac doesn't have it any more. One that can be named comes first.
+    pub(crate) fn owner_only_among<'a>(
+        &self,
+        accounts: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Option<OwnerOnly>, ApiError> {
+        let mut gone = None;
+        for id in accounts {
+            match self.store.account(id)? {
+                None => gone = Some(OwnerOnly { account_id: None }),
+                Some(account) if self.is_closed_to_me(&account)? => {
+                    return Ok(Some(OwnerOnly {
+                        account_id: Some(account.id),
+                    }));
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(gone)
+    }
+
+    /// Asked for every account that a workbook, or its undo, would change.
+    pub(crate) fn ensure_shared_whole<'a>(
+        &self,
+        accounts: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), ApiError> {
+        match self.owner_only_among(accounts)? {
+            Some(closed) => Err(closed.refusal()),
+            None => Ok(()),
+        }
+    }
+
+    fn account_dto(&self, a: &AccountRow) -> Result<AccountDto, ApiError> {
+        Ok(AccountDto {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            kind: from_wire(&a.kind)?,
+            currency: a.currency_code.clone(),
+            scope: from_wire(&a.scope)?,
+            owner_member_id: a.owner_member_id.clone(),
+            visibility: from_wire(&a.visibility)?,
+            institution: a.institution.clone(),
+            number_mask: a.number_mask.clone(),
+            is_archived: a.is_archived,
+            sort_order: sort_order(a.sort_order)?,
+            credit_limit: a
+                .credit_limit_minor
+                .map(|minor| {
+                    Ok::<_, ApiError>(MoneyDto::from_money(Money::new(
+                        minor,
+                        currency_code(&a.currency_code)?,
+                    )))
+                })
+                .transpose()?,
+            statement_day: a.statement_day,
+            due_day: a.due_day,
+            linked_account_id: a.linked_account_id.clone(),
+            system_role: a.system_role.as_deref().map(from_wire).transpose()?,
+            owner_only: self.is_closed_to_me(a)?,
+        })
+    }
+
     pub fn account_archive(&mut self, id: String) -> Result<AccountDto, ApiError> {
         command("account_archive", || {
             let account = self.set_archived(&id, true)?;
@@ -273,7 +335,7 @@ impl App {
             row.is_archived = archived;
             self.store.write(|w| w.update_account(&row))?;
         }
-        account_dto(&row)
+        self.account_dto(&row)
     }
 
     pub fn account_get(&self, id: String) -> Result<AccountDetailDto, ApiError> {
@@ -288,7 +350,7 @@ impl App {
                     });
             Ok(AccountDetailDto {
                 balance: self.balance_of(&row, &self.balances()?)?,
-                account: account_dto(&row)?,
+                account: self.account_dto(&row)?,
                 opening_balance: opening,
             })
         })
@@ -318,7 +380,7 @@ impl App {
                 .map(|a| {
                     Ok(AccountSummaryDto {
                         balance: self.balance_of(&a, &balances)?,
-                        account: account_dto(&a)?,
+                        account: self.account_dto(&a)?,
                     })
                 })
                 .collect()
@@ -612,6 +674,23 @@ fn account_from_input(
     Ok((row, opening))
 }
 
+/// An account that only its owner corrects, as this member may know of it.
+pub(crate) struct OwnerOnly {
+    /// Only while this Mac has it, so that a refusal never names one that was hidden since.
+    pub account_id: Option<String>,
+}
+
+impl OwnerOnly {
+    /// The page says why, and names the account from the user's own list (DEC-593).
+    pub(crate) fn refusal(self) -> ApiError {
+        let refusal = closed_to_me().with_detail("reason", FieldReason::OwnerOnly.as_str());
+        match self.account_id {
+            Some(id) => refusal.with_detail("account", id),
+            None => refusal,
+        }
+    }
+}
+
 /// The one refusal of DEC-759.
 pub(crate) fn closed_to_me() -> ApiError {
     ApiError::new(
@@ -795,33 +874,4 @@ impl App {
             .iter()
             .any(|p| !p.deleted && p.account_id.as_deref() == Some(id)))
     }
-}
-
-fn account_dto(a: &AccountRow) -> Result<AccountDto, ApiError> {
-    Ok(AccountDto {
-        id: a.id.clone(),
-        name: a.name.clone(),
-        kind: from_wire(&a.kind)?,
-        currency: a.currency_code.clone(),
-        scope: from_wire(&a.scope)?,
-        owner_member_id: a.owner_member_id.clone(),
-        visibility: from_wire(&a.visibility)?,
-        institution: a.institution.clone(),
-        number_mask: a.number_mask.clone(),
-        is_archived: a.is_archived,
-        sort_order: sort_order(a.sort_order)?,
-        credit_limit: a
-            .credit_limit_minor
-            .map(|minor| {
-                Ok::<_, ApiError>(MoneyDto::from_money(Money::new(
-                    minor,
-                    currency_code(&a.currency_code)?,
-                )))
-            })
-            .transpose()?,
-        statement_day: a.statement_day,
-        due_day: a.due_day,
-        linked_account_id: a.linked_account_id.clone(),
-        system_role: a.system_role.as_deref().map(from_wire).transpose()?,
-    })
 }

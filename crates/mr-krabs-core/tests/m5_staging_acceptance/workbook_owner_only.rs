@@ -112,8 +112,8 @@ fn owner_only_ac01_a_label_that_goes_there_waits_and_its_account_says_why() {
     assert_eq!(market(&closed), json!([env.accounts["theirs"], true]));
     assert_eq!(closed["missingCount"], 1);
     assert_eq!(env.listed("theirs"), json!([true, false]));
-    let closed = env.update(&book, json!({ "isPrepared": true }));
-    assert_eq!(closed["batch"]["isPrepared"], false);
+    let error = env.update_refused(&book, json!({ "isPrepared": true }));
+    assert_eq!(field_of(&error), ["isPrepared"]);
 
     env.sees("shared_full");
     let open = env.page(&book);
@@ -264,12 +264,17 @@ fn owner_only_ac05_an_opening_balance_that_stays_does_not_let_it_in() {
 
 #[test]
 fn owner_only_ac06_commit_says_the_reason_and_writes_nothing() {
-    for place in ["default", "row", "transfer"] {
+    for place in ["default", "label", "row", "transfer"] {
         for is_paired in [true, false] {
             let mut env = Env::new(&format!("oo-06-{place}-{is_paired}"));
             let partner = env.partners();
             let book = match place {
                 "default" => env.book_in("theirs"),
+                "label" => {
+                    let mut labels = all_labels();
+                    labels[2]["accountId"] = json!(env.accounts["theirs"]);
+                    env.opened_whole(&household_mixed(3), labels)
+                }
                 "row" => env.book_with_a_row_in("theirs").0,
                 _ => {
                     let book = env.book_in("checking");

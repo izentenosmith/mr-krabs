@@ -10,6 +10,7 @@ use mrk_import::statement::installment;
 use mrk_store::{AccountRow, ImportBatchRow, ImportOutcome, ImportRowRow};
 
 use crate::FieldReason;
+use crate::accounts::OwnerOnly;
 use crate::api::{
     CategorySource, ImportAskedAgainDto, ImportCandidateDto, ImportCandidateKind as Kind,
     ImportDecision, ImportDirection, ImportDroppedField as Dropped, ImportField,
@@ -117,7 +118,11 @@ impl App {
         let account = account.cloned();
         let (rows, context) = self.rows_in_context(&batch)?;
         Ok(OpenReview {
-            default_account: account.ok_or_else(|| ApiError::internal("a review of no account"))?,
+            default_account: account.ok_or_else(|| match batch.workbook_year {
+                // It was hidden from this person since.
+                Some(_) => OwnerOnly { account_id: None }.refusal(),
+                None => ApiError::internal("a review of no account"),
+            })?,
             accounts,
             batch,
             rows,
@@ -132,7 +137,7 @@ impl App {
         let mut review = self.review_to_change(&input.batch_id)?;
         let patch = self.check_patch(&review, &input.patch)?;
         if let Some(id) = patch.account_id {
-            let account = self.importable_account("accountId", id)?;
+            let account = self.account_for_workbook("accountId", id)?;
             if account.currency_code != review.default_account.currency_code {
                 return Err(refused("accountId", FieldReason::CurrencyMismatch));
             }
@@ -305,7 +310,11 @@ impl App {
                 .transpose()
         });
         if let Some(Choice::Transfer { account_id, .. }) = &patch.choice {
-            let other = self.importable_account("choice.accountId", account_id)?;
+            let field = "choice.accountId";
+            let other = match is_workbook {
+                true => self.account_for_workbook(field, account_id)?,
+                false => self.importable_account(field, account_id)?,
+            };
             // A workbook's rows can be of several: each one is checked.
             if !is_workbook && other.id == account.id {
                 return Err(refused("choice.accountId", FieldReason::SameAccount));

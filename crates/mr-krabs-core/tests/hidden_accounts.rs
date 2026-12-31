@@ -1333,7 +1333,8 @@ fn an_import_whose_entry_has_a_hidden_part_now_is_not_undone() {
             assert_eq!(
                 preview["blockers"],
                 json!([{ "entryId": entry, "date": "2026-11-10", "description": "KIOSCO",
-                         "reason": "account_hidden", "participantName": null }])
+                         "reason": "account_hidden", "participantName": null,
+                         "accountId": null }])
             );
             partner.conflict("import_undo", undo);
         } else {

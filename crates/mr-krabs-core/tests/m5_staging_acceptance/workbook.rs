@@ -95,7 +95,7 @@ impl Env {
         changes["batchId"] = book["batch"]["id"].clone();
         self.ok("import_workbook_update", json!({ "input": changes }))
     }
-    fn update_refused(&mut self, book: &Value, mut changes: Value) -> ApiError {
+    pub(super) fn update_refused(&mut self, book: &Value, mut changes: Value) -> ApiError {
         changes["batchId"] = book["batch"]["id"].clone();
         self.refused("import_workbook_update", json!({ "input": changes }))
     }

@@ -581,6 +581,10 @@ pub enum ImportWarningCode {
     /// The account of `accountIds` was archived meanwhile; Commit waits for it. One for each:
     /// `rowIds` are the transfers that go there, none for the review's own.
     AccountArchived,
+    /// The same for an account that a workbook doesn't take any more, because only its owner
+    /// corrects it (DEC-593). `accountIds` is empty when this Mac doesn't have it now: one
+    /// warning for all of those, so that it doesn't say how many they are.
+    AccountOwnerOnly,
     /// A workbook moves the opening balances of `accountIds`.
     OpeningBalanceChanges,
 }
@@ -1091,6 +1095,9 @@ pub enum UndoBlockReason {
     Reimbursed,
     /// It uses an account this Mac doesn't have now (REQ-705).
     AccountHidden,
+    /// Only its owner corrects what is on its account, `accountId` (DEC-759). Not said beside
+    /// `account_hidden`.
+    OwnerOnly,
 }
 
 /// A transaction that keeps the import from being undone (DEC-502 Q4).
@@ -1102,6 +1109,10 @@ pub struct UndoBlockerDto {
     pub description: String,
     pub reason: UndoBlockReason,
     pub participant_name: Option<String>,
+    /// Of `owner_only`, while this Mac has the account; else `null`.
+    /// Always sent; optional in TS only so rows built by hand need not spell it.
+    #[specta(optional)]
+    pub account_id: Option<String>,
 }
 
 /// What undoing an import does. With `blockers` it can't be undone.

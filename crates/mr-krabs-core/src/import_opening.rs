@@ -85,15 +85,19 @@ impl Shown<'_> {
 
 impl App {
     /// One for each account that receives rows, by its id. One whose amounts are too large to add is
-    /// left out.
+    /// left out, and so is one that this Mac doesn't have any more.
     pub(crate) fn opening_changes(
         &self,
         context: &Context,
         rows: &[Shown<'_>],
     ) -> Result<Vec<OpeningChange>, ApiError> {
-        let movements = self.movements(context, rows)?.into_iter();
-        let changes = movements.map(|(id, movements)| self.opening_change(id, &movements));
-        changes.filter_map(Result::transpose).collect()
+        let mut changes = Vec::new();
+        for (id, movements) in self.movements(context, rows)? {
+            if self.store.account(id)?.is_some() {
+                changes.extend(self.opening_change(id, &movements)?);
+            }
+        }
+        Ok(changes)
     }
 
     /// The same, to be recorded: refused when an account's amounts are too large to add. Ask before

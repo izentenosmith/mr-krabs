@@ -1376,7 +1376,7 @@ fn an_import_on_the_partners_closed_account_is_not_undone() {
         let blockers = preview["blockers"].as_array().unwrap().iter();
         let reasons: Vec<&Value> = blockers.map(|b| &b["reason"]).collect();
         let wanted = if is_closed {
-            vec!["account_hidden"]
+            vec!["owner_only"]
         } else {
             vec![]
         };

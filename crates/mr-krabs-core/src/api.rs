@@ -301,6 +301,11 @@ pub struct AccountDto {
     /// `receivable` on the "Por cobrar" account core creates per owner and currency
     /// (DEC-201 Q5); `null` on every account the user creates.
     pub system_role: Option<AccountSystemRole>,
+    /// Only its owner corrects what is on it (DEC-759): new transactions still go in, and a
+    /// workbook doesn't take it (DEC-589).
+    /// Always sent; optional in TS only so accounts built by hand need not spell it.
+    #[specta(optional)]
+    pub owner_only: bool,
 }
 
 /// A sidebar row: the account and its balance, computed in Rust from its live legs.
@@ -2302,6 +2307,7 @@ mod tests {
             due_day: None,
             linked_account_id: None,
             system_role: None,
+            owner_only: false,
         }
     }
 
@@ -2329,7 +2335,8 @@ mod tests {
             "statementDay": null,
             "dueDay": null,
             "linkedAccountId": null,
-            "systemRole": null
+            "systemRole": null,
+            "ownerOnly": false
           },
           "balance": {
             "minor": "-12500",
