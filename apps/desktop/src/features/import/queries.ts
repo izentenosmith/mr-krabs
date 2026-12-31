@@ -1,17 +1,24 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { api, type ImportBatchDto } from "@mr-krabs/api-client";
+import { api, type ImportBatchDto, type ImportWorkbookDto } from "@mr-krabs/api-client";
 
 import { mappingsQuery, profilesQuery } from "@/features/rules/queries";
 
 export const importsKey = ["import"] as const;
 export const importsQuery = { queryKey: [...importsKey, "list"] as const, queryFn: () => api.import.list() };
+/** What only a workbook's review has: its rows, months and balances. */
+export const workbookQuery = (id: string) => ({ queryKey: [...importsKey, "workbook", id] as const, queryFn: () => api.importWorkbook.get(id) });
 export const importQuery = (id: string) => ({ queryKey: [...importsKey, "get", id] as const, queryFn: () => api.import.get(id) });
+
+/** The changes to a review's rows that are being saved: with one, the review may have choices that no answer tells of yet. */
+export const rowChangesKey = (id: string) => ["import_rows_change", id] as const;
 
 /** Keeps what Rust just answered: a reading that began before it would bring the old counts back. */
 export async function keepBatch(qc: QueryClient, batch: ImportBatchDto) {
   const { queryKey } = importQuery(batch.id);
   await qc.cancelQueries({ queryKey });
   qc.setQueryData(queryKey, batch);
+  // A workbook has the batch in two answers: both say the same.
+  qc.setQueryData<ImportWorkbookDto>(workbookQuery(batch.id).queryKey, (book) => book && { ...book, batch });
 }
 
 /** The last reading asked for of each review. */

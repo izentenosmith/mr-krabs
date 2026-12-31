@@ -14,7 +14,9 @@ import { ScopeLabel } from "@/features/rules/ScopeLabel";
 import { today } from "@/lib/period";
 
 import { useLockedWhileRunning } from "./ImportProvider";
+import { LockedItem } from "./ReviewParts";
 import { useCount } from "./useCount";
+import { isUnprepared } from "./workbook/labels";
 
 interface BatchListProps {
   batches: ImportBatchDto[];
@@ -42,7 +44,8 @@ export function UnfinishedList({
         <BatchRow
           batch={batch}
           account={accountOf(batch.accountId)}
-          under={t("import.unfinishedCounts", { count: batch.counts.all, pending: n(batch.counts.unresolved), total: n(batch.counts.all) })}
+          period={batch.kind === "workbook" ? t("import.workbook.pageTitle", { year: batch.year ?? "" }) : undefined}
+          under={isUnprepared(batch) ? undefined : t("import.unfinishedCounts", { count: batch.counts.all, pending: n(batch.counts.unresolved), total: n(batch.counts.all) })}
         >
           <LockedButton
             {...lock}
@@ -50,12 +53,12 @@ export function UnfinishedList({
             size="sm"
             data-row-focus={batch.id}
             aria-label={t("import.continueName", { file: batch.fileName })}
-            onClick={() => void navigate({ to: "/import/$batchId", params: { batchId: batch.id } })}
+            onClick={() => void navigate({ to: isUnprepared(batch) ? "/import/$batchId/workbook" : "/import/$batchId", params: { batchId: batch.id } })}
           >
             {t("import.continue")}
           </LockedButton>
           <RowMenu name={batch.fileName}>
-            {(menu) => <LockedItem onSelect={() => onDiscard(batch, menu())}>{t("import.discard.menu")}</LockedItem>}
+            {(menu) => <LockedItem destructive onSelect={() => onDiscard(batch, menu())}>{t("import.discard.menu")}</LockedItem>}
           </RowMenu>
         </BatchRow>
       )}
@@ -101,6 +104,7 @@ function HistoryRow({
   return (
     <BatchRow
       batch={batch}
+      period={batch.kind === "workbook" ? String(batch.year ?? "") : undefined}
       date={batch.committedAt ? names.dayShortYear(today(new Date(batch.committedAt))) : ""}
       account={account}
       under={isUndone && batch.revertedAt ? t("import.undoneOn", { date: names.dayShortYear(today(new Date(batch.revertedAt))) }) : counts.join(" · ")}
@@ -168,6 +172,7 @@ function BatchRow({
   batch,
   date,
   account,
+  period,
   under,
   reason,
   children,
@@ -175,7 +180,9 @@ function BatchRow({
   batch: ImportBatchDto;
   date?: string;
   account?: AccountDto;
-  under: string;
+  /** In place of the days it covers. */
+  period?: string;
+  under?: string;
   /** Why its button can't be used, at the end of the second line. */
   reason?: ReactNode;
   children: ReactNode;
@@ -189,7 +196,7 @@ function BatchRow({
           <CutText className="min-w-0 flex-1 font-medium">{batch.fileName}</CutText>
           <CutText className="w-[104px] shrink-0">{account?.name ?? ""}</CutText>
           <span className="text-muted-foreground w-[196px] shrink-0 whitespace-nowrap">
-            {batch.periodStart && batch.periodEnd && names.range(batch.periodStart, batch.periodEnd)}
+            {period ?? (batch.periodStart && batch.periodEnd && names.range(batch.periodStart, batch.periodEnd))}
           </span>
         </div>
         <p className="text-muted-foreground flex justify-between gap-3 text-xs">
@@ -215,21 +222,5 @@ function RowMenu({ name, focusId, children }: { name: string; focusId?: string; 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">{children(() => button.current!)}</DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** Reachable while an import runs, so its reason can be read (MASTER "Disabled with a reason"). */
-function LockedItem({ onSelect, children }: { onSelect: () => void; children: ReactNode }) {
-  const lock = useLockedWhileRunning();
-  return (
-    <DropdownMenuItem
-      variant="destructive"
-      aria-disabled={lock.locked || undefined}
-      aria-describedby={lock["aria-describedby"]}
-      className="aria-disabled:opacity-50"
-      onSelect={(e) => (lock.locked ? e.preventDefault() : onSelect())}
-    >
-      {children}
-    </DropdownMenuItem>
   );
 }

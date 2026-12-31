@@ -17,6 +17,7 @@ import { addMonths, currentMonth, monthOf } from "@/lib/period";
 
 import type { Lock } from "../ImportProvider";
 import { inLine } from "../inLine";
+import { rowAccounts } from "../workbook/labels";
 import { CellFields } from "./CellFields";
 import { Group, Hint, Option } from "./RadioList";
 import { answerIn, answersOf, asksDescription, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, laterCuota, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
@@ -25,6 +26,8 @@ import { failed, useAnswerWords } from "./words";
 
 export interface RowDialogProps {
   row: ImportRowDto;
+  /** A workbook can write to several accounts, so a row can go to another one than its label's. */
+  isWorkbook: boolean;
   /** Opened by "Guardar y ver la siguiente": the title takes focus, so the new row is read. */
   isNext: boolean;
   /** What to look at again after the correction just saved. */
@@ -70,6 +73,7 @@ export function RowDialog({ onCloseAutoFocus, ...props }: RowDialogProps) {
 
 function RowFields({
   row,
+  isWorkbook,
   isNext,
   asked,
   hasNext,
@@ -84,7 +88,7 @@ function RowFields({
   const dates = usePeriodNames();
   const id = useId();
   const { names, accounts, categories } = useRuleData();
-  const [form, setForm] = useState(() => formOf(row));
+  const [form, setForm] = useState(() => formOf(row, isWorkbook));
   const [problems, setProblems] = useState<Problems>({});
   const [formError, setFormError] = useState<Failure>();
   const [refusals, setRefusals] = useState(0);
@@ -95,7 +99,7 @@ function RowFields({
   const [shownRow, setShownRow] = useState(row);
   if (row !== shownRow) {
     setShownRow(row);
-    setForm(formOf(row));
+    setForm(formOf(row, isWorkbook));
     setProblems({});
   }
 
@@ -139,6 +143,7 @@ function RowFields({
   const later = laterCuota(row);
   const isUnusable = (field: FormField) => {
     if (field === "accountId") return names.account(form.accountId).archived;
+    if (field === "ownAccountId") return names.account(form.ownAccountId ?? "").archived;
     if (field === "categoryId") return names.category(form.categoryId).archived || (paysItem && isRefund);
     return field === "interestCategoryId" && names.category(form.interestCategoryId).archived;
   };
@@ -166,6 +171,7 @@ function RowFields({
   const answers = answersOf(row);
   const account = accounts.find((a) => a.id === row.accountId);
   const isPayment = row.mayBePayment || (account?.kind === "credit_card" && isIncoming);
+  const ownAccounts = rowAccounts(accounts, account?.currency).map((a) => ({ value: a.id, label: a.name }));
   const cuota = row.installment;
   const words = useAnswerWords(row, names, isPayment);
   const { labelOf, describe, takenBy } = words;
@@ -357,6 +363,17 @@ function RowFields({
           {has.categoryId && (
             <Field label={t("import.review.row.category")} error={problems.categoryId} hint={isRefund ? t("import.review.row.refundHint") : undefined}>
               {category}
+            </Field>
+          )}
+          {has.ownAccountId && (
+            <Field label={t("import.workbook.rows.account")} error={problems.ownAccountId}>
+              <select value={form.ownAccountId ?? ""} onChange={(e) => set({ ownAccountId: e.target.value })} className={controlClass}>
+                {withCurrent(t, ownAccounts, form.ownAccountId ?? "", names.account).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
             </Field>
           )}
           {has.memo && (

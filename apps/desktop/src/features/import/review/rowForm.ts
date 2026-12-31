@@ -20,6 +20,8 @@ export interface RowForm {
   /** Of a transfer: the other side, when it is a row under review. */
   sideId: string | null;
   accountId: string;
+  /** The row's own account, which only a workbook's can change; `null` in a statement's review. */
+  ownAccountId: string | null;
   description: string;
   categoryId: string;
   memo: string;
@@ -100,7 +102,7 @@ function chosenIn(row: ImportRowDto, answers: Answer[]): Answer["is"] | null {
   }
 }
 
-export function formOf(row: ImportRowDto): RowForm {
+export function formOf(row: ImportRowDto, isWorkbook = false): RowForm {
   const answers = answersOf(row);
   const is = chosenIn(row, answers);
   const id = is === "create" ? row.recurringRuleId : is === "installment_known" ? row.installmentId : null;
@@ -110,6 +112,7 @@ export function formOf(row: ImportRowDto): RowForm {
     entryId: row.matchedEntryId,
     sideId: row.pairedRowId,
     accountId: row.transferAccountId ?? "",
+    ownAccountId: isWorkbook ? row.accountId : null,
     description: row.description,
     categoryId: row.categoryId ?? "",
     memo: row.memo,
@@ -166,7 +169,7 @@ function answerFields(row: ImportRowDto, form: RowForm): FormField[] {
   const is = answerIn(row, form)?.is;
   switch (is) {
     case "create":
-      return ["answer", "description", "categoryId", "memo", "status"];
+      return ["answer", "description", "categoryId", ...(form.ownAccountId === null ? [] : (["ownAccountId"] as const)), "memo", "status"];
     case "merge":
     case "convert":
       return ["answer", "entryId"];
@@ -197,11 +200,12 @@ const MISSING = {
   answer: "import.review.row.pickOption",
   entryId: "import.review.row.pickCandidate",
   accountId: "import.review.row.pickAccount",
+  ownAccountId: "import.review.row.pickAccount",
   categoryId: "import.review.row.pickCategory",
   interestCategoryId: "import.review.row.pickCategory",
   firstDueMonth: "import.review.row.pickFirstDue",
 } as const;
-const ANSWERED = ["answer", "entryId", "accountId", "categoryId", "interestCategoryId", "firstDueMonth"] as const;
+const ANSWERED = ["answer", "entryId", "accountId", "categoryId", "ownAccountId", "interestCategoryId", "firstDueMonth"] as const;
 const SIGNED = "import.review.row.withoutSign";
 
 /** `isUnusable`: what the form holds and can't be saved any more, like one archived since. */
@@ -250,6 +254,7 @@ export function patchOf(row: ImportRowDto, form: RowForm): ImportRowPatch {
   if (shown.includes("categoryId") && form.categoryId !== "" && (isWorkedOut || form.categoryId !== categoryGiven(row, answerIn(row, form)))) patch.categoryId = form.categoryId;
   for (const field of ["description", "memo", "cashPrice", "interestCategoryId", "firstDueMonth"] as const)
     if (shown.includes(field) && form[field] !== before[field]) patch[field] = form[field];
+  if (shown.includes("ownAccountId") && form.ownAccountId && form.ownAccountId !== row.accountId) patch.accountId = form.ownAccountId;
   for (const cell of correctedIn(row, form)) patch[cell] = cell === "amount" && form.direction === "charge" ? `-${form.amount.trim()}` : form[cell].trim();
   if (shown.includes("status") && form.status !== before.status) patch.status = form.status;
   return patch;
@@ -263,7 +268,7 @@ export const FIELD_OF: Partial<Record<string, FormField>> = {
   "choice.entryId": "entryId",
   "choice.rowId": "sideId",
   "choice.accountId": "accountId",
-  accountId: "accountId",
+  accountId: "ownAccountId",
   description: "description",
   categoryId: "categoryId",
   memo: "memo",
