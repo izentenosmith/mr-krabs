@@ -16,7 +16,7 @@ import { useRuleData } from "@/features/rules/queries";
 import { useRowFocus } from "@/features/rules/RowList";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-import { useLockedWhileRunning, useRunningImport } from "../ImportProvider";
+import { useLockedWhileRunning, useRunningImport, workbookPath } from "../ImportProvider";
 import { inLine } from "../inLine";
 import { ProgressBlock, StepAnnouncer } from "../ProgressBlock";
 import { RetryArea } from "../RetryArea";
@@ -27,7 +27,7 @@ import { useCount } from "../useCount";
 import { useOpenReview } from "../useOpenReview";
 import { BalancesCard } from "./BalancesCard";
 import { DefaultAccountDialog } from "./DefaultAccountDialog";
-import { type BookChange, gapOf, isArchivedAccount, labelKey, labelNames, losesChoices } from "./labels";
+import { type BookChange, gapOf, isArchivedAccount, labelKey, labelNames, losesChoices, rowAccounts } from "./labels";
 import { LabelsCard } from "./LabelsCard";
 import { MonthsCard } from "./MonthsCard";
 import { workbookQuery } from "./queries";
@@ -119,7 +119,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
 
   const isOwn = running.batchId === batchId && running.shown !== null;
   const account = accounts.find((a) => a.id === batch?.accountId);
-  const offered = accounts.filter((a) => !a.isArchived && a.systemRole === null && a.currency === account?.currency);
+  const offered = rowAccounts(accounts, account?.currency);
   const reasons = [lock["aria-describedby"], missing > 0 && `${id}-missing`, !ready && `${id}-waits`];
   const cards = () => {
     if (isOwn) return <ProgressBlock progress={running.shown!} fileName={batch?.fileName} onCancel={running.cancel} />;
@@ -251,7 +251,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         />
       )}
       {dialog === "discard" && <DiscardReview discard={discard} hasEnded={hasEnded} menu={menu} onClose={() => setDialog(null)} />}
-      <WorkbookDialog home={`/import/${batchId}/workbook`} onCancelled={() => menu.current?.focus()} />
+      <WorkbookDialog home={workbookPath(batchId)} onCancelled={() => menu.current?.focus()} />
     </section>
   );
 }

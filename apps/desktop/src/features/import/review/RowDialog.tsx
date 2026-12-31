@@ -17,6 +17,7 @@ import { addMonths, currentMonth, monthOf } from "@/lib/period";
 
 import type { Lock } from "../ImportProvider";
 import { inLine } from "../inLine";
+import { rowAccounts } from "../workbook/labels";
 import { CellFields } from "./CellFields";
 import { Group, Hint, Option } from "./RadioList";
 import { answerIn, answersOf, asksDescription, blockedOf, categoryAfter, FIELD_OF, fieldsOf, formOf, isTaken, laterCuota, matchesOf, missingIn, patchOf, takenOf, type Answer, type FormField, type Problems, type RowForm } from "./rowForm";
@@ -170,7 +171,7 @@ function RowFields({
   const answers = answersOf(row);
   const account = accounts.find((a) => a.id === row.accountId);
   const isPayment = row.mayBePayment || (account?.kind === "credit_card" && isIncoming);
-  const ownAccounts = accounts.filter((a) => !a.isArchived && a.systemRole === null && a.currency === account?.currency).map((a) => ({ value: a.id, label: a.name }));
+  const ownAccounts = rowAccounts(accounts, account?.currency).map((a) => ({ value: a.id, label: a.name }));
   const cuota = row.installment;
   const words = useAnswerWords(row, names, isPayment);
   const { labelOf, describe, takenBy } = words;

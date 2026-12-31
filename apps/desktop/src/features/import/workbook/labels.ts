@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { ImportBatchDto, ImportLabelDto, ImportSheetPart, ImportWorkbookDto, ImportWorkbookUpdateInput } from "@mr-krabs/api-client";
+import type { AccountDto, ImportBatchDto, ImportLabelDto, ImportSheetPart, ImportWorkbookDto, ImportWorkbookUpdateInput } from "@mr-krabs/api-client";
 
 import type { RuleNames } from "@/features/rules/names";
 
@@ -14,6 +14,10 @@ export type BookChange =
 
 /** A workbook whose page isn't done: Rust gives its review no rows yet. */
 export const isUnprepared = (batch: ImportBatchDto) => batch.kind === "workbook" && !batch.isPrepared;
+
+/** The accounts a row of the workbook can go to: live ones in its currency, without "Por cobrar", which keeps itself. */
+export const rowAccounts = (accounts: readonly AccountDto[], currency: string | undefined) =>
+  accounts.filter((a) => !a.isArchived && a.systemRole === null && a.currency === currency);
 
 /** A label is its name and its part of the sheet (DEC-511). */
 export const labelKey = ({ name, part }: Pick<ImportLabelDto, "name" | "part">) => JSON.stringify([name, part]);
