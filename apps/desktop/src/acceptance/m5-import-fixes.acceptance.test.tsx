@@ -1,5 +1,5 @@
 // REQ-518 (U4), PR 2 of `.workflow/brief.md`: small faults of Importar and of "Categorías recordadas" (X-585, X-589,
-// X-595, N-571), through the whole App. What only a browser shows (C39, C40, C43, C46) isn't here.
+// X-595, N-571), through the whole App. What only a browser shows (C40, C43, C46) isn't here.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError } from "@mr-krabs/api-client";
@@ -7,9 +7,9 @@ import { ApiError } from "@mr-krabs/api-client";
 import i18n from "@/i18n";
 
 import { renderApp, testQueryClient } from "./harness";
-import { batch, detected, detectedPdf, PATH, PDF_PATH, profile, remembered } from "./m5-import-fixtures";
-import { button, choose, dialogGone, focused, openColumns, openImport, press, radio, rowOf } from "./m5-import-screen";
-import { doubtful, load, unknown, unread } from "./m5-review-fixtures";
+import { batch, committed, detected, detectedPdf, PATH, PDF_PATH, profile, remembered } from "./m5-import-fixtures";
+import { button, choose, dialogGone, focused, menuItem, openColumns, openImport, press, radio, rowOf } from "./m5-import-screen";
+import { couple, doubtful, load, unknown, unread } from "./m5-review-fixtures";
 import { check, dialog, openRow, openTable, option, primary } from "./m5-review-screen";
 import { api, db, loadBook, report, resetBook, row, step } from "./m5-workbook-fixtures";
 import { accountIn, action, choose as chooseIn, chooseFile, click, openBook, STEP } from "./m5-workbook-screen";
@@ -49,6 +49,47 @@ describe("C31: the row with focus disappears in a refresh", () => {
     await act(() => qc.invalidateQueries());
     await waitFor(() => expect(screen.queryByText("dos.csv")).not.toBeInTheDocument());
     await focused(() => screen.getByRole("button", { name: "Elegir archivo" }));
+  });
+
+  it("goes to the one before when it was the last, also with its menu open", async () => {
+    db.batches = [batch("b-1", "uno.csv"), batch("b-2", "dos.csv")];
+    const { qc } = await openImport();
+    const more = await button("Más acciones para dos.csv");
+    act(() => more.focus());
+    fireEvent.keyDown(more, { key: "Enter" });
+    await screen.findByRole("menu");
+    without("b-2");
+    await act(() => qc.invalidateQueries());
+    await focused(() => screen.getByRole("button", { name: "Continuar con uno.csv" }));
+  });
+
+  it("in Importaciones and in Formatos guardados too", async () => {
+    db.batches = [committed("b-1", "uno.csv"), committed("b-2", "dos.csv")];
+    db.profiles = [profile("p-1", "Banco Prueba"), profile("p-2", "Banco Segundo")];
+    const { qc } = await openImport();
+    const one = await button("Deshacer la importación de uno.csv");
+    act(() => one.focus());
+    without("b-1");
+    await act(() => qc.invalidateQueries());
+    await focused(() => screen.getByRole("button", { name: "Deshacer la importación de dos.csv" }));
+    const format = await button("Más acciones para Banco Prueba");
+    act(() => format.focus());
+    db.profiles = db.profiles.filter((p) => p.id !== "p-1");
+    await act(() => qc.invalidateQueries());
+    await focused(() => screen.getByRole("button", { name: "Más acciones para Banco Segundo" }));
+  });
+
+  it("stays where the user is, when that isn't in the list", async () => {
+    db.batches = [batch("b-1", "uno.csv"), batch("b-2", "dos.csv")];
+    const { qc } = await openImport();
+    const one = await button("Continuar con uno.csv");
+    act(() => one.focus());
+    const link = screen.getByRole("link", { name: "Categorías" });
+    act(() => link.focus());
+    without("b-1");
+    await act(() => qc.invalidateQueries());
+    await waitFor(() => expect(screen.queryByText("uno.csv")).not.toBeInTheDocument());
+    expect(link).toHaveFocus();
   });
 });
 
@@ -211,6 +252,19 @@ describe("C51: a dialog that saves can't be changed", () => {
     api.import.updateRows.mockReturnValueOnce(never());
     click(d, "Guardar");
     await waitFor(() => expect(d.getByLabelText("Nota")).toHaveAttribute("readonly"));
+  });
+
+  it("Compartir", async () => {
+    couple();
+    load([row(9, "CINE", { accountId: "a-mine", canShare: true })], { accountId: "a-mine" });
+    await openTable("?filter=all");
+    fireEvent.click(await menuItem("CINE", "Compartir…"));
+    const d = await dialog("Compartir fila");
+    api.import.shareRows.mockReturnValueOnce(never());
+    click(d, "Guardar");
+    await waitFor(() => expect(d.getByRole("button", { name: "Guardar" })).toHaveAttribute("aria-busy", "true"));
+    for (const el of d.queryAllByRole("textbox")) expect(el).toHaveAttribute("readonly");
+    expect(fireEvent.mouseDown(d.getAllByRole("radio")[0]!)).toBe(false);
   });
 
   it("the account of a PDF", async () => {
