@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mrk_net::{Closer, Farewell, Frame, JoinWord, Receiver, Sender, Session, Stop};
+use mrk_net::{
+    Closer, End, Farewell, Frame, JoinWord, Receiver, Sender, Session, Stop, Talk,
+};
 use mrk_sync::{
     MAX_BATCH_BYTES, MAX_HELLO_BYTES, MAX_RECEIPT_BYTES, PeerId, SyncEngine, SyncError,
 };
 
 use super::health::{Health, Phase};
-use super::talk::{End, Talk};
 use super::{Joining, Shared};
 use crate::api::SyncProblem;
 use crate::peers::Peer;
