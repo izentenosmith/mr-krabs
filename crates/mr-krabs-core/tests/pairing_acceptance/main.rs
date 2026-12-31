@@ -12,6 +12,7 @@ mod abuse;
 mod air;
 mod broken;
 mod keys;
+mod locked;
 mod mac;
 mod pairing;
 mod peer;

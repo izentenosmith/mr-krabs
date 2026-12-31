@@ -6,6 +6,7 @@
 
 mod accounts;
 pub mod api;
+mod app_lock;
 mod backup;
 mod budgets;
 mod cards;
@@ -60,6 +61,10 @@ use mrk_money::{Currency, parse_es_cl};
 use mrk_store::{SeedReport, Store};
 
 pub use api::{ApiError, ErrorCode, FieldReason, HealthDto, MoneyDto, MoneyInput};
+pub use app_lock::{
+    AppLock, DatabaseKey, KeyRefusal, KeySource, LockProblem, LockState, LockStatusDto, MacReading,
+    MacState,
+};
 pub use import_control::{ImportControl, ImportRun};
 pub use import_read::IMPORT_REFUSAL_KEYS;
 pub use key_store::{KeyStore, KeyStoreError, StoredKey};

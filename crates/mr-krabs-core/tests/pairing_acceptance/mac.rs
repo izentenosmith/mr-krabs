@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mr_krabs_core::{ApiError, App, ErrorCode, Machine, SyncNetwork, SyncService};
+use mr_krabs_core::{
+    ApiError, App, AppLock, ErrorCode, KeySource, MacState, Machine, SyncNetwork, SyncService,
+};
 use mrk_net::{Dialer, Limits, NetError, PublicKey, Session, StaticKey, Trust};
 use mrk_store::Store;
 use serde_json::{Value, json};
@@ -89,6 +91,36 @@ impl Mac {
 
     /// Closes the app, lets `change` touch the closed database, and opens it again.
     pub fn reopen(&mut self, change: impl FnOnce(&Store)) {
+        self.let_go();
+        change(&self.raw());
+        (self.app, self.service) =
+            open(&self.path, &self.name, &self.keys, self.port, &self.limits);
+    }
+
+    /// Closes the app and starts it again with a sealed key beside its database. Gives the lock and
+    /// whether the database was opened before anybody approved.
+    pub fn restart_locked(
+        &mut self,
+        chip: Arc<dyn KeySource>,
+        mac: Arc<dyn MacState>,
+    ) -> (AppLock, bool) {
+        self.let_go();
+        std::fs::write(self.dir.join("database-key"), b"sealed").unwrap();
+        let (lock, app) = AppLock::start(&self.path, chip, mac).unwrap();
+        let was_open = app.is_some();
+        if let Some(app) = app {
+            self.take(app);
+        }
+        (lock, was_open)
+    }
+
+    /// Serves an app that has just opened.
+    pub fn take(&mut self, app: App) {
+        (self.app, self.service) = serve(app, &self.name, &self.keys, self.port, &self.limits);
+    }
+
+    /// Closes the app, and leaves another in its place.
+    fn let_go(&mut self) {
         self.service.close();
         let spare = Arc::new(Mutex::new(App::open_in_memory().unwrap()));
         let machine = Machine {
@@ -103,9 +135,6 @@ impl Mac {
         ));
         self.service.close();
         self.app = spare;
-        change(&self.raw());
-        (self.app, self.service) =
-            open(&self.path, &self.name, &self.keys, self.port, &self.limits);
     }
 
     // ---- Commands ----
@@ -281,7 +310,17 @@ fn open(
     port: u16,
     limits: &Limits,
 ) -> (Arc<Mutex<App>>, Arc<SyncService>) {
-    let app = Arc::new(Mutex::new(App::open(path).unwrap()));
+    serve(App::open(path).unwrap(), name, keys, port, limits)
+}
+
+fn serve(
+    app: App,
+    name: &str,
+    keys: &Arc<Keys>,
+    port: u16,
+    limits: &Limits,
+) -> (Arc<Mutex<App>>, Arc<SyncService>) {
+    let app = Arc::new(Mutex::new(app));
     let machine = Machine {
         keys: keys.clone(),
         computer_name: name.to_owned(),

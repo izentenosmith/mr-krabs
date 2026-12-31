@@ -68,6 +68,30 @@ fn sync_service(app: Shared, computer_name: String, port: u16) -> Arc<SyncServic
     Arc::new(SyncService::new(app, machine, SyncNetwork::loopback(port)))
 }
 
+/// The shell on a database file, with the app lock's fakes. `app` is empty until it opens.
+#[cfg(test)]
+pub struct Started {
+    pub router: Router,
+    pub app: Arc<std::sync::OnceLock<Shared>>,
+}
+
+/// Declared for the lock's acceptance tests and not built yet: nothing locks.
+#[cfg(test)]
+pub fn start_on(
+    db_path: &std::path::Path,
+    keys: Arc<dyn mr_krabs_core::KeySource>,
+    mac: Arc<dyn mr_krabs_core::MacState>,
+    sync_port: u16,
+) -> Result<Started, mr_krabs_core::OpenAloneError> {
+    let (_lock, app) = mr_krabs_core::AppLock::start(db_path, keys, mac)?;
+    let app = Arc::new(Mutex::new(app.expect("nothing locks yet")));
+    let sync = sync_service(app.clone(), "Mac de prueba".into(), sync_port);
+    Ok(Started {
+        router: router_with(&app, sync),
+        app: Arc::new(app.into()),
+    })
+}
+
 #[cfg(test)]
 pub fn router(app: Shared) -> Router {
     let sync = sync_service(app.clone(), "Mac de prueba".into(), SYNC_PORT);
@@ -254,6 +278,8 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod acceptance_e1;
+#[cfg(test)]
+mod app_lock_acceptance;
 #[cfg(test)]
 mod backup_acceptance;
 #[cfg(test)]
