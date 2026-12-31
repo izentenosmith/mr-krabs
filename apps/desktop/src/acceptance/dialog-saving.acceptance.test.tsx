@@ -104,8 +104,10 @@ it("every dialog with fields says when it saves (Importar's are M5's)", () => {
   );
   const silent = files.filter((f) => {
     const source = readFileSync(join(root, f), "utf8");
-    const hasFields = /<(input|select|textarea|SearchSelect|MoneyInput|TxForm|PassphraseInput|PlacementSelect)\b|children/.test(source);
-    return hasFields && /<DialogContent\b/.test(source) && !/<DialogContent\b[^]*?\bsaving=/.test(source);
+    const hasFields = /<(input|select|textarea|SearchSelect|MoneyInput|TxForm|PassphraseInput|PlacementSelect|DateInput|Switch|SplitEditor)\b|children/.test(source);
+    // Each dialog's own opening tag: up to the `>` that ends it, not an arrow function's.
+    const dialogs = source.match(/<DialogContent\b[^]*?[^=]>/g) ?? [];
+    return hasFields && dialogs.some((tag) => !/\bsaving=/.test(tag));
   });
   expect(silent).toEqual([]);
 });

@@ -21,6 +21,7 @@ import {
 } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { RetryButton } from "@/components/RetryButton";
 import { MemberDot } from "@/components/MemberDot";
 import { DateInput } from "@/components/form/DateInput";
 import { Field, FieldError, controlClass } from "@/components/form/Field";
@@ -28,7 +29,6 @@ import { FormError } from "@/components/form/FormError";
 import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberOptions } from "@/components/form/MemberOptions";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { LockedButton } from "@/components/LockedButton";
@@ -522,6 +522,8 @@ function TxForm({
   // Guardar was pressed on a refund with Compartir on.
   const [refundUnshareable, setRefundUnshareable] = useState(false);
   const refundSwitch = useRef<HTMLButtonElement>(null);
+  // Where focus goes when the members' "Reintentar" leaves (transactions.md States, R11 a).
+  const saveButton = useRef<HTMLButtonElement>(null);
   const typeGroup = useRef<HTMLFieldSetElement>(null);
   // The arrows as the browser's own, but with the ring: after a press WebKit moves them without it.
   const onTypeKeyDown = (e: KeyboardEvent<HTMLFieldSetElement>) => {
@@ -1000,9 +1002,7 @@ function TxForm({
       {household?.status === "error" && (
         <ErrorAlert>
           <p>{t("tx.split.membersFailed")}</p>
-          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
-            {t("shell.retry")}
-          </Button>
+          <RetryButton size="sm" className="mt-2" focusNext={saveButton} onClick={household.retry} />
         </ErrorAlert>
       )}
 
@@ -1013,7 +1013,7 @@ function TxForm({
         <LockedButton type="button" variant="outline" locked={busy} onClick={() => onOpenChange(false)}>
           {t("tx.form.cancel")}
         </LockedButton>
-        <LockedButton type="submit" locked={busy || membersBlockSave} aria-busy={saving || undefined}>
+        <LockedButton ref={saveButton} type="submit" locked={busy || membersBlockSave} aria-busy={saving || undefined}>
           {t("tx.form.save")}
         </LockedButton>
       </DialogFooter>

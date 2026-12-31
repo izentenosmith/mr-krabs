@@ -608,6 +608,7 @@ describe("M3 U2 split editor and attribution — acceptance", () => {
     fireEvent.click(retry);
     expect(await d.findByRole("switch", { name: "Compartir" })).toBeInTheDocument();
     expect(d.getByRole("button", { name: "Guardar" })).not.toHaveAttribute("aria-disabled", "true");
+    expect(d.getByRole("button", { name: "Guardar" })).toHaveFocus(); // Reintentar left (States, R11 a)
   });
 
   it("AC12 list rows: a shared row names its payer and says Compartido at the full amount; an attributed row names its member", async () => {
@@ -978,6 +979,28 @@ describe("U2 remediation", () => {
     fireEvent.click(parts(next).getByRole("button", { name: "Agregar a alguien" }));
     fireEvent.change(parts(next).getByRole("combobox", { name: "Nombre" }), { target: { value: "tom" } });
     expect(await screen.findByRole("option", { name: "Tomás Prueba" })).toBeInTheDocument();
+  });
+
+  it("the names suggested, and a refused part with its message, come into view (Design/DEC-1070)", async () => {
+    const shown: Element[] = [];
+    const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      shown.push(this);
+    });
+    onTestFinished(() => spy.mockRestore());
+    api.tx.create.mockRejectedValue(partInvalid(2, "externalZero"));
+    renderPage();
+    const d = await sharedExpense();
+    fireEvent.click(mode(d, "Montos fijos"));
+    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    const name = parts(d).getByRole("combobox", { name: "Nombre" });
+    shown.length = 0;
+    fireEvent.change(name, { target: { value: "jav" } });
+    await waitFor(() => expect(shown).toContain(screen.getByRole("listbox")));
+    fireEvent.click(screen.getByRole("option", { name: "Javiera Prueba" }));
+    shown.length = 0;
+    fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+    const message = await person(d, "Javiera Prueba").findByText(zero);
+    expect(shown.some((e) => e.contains(message))).toBe(true);
   });
 
   it("F11 turning Compartir off and on after a refused save shows no row message until a new refusal", async () => {

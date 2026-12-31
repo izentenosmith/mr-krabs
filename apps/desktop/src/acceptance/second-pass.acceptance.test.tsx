@@ -160,6 +160,22 @@ describe("Reintentar leaves focus on the page's title (7)", () => {
     expect(title()).not.toHaveFocus();
   });
 
+  it("a press gives it focus also where the card or the dialog places the next one", () => {
+    render(<Page failed />);
+    const retry = screen.getByRole("button", { name: "Reintentar" });
+    fireEvent.click(retry, { detail: 1 });
+    expect(retry).toHaveFocus();
+  });
+
+  it("the page doesn't move as its title takes focus", async () => {
+    const { rerender } = render(<Page failed focusTitle />);
+    act(() => screen.getByRole("button", { name: "Reintentar" }).focus());
+    const { focus } = watch();
+    rerender(<Page failed={false} focusTitle />);
+    await waitFor(() => expect(title()).toHaveFocus());
+    expect(focus.mock.lastCall?.[0]).toMatchObject({ preventScroll: true });
+  });
+
   it("every page's failed load says where focus goes (Importar's and a dialog's have their own)", () => {
     const root = join(import.meta.dirname, "../features");
     const own = ["settle-up/SettleUpPage.tsx", "rules/ApplyRuleDialog.tsx"];
@@ -261,8 +277,13 @@ describe("Editar cuenta starts on Nombre once the account arrives (14)", () => {
   });
 });
 
-it("En cuotas: Cuotas' error shows under both fields, still named by Cuotas and brought into view with it (15)", async () => {
-  const d = openTx();
+it("En cuotas: Cuotas' error shows under both fields, still named by Cuotas (15)", async () => {
+  const card = account("k1", "Visa Prueba", "credit_card", "$1").account;
+  const leaf = { id: "c1", parentId: null, kind: "expense" as const, name: "Cine", icon: null, isArchived: false, sortOrder: 0, children: [] };
+  render(
+    <TxDialog open onOpenChange={noop} mode="create" accounts={[card]} categories={{ expense: [leaf], income: [] }} onSubmit={vi.fn()} />,
+  );
+  const d = within(screen.getByRole("dialog"));
   fireEvent.click(d.getByRole("radio", { name: "En cuotas" }));
   const { shown } = watch();
   fireEvent.click(d.getByRole("button", { name: "Guardar" }));
@@ -271,4 +292,11 @@ it("En cuotas: Cuotas' error shows under both fields, still named by Cuotas and 
   const message = document.getElementById("tx-count-error")!;
   expect(message.parentElement).not.toContainElement(count);
   expect(shown).not.toContain(message); // the first field refused is another
+  // Once Cuotas is the first one refused, its message comes into view with it.
+  for (const [name, value] of [["Tarjeta", "k1"], ["Categoría", "c1"], ["Precio", "600.000"]] as const)
+    fireEvent.change(d.getByLabelText(name, { selector: "input, select" }), { target: { value } });
+  shown.length = 0;
+  fireEvent.click(d.getByRole("button", { name: "Guardar" }));
+  await waitFor(() => expect(shown).toContain(document.getElementById("tx-count-error")));
+  expect(count).toHaveFocus();
 });
