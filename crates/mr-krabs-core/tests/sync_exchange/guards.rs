@@ -2503,7 +2503,7 @@ fn an_opening_balance_moved_to_a_hidden_account_gets_one_answer() {
 const FEW_ROWS: usize = 12;
 
 /// Ana's Mac, in batches of `rows`, with what she entered for Beto before he joined. His Mac is empty
-/// and paired with it.
+/// and paired with it; hers knows whose it is before the first batch (docs/05).
 fn about_to_join(test: &str, rows: usize, before: impl FnOnce(&Mac, &str)) -> (Mac, Mac) {
     let a = Mac::new(test, 1).with_batch_rows(rows);
     a.ok(
@@ -2514,12 +2514,13 @@ fn about_to_join(test: &str, rows: usize, before: impl FnOnce(&Mac, &str)) -> (M
         "member_add",
         json!({ "input": { "displayName": "Beto", "color": "member_b" } }),
     );
-    before(
-        &a,
-        &a.text("SELECT id FROM member WHERE display_name = 'Beto'"),
-    );
+    let beto = a.text("SELECT id FROM member WHERE display_name = 'Beto'");
+    before(&a, &beto);
     let b = Mac::new(test, 2);
     pair(&a, &b);
+    a.exec(&format!(
+        "UPDATE device SET member_id = '{beto}' WHERE is_local = 0"
+    ));
     (a, b)
 }
 
@@ -2832,9 +2833,10 @@ fn a_budget_or_a_card_limit_over_the_limit_is_malformed() {
     }
 }
 
-/// F92. An expense moved while its account was private, which is shared again after an exchange.
+/// F92, left for part 2 (DEC-782, docs/05): the other Mac isn't told that an expense left an account
+/// while it was private, not even once the account is shared again.
 #[test]
-fn an_account_shared_again_has_the_same_balance_on_both_macs() {
+fn what_is_not_sent_yet_an_expense_moved_while_its_account_was_private() {
     let (mut a, b) = home("f92");
     let open = a.account("Corriente", "shared_full");
     let secret = a.account("SECRETA", "private");
@@ -2851,5 +2853,5 @@ fn an_account_shared_again_has_the_same_balance_on_both_macs() {
     change(&a, &open, json!({ "visibility": "shared_full" })).unwrap();
     exchange(&a, &b);
     assert_eq!(balance(&a, &open), "0");
-    assert_eq!(balance(&b, &open), "0");
+    assert_eq!(balance(&b, &open), "-20000");
 }

@@ -77,7 +77,7 @@ sequenceDiagram
 - Each Mac undoes what it stored if its last call fails. If that fails too, it deletes its key: it lists the other Mac and can't connect to it. If "accepted" is lost, A alone counts them as paired: B says so, and A is unpaired there.
 - `sync_unpair` cuts the connection first, then sets `revoked_at` and deletes the key; the revoked key is rejected at handshake. A Mac whose saved key can't be read, as in a damaged database, stays listed with `keyMissing` and isn't trusted; unpairing it is the way out.
 - After a restore no Mac is trusted: if the backup or the replaced database had one, it is revoked before the restored one goes live, and the app says to pair again (REQ-813).
-- `device.paired_at` and `member_id` stay empty: they are set once the two Macs settle whose data stays, and until then nothing is exchanged. A session that the other Mac opens is held, and ends at its first frame.
+- `device.paired_at` and `member_id` stay empty: they are set once the two Macs settle whose data stays, and until then nothing is exchanged. The Mac that keeps its data has to set the other's `member_id` before its first batch: without it, the partner's private accounts would go without their opening balances, which their Mac doesn't take later. A session that the other Mac opens is held, and ends at its first frame.
 
 ## Transport
 - **Noise_XX_25519_ChaChaPoly_BLAKE2s** (`snow` crate) over TCP; after the handshake each side checks the peer static key against its trust store.
@@ -216,6 +216,7 @@ Each stops that direction until the data changes, and both copies stay as they w
 - A transfer between two private accounts that was an expense before, once one side moves to an account both see: the bytes say when it changed, not what it was (part 2 of slice 5).
 - An amount from before the limit that closed a friend's shares, when each of them is under it: what this Mac sends stops there, until that payment is corrected or deleted.
 - A backup from before the partner's join was final: until the Macs are paired again, the restored one lets its person change the partner's private accounts (slice 11).
+- An expense moved to another account while its own was private: once that one is shared again, the other Mac still shows the expense on it, and the two balances differ (part 2 of slice 5).
 - An expense under an income category, by crafted bytes only: it is shown there until somebody changes its category (slice 8).
 - When money moved between two accounts while both were private, if the first is opened later: the bytes say when, not where to, and no screen shows it (slice 5).
 - Categories nested without limit, by crafted bytes only: the category screen could close the app, and each change of a category take long (slice 8).
