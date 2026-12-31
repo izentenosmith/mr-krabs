@@ -547,6 +547,7 @@ the app's dark mode is `prefers-color-scheme`). Tailwind utilities are `fill-cha
 - Errors say what happened and what to do; no raw error codes (UI maps `ApiError.code`).
 - Empty states invite an action ("Importa tu primera cartola").
 - Every text a person reads or hears, `aria-label` and the like included, comes from the i18n catalogues, in es-CL and en. Lint rejects hard-coded text.
+- One exception *(approved, M9/DEC-972, M9/DEC-973)*: the system message of a second copy of the app is shown before there is a page, so its texts are in Rust (`already_open_message`), in the Mac's language: English if it is English, Spanish otherwise.
 - Counts are grouped for the active language (1.234 in es-CL, 1,234 in en): write `{{count, number}}`, never a bare `{{count}}`. Money arrives formatted from Rust.
 - Calculated percentages always show one decimal, written for the active language: 12,5 % in es-CL (no-break space before the sign), 12.5% in en (no space). Rust sends both texts and the UI picks one.
 - **Dates** *(not built)* are written in words, in the active language, from the i18n catalogue. An ISO date
