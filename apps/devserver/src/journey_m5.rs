@@ -733,9 +733,9 @@ async fn jrn_502_a_card_statement_goes_in_and_comes_back_out() {
     let open = |billed: i64| json!(["2026-12-11", "2027-01-10", "2027-01-25", billed]);
     assert_eq!(cycle(&summary["closed"]), closed(30_000));
     assert_eq!(cycle(&summary["open"]), open(30_000));
-    // From January on: 4 of 30.000.
-    let sofa = json!(["Sofa inventado", 3, "2027-01", 6, 120_000]);
-    assert_eq!(plans(&summary), [sofa.clone()]);
+    // December's cuota is due on the 25th, so on the 11th it is still to pay: 5 of 30.000.
+    let sofa = json!(["Sofa inventado", 2, "2026-12", 6, 150_000]);
+    assert_eq!(plans(&summary), std::slice::from_ref(&sofa));
     assert_eq!(next_date(&before), "2026-11-15");
 
     // ── 1. What the app makes of each line ──
@@ -796,9 +796,10 @@ async fn jrn_502_a_card_statement_goes_in_and_comes_back_out() {
         plans(&summary),
         [
             sofa,
-            json!(["TELEVISOR IMAGINARIO", 2, "2027-01", 3, 100_000]),
-            // Of the 9 that are left, the first is December's, the fourth of 12.
-            json!(["VIAJE INVENTADO", 2, "2027-01", 9, 160_000]),
+            // 3 of 50.000, the first in December.
+            json!(["TELEVISOR IMAGINARIO", 1, "2026-12", 3, 150_000]),
+            // 9 of 20.000 are left: the fourth of 12 is December's.
+            json!(["VIAJE INVENTADO", 1, "2026-12", 9, 180_000]),
         ]
     );
     assert_eq!(next_date(&now), "2026-12-15");
