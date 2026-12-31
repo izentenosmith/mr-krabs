@@ -43,6 +43,8 @@ export const closedAccounts = (batch: ImportBatchDto) => batch.warnings.flatMap(
 /** The id of such an account's notice, a reason the primary can't be used. */
 export const closedNotice = (prefix: string, { accountId }: Closed) => `${prefix}-${accountId ?? "unnamed"}`;
 
+/** Of an account that isn't fully shared: the review's own, or one that rows go to. */
+const saidOf = (isOwn: boolean) => (isOwn ? "book" : "rows");
 const archivedKey = (isOwn: boolean, isWorkbook: boolean) =>
   isOwn ? (isWorkbook ? "import.review.archivedBook" : "import.review.archived") : isWorkbook ? "import.review.archivedRows" : "import.review.archivedTransfers";
 
@@ -146,7 +148,7 @@ export function Notices({
                   <Notice tone="warning" action={!isOwn && see(w.rowIds, seeClosed)}>
                     {w.code === "account_archived"
                       ? t(archivedKey(isOwn, isWorkbook), { account: account(accountId) })
-                      : ownerOnlyText(t, isOwn ? "book" : "rows", accountId && names.account(accountId).name)}
+                      : ownerOnlyText(t, saidOf(isOwn), accountId && names.account(accountId).name)}
                   </Notice>
                 </div>
               );

@@ -1,6 +1,6 @@
 // DEC-589, DEC-593, DEC-594: the workbook doesn't take an account that isn't fully shared with the
 // user (pages/importar-planilla.md, importar.md), through the whole App. Every name and amount is invented.
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError, type UndoBlockerDto } from "@mr-krabs/api-client";
 
@@ -10,9 +10,9 @@ import { undoPreview } from "./m5-import-fixtures";
 import { openRow, openTable, option, rowOf } from "./m5-review-screen";
 import { load as loadStatement } from "./m5-review-fixtures";
 import { accounts } from "./m5-rules-fixtures";
-import { api, book, committed, db, FILE, ID, label, loadBook, resetBook, row, warning } from "./m5-workbook-fixtures";
+import { api, book, committed, db, FILE, label, loadBook, resetBook, row, warning } from "./m5-workbook-fixtures";
 import {
-  absent, accountIn, action, chooseFile, choose, click, combo, control, dialog, expectLocked, focused, go, LEAD, open, openBook, openImport, optionsOf, pick, press, shown, text, title, TITLE, toHeadings,
+  absent, accountIn, action, chooseFile, choose, click, combo, control, dialog, expectLocked, focused, go, LEAD, openBook, openImport, optionsOf, pick, press, shown, text, title, TITLE, toHeadings,
 } from "./m5-workbook-screen";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
@@ -151,7 +151,6 @@ describe("in the review", () => {
     const d = await openRow("Traspaso");
     const other = d.getByRole<HTMLSelectElement>("combobox", { name: "Otra cuenta" });
     await waitFor(() => expect(shown(other)).toBe("Cuenta pareja"));
-    fireEvent.change(d.getByLabelText("Nota"), { target: { value: "a medias" } });
     click(d, "Guardar");
     await waitFor(() => expect(other).toHaveAccessibleDescription(expect.stringContaining(UNDER) as unknown as string));
     expect(api.import.updateRows).not.toHaveBeenCalled();
@@ -253,9 +252,9 @@ describe("a bank's file", () => {
 });
 
 it("in English too", async () => {
-  await i18n.changeLanguage("en");
   loadBook({ labels: [label("Perro", { accountId: "a-theirs" })] }, { accountId: "a-theirs" });
-  open(`/import/${ID}/workbook`);
+  await openBook();
+  await act(async () => void (await i18n.changeLanguage("en")));
   expect(await screen.findByText("It isn't fully shared with you; choose another option.")).toBeInTheDocument();
   expect(screen.getByText("The account Cuenta pareja isn't fully shared with you. Choose another in “Change account…”.")).toBeInTheDocument();
 });

@@ -196,6 +196,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
     );
   };
 
+  const closedDefault = (!account || account.ownerOnly) && ownerOnlyText(t, "default", account?.name);
   return (
     <section className="flex flex-col gap-4">
       <header className="flex min-h-11 items-center gap-2">
@@ -231,7 +232,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
       )}
       <StepAnnouncer step={isOwn ? running.shown?.step : undefined} />
       <AlreadyOpenNote batchId={batchId} />
-      {ready && (!account || account.ownerOnly) && <ErrorAlert>{ownerOnlyText(t, "default", account?.name)}</ErrorAlert>}
+      {ready && closedDefault && <ErrorAlert>{closedDefault}</ErrorAlert>}
       {account?.isArchived && !account.ownerOnly && ready && <ErrorAlert>{t("import.workbook.archivedDefault", { account: inLine(account.name) })}</ErrorAlert>}
       {failure && <ErrorAlert>{t(answerCopyKey(failure))}</ErrorAlert>}
       <StaleNote queries={stale} id={`${id}-stale`} primary={primary} />

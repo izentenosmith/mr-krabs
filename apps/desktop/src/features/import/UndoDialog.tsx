@@ -55,6 +55,7 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onClosed, onLateE
   const [failure, setFailure] = useState<ApiError | null>(null);
   const preview = changed ?? loaded.data;
   const ownerOnly = failure && ownerOnlyOf(failure);
+  const ownerOnlyRefusal = ownerOnly && ownerOnlyText(t, "undoRefused", nameOf(ownerOnly.accountId));
   const isBlocked = !!preview && preview.blockers.length > 0;
 
   const isOpen = useRef(true);
@@ -114,7 +115,7 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onClosed, onLateE
           </p>
           {preview && (isBlocked ? <Blockers preview={preview} nameOf={nameOf} onLeave={() => close("cancelled")} /> : <Effects preview={preview} />)}
         </div>
-        {ownerOnly ? <ErrorAlert>{ownerOnlyText(t, "undoRefused", nameOf(ownerOnly.accountId))}</ErrorAlert> : <FormError code={failure?.code} messageKey={failure ? answerCopyKey(failure) : undefined} />}
+        {ownerOnlyRefusal ? <ErrorAlert>{ownerOnlyRefusal}</ErrorAlert> : <FormError code={failure?.code} messageKey={failure ? answerCopyKey(failure) : undefined} />}
         <DialogFooter>
           {isBlocked ? (
             <Button variant="outline" onClick={() => close("cancelled")}>
@@ -184,29 +185,36 @@ function Blockers({ preview, nameOf, onLeave }: { preview: ImportUndoPreviewDto;
   const partner = usePeople()?.members[1]?.displayName ?? "";
   // What stops it is the account, so it is said once, not for each of its transactions.
   const isRepeated = (b: UndoBlockerDto, at: number) => b.reason === "owner_only" && preview.blockers.findIndex((o) => o.reason === b.reason && o.accountId === b.accountId) < at;
+  const textOf = (b: UndoBlockerDto) => {
+    const what = { description: inLine(b.description), date: names.dayShortYear(b.date) };
+    switch (b.reason) {
+      case "reconciled":
+        return t("import.undoing.reconciled", what);
+      case "owner_only":
+        return ownerOnlyText(t, "undo", nameOf(b.accountId));
+      case "account_hidden":
+        return t("import.undoing.accountHidden", { ...what, name: inLine(partner) });
+      case "reimbursed":
+        return t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") });
+    }
+  };
+  // Without a name, its transaction would tell more than the sentence does.
+  const isLinked = (b: UndoBlockerDto) => b.reason !== "owner_only" || !!nameOf(b.accountId);
   return (
     <>
       <p>{t("import.undoing.blocked")}</p>
       <ul className="flex list-disc flex-col gap-1 pl-5">
-        {preview.blockers.filter((b, at) => !isRepeated(b, at)).map((b) => {
-          const account = nameOf(b.accountId);
-          // Without a name, its transaction would tell more than the sentence does.
-          if (b.reason === "owner_only" && !account) return <li key={`${b.entryId} ${b.reason}`}>{ownerOnlyText(t, "undo", undefined)}</li>;
-          const what = { description: inLine(b.description), date: names.dayShortYear(b.date) };
-          return (
-            <li key={`${b.entryId} ${b.reason}`}>
+        {preview.blockers.filter((b, at) => !isRepeated(b, at)).map((b) => (
+          <li key={`${b.entryId} ${b.reason}`}>
+            {isLinked(b) ? (
               <Link to="/transactions" search={{ entryId: b.entryId }} onClick={onLeave} className="underline underline-offset-4">
-                {b.reason === "reconciled"
-                  ? t("import.undoing.reconciled", what)
-                  : b.reason === "owner_only"
-                    ? ownerOnlyText(t, "undo", account)
-                    : b.reason === "account_hidden"
-                      ? t("import.undoing.accountHidden", { ...what, name: inLine(partner) })
-                      : t("import.undoing.reimbursed", { ...what, participant: inLine(b.participantName ?? "") })}
+                {textOf(b)}
               </Link>
-            </li>
-          );
-        })}
+            ) : (
+              textOf(b)
+            )}
+          </li>
+        ))}
       </ul>
       <p className="text-muted-foreground">{t("import.undoing.blockedHelp")}</p>
     </>
