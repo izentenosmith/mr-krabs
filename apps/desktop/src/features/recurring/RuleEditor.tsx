@@ -18,11 +18,12 @@ import type {
 } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { RetryButton } from "@/components/RetryButton";
+import { DateInput } from "@/components/form/DateInput";
 import { Field, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { SplitEditor } from "@/features/transactions/SplitEditor";
@@ -369,6 +370,8 @@ export function RuleEditor({
   const members = household?.status === "ready" ? household.members : NO_MEMBERS;
   const participants = household?.status === "ready" ? household.participants : NO_PARTICIPANTS;
   // Saving a shared rule before its people are known would send no split, which removes it (R1 F1).
+  // Where focus goes when the members' "Reintentar" leaves (transactions.md States, R11 a).
+  const saveButton = useRef<HTMLButtonElement>(null);
   const membersBlockSave = !!rule?.split && household?.status !== "ready";
   const splitField = useSplitField(members, (ms) => ruleSplitState(ms, rule?.split));
   const { split } = splitField;
@@ -402,6 +405,7 @@ export function RuleEditor({
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         onCloseAutoFocus={onCloseAutoFocus}
@@ -514,7 +518,7 @@ export function RuleEditor({
               {t(freq === "weekly" ? "recurring.editor.weeklyHint" : "recurring.editor.dayHint")}
             </p>
             <Field label={t("recurring.editor.nextDate")} error={err("startDate")}>
-              <input type="date" {...register("startDate")} className={controlClass} />
+              <DateInput {...register("startDate")} />
             </Field>
             <Field
               label={t("recurring.editor.window")}
@@ -567,9 +571,7 @@ export function RuleEditor({
           {rule?.split && household?.status === "error" && (
             <ErrorAlert>
               <p>{t("tx.split.membersFailed")}</p>
-              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
-                {t("shell.retry")}
-              </Button>
+              <RetryButton size="sm" className="mt-2" focusNext={saveButton} onClick={household.retry} />
             </ErrorAlert>
           )}
           <DialogFooter>
@@ -587,7 +589,7 @@ export function RuleEditor({
             <LockedButton type="button" variant="outline" locked={busy} onClick={onCancel}>
               {t("recurring.editor.cancel")}
             </LockedButton>
-            <LockedButton type="submit" locked={busy || membersBlockSave} aria-busy={busy || undefined}>
+            <LockedButton ref={saveButton} type="submit" locked={busy || membersBlockSave} aria-busy={busy || undefined}>
               {t("recurring.editor.save")}
             </LockedButton>
           </DialogFooter>

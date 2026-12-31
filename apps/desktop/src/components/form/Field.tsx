@@ -15,6 +15,8 @@ export interface FieldProps {
   error?: string;
   /** Already translated help line under the control, read as its description. */
   hint?: string;
+  /** The error shows elsewhere, as a `FieldError` with this id: the control still names it. */
+  errorId?: string;
   /** Id of a help line shown elsewhere, read with the control too (one line under two fields). */
   describedBy?: string;
   /** The control; gets `id`, `aria-invalid` and `aria-describedby`. */
@@ -22,9 +24,9 @@ export interface FieldProps {
 }
 
 /** Label above the control, error line under it (MASTER §7.1). */
-export function Field({ label, error, hint, describedBy: line, children }: FieldProps) {
+export function Field({ label, error, hint, describedBy: line, errorId: outside, children }: FieldProps) {
   const id = useId();
-  const errorId = `${id}-error`;
+  const errorId = outside ?? `${id}-error`;
   const hintId = `${id}-hint`;
   const describedBy = [hint && hintId, line, error && errorId].filter(Boolean).join(" ") || undefined;
   return (
@@ -40,7 +42,7 @@ export function Field({ label, error, hint, describedBy: line, children }: Field
           {hint}
         </p>
       )}
-      {error && (
+      {error && !outside && (
         // Keyed: another message is a new line, announced as such.
         <FieldError key={error} id={errorId} controlId={id}>
           {error}

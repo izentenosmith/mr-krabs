@@ -89,7 +89,7 @@ export function ChangeMappingDialog({
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onClose()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={busy} showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="break-words">{t("rules.mappings.changeTitle", { name })}</DialogTitle>
         </DialogHeader>

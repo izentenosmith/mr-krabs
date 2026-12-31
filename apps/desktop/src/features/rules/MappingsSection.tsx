@@ -100,7 +100,7 @@ export function MappingsSection() {
 
   return (
     <>
-      <SectionCard queries={[mappings, profiles, ...data.queries]}>
+      <SectionCard focusTitle queries={[mappings, profiles, ...data.queries]}>
         {() =>
           groups.length === 0 ? (
             <EmptyLine>{t("rules.mappings.empty")}</EmptyLine>

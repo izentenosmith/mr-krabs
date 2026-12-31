@@ -699,6 +699,16 @@ describe("U2 budget matrix", () => {
     errorSpy.mockRestore();
   });
 
+  it("a plan refused because its category is archived says what to do (Design/DEC-1071)", async () => {
+    await openBudget();
+    api.budget.set.mockRejectedValue(new ApiError("VALIDATION", "x", { categoryId: "errors.field.archived" }));
+    fireEvent.keyDown(plannedButton("Supermercado"), { key: "Enter" });
+    const input = screen.getByRole("textbox", { name: /Supermercado/ });
+    fireEvent.change(input, { target: { value: "1" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Está archivada; reactívala para subir su plan.")).toBeInTheDocument();
+  });
+
   it("AC17 edge: any other error from an edit or a copy restores the cell and shows toast.error", async () => {
     await openBudget();
     api.budget.set.mockRejectedValue(new ApiError("CONFLICT", "x"));
