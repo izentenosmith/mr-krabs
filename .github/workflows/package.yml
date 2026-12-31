@@ -1,7 +1,8 @@
-# PR packaging (DEC-902 Q6, DEC-904 Q10): a PR that touches the Tauri shell or the release
-# tooling gets the release tooling tests and an ad-hoc universal .dmg artifact, built,
-# inspected and launch-checked exactly as a release is. macos-bundle.yml takes no secrets:
-# PR builds never sign (DEC-916). Not a required check; ci.yml's jobs are unchanged.
+# PR packaging (DEC-902 Q6, DEC-904 Q10): a PR that touches the Tauri shell, the release
+# tooling or the Rust libraries (DEC-977) gets the release tooling tests and an ad-hoc universal
+# .dmg artifact, built, inspected and launch-checked exactly as a release is.
+# macos-bundle.yml takes no secrets: PR builds never sign (DEC-916). Not a required check;
+# ci.yml's jobs are unchanged.
 # The portable tooling tests gate the bundle from Linux; the Mac-only ones run on the bundle's
 # own Mac, so packaging waits for one Apple-silicon runner (DEC-929).
 name: package
@@ -15,6 +16,8 @@ on:
       - '.github/workflows/macos-bundle.yml'
       - '.github/workflows/package.yml'
       - 'tools/release/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
 
 permissions:
   contents: read
