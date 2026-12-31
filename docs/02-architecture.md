@@ -82,7 +82,7 @@ mr-krabs/
 │           ├── routes/           # TanStack Router route components (router.tsx: hash history)
 │           ├── i18n/             # react-i18next resources: es-CL (default), en
 │           └── lib/              # class-name helpers, hooks (no money formatting)
-├── design-system/mr-krabs/       # UI design system: MASTER.md + pages/<page>.md overrides
+├── design-system/mr-krabs/       # UI design system: MASTER.md, patterns/ + pages/<page>.md overrides
 ├── packages/
 │   └── api-client/               # Generated bindings (specta) + typed wrappers
 ├── docker/                       # back.Dockerfile, front.Dockerfile (dev images)

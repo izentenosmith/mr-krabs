@@ -74,7 +74,7 @@ Report it with the commit it ran on. It informs the owner's decision; it does no
 
 ## Changing the UI
 
-Every visual decision is in [MASTER.md](../design-system/mr-krabs/MASTER.md) and the page's own spec in [`pages/`](../design-system/mr-krabs/pages/). Read both first, and update them in the same PR.
+Every visual decision is in [MASTER.md](../design-system/mr-krabs/MASTER.md) and the page's own spec in [`pages/`](../design-system/mr-krabs/pages/). Read both first, with the [`patterns/`](../design-system/mr-krabs/patterns/) files they link to, and update them in the same PR.
 
 ## Endpoints (devserver)
 
