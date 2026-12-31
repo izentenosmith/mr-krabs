@@ -23,8 +23,9 @@
 //!
 //! Not compared, also with two copies, by the owner's ruling (DEC-785): what comes deleted to a copy
 //! that never had it, which ignores it (docs/05, N-718). That is an entry with a hidden or a friend's
-//! part, which is alive on none, and a hidden part of an entry that every copy had. The rest of such
-//! an entry is compared whole; its hidden parts say only that they are deleted, and when.
+//! part, which is alive on none, and a hidden part of an entry that every copy had. A copy that was
+//! sent the entry alive has to have it, and all those that have it are compared whole; the hidden
+//! parts say only that they are deleted, and when.
 //!
 //! It also can't produce these, so its passing says nothing about them:
 //! - with three copies, before a third Mac is allowed (DEC-730): one in the middle that keeps back
