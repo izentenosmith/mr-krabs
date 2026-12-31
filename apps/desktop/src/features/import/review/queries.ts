@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
 import { api, type ImportFilter, type ImportRowDto, type ImportSides, type Page } from "@mr-krabs/api-client";
 
-import { importsKey } from "../queries";
+import { importsKey, workbookQuery } from "../queries";
 
 /** In the order they are shown. */
 export const FILTERS = ["unresolved", "duplicates", "transfers", "errors", "all"] as const satisfies readonly ImportFilter[];
@@ -30,10 +30,13 @@ export const unknownQuery = (batchId: string) => ({
 export const resolveName = (batchId: string, name: string, appliesTo: ImportSides, categoryId: string) =>
   api.import.resolveCategory({ batchId, name, appliesTo, target: { type: "category", categoryId } });
 
-/** After a change to its rows. The filter on screen keeps its rows until the new ones arrive; another one never shows old ones. */
+/** The rows of the filters that aren't on screen: another one never shows old ones. */
+export const forgetRows = (qc: QueryClient, batchId: string) => qc.removeQueries({ queryKey: rowsKey(batchId), type: "inactive" });
+
+/** After a change to its rows. The filter on screen keeps its rows until the new ones arrive. */
 export function refreshReview(qc: QueryClient, batchId: string) {
-  qc.removeQueries({ queryKey: rowsKey(batchId), type: "inactive" });
-  return Promise.all([rowsKey(batchId), unknownQuery(batchId).queryKey].map((queryKey) => qc.invalidateQueries({ queryKey })));
+  forgetRows(qc, batchId);
+  return Promise.all([rowsKey(batchId), unknownQuery(batchId).queryKey, workbookQuery(batchId).queryKey].map((queryKey) => qc.invalidateQueries({ queryKey })));
 }
 
 /** The first unresolved row of the file after `line`, going back to the start; `undefined` with none. */

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use mrk_money::format_plain_es_cl;
 use mrk_store::{
-    ImportBatchRow, ImportCandidateRow, ImportChangeRow, ImportOutcome, ImportRowRow,
+    AccountRow, ImportBatchRow, ImportCandidateRow, ImportChangeRow, ImportOutcome, ImportRowRow,
     ImportRowShareRow, PostingRow, StoreError, Visibility, Write,
 };
 
@@ -16,6 +16,7 @@ use crate::api::{
 };
 use crate::cards::plan_error;
 use crate::import_edit::{OpenReview, by_the_user};
+use crate::import_opening::ACCOUNT;
 use crate::import_review::{back_to_the_user, is_free};
 use crate::import_review_read::{Shown, show_all};
 use crate::imports::built_in;
@@ -47,10 +48,28 @@ struct Written {
     /// The transaction it wrote or joined.
     entry_id: String,
     vis: Visibility,
-    /// The accounts it wrote to, besides the review's own.
+    /// The accounts it wrote to, besides the row's own.
     accounts: Vec<String>,
     /// What it changed in rows that were there before.
     changes: Vec<Change>,
+}
+
+/// What all the rows of an import did.
+struct Recorded {
+    accounts: HashSet<String>,
+    vis: Visibility,
+    changes: Vec<ImportChangeRow>,
+}
+
+impl Recorded {
+    fn add(&mut self, account: &AccountRow, written: Written) {
+        self.accounts.insert(account.id.clone());
+        self.accounts.extend(written.accounts);
+        if written.vis == Visibility::Private {
+            self.vis = Visibility::Private;
+        }
+        units(&mut self.changes, written.changes);
+    }
 }
 
 struct Change {
@@ -65,10 +84,25 @@ type Candidates = HashMap<String, Vec<ImportCandidateRow>>;
 impl App {
     pub(crate) fn commit_review(&mut self, id: &str) -> Result<ImportCommitDto, ApiError> {
         let run = self.imports.begin(ImportStep::Matching, None);
+        let is_workbook = self.open_review(id)?.workbook_year.is_some();
+        if is_workbook {
+            self.close_workbooks();
+        }
         let review = self.review_to_change(id)?;
-        let lost = lost_since(&show_all(&review.rows, &review.context)?)?;
+        if is_workbook && review.rows.is_empty() {
+            let message = "the workbook's page still needs the user";
+            return Err(ApiError::new(ErrorCode::Validation, message));
+        }
+        let rows = show_all(&review.rows, &review.context)?;
+        let lost = lost_since(&rows)?;
+        // Of any account that a row is of: the review says which, and its rows stay as they are. The
+        // other one of a transfer sends its row back.
+        let mut is_archived = review.default_account.is_archived;
+        for shown in rows.iter().filter(|s| s.is_written()) {
+            is_archived |= review.account_of(shown.row)?.is_archived;
+        }
         let shown = self.candidates_of(&review.rows)?;
-        let saved = if review.default_account.is_archived {
+        let saved = if is_archived {
             Err(Stop::NeedsReview(lost))
         } else {
             self.store.write(|w| {
@@ -143,27 +177,89 @@ impl App {
         run: &ImportRun,
     ) -> Result<(), Stop> {
         let review = self.review_to_change(&before.batch.id)?;
+        // Anything else would record a part of what the user saw.
+        if review.rows.len() != before.rows.len() {
+            return Err(ApiError::internal("a review lost rows while it was saved").into());
+        }
         let rows = show_all(&review.rows, &review.context)?;
         let now = self.candidates_of(&review.rows)?;
-        let mut back = changed_since(&before.rows, &rows, shown, &now);
+        let back = changed_since(&before.rows, &rows, shown, &now);
         if !back.is_empty() {
             return Err(Stop::NeedsReview(back));
         }
 
+        let is_workbook = review.batch.workbook_year.is_some();
+        let openings = match is_workbook {
+            true => self.openings_to_record(&review.context, &rows)?,
+            false => Vec::new(),
+        };
         run.step(ImportStep::Saving, u32::try_from(rows.len()).ok())?;
-        let mut order: Vec<&Shown<'_>> = rows.iter().collect();
-        // By day, so that those of one day stay in the file's order.
-        order.sort_by_key(|s| (&s.row.txn_date, s.row.row_no));
         let mut batch = ImportBatchRow {
             status: wire(ImportStatus::Committed),
             committed_at: Some(format!("{:.6}", jiff::Timestamp::now())),
             ..review.batch.clone()
         };
-        let mut accounts = HashSet::from([review.default_account.id.clone()]);
-        let mut vis = Visibility::Household;
-        let mut changes = Vec::new();
+        let Recorded {
+            accounts,
+            mut vis,
+            mut changes,
+        } = self.write_rows(w, &review, &rows, &now, run, &mut batch)?;
+        for opening in &openings {
+            self.set_opening(w, &opening.account_id, Some(opening.after))?;
+            let change = Change {
+                entity: ACCOUNT,
+                id: opening.account_id.clone(),
+                fields: opening.fields()?,
+            };
+            units(&mut changes, vec![change]);
+        }
+        // It has the file's name, so every account it wrote to must be open to the household.
+        let mut all = self.store.accounts()?.into_iter();
+        if all.any(|a| accounts.contains(&a.id) && a.visibility != "shared_full") {
+            vis = Visibility::Private;
+        }
+        self.ensure_balances(true)?;
+        if is_workbook {
+            batch.profile_id = Some(self.remember_labels(w, &review)?);
+            self.forget_left_out(w, &review)?;
+        } else {
+            self.remember_names(w, &review)?;
+        }
+        w.insert_import_changes(&batch.id, &changes)?;
+        w.clear_import_review(&batch.id)?;
+        w.commit_import_batch(&batch, vis)?;
+        Ok(())
+    }
+
+    /// Writes every row, by day, and counts them in `batch`; or says which ones go back.
+    fn write_rows(
+        &self,
+        w: &Write<'_>,
+        review: &OpenReview,
+        rows: &[Shown<'_>],
+        candidates: &Candidates,
+        run: &ImportRun,
+        batch: &mut ImportBatchRow,
+    ) -> Result<Recorded, Stop> {
+        let mut order: Vec<&Shown<'_>> = rows.iter().collect();
+        // By day, so that those of one day stay in the file's order.
+        order.sort_by_key(|s| (&s.row.txn_date, s.row.row_no));
+        let mut recorded = Recorded {
+            accounts: HashSet::from([review.default_account.id.clone()]),
+            vis: Visibility::Household,
+            changes: Vec::new(),
+        };
+        let mut back = Vec::new();
+        // The rows of a workbook that are the other side of a transfer of its own, once that one is
+        // recorded, with its transaction.
+        let mut sides: HashMap<String, String> = HashMap::new();
         for (done, row) in (1..).zip(order) {
-            let written = match self.write_row(w, &review, row, &now) {
+            let side = sides.get(&row.row.id);
+            let written = match side {
+                Some(entry_id) => self.join_own(w, review, row, entry_id).map(Some),
+                None => self.write_row(w, review, row, candidates),
+            };
+            let written = match written {
                 Ok(written) => written,
                 Err(e) if e.code == ErrorCode::Internal => return Err(e.into()),
                 // What it uses isn't what it was. The others are tried, to name them all.
@@ -173,36 +269,49 @@ impl App {
                     continue;
                 }
             };
-            let count = match (row.is_new(), row.is_written()) {
-                (true, _) => &mut batch.created_count,
-                (false, true) => &mut batch.merged_count,
-                (false, false) => &mut batch.skipped_count,
+            let count = match (side, row.is_new(), row.is_written()) {
+                (None, true, _) => &mut batch.created_count,
+                (Some(_), ..) | (None, false, true) => &mut batch.merged_count,
+                (None, false, false) => &mut batch.skipped_count,
             };
             *count += 1;
-            self.keep_row(w, row, written.as_ref())?;
+            self.keep_row(w, review, row, side.is_some(), written.as_ref())?;
             if let Some(written) = written {
-                if written.vis == Visibility::Private {
-                    vis = Visibility::Private;
+                if let Some(other) = &row.row.outcome.paired_row_id {
+                    sides.insert(other.clone(), written.entry_id.clone());
                 }
-                accounts.extend(written.accounts);
-                units(&mut changes, written.changes);
+                recorded.add(review.account_of(row.row)?, written);
             }
             run.advance(done)?;
         }
-        if !back.is_empty() {
-            return Err(Stop::NeedsReview(back));
+        match back.is_empty() {
+            true => Ok(recorded),
+            false => Err(Stop::NeedsReview(back)),
         }
-        // It has the file's name, so every account it wrote to must be open to the household.
-        let mut all = self.store.accounts()?.into_iter();
-        if all.any(|a| accounts.contains(&a.id) && a.visibility != "shared_full") {
-            vis = Visibility::Private;
-        }
-        self.ensure_balances(true)?;
-        self.remember_names(w, &review)?;
-        w.insert_import_changes(&batch.id, &changes)?;
-        w.clear_import_review(&batch.id)?;
-        w.commit_import_batch(&batch, vis)?;
-        Ok(())
+    }
+
+    /// Joins the transfer that another row of this same import recorded. Undoing the import deletes
+    /// it, so there is nothing to put back.
+    fn join_own(
+        &self,
+        w: &Write<'_>,
+        review: &OpenReview,
+        shown: &Shown<'_>,
+        entry_id: &str,
+    ) -> Result<Written, ApiError> {
+        Ok(Written {
+            changes: Vec::new(),
+            ..self.join(w, review, shown, entry_id)?
+        })
+    }
+
+    /// Deletes the rows of a workbook's months and labels that don't come in.
+    fn forget_left_out(&self, w: &Write<'_>, review: &OpenReview) -> Result<(), ApiError> {
+        let kept: HashSet<&str> = review.rows.iter().map(|r| r.id.as_str()).collect();
+        let mut all = self.store.import_rows(&review.batch.id)?;
+        all.retain(|r| !kept.contains(r.id.as_str()));
+        let ids: Vec<String> = all.into_iter().map(|r| r.id).collect();
+        Ok(w.delete_import_rows(&ids)?)
     }
 
     fn write_row(
@@ -216,7 +325,7 @@ impl App {
         Ok(Some(match row.decision {
             D::Create | D::Transfer => self.create(w, review, row, candidates)?,
             D::InstallmentPurchase | D::InstallmentRest => self.buy(w, review, row)?,
-            D::Merge => self.join(w, review, row)?,
+            D::Merge => self.join(w, review, row, &matched(row)?)?,
             D::Convert => self.convert(w, review, row)?,
             D::Skip | D::InstallmentKnown | D::InOpeningBalance => return Ok(None),
             D::Pending => return Err(ApiError::internal("an undecided row")),
@@ -232,7 +341,8 @@ impl App {
         candidates: &Candidates,
     ) -> Result<Written, ApiError> {
         let row = shown.row;
-        let input = new_tx(review, shown)?;
+        let account_id = &review.account_of(row)?.id;
+        let input = new_tx(review, account_id, shown)?;
         let mut changes = Vec::new();
         let paid = row.outcome.recurring_rule_id.as_deref();
         // A refund pays nothing, as `tx_update` says.
@@ -254,7 +364,7 @@ impl App {
         };
         let tx = self
             .prepare_entry(&input, check_input(&input)?, link)?
-            .imported(&review.batch.id, &review.default_account.id, status(row));
+            .imported(&review.batch.id, account_id, status(row));
         self.write_tx(w, &tx)?;
         if let Some(other) = &row.outcome.paired_row_id {
             self.join_other_side(w, other, tx.id())?;
@@ -298,7 +408,8 @@ impl App {
         let price = row.cash_price_minor.unwrap_or(purchase.total_minor);
         let (date, description, memo) = header(row);
         // The bank dates every cuota on the day of the purchase (DEC-574).
-        let days = self.card_days(&review.default_account)?;
+        let account = review.account_of(row)?;
+        let days = self.card_days(account)?;
         let due = days.map(|days| days.due_month(&date, purchase.number));
         let first_due_month = match shown.first_due_month {
             Some(month) => Some(month.to_owned()),
@@ -306,7 +417,7 @@ impl App {
         };
         let tx = self
             .prepare_installment(&InstallmentPurchaseInput {
-                account_id: review.default_account.id.clone(),
+                account_id: account.id.clone(),
                 category_id: shown.category_id.unwrap_or_default().to_owned(),
                 price: typed(Some(price), &row.currency_code)?,
                 installments: left.ok_or_else(|| ApiError::internal("a count of cuotas"))?,
@@ -336,13 +447,13 @@ impl App {
         w: &Write<'_>,
         review: &OpenReview,
         shown: &Shown<'_>,
+        entry_id: &str,
     ) -> Result<Written, ApiError> {
-        let entry_id = matched(shown)?;
-        let vis = self.entry_visibility(&entry_id)?;
+        let account = review.account_of(shown.row)?;
+        let vis = self.entry_visibility(entry_id)?;
         let mut changes = Vec::new();
-        for leg in self.store.entry_postings(&entry_id)? {
-            let is_own =
-                !leg.deleted && leg.account_id.as_ref() == Some(&review.default_account.id);
+        for leg in self.store.entry_postings(entry_id)? {
+            let is_own = !leg.deleted && leg.account_id.as_ref() == Some(&account.id);
             if is_own && leg.status == Some(wire(LegStatus::Pending)) {
                 let new = PostingRow {
                     status: Some(wire(LegStatus::Cleared)),
@@ -353,7 +464,7 @@ impl App {
             }
         }
         Ok(Written {
-            entry_id,
+            entry_id: entry_id.to_owned(),
             vis,
             accounts: Vec::new(),
             changes,
@@ -361,13 +472,14 @@ impl App {
     }
 
     /// Makes a recorded expense or income the transfer it was: its category leg moves to the
-    /// review's account.
+    /// row's account.
     fn convert(
         &self,
         w: &Write<'_>,
         review: &OpenReview,
         shown: &Shown<'_>,
     ) -> Result<Written, ApiError> {
+        let account = review.account_of(shown.row)?;
         let entry_id = matched(shown)?;
         let (mut entry, _) = self.stored_entry(&entry_id)?;
         let mut legs = self.store.entry_postings(&entry_id)?;
@@ -380,7 +492,7 @@ impl App {
         };
         let new = PostingRow {
             leg: "account".to_owned(),
-            account_id: Some(review.default_account.id.clone()),
+            account_id: Some(account.id.clone()),
             category_id: None,
             status: Some(wire(status(shown.row))),
             ..leg.clone()
@@ -388,7 +500,7 @@ impl App {
         let mut change = vec![posting_change(&leg, &new)?];
         // As private as the more private of what it was and what it is.
         let before = self.entry_visibility(&entry_id)?;
-        let vis = match review.default_account.log_visibility() {
+        let vis = match account.log_visibility() {
             Visibility::Private => Visibility::Private,
             _ => before,
         };
@@ -411,11 +523,14 @@ impl App {
     }
 
     /// Leaves in the row what it was recorded with: its transaction, category and split, which
-    /// don't follow the recurring item any more.
+    /// don't follow the recurring item any more. A workbook's row also says its account, which its
+    /// label did (X-518). One that `is_side` of a transfer of its own file joined it.
     fn keep_row(
         &self,
         w: &Write<'_>,
+        review: &OpenReview,
         shown: &Shown<'_>,
+        is_side: bool,
         written: Option<&Written>,
     ) -> Result<(), ApiError> {
         let entry_id = written.map(|written| written.entry_id.clone());
@@ -429,7 +544,20 @@ impl App {
             };
             w.set_import_row_shares(&shown.row.id, &parts)?;
         }
+        let account_id = match review.batch.workbook_year {
+            Some(_) => Some(review.account_of(shown.row)?.id.clone()),
+            None => shown.row.account_id.clone(),
+        };
+        let outcome = match is_side {
+            true => ImportOutcome {
+                line_key: shown.row.outcome.line_key.clone(),
+                seen_before: shown.row.outcome.seen_before.clone(),
+                ..by_the_user(ImportDecision::Merge)
+            },
+            false => shown.row.outcome.clone(),
+        };
         w.update_import_row(&ImportRowRow {
+            account_id,
             category_id: shown.category_id.map(str::to_owned),
             category_source: shown.category_source.map(wire),
             share_mode: split.map(|s| wire(s.mode)),
@@ -438,7 +566,7 @@ impl App {
                 matched_entry_id: entry_id,
                 paired_row_id: None,
                 recurring_rule_id: rule_id.filter(|_| !shown.is_refund),
-                ..shown.row.outcome.clone()
+                ..outcome
             },
             ..shown.row.clone()
         })?;
@@ -566,11 +694,15 @@ fn due_date<'a>(row: &ImportRowRow, candidates: &'a [ImportCandidateRow]) -> Opt
 }
 
 /// What the user would have typed for the row.
-fn new_tx(review: &OpenReview, shown: &Shown<'_>) -> Result<NewTxInput, ApiError> {
+fn new_tx(
+    review: &OpenReview,
+    account_id: &str,
+    shown: &Shown<'_>,
+) -> Result<NewTxInput, ApiError> {
     let row = shown.row;
     let minor = row.amount_minor.unwrap_or_default();
     let amount = typed(minor.checked_abs(), &row.currency_code)?;
-    let account_id = review.default_account.id.clone();
+    let account_id = account_id.to_owned();
     let (date, description, memo) = header(row);
     if shown.decision == ImportDecision::Transfer {
         let other = row.outcome.transfer_account_id.clone().unwrap_or_default();
@@ -647,7 +779,7 @@ fn matched(shown: &Shown<'_>) -> Result<String, ApiError> {
     entry.ok_or_else(|| ApiError::internal("a match with no transaction"))
 }
 
-fn json<T: serde::Serialize>(value: T) -> Result<String, ApiError> {
+pub(crate) fn json<T: serde::Serialize>(value: T) -> Result<String, ApiError> {
     serde_json::to_string(&value).map_err(ApiError::internal)
 }
 

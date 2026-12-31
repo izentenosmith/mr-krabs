@@ -165,13 +165,7 @@ impl App {
                     w.defer_foreign_keys()?;
                 }
                 w.update_account(&row)?;
-                match (stored, &opening) {
-                    (None, None) => {}
-                    (None, Some(o)) => insert_opening(w, &row, o)?,
-                    (Some(s), Some(o)) => rewrite_opening(w, &row, s, o)?,
-                    (Some(s), None) => remove_opening(w, &row, s)?,
-                }
-                Ok::<_, ApiError>(())
+                save_opening(w, &row, stored, opening.as_ref())
             })?;
             account_dto(&row)
         })
@@ -377,6 +371,30 @@ impl App {
         opening.transpose()
     }
 
+    /// Leaves the account with this opening balance, or none when it is 0, as an import or its undo
+    /// does: they move it under the transactions that `account_update` fixes it for. Also of an
+    /// account archived since, which an undo still has to put right.
+    pub(crate) fn set_opening(
+        &self,
+        w: &Write<'_>,
+        account_id: &str,
+        opening: Option<OpeningBalance>,
+    ) -> Result<(), ApiError> {
+        let row = AccountRow {
+            is_archived: false,
+            ..self.live_account(account_id)?
+        };
+        let stored = self.stored_opening(account_id)?;
+        let opening = opening.filter(|o| !o.amount.is_zero()).map(|o| Opening {
+            amount: o.amount,
+            date: o.date.to_string(),
+        });
+        if opening == stored.as_ref().and_then(StoredOpening::live) {
+            return Ok(());
+        }
+        save_opening(w, &row, stored, opening.as_ref())
+    }
+
     /// Balance of every account with a counted leg (no SQL aggregation, rule 3).
     pub(crate) fn balances(&self) -> Result<BTreeMap<String, Money>, ApiError> {
         account_balances(&self.balance_rows()?, ALL_DATES).map_err(domain_error)
@@ -575,6 +593,20 @@ fn insert_opening(w: &Write<'_>, row: &AccountRow, o: &Opening) -> Result<(), Ap
         .collect();
     w.insert_entry(&e, &postings, row.log_visibility())?;
     Ok(())
+}
+
+fn save_opening(
+    w: &Write<'_>,
+    row: &AccountRow,
+    stored: Option<StoredOpening>,
+    opening: Option<&Opening>,
+) -> Result<(), ApiError> {
+    match (stored, opening) {
+        (None, None) => Ok(()),
+        (None, Some(o)) => insert_opening(w, row, o),
+        (Some(s), Some(o)) => rewrite_opening(w, row, s, o),
+        (Some(s), None) => remove_opening(w, row, s),
+    }
 }
 
 /// Rewrites the stored entry in place as `o`, keeping its posting ids, and makes it live.

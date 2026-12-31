@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type ImportBatchDto, type ImportRowDto, type ImportRowPatch, type ImportRowSelection, type ImportRowsChangeDto, type ImportSides, type SplitInput } from "@mr-krabs/api-client";
 
 import { ignoredQuery } from "@/features/rules/queries";
 
 import { useLockedWhileRunning, type Lock } from "../ImportProvider";
-import { importQuery, keepBatch } from "../queries";
+import { importQuery, keepBatch, rowChangesKey } from "../queries";
 import { refreshReview, resolveName } from "./queries";
 import { useIsGone } from "./useIsGone";
 
@@ -16,6 +16,16 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
   const [isSaving, setSaving] = useState(false);
   const whileRunning = useLockedWhileRunning();
   const lock: Lock = whileRunning.locked ? whileRunning : { locked: isSaving };
+
+  // The workbook's page looks at it: the user may go there before the answer.
+  const { mutateAsync } = useMutation({
+    mutationKey: rowChangesKey(batchId),
+    mutationFn: async (call: () => Promise<{ batch?: ImportBatchDto }>) => {
+      const answer = await call();
+      if (answer.batch) await keepBatch(qc, answer.batch);
+      return answer;
+    },
+  });
 
   /** The rows are others now, here or because of a rule: everything that shows them is read again. */
   const changed = async (batch?: ImportBatchDto) => {
@@ -28,8 +38,7 @@ export function useRowChanges(batchId: string, onChanged: () => void) {
     if (lock.locked) return null;
     setSaving(true);
     try {
-      const answer = await call();
-      if (answer.batch) await keepBatch(qc, answer.batch);
+      const answer = (await mutateAsync(call)) as T;
       await changed(answer.batch); // with no batch, the counts are the old ones until then
       return answer;
     } catch (raw) {

@@ -25,6 +25,7 @@ import { ProgressBlock, StepAnnouncer } from "./ProgressBlock";
 import { importsQuery, refreshImports } from "./queries";
 import { refusalKey } from "./refusal";
 import { RetryArea } from "./RetryArea";
+import { WorkbookDialog } from "./workbook/WorkbookDialog";
 
 type OpenDialog = { type: "discard"; batch: ImportBatchDto } | { type: "edit" | "delete"; format: ImportProfileDto };
 
@@ -194,6 +195,7 @@ export function ImportPage() {
         </RetryArea>
       )}
       <PdfDialogs onCancelled={focusChoose} />
+      <WorkbookDialog home="/import" onCancelled={focusChoose} />
       {dialog?.type === "discard" && (
         <ConfirmDialog
           title={t("import.discard.title")}
@@ -201,6 +203,7 @@ export function ImportPage() {
           cancelLabel={t("import.cancel")}
           submitLabel={t("import.discard.submit")}
           destructive
+          lock={lock}
           onCancel={close}
           onCloseAutoFocus={unfinishedFocus.onCloseAutoFocus}
           onConfirm={() => write(dialog.batch.id, () => api.import.discard(dialog.batch.id), t("import.gone"))}

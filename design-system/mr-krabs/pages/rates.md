@@ -44,7 +44,7 @@ Tasas de cambio            [USD | EUR | UF]      [Importar CSV]  [+ Nueva tasa]
   `source`; `fetched` does not occur in M4), and a row-actions cell with a ghost icon
   `MoreHorizontal` "Más acciones para la tasa del {fecha}": "Editar…", separator, "Eliminar" in
   `destructive` text (MASTER §5).
-- Rows 36px, `text-[13px]`; the table virtualizes with the window above 50 rows (as
+- Rows 36px, `text-table`; the table virtualizes with the window above 50 rows (as
   Transacciones, MASTER §7.3 R3): a year of daily USD rates is ~250 rows.
 - Only the pair {moneda} → {base} is listed and written here. Rust may also use an inverse pair
   when converting (DEC-100 Q3), but this page never creates one.
