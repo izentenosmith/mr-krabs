@@ -40,6 +40,7 @@ mod key_store;
 mod members;
 mod one_copy;
 mod peers;
+mod programs;
 mod recurring;
 mod reports;
 mod rule_name;
@@ -71,6 +72,7 @@ pub use import_control::{ImportControl, ImportRun};
 pub use import_read::IMPORT_REFUSAL_KEYS;
 pub use key_store::{ChipKeyStore, KeyStore, KeyStoreError, StoredKey};
 pub use one_copy::{AlreadyOpenMessage, OpenAloneError, already_open_message};
+pub use programs::run_within;
 pub use sealed_file::{Backups, FileError, SealedFile};
 pub use sync_service::{Machine, SyncNetwork, SyncService};
 
