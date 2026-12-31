@@ -301,6 +301,63 @@ fn owner_only_ac06_its_owner_records_it() {
     env.record(&book["batch"]);
 }
 
+/// Joining a transaction there, or making one of theirs a transfer, is refused like a new one.
+#[test]
+fn owner_only_ac06_a_workbook_that_changes_what_is_there_is_refused() {
+    for choice in ["merge", "convert"] {
+        let mut env = Env::new(&format!("oo-06-{choice}"));
+        let partner = env.partners();
+        let year = household_mixed(3);
+        let (label, account) = match choice {
+            "merge" => (MARKET, "theirs"),
+            _ => (SALARY, "savings"),
+        };
+        let first = year.rows.iter().find(|r| r.label == label).unwrap();
+        let date = format!("2026-{:02}-{:02}", first.month, first.day);
+        let entry = env.spend("theirs", &date, label, first.amount_minor);
+        env.sql("UPDATE posting SET status = 'pending' WHERE account_id IS NOT NULL");
+        let book = env.opened_whole(&year, all_labels());
+        let row = env.first_of(&book, label);
+        env.patch(&book, &row, json!({ "accountId": env.accounts[account] }));
+        let chosen = json!({ "choice": { "type": choice, "entryId": entry } });
+        env.patch(&book, &row, chosen);
+        env.paired(&partner);
+        let error = env.stopped(&book);
+        assert_eq!(json!(error.fields), theirs_only(&env), "{choice}");
+    }
+}
+
+/// Of a bank's file, only those rows go back, and there they can go in as new ones.
+#[test]
+fn owner_only_ac10_a_statement_sends_back_the_rows_that_change_what_is_there() {
+    for choice in ["merge", "convert"] {
+        let mut env = Env::new(&format!("oo-10-{choice}"));
+        env.category_rule("kiosco");
+        let partner = env.partners();
+        let entry = env.spend("theirs", "2026-11-10", "Compra", 3_000);
+        env.sql("UPDATE posting SET status = 'pending' WHERE account_id IS NOT NULL");
+        let (account, line) = match choice {
+            "merge" => ("theirs", "10/11/2026;COMPRA;-3.000"),
+            _ => ("savings", "10/11/2026;ABONO;3.000"),
+        };
+        let csv = format!("Fecha;Detalle;Monto\n{line}\n20/11/2026;KIOSCO;-5.000\n");
+        let batch = env.stage_csv("cartola.csv", account, &csv);
+        env.choose(&batch, 2, json!({ "type": choice, "entryId": entry }));
+        env.paired(&partner);
+        let before = env.tx(&entry);
+        assert_eq!(env.sent_back(&batch), [json!(2)], "{choice}");
+
+        env.choose(&batch, 2, json!({ "type": "create" }));
+        let category = match choice {
+            "merge" => food(),
+            _ => super::edits::salary(),
+        };
+        env.change(&batch, &[2], json!({ "categoryId": category }));
+        env.record(&batch);
+        assert_eq!(env.tx(&entry), before);
+    }
+}
+
 #[test]
 fn owner_only_ac07_an_undo_says_which_account_stops_it() {
     for is_deleted in [false, true] {
@@ -426,21 +483,36 @@ fn owner_only_ac08_a_hidden_account_is_never_named_nor_counted() {
 
 #[test]
 fn owner_only_ac08_an_undo_does_not_name_a_hidden_account() {
-    let mut env = Env::new("oo-08-undo");
-    let partner = env.partners();
-    let (book, row) = env.book_with_a_row_in("theirs");
-    env.record(&book["batch"]);
-    let entry = env.line(&book, &row)["matchedEntryId"].clone();
-    env.ok("tx_delete", json!({ "id": entry }));
-    env.paired(&partner);
-    env.hide("theirs", true);
-    let preview = env.ok("import_undo_preview", json!({ "id": book["batch"]["id"] }));
-    let theirs = env.accounts["theirs"].clone();
-    assert!(!preview.to_string().contains(&theirs));
-    let error = env.refused("import_undo", with(&preview));
-    assert_eq!(error.code, ErrorCode::Conflict);
-    assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
-    assert!(!format!("{error:?}").contains(&theirs));
+    for is_deleted in [false, true] {
+        let mut env = Env::new(&format!("oo-08-undo-{is_deleted}"));
+        let partner = env.partners();
+        let (book, row) = env.book_with_a_row_in("theirs");
+        env.record(&book["batch"]);
+        let entry = env.line(&book, &row)["matchedEntryId"].clone();
+        if is_deleted {
+            env.ok("tx_delete", json!({ "id": entry }));
+        }
+        env.paired(&partner);
+        env.hide("theirs", true);
+        let preview = env.ok("import_undo_preview", json!({ "id": book["batch"]["id"] }));
+        let theirs = env.accounts["theirs"].clone();
+        assert!(!preview.to_string().contains(&theirs));
+        let blockers = array(&preview["blockers"]);
+        let blockers: Vec<_> = blockers
+            .iter()
+            .map(|b| json!([b["entryId"], b["reason"], b["accountId"]]))
+            .collect();
+        let error = env.refused("import_undo", with(&preview));
+        assert_eq!(error.code, ErrorCode::Conflict);
+        if is_deleted {
+            assert_eq!(blockers, Vec::<Value>::new());
+            assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
+        } else {
+            assert_eq!(blockers, [json!([entry, "owner_only", null])]);
+            assert_eq!(error.fields, None);
+        }
+        assert!(!format!("{error:?}").contains(&theirs));
+    }
 }
 
 #[test]
