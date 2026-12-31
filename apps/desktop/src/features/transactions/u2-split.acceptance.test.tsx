@@ -30,6 +30,8 @@ import { leafWith, stubCut } from "@/test/cutText";
 import { inEnglish } from "@/test/inEnglish";
 import { percent } from "@/test/percent";
 
+import { bootstrapKey } from "@/features/shell/bootstrap";
+
 import { TransactionsPage } from "./TransactionsPage";
 
 const api = vi.hoisted(() => ({
@@ -203,12 +205,14 @@ function client() {
 }
 
 function renderPage() {
+  const qc = client();
   render(
-    <QueryClientProvider client={client()}>
+    <QueryClientProvider client={qc}>
       <TransactionsPage onAccountIdChange={vi.fn()} />
       <Toaster />
     </QueryClientProvider>,
   );
+  return qc;
 }
 
 type Scope = ReturnType<typeof within>;
@@ -883,6 +887,32 @@ describe("U2 remediation", () => {
     return d;
   }
 
+  /**
+   * The split on screen can still stop being the one that was sent, though the form is locked while
+   * it saves (MASTER §7.3 R4, Design/DEC-1071): Pedro joins Ana's household, and gets a row.
+   */
+  async function pedroJoins(qc: QueryClient, d: Scope) {
+    api.app.bootstrap.mockResolvedValue(twoMembers);
+    await act(() => qc.invalidateQueries({ queryKey: bootstrapKey }));
+    await parts(d).findByRole("group", { name: "Pedro Prueba" });
+  }
+
+  /** What the split shows: each row with its fields, and what is on. */
+  const splitOnScreen = (d: Scope) => ({
+    share: d.getByRole("switch", { name: "Compartir" }).getAttribute("aria-checked"),
+    rows: parts(d).getAllByRole("group").map((g) => g.getAttribute("aria-label") ?? g.textContent),
+    fields: parts(d).queryAllByRole("textbox").map((f) => (f as HTMLInputElement).value),
+    checked: parts(d).queryAllByRole("checkbox").map((c) => c.getAttribute("aria-checked") ?? (c as HTMLInputElement).checked),
+    names: parts(d).queryAllByRole("combobox").length,
+  });
+
+  /** During a save, these presses change nothing. */
+  function expectLockedTo(d: Scope, press: () => void) {
+    const before = splitOnScreen(d);
+    press();
+    expect(splitOnScreen(d)).toEqual(before);
+  }
+
   async function openShared(extra: Partial<TxDetailDto> = {}): Promise<Scope> {
     api.tx.get.mockResolvedValue({ ...sharedDetail, ...extra });
     renderPage();
@@ -969,16 +999,18 @@ describe("U2 remediation", () => {
     expect(parts(d).queryByText("Completa el monto para repartirlo.")).toBeNull();
   });
 
-  it("F13 a save refusal naming a part whose row is gone shows the form-level split message and moves no focus", async () => {
+  it("F13 a save refusal of a split no longer on screen shows the form-level split message and moves no focus", async () => {
     const answer = deferred<TxDetailDto>();
     api.tx.create.mockReturnValueOnce(answer.promise);
-    renderPage();
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    const qc = renderPage();
     const d = await fixedWithFriend();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" }));
+    expectLockedTo(d, () => fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" })));
+    await pedroJoins(qc, d);
     const focused = document.activeElement;
-    await act(async () => answer.reject(partInvalid(2, "externalZero")));
+    await act(async () => answer.reject(partInvalid(1, "externalZero")));
     expect(await within(await d.findByRole("alert")).findByText(zero)).toBeInTheDocument();
     expect(document.activeElement).toBe(focused);
   });
@@ -1141,48 +1173,54 @@ describe("U2 remediation", () => {
 
   // ---------- tyr-verdict round 2: remediation slices ----------
 
-  it("F42 a part refusal that arrives after Compartir was turned off shows the form-level split message", async () => {
+  it("F42 a part refusal that arrives once the split isn't the one sent shows the form-level split message", async () => {
     const answer = deferred<TxDetailDto>();
     api.tx.create.mockReturnValueOnce(answer.promise);
-    renderPage();
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    const qc = renderPage();
     const d = await fixedWithFriend();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
     const share = d.getByRole("switch", { name: "Compartir" });
     act(() => share.focus());
-    fireEvent.click(share);
-    await act(async () => answer.reject(partInvalid(2, "externalZero")));
+    expectLockedTo(d, () => fireEvent.click(share));
+    await pedroJoins(qc, d);
+    await act(async () => answer.reject(partInvalid(1, "externalZero")));
     expect(await within(await d.findByRole("alert")).findByText(zero)).toBeInTheDocument();
     expect(share).toHaveFocus();
   });
 
-  it("F54 a refusal naming a member unchecked during the save shows form-level, not under the unchecked row", async () => {
+  it("F54 a refusal of a split no longer on screen shows form-level, not under the row it names", async () => {
     const answer = deferred<TxDetailDto>();
     api.tx.create.mockReturnValueOnce(answer.promise);
-    renderPage();
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    const qc = renderPage();
     const d = await sharedExpense();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    const takesPart = person(d, "Pedro Prueba").getByRole("checkbox", { name: /^Participa: / });
+    const takesPart = person(d, "Ana Prueba").getByRole("checkbox", { name: /^Participa: / });
     act(() => takesPart.focus());
-    fireEvent.click(takesPart);
-    await act(async () => answer.reject(partInvalid(1, "invalidAmount")));
+    expectLockedTo(d, () => fireEvent.click(takesPart));
+    await pedroJoins(qc, d);
+    await act(async () => answer.reject(partInvalid(0, "invalidAmount")));
     expect(await within(await d.findByRole("alert")).findByText("Revisa los datos ingresados.")).toBeInTheDocument();
     expect(d.queryByText("Monto no válido")).toBeNull();
     expect(takesPart).toHaveFocus();
   });
 
-  it("F54 a refusal naming two parts, one removed during the save, shows both messages", async () => {
+  it("F54 a refusal naming two parts of a split no longer on screen shows both messages", async () => {
     const answer = deferred<TxDetailDto>();
     api.tx.create.mockReturnValueOnce(answer.promise);
-    renderPage();
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    const qc = renderPage();
     const d = await fixedWithFriend();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" }));
+    expectLockedTo(d, () => fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" })));
+    await pedroJoins(qc, d);
     await act(async () =>
       answer.reject(
-        new ApiError("VALIDATION", "x", { "split.parts.1": "errors.field.invalidAmount", "split.parts.2": "errors.field.externalZero" }),
+        new ApiError("VALIDATION", "x", { "split.parts.0": "errors.field.invalidAmount", "split.parts.1": "errors.field.externalZero" }),
       ),
     );
     const alert = within(await d.findByRole("alert"));
@@ -1256,31 +1294,34 @@ describe("U2 remediation", () => {
 
   // ---------- tyr-verdict round 3 and Q-ui-split-editor-5: remediation slices ----------
 
-  it("F64 a refusal naming a part whose row was removed and re-added during the save shows in the form alert", async () => {
+  it("F64 a refusal naming a friend's part of a split no longer on screen shows in the form alert", async () => {
     const answer = deferred<TxDetailDto>();
     api.tx.create.mockReturnValueOnce(answer.promise);
-    renderPage();
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    const qc = renderPage();
     const d = await fixedWithFriend();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" }));
-    fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
-    const name = parts(d).getByRole("combobox", { name: "Nombre" });
-    fireEvent.change(name, { target: { value: "Tomás Prueba" } });
-    fireEvent.keyDown(name, { key: "Enter" });
-    await act(async () => answer.reject(partInvalid(2, "externalZero")));
+    expectLockedTo(d, () => {
+      fireEvent.click(person(d, "Tomás Prueba").getByRole("button", { name: "Quitar a Tomás Prueba" }));
+      fireEvent.click(parts(d).getByRole("button", { name: "Agregar a alguien" }));
+    });
+    await pedroJoins(qc, d);
+    await act(async () => answer.reject(partInvalid(1, "externalZero")));
     expect(await within(await d.findByRole("alert")).findByText(zero)).toBeInTheDocument();
   });
 
   it("F73 a part reason without copy shows the generic VALIDATION copy in the form alert", async () => {
     const answer = deferred<TxDetailDto>();
     api.tx.create.mockReturnValueOnce(answer.promise);
-    renderPage();
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    const qc = renderPage();
     const d = await fixedWithFriend();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    fireEvent.click(d.getByRole("switch", { name: "Compartir" }));
-    await act(async () => answer.reject(partInvalid(2, "someNewReason")));
+    expectLockedTo(d, () => fireEvent.click(d.getByRole("switch", { name: "Compartir" })));
+    await pedroJoins(qc, d);
+    await act(async () => answer.reject(partInvalid(1, "someNewReason")));
     const alert = within(await d.findByRole("alert"));
     expect(alert.getByText("Revisa los datos ingresados.")).toBeInTheDocument();
     expect(alert.queryByText("Revisa este campo")).toBeNull();
@@ -1289,14 +1330,16 @@ describe("U2 remediation", () => {
   it("F65 the form alert shows each distinct message once", async () => {
     const answer = deferred<TxDetailDto>();
     api.tx.create.mockReturnValueOnce(answer.promise);
-    renderPage();
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    const qc = renderPage();
     const d = await fixedWithFriend();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    fireEvent.click(d.getByRole("switch", { name: "Compartir" }));
+    expectLockedTo(d, () => fireEvent.click(d.getByRole("switch", { name: "Compartir" })));
+    await pedroJoins(qc, d);
     await act(async () =>
       answer.reject(
-        new ApiError("VALIDATION", "x", { "split.parts.1": "errors.field.someNewReason", "split.parts.2": "errors.field.otherNewReason" }),
+        new ApiError("VALIDATION", "x", { "split.parts.0": "errors.field.someNewReason", "split.parts.1": "errors.field.otherNewReason" }),
       ),
     );
     const alert = within(await d.findByRole("alert"));
@@ -1393,12 +1436,14 @@ describe("U2 remediation", () => {
   ])("V2 a part reason (%s) whose copy needs its field reads as the VALIDATION copy in the form alert", async (reason, fieldCopy) => {
     const answer = deferred<TxDetailDto>();
     api.tx.create.mockReturnValueOnce(answer.promise);
-    renderPage();
+    api.app.bootstrap.mockResolvedValue(oneMember);
+    const qc = renderPage();
     const d = await fixedWithFriend();
     fireEvent.click(d.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(api.tx.create).toHaveBeenCalledTimes(1));
-    fireEvent.click(d.getByRole("switch", { name: "Compartir" }));
-    await act(async () => answer.reject(partInvalid(2, reason)));
+    expectLockedTo(d, () => fireEvent.click(d.getByRole("switch", { name: "Compartir" })));
+    await pedroJoins(qc, d);
+    await act(async () => answer.reject(partInvalid(1, reason)));
     const alert = within(await d.findByRole("alert"));
     expect(alert.getByText("Revisa los datos ingresados.")).toBeInTheDocument();
     expect(alert.queryByText(fieldCopy)).toBeNull();

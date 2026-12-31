@@ -316,7 +316,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   `other_asset` and have no edit button (core creates and names them, DEC-201 Q5).
 - **Text that does not fit** *(approved, DEC-247)*: a name (account, description, category,
   member) truncates with "…" and, when truncated, shows its full text in a tooltip (`bg-popover`,
-  border, `shadow-md`, `text-xs`) on hover and on focus of its row's controls. An amount
+  border, `shadow-md`, `text-xs`) on hover and on focus of its row's controls. The tooltip stays at
+  least 8px from the window's edge *(approved, Design/DEC-1071)*. An amount
   (`MoneyDto.display`, "mi parte {monto}") never truncates: the amount column of a list grows to
   its widest rendered amount (never below its base width), taking space from the name columns, or
   the share line wraps under the amount. In the sidebar, the edit button takes no width until its
@@ -1019,8 +1020,7 @@ One style for every dialog, the backup dialogs included *(approved, Design/DEC-1
   chart's band centre: (index + 0.5) ÷ count). So it always covers its point and never leaves the
   plot: left-aligned on the first point, centred in the middle, right-aligned on the last. Never
   `-translate-x-1/2` centring, which overflows at the edges. p is a layout fraction, not a money
-  value (§8's coordinates rule is untouched). It stays at least 8px from the window's edge
-  *(approved, Design/DEC-1071)*.
+  value (§8's coordinates rule is untouched).
 - **No dual axes.** Two measures of different scale are two charts.
 
 ### 8.1 Chart palette

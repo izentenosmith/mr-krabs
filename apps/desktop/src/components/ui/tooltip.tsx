@@ -26,7 +26,7 @@ function TooltipContent({ className, sideOffset = 4, ...props }: React.Component
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}
-        collisionPadding={8} // MASTER §8
+        collisionPadding={8} // MASTER §5.1
         className={cn(
           "bg-popover text-popover-foreground z-60 w-max max-w-xs rounded-md border px-2 py-1 text-xs shadow-md",
           className,
