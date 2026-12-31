@@ -181,7 +181,7 @@ describe("Reintentar leaves focus on the page's title (7)", () => {
     const own = ["settle-up/SettleUpPage.tsx", "rules/ApplyRuleDialog.tsx"];
     const silent = readdirSync(root, { recursive: true, encoding: "utf8" })
       .filter((f) => f.endsWith(".tsx") && !f.includes(".test.") && !f.startsWith("import/") && !own.includes(f))
-      .filter((f) => (readFileSync(join(root, f), "utf8").match(/<LoadError\b[^]*?\/>/g) ?? []).some((use) => !/focusTitle|retryRef/.test(use)));
+      .filter((f) => (readFileSync(join(root, f), "utf8").match(/<LoadError\b[^]*?\/>|<SectionCard\b[^>]*>/g) ?? []).some((use) => !/focusTitle|retryRef/.test(use)));
     expect(silent).toEqual([]);
   });
 });
