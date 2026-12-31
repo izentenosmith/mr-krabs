@@ -191,6 +191,7 @@ fn key06_a_file_that_cannot_be_deleted_is_tried_again_until_it_is_gone() {
 
 #[test]
 fn key08_a_key_that_cannot_be_kept_out_of_backups_is_not_saved() {
+    logged();
     let air = Air::new();
     let dir = folder("key08", "Mac Primero");
     let refuses = |_: &std::path::Path| Err(io::ErrorKind::StorageFull.into());
@@ -203,6 +204,7 @@ fn key08_a_key_that_cannot_be_kept_out_of_backups_is_not_saved() {
         assert!(!mac.key_file().exists());
         is_silent(&air);
     }
+    assert!(logged().contains("keeping it out of the backups: "));
 }
 
 /// A backup gives back the database and not the key's file, which it never had.

@@ -249,6 +249,45 @@ fn key08_a_file_that_goes_with_the_backups_is_not_marked() {
     assert_eq!(file.read().unwrap(), Some(sealed(1, 40)));
 }
 
+/// For the log: the kind alone, such as a full disk, doesn't tell what was being done.
+#[test]
+fn key_an_error_of_the_file_says_at_which_step_and_no_path() {
+    let data = Data::new("key-steps");
+    let refuses = |_: &Path| Err(ErrorKind::StorageFull.into());
+    let refusing = data.file().excluding_with(refuses);
+    let one = sealed(1, 40);
+    let mut errors = vec![refusing.replace(&one).unwrap_err()];
+    // A file where the folder goes.
+    fs::remove_dir_all(data.folder()).unwrap();
+    fs::write(data.folder(), "").unwrap();
+    errors.push(data.file().replace(&one).unwrap_err());
+    fs::remove_file(data.folder()).unwrap();
+    // A folder in the place of the new file, and then of the file.
+    fs::create_dir_all(data.new_path().join("full")).unwrap();
+    errors.push(data.file().replace(&one).unwrap_err());
+    fs::remove_dir_all(data.new_path()).unwrap();
+    fs::create_dir_all(data.path().join("full")).unwrap();
+    errors.push(data.file().replace(&one).unwrap_err());
+    errors.push(data.file().read().unwrap_err());
+    errors.push(data.file().delete().unwrap_err());
+    let steps = [
+        "keeping it out of the backups",
+        "making its folder",
+        "writing it",
+        "putting it in its place",
+        "reading it",
+        "deleting it",
+    ];
+    assert_eq!(errors.len(), steps.len());
+    let whole = format!("keeping it out of the backups: {}", ErrorKind::StorageFull);
+    assert_eq!(errors[0].to_string(), whole);
+    for (error, step) in errors.iter().zip(steps) {
+        let said = error.to_string();
+        assert!(said.starts_with(&format!("{step}: ")), "{said}");
+        assert!(!said.contains("key-steps"), "{said}");
+    }
+}
+
 /// The fake does what the tests, here and in S1, trust it to do.
 #[test]
 fn key_a_fake_chip_fails_in_each_way_and_never_takes_longer_than_its_limit() {
