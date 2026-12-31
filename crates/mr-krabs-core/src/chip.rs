@@ -1,5 +1,5 @@
-//! Who seals a secret so that only this Mac opens it: its security chip (REQ-804, ADR-0023). The
-//! chip's own way in is the shell's, as only macOS has one.
+//! Who seals a secret so that only this Mac opens it: its security chip (REQ-804). The chip's own
+//! way in is the shell's, as only macOS has one.
 
 use std::fmt;
 use std::time::Duration;
