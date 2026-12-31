@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import { type Mutation, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { api, ApiError, type ImportWorkbookDto, type ImportWorkbookUpdateInput } from "@mr-krabs/api-client";
@@ -7,7 +7,7 @@ import { api, ApiError, type ImportWorkbookDto, type ImportWorkbookUpdateInput }
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-import { importsQuery, keepBatch, workbookQuery } from "../queries";
+import { bookChangesKey, importsQuery, keepBatch, workbookQuery } from "../queries";
 import { forgetRows } from "../review/queries";
 import { useIsGone } from "../review/useIsGone";
 import { type BookChange, controlOf, controlOfChange, controlsOf, inputOf, type LabelField, withChanges } from "./labels";
@@ -40,7 +40,7 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
     isHere.current = true;
     return () => void (isHere.current = false);
   }, []);
-  const mutationKey = ["import_workbook_update", batchId];
+  const mutationKey = bookChangesKey(batchId);
   /** Not the page's own: they go on after it closes, and are there when the user comes back. */
   const steps = useMutationState({ filters: { mutationKey, status: "pending" }, select: (m) => m.state.variables as Step });
   const [refusals, setRefusals] = useState<readonly Refusal[]>([]);
@@ -97,11 +97,18 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
 
   /**
    * Once every change made so far has its answer: the workbook as it is then, or `null` when one wasn't saved and nothing
-   * saved after it took its place. Nothing is added meanwhile: the page is locked, or behind a dialog.
+   * saved after it took its place. The page is locked meanwhile, but a category created from one the user left may still
+   * arrive: its change is waited for too.
    */
   const settled = async (): Promise<ImportWorkbookDto | null> => {
-    const made = qc.getMutationCache().findAll({ mutationKey, status: "pending" });
-    if (made.length > 0) await mutateAsync(WAIT);
+    const made: Mutation[] = [];
+    for (;;) {
+      // Another wait isn't waited for: two would wait for each other.
+      const pending = qc.getMutationCache().findAll({ mutationKey, status: "pending", predicate: (m) => m.state.variables !== WAIT });
+      if (pending.length === 0) break;
+      made.push(...pending);
+      await mutateAsync(WAIT);
+    }
     /** The controls whose last change was refused. */
     const left = new Set<string>();
     for (const { state } of made) {
