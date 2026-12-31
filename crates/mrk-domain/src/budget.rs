@@ -3,7 +3,7 @@
 //! deletes it. `budget_copy_month` fills the empty slots of a month from another, never
 //! overwriting. This module decides what to write; `mrk-store` writes it.
 
-use mrk_money::{Currency, Money, MoneyError, parse_es_cl};
+use mrk_money::{Currency, Money, MoneyError, parse_new_amount};
 
 use crate::category::BudgetLineRow;
 use crate::report::period::Month;
@@ -26,12 +26,12 @@ pub fn validate_period(period: &str) -> Result<(), BudgetError> {
 }
 
 /// The amount typed for a budget line: `None` when it is empty or zero (the line is deleted),
-/// else a positive amount in `currency`. Parsed only by `parse_es_cl`, never rounded.
+/// else a positive amount in `currency`. Parsed only by `parse_new_amount`, never rounded.
 pub fn parse_budget_amount(text: &str, currency: Currency) -> Result<Option<Money>, BudgetError> {
     if text.trim().is_empty() {
         return Ok(None);
     }
-    let minor = parse_es_cl(text, currency).map_err(BudgetError::InvalidAmount)?;
+    let minor = parse_new_amount(text, currency).map_err(BudgetError::InvalidAmount)?;
     match minor {
         m if m < 0 => Err(BudgetError::Negative),
         0 => Ok(None),
@@ -144,6 +144,10 @@ mod tests {
             Ok(Some(money(150_000)))
         );
         assert_eq!(parse_budget_amount("-1", clp()), Err(BudgetError::Negative));
+        assert_eq!(
+            parse_budget_amount("1.000.000.000.000.001", clp()),
+            Err(BudgetError::InvalidAmount(MoneyError::OverLimit))
+        );
         assert!(matches!(
             parse_budget_amount("abc", clp()),
             Err(BudgetError::InvalidAmount(_))

@@ -185,6 +185,7 @@ impl App {
                 ));
             }
         };
+        self.ensure_open_to_me([account.id.as_str()])?;
         Ok(Some(AccountRow {
             usual_split_json: split_json(split)?,
             ..account.clone()

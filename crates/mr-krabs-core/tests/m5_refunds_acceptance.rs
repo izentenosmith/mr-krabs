@@ -1162,7 +1162,8 @@ fn ac16_a_refund_needs_an_amount_above_zero_that_fits() {
         ("0", "errors.field.invalidAmount"),
         ("-1", "errors.field.invalidAmount"),
         ("doce lucas", "errors.field.invalidAmount"),
-        ("9.223.372.036.854.775.807", "errors.field.outOfRange"),
+        // DEC-771.
+        ("1.000.000.000.000.001", "errors.field.invalidAmount"),
     ] {
         let e = env.err("tx_create", json!({ "input": refund(&checking, amount) }));
         assert_eq!(e.code, ErrorCode::Validation, "create {amount}: {e}");
@@ -1178,6 +1179,16 @@ fn ac16_a_refund_needs_an_amount_above_zero_that_fits() {
         Some("errors.field.invalidAmount")
     );
     assert_eq!(env.state(), before);
+    // One from before the limit leaves no room in the balance.
+    env.exec(&format!(
+        "UPDATE posting SET amount_minor = sign(amount_minor) * {} WHERE entry_id = '{id}'",
+        i64::MAX
+    ));
+    let e = env.err("tx_create", json!({ "input": refund(&checking, "1") }));
+    assert_eq!(
+        reason(&e, "amount").as_deref(),
+        Some("errors.field.outOfRange")
+    );
 }
 
 /// AC17: account by account, a refund is refused as an expense is.
