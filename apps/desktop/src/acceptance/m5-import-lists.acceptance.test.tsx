@@ -6,7 +6,7 @@ import { ApiError } from "@mr-krabs/api-client";
 
 import i18n from "@/i18n";
 
-import { api, batch, committed, db, deferred, profile, remembered, resetImports, OWN_COPY, undone } from "./m5-import-fixtures";
+import { api, batch, committed, db, deferred, profile, remembered, report, resetImports, OWN_COPY, step, undone } from "./m5-import-fixtures";
 import {
   button, card, choose, dialogGone, expectLocked, focused, menuItem, openImport, press, rowOf, title,
 } from "./m5-import-screen";
@@ -93,6 +93,18 @@ describe("C14: Descartar…", () => {
     await focused(() => screen.getByRole("button", { name: "Continuar con uno.csv" }));
     await discard("uno.csv");
     await focused(() => screen.getByRole("button", { name: "Elegir archivo" }));
+  });
+
+  it("waits in its dialog while another import runs, and says why", async () => {
+    db.batches = [batch("b-1", "uno.csv")];
+    await openImport();
+    await choose("uno.csv", "Descartar…");
+    const ask = await inDialog("¿Descartar esta revisión?");
+    await act(async () => report(step({ step: "matching" })));
+    await expectLocked("Descartar", "Buscando duplicados…");
+    fireEvent.click(ask.getByRole("button", { name: "Descartar" }));
+    await act(async () => {});
+    expect(api.import.discard).not.toHaveBeenCalled();
   });
 
   it("one already gone says so and leaves the list", async () => {

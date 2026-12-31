@@ -45,7 +45,7 @@ pub use import_review::{
     ImportBatchRow, ImportCandidateRow, ImportNameRow, ImportOutcome, ImportRowRow,
     ImportRowShareRow,
 };
-pub use import_undo::{EntryStampRow, ImportPayment, LaterJoinRow};
+pub use import_undo::{EntryStampRow, ImportPayment, LaterJoinRow, OpeningChangeRow};
 pub use import_workbook::{ImportLabelRow, ImportMonthRow};
 pub use installments::{CardLegRow, InstallmentPlanRow, InstallmentRow};
 pub use recurring::{RecurringRuleRow, RuleShareRow, TemplateLegRow};

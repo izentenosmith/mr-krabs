@@ -45,7 +45,7 @@ pub use entry::{
 };
 pub use fx_exchange::{FxExchange, fx_exchange_legs};
 pub use ledger::{DomainError, EntryKind, Leg, Posting, classify, validate_balanced};
-pub use opening::{OpeningBalance, opening_after};
+pub use opening::{OpeningBalance, OpeningMove, opening_after, opening_without};
 pub use report::{
     AccountKind, BudgetMatrix, BudgetMode, CalendarRow, CashFlow, CashFlowLine, CashFlowMonth,
     CategoryTree, Cell, Excluded, MatrixMonth, MatrixRow, MatrixTotal, MonthCalendar, NetWorth,
