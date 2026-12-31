@@ -38,6 +38,7 @@ export const IDENTICAL_ALLOWED: Readonly<Record<string, string>> = {
   "tx.split.percentSign": TEMPLATE,
   "tx.member.joined": TEMPLATE,
   "budget.col.total": SAME_WORD,
+  "import.workbook.rows.withPart": TEMPLATE,
   "recurring.nameAndKind": TEMPLATE,
   "recurring.accountCategory": TEMPLATE,
   "recurring.transferAccounts": TEMPLATE,

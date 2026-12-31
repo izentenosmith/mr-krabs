@@ -34,7 +34,7 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 | M2 Categories, budgets, plan-vs-real | ✅ Done |
 | M3 Household features | ✅ Done |
 | M4 Credit cards and recurring | ✅ Done |
-| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; a bank month and a card's statement are proved end to end over HTTP; the workbook is read and prepared by the commands, and recording it and its screens are to come |
+| M5 Import I | In progress: bank files are read, reviewed, recorded and undone by the commands, and the app does it in Importar and its review page; a bank month and a card's statement are proved end to end over HTTP; the household's workbook is read, prepared and reviewed in the app, and the commands also record and undo it; the app's screens for that are not finished |
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
@@ -158,9 +158,10 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
   - K1, staging and the review, answers `import_stage`, `import_list`, `import_get`, `import_account_set`, `import_rows`, `import_rows_update`, `import_rows_share`, `import_unknown_categories`, `import_category_resolve` and `import_discard`.
   - P2, the reader of four PDF layouts (REQ-521), answers through the same commands as P1 and K1. The review keeps the file's sums (`checks`); the review page shows them.
   - K2, Commit and undo, answers `import_commit`, `import_undo_preview` and `import_undo`. Undoing opening balances comes with W1.
-  - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Then its commands: the headings, preparing the review and its page. Recording and undoing it come next.
-  - J1, the journeys, in three PRs. The first: JRN-500, a bank month with its transfer in two files, and JRN-502, a card's statement with cuotas and payments, each recorded and undone over HTTP with sums worked out by hand (`apps/devserver/src/journey_m5.rs`); and a test of a bank file's times that counts only in a release build (`journey_m5_times.rs`, REQ-519). Then the desktop's commands off the window's thread, and JRN-501 with the workbook's times once W1 can record it.
-  - Not started: U4. Only `import_commit` of a workbook's review still answers `NOT_IMPLEMENTED`.
+  - W1 in three PRs: the workbook's reader first, in `mrk-import`; it lists the headings and reads the rows only once each has the user's answer (DEC-576 to DEC-580). Then its commands: the headings, preparing the review and its page, and last recording and undoing it, which give each account's opening balance back what they move (DEC-509, DEC-510) ✅
+  - U4 in two PRs: the workbook's dialog, its page and its review first. The review's button and the list's "Deshacer" already call W1's commands; what the app says of recording and undoing a workbook, and four small fixes of the review, come next.
+  - J1, the journeys, in three PRs. The first: JRN-500, a bank month with its transfer in two files, and JRN-502, a card's statement with cuotas and payments, each recorded and undone over HTTP with sums worked out by hand (`apps/devserver/src/journey_m5.rs`); and a test of a bank file's times that counts only in a release build (`journey_m5_times.rs`, REQ-519). Then the desktop's commands off the window's thread, and JRN-501 with the workbook's times.
+  - No M5 command answers `NOT_IMPLEMENTED`.
 
 ### Reconciliation (after M5, not scheduled)
 - FR-AC-06: mark a statement balance at a date as reconciled, flag differences, and lock its transactions until they are unlocked. Taken out of M5 by DEC-503; M5's review only compares the file's closing balance with the app's. An import with a reconciled transaction cannot be undone (DEC-502).
@@ -200,6 +201,11 @@ Makes the docs, the [design system](../design-system/mr-krabs/MASTER.md) and the
   - Accessibility: headings, focus and announcements of the frame and shared pieces (#167); forms, lists and grids for screen readers and the keyboard (#168). ✅
   - Two faults found on the way: an archived "Por cobrar" comes back when its reimbursement is deleted (#135), and the app reads everything again when the day changes (#160). ✅
 - Next: the fixes from the final check of 2026-12-30; the same check for Importar, once M5's pages are in; and the owner's checks, with VoiceOver and in the Mac app.
+- Approved by the owner on 2026-12-31 and not built, in this order (each is marked *not built* in the design system):
+  1. One date rule, Calendario opening on today, and one category picker; one minus sign, which also needs Rust to write and accept it.
+  2. Shared section card, select, loading line and empty block; tokens for the dialog overlay and two text sizes, with lint.
+  3. The menu in three groups, account groups that fold, and no Estado column in Transacciones.
+  4. Resumen's main figure with the change from last month, and "Presupuesto del mes". Both need Rust first.
 
 ## After v1
 Wanted, but not in v1 (Design/DEC-1013):
@@ -208,6 +214,8 @@ Wanted, but not in v1 (Design/DEC-1013):
 - Spending by payee (FR-RP-09).
 - Adding currencies to the built-in ones (FR-CU-06).
 - Larger text in the app, at 125% and 150%, with layouts that fit it (Design/DEC-1059).
+- Search in Transacciones, with ⌘F. Its [design is proposed](../design-system/mr-krabs/proposals/transactions-search.md); it needs a requirement and a milestone first.
+- Command palette (⌘K).
 
 ## Later, not scheduled
 "Should" and "could" requirements that no milestone has:

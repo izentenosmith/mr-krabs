@@ -12,8 +12,10 @@ use crate::api::{
     ImportSides, ImportTarget, UnknownCategoryDto,
 };
 use crate::import_edit::{OpenReview, refused};
+use crate::import_places::key_of;
 use crate::import_prepare::side_of;
 use crate::import_review_read::show_all;
+use crate::import_workbook::{is_remembered, is_shared};
 use crate::seed::seed_id;
 use crate::support::{from_wire, wire};
 use crate::{ApiError, App};
@@ -70,6 +72,55 @@ impl App {
     fn format_of(&self, review: &OpenReview) -> Result<Option<ImportProfileRow>, ApiError> {
         let mut profiles = self.store.import_profiles()?.into_iter();
         Ok(profiles.find(|p| Some(&p.id) == review.batch.profile_id.as_ref()))
+    }
+
+    /// Gives the workbook's format what each label means, for next year's file, and answers which
+    /// format it is: the first workbook makes it. What a label meant stays when this one says
+    /// nothing that can be kept.
+    pub(crate) fn remember_labels(
+        &self,
+        w: &Write<'_>,
+        review: &OpenReview,
+    ) -> Result<String, ApiError> {
+        let profile = match self.workbook_profile()? {
+            Some(profile) => profile,
+            None => {
+                let profile = self.new_workbook_profile(&review.default_account)?;
+                w.insert_import_profile(&profile)?;
+                profile
+            }
+        };
+        let categories = self.categories()?;
+        let hidden = self.labels_out_of_sight(&review.rows)?;
+        for label in self.store.import_labels(&review.batch.id)? {
+            let account = label
+                .account_id
+                .as_ref()
+                .or(review.batch.account_id.as_ref());
+            let account = account.and_then(|id| review.accounts.get(id));
+            let is_shared = is_shared(account) && !hidden.contains(&key_of(&label));
+            let is_kept = is_remembered(&label, &profile.scope, is_shared)?;
+            let category = label
+                .category_id
+                .filter(|id| categories.refusal(id).is_none());
+            let Some(category) = category.filter(|_| is_kept) else {
+                continue;
+            };
+            let side = wire(ImportSides::Both);
+            let row = ImportMappingRow {
+                id: label_id(&profile.id, &label.sheet_part, &label.name_key),
+                profile_id: profile.id.clone(),
+                source_name: label.name,
+                applies_to: side,
+                sheet_part: Some(label.sheet_part),
+                category_id: Some(category),
+                account_id: None,
+                scope: profile.scope.clone(),
+                deleted: false,
+            };
+            w.remember_import_name(&row, &label.name_key)?;
+        }
+        Ok(profile.id)
     }
 
     /// Gives the format the names that the review resolved, each in the place of what it
@@ -229,6 +280,11 @@ fn remembers(profile: &ImportProfileRow, review: &OpenReview) -> bool {
 /// The same on every Mac (ADR-0008), so that a name remembered on two of them is one.
 fn name_id(profile_id: &str, key: &str, applies_to: &str) -> String {
     seed_id(&format!("import_name.{profile_id}.{applies_to}.{key}"))
+}
+
+/// The same for a workbook's label, whose part of the sheet tells it apart (DEC-511, X-573).
+fn label_id(profile_id: &str, part: &str, key: &str) -> String {
+    seed_id(&format!("import_label.{profile_id}.{part}.{key}"))
 }
 
 /// What the name means once `sides` takes the new category. `both` never lives beside the others.

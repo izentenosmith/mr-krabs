@@ -213,7 +213,7 @@ export function UnknownPanel({
                         placeholder={t("import.review.unknown.choose")}
                         searchPlaceholder={t("rules.form.searchCategory")}
                         emptyText={t("rules.form.noResults")}
-                        className="h-8 aria-disabled:pointer-events-none aria-disabled:opacity-50"
+                        className="h-8"
                       />
                     </div>
                     <LockedButton

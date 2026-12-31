@@ -5,6 +5,7 @@ import { ColumnsPage } from "@/features/import/ColumnsPage";
 import { ImportPage } from "@/features/import/ImportPage";
 import { FILTERS } from "@/features/import/review/queries";
 import { ReviewPage } from "@/features/import/ReviewPage";
+import { WorkbookPage } from "@/features/import/workbook/WorkbookPage";
 import { gridPage } from "@/routes/grid-page";
 import { appLayoutRoute } from "@/routes/tree";
 
@@ -33,3 +34,9 @@ export const importReviewRoute = createRoute({
   staticData: gridPage,
   component: ReviewRoutePage,
 });
+
+function WorkbookRoutePage() {
+  const { batchId } = importWorkbookRoute.useParams();
+  return <WorkbookPage key={batchId} batchId={batchId} />;
+}
+export const importWorkbookRoute = createRoute({ getParentRoute, path: "/import/$batchId/workbook", component: WorkbookRoutePage });

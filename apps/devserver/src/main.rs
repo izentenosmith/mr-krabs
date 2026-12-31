@@ -212,11 +212,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(_) => SYNC_PORT,
     };
 
-    let app = Arc::new(Mutex::new(App::open(&db_path)?));
+    // As text: `main` prints its error's `Debug`.
+    let app = App::open_alone(&db_path).map_err(|e| e.to_string())?;
+    let app = Arc::new(Mutex::new(app));
     let sync = sync_service(app.clone(), computer_name, sync_port);
-    tracing::info!(db = %db_path.display(), %bind, "mr krabs devserver ready");
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
+    // The port it got: with port 0 the system picks a free one.
+    let bind = listener.local_addr()?;
+    tracing::info!(db = %db_path.display(), %bind, "mr krabs devserver ready");
+
     axum::serve(listener, router_with(&app, sync.clone()))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
