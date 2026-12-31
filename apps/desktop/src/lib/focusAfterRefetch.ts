@@ -6,8 +6,8 @@ import { useCallback, useEffect, useRef } from "react";
  *   menu item is gone once its menu closes); `closed()` when it closes, for any
  *   reason, gives focus back to that opener once the dialog is gone (R11 b) — explicitly, as
  *   Radix's own return focus does not land when the whole dialog unmounts (as CategoriesPage
- *   does, F15/F21); if its row is gone by then, `gone` says which it was: the row that was below
- *   it, else the one above, else `fallback`;
+ *   does, F15/F21); if that is gone by then, `gone` says which row it was: the row itself when it
+ *   is on screen again, else the one that was below it, else the one above, else `fallback`;
  * - `arm(target, fallback)` after a successful save or delete: once the refetched list is on
  *   screen, focus moves from the opener to the target row (by id), else the row that was
  *   below it, else the one above, else `fallback` (R11 a, c–d).
@@ -64,7 +64,6 @@ export function useFocusAfterRefetch(
     if (!p || updatedAt === p.from) return;
     pending.current = null;
     if (userMoved(p.opener)) return;
-    if (p.target !== undefined && focusId(p.target)) return;
     if (p.target === undefined || !focusNear(p.order, p.target, ids, focusId)) p.fallback();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when a fetch lands
   }, [updatedAt]);
@@ -72,8 +71,9 @@ export function useFocusAfterRefetch(
   return { opened, arm, closed, onCloseAutoFocus };
 }
 
-/** Focuses the row that was below `target`, else the one above, and says whether it could. */
+/** Focuses `target`, else the row that was below it, else the one above, and says whether it could. */
 function focusNear(order: readonly string[], target: string, ids: readonly string[], focusId: (id: string) => boolean) {
+  if (focusId(target)) return true;
   const at = order.indexOf(target);
   if (at < 0) return false;
   const live = new Set(ids);

@@ -145,6 +145,44 @@ describe("C64: closing a dialog whose row is gone", () => {
     }
   });
 
+  it("a row shown again meanwhile is its own, not its neighbour's", async () => {
+    db.profiles = [profile("p-1", "Banco Prueba"), profile("p-2", "Banco Segundo")];
+    await openImport();
+    await choose("Banco Prueba", EDIT);
+    const d = await dialog("Cambiar formato");
+    await act(async () => report(step({ step: "reading" })));
+    await waitFor(() => expect(screen.queryByText("Banco Prueba")).not.toBeInTheDocument());
+    await act(async () => report(null));
+    await rowOf("Banco Prueba");
+    click(d, "Cancelar");
+    await dialogGone();
+    await focused(() => screen.getByRole("button", { name: "Más acciones para Banco Prueba" }));
+  });
+
+  it("saved or discarded too late, goes to the next one", async () => {
+    db.profiles = [profile("p-1", "Banco Prueba"), profile("p-2", "Banco Segundo")];
+    db.batches = [batch("b-1", "uno.csv"), batch("b-2", "dos.csv")];
+    const { qc } = await openImport();
+    await choose("Banco Prueba", EDIT);
+    let d = await dialog("Cambiar formato");
+    db.profiles = db.profiles.slice(1);
+    await act(() => qc.invalidateQueries());
+    fireEvent.change(d.getByRole("textbox"), { target: { value: "Otro nombre" } });
+    api.importProfile.save.mockRejectedValueOnce(reject("NOT_FOUND"));
+    click(d, "Guardar");
+    await dialogGone();
+    await focused(() => screen.getByRole("button", { name: "Más acciones para Banco Segundo" }));
+
+    await choose("uno.csv", "Descartar…");
+    d = await dialog("¿Descartar esta revisión?");
+    db.batches = db.batches.slice(1);
+    await act(() => qc.invalidateQueries());
+    api.import.discard.mockRejectedValueOnce(reject("NOT_FOUND"));
+    click(d, "Descartar");
+    await dialogGone();
+    await focused(() => screen.getByRole("button", { name: "Continuar con dos.csv" }));
+  });
+
   it("of a remembered category, goes to the one before", async () => {
     db.profiles = [profile("p-1", "Banco Prueba")];
     db.mappings = [remembered("m-1", "Farmacias", "p-1"), remembered("m-2", "Tiendas", "p-1")];
