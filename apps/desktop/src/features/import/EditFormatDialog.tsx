@@ -72,7 +72,7 @@ export function EditFormatDialog({
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={(e) => e.preventDefault()}>
+      <DialogContent saving={busy} showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>{t("import.formats.editTitle")}</DialogTitle>
         </DialogHeader>

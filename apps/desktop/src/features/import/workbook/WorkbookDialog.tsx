@@ -7,6 +7,7 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { controlClass, Field } from "@/components/form/Field";
 import { LockedButton } from "@/components/LockedButton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useSavingLock } from "@/components/ui/useSavingLock";
 import { useRuleData } from "@/features/rules/queries";
 import { useSettings } from "@/features/settings/useSettings";
 import { fieldMessage } from "@/lib/api-errors";
@@ -258,6 +259,16 @@ function YearField({ form, errors, isReading, set }: Pick<StartProps, "form" | "
   );
 }
 
+/** The fields alone, while it reads: "Cancelar" cancels the reading, and `DialogContent`'s `saving` would stop it too. */
+function StartFields({ isReading, children }: { isReading: boolean; children: ReactNode }) {
+  const { ref, handlers } = useSavingLock<HTMLDivElement>(isReading);
+  return (
+    <div ref={ref} {...handlers} className="contents">
+      {children}
+    </div>
+  );
+}
+
 const yearIn = (scope: RefObject<HTMLElement | null>) => scope.current?.querySelector<HTMLElement>("[data-year]");
 
 function StartStep({ yearError, onErrors, onSubmit, ...props }: StartProps & { yearError?: string; onErrors: (errors: Errors) => void }) {
@@ -284,16 +295,18 @@ function StartStep({ yearError, onErrors, onSubmit, ...props }: StartProps & { y
         else onSubmit();
       }}
     >
-      <YearField {...props} />
-      <div className="flex flex-col gap-1.5">
-        <AccountField
-          accounts={base.data ? accounts : { ...accounts, query: base, hasNone: true }}
-          noneId={noneId}
-          label={t("import.workbook.account")}
-          error={errors.account}
-          onChange={(accountId) => set({ accountId })}
-        />
-      </div>
+      <StartFields isReading={props.isReading}>
+        <YearField {...props} />
+        <div className="flex flex-col gap-1.5">
+          <AccountField
+            accounts={base.data ? accounts : { ...accounts, query: base, hasNone: true }}
+            noneId={noneId}
+            label={t("import.workbook.account")}
+            error={errors.account}
+            onChange={(accountId) => set({ accountId })}
+          />
+        </div>
+      </StartFields>
       {errors.form && <ErrorAlert>{errors.form}</ErrorAlert>}
       {actions(
         <LockedButton ref={submit} type="submit" {...lock} locked={isLocked} aria-describedby={accounts.hasNone ? noneId : lock["aria-describedby"]}>

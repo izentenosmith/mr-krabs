@@ -60,6 +60,7 @@ export function RowDialog({ onCloseAutoFocus, ...props }: RowDialogProps) {
   return (
     <Dialog open onOpenChange={(open) => open || saving || props.onCancel()}>
       <DialogContent
+        saving={saving !== null}
         showCloseButton={false}
         className="sm:max-w-xl"
         onOpenAutoFocus={(e) => e.preventDefault()}
