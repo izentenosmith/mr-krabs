@@ -5,7 +5,7 @@
 use mr_krabs_core::ErrorCode;
 use mrk_money::MAX_AMOUNT_MINOR;
 use mrk_sync::wire::Payload;
-use mrk_sync::{Hlc, MAX_BATCH_ROWS, SyncEngine, SyncError};
+use mrk_sync::{Hlc, MAX_BATCH_BYTES, MAX_BATCH_ROWS, SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -3124,7 +3124,8 @@ fn a_link_in_the_bytes_doesnt_tell_whether_a_card_has_a_hidden_one() {
     }
 }
 
-/// F111. A card that stays one, with a link that no card may have.
+/// F111. A card that stays one, with a link that no card may have. One to itself is refused, and one
+/// to nowhere is left out (F136).
 #[test]
 fn a_link_to_nowhere_doesnt_tell_whether_a_card_has_a_hidden_one() {
     let (a, mut b) = home("f111");
@@ -3133,14 +3134,19 @@ fn a_link_to_nowhere_doesnt_tell_whether_a_card_has_a_hidden_one() {
     let nowhere = "0190d000-0000-7000-8000-00000000dead".to_owned();
     for (n, link) in [Value::Null, json!(secret)].into_iter().enumerate() {
         let card = json!({ "kind": "credit_card", "scope": "household", "ownerMemberId": null,
-            "linkedAccountId": link });
+            "linkedAccountId": &link });
         let card = account_of(&a, &a.me(), &format!("Tarjeta {n}"), "shared_full", card);
         exchange(&a, &b);
         b.tick();
         change(&b, &card, json!({ "name": format!("Visa {n}") })).unwrap();
         // Also one without its stamp, which would never be saved.
-        let links = [(&card, true), (&nowhere, true), (&card, false)];
-        for (i, (to, is_stamped)) in links.into_iter().enumerate() {
+        let itself = Err(SyncError::Malformed);
+        let links = [
+            (&card, true, &itself),
+            (&nowhere, true, &Ok(1)),
+            (&card, false, &itself),
+        ];
+        for (i, (to, is_stamped, expected)) in links.into_iter().enumerate() {
             let mac = a.twin(&format!("f111-{n}-{i}"));
             let before = mac.everything();
             let answer = craft(&b, &mac, |batch, late| {
@@ -3150,8 +3156,11 @@ fn a_link_to_nowhere_doesnt_tell_whether_a_card_has_a_hidden_one() {
                 };
                 row(batch, &card)["fields"]["linked_account_id"] = link;
             });
-            assert_eq!(answer, Err(SyncError::Malformed), "{n} {i}");
-            assert_eq!(mac.everything(), before);
+            assert_eq!(answer, *expected, "{n} {i}");
+            assert_eq!(link_of(&mac, &card), link, "{n} {i}");
+            if expected.is_err() {
+                assert_eq!(mac.everything(), before);
+            }
         }
         exchange(&a, &b);
     }
@@ -3398,4 +3407,324 @@ fn what_is_not_sent_yet_an_expense_moved_while_its_account_was_private() {
     exchange(&a, &b);
     assert_eq!(balance(&a, &open), "0");
     assert_eq!(balance(&b, &open), "-20000");
+}
+
+// ── What no honest app sends ──
+
+/// X-767, F135. Each change adds up and reads well, so nothing else would stop it.
+#[test]
+fn a_change_of_a_field_that_no_command_changes_is_malformed() {
+    let (a, b) = home("x767");
+    let open = b.account("De Beto", "shared_full");
+    let halves = split_expense(&b, &open, "9000", &b.halves());
+    let with_friend = split_expense(&b, &open, "8000", &b.with_a_friend());
+    b.budget("2026-11", &food(), "household", "50000");
+    let rate = b.rate("2026-11-05", "950,12");
+    plant_friend(&b, FRIEND);
+    exchange(&a, &b);
+    let line = b.text("SELECT id FROM budget_line");
+    let share = |entry: &str, of: &str| {
+        b.text(&format!(
+            "SELECT id FROM entry_share WHERE entry_id = '{entry}' AND {of}"
+        ))
+    };
+    let (ana, beto) = (a.me(), b.me());
+    let hers = share(&halves, &format!("member_id = '{ana}'"));
+    let his = share(&halves, &format!("member_id = '{beto}'"));
+    let beside_a_friend = share(&with_friend, "member_id IS NOT NULL");
+    let friends = share(&with_friend, "participant_id IS NOT NULL");
+    let set = |table: &'static str, id: &str, set: &str| {
+        let sql = format!("UPDATE {table} SET {set} WHERE id = '{id}'");
+        (table, id.to_owned(), sql)
+    };
+    let cases = [
+        (
+            "share-member",
+            vec![set(
+                "entry_share",
+                &beside_a_friend,
+                &format!("member_id = '{ana}'"),
+            )],
+        ),
+        (
+            "share-friend",
+            vec![set(
+                "entry_share",
+                &friends,
+                &format!("participant_id = '{FRIEND}'"),
+            )],
+        ),
+        (
+            "share-amount",
+            vec![
+                set("entry_share", &hers, "amount_minor = amount_minor + 100"),
+                set("entry_share", &his, "amount_minor = amount_minor - 100"),
+            ],
+        ),
+        (
+            "share-currency",
+            vec![
+                set("entry_share", &hers, "currency_code = 'USD'"),
+                set("entry_share", &his, "currency_code = 'USD'"),
+            ],
+        ),
+        (
+            "budget-month",
+            vec![set("budget_line", &line, "period = '2026-12'")],
+        ),
+        (
+            "budget-currency",
+            vec![set("budget_line", &line, "currency_code = 'USD'")],
+        ),
+        (
+            "budget-currency-and-amount",
+            vec![set(
+                "budget_line",
+                &line,
+                "currency_code = 'USD', amount_minor = 60000",
+            )],
+        ),
+        (
+            "rate-base",
+            vec![set("fx_rate", &rate, "base_code = 'EUR'")],
+        ),
+        (
+            "rate-quote",
+            vec![set("fx_rate", &rate, "quote_code = 'EUR'")],
+        ),
+        (
+            "rate-date",
+            vec![set("fx_rate", &rate, "rate_date = '2026-11-06'")],
+        ),
+        (
+            "category-seed",
+            vec![set("category", &food(), "seed_key = 'expense.otra'")],
+        ),
+    ];
+    let mut taken = Vec::new();
+    for (what, writes) in cases {
+        let (from, to) = (
+            b.twin(&format!("x767-from-{what}")),
+            a.twin(&format!("x767-to-{what}")),
+        );
+        for (table, id, sql) in writes {
+            from.forge(table, &id, &sql);
+        }
+        let before = to.everything();
+        let answer = try_push(&from, &to);
+        if answer != Err(SyncError::Malformed) || to.everything() != before {
+            taken.push((what, answer));
+        }
+    }
+    assert!(taken.is_empty(), "{taken:?}");
+
+    // An honest database doesn't send these two, so the bytes say them.
+    let from = b.twin("x767-from-scope");
+    from.budget("2026-11", &food(), "household", "60000");
+    let answer = craft(&from, &a, |batch, late| {
+        let fields = &mut row(batch, &line)["fields"];
+        fields["scope"] = json!(["personal", late, from.device]);
+        fields["member_id"] = json!([beto, late, from.device]);
+    });
+    assert_eq!(answer, Err(SyncError::Malformed));
+    b.ok(
+        "member_update",
+        json!({ "input": { "id": beto, "displayName": "Beto dos" } }),
+    );
+    let answer = craft(&b, &a, |batch, late| {
+        let other = "0190d000-0000-7000-8000-0000000000c1";
+        row(batch, &beto)["fields"]["household_id"] = json!([other, late, b.device]);
+    });
+    assert_eq!(answer, Err(SyncError::Malformed));
+}
+
+/// F136. Not here, private, or one of which only the balance is seen: the same answer, and the rest
+/// of the card arrives. Also of a card that is new.
+#[test]
+fn a_link_to_an_account_its_sender_may_not_see_is_left_out() {
+    let (a, mut b) = home("f136");
+    let section = |name: &str, visibility: &str| {
+        let usd = json!({ "kind": "credit_card", "currency": "USD" });
+        account_of(&a, &a.me(), name, visibility, usd)
+    };
+    let nowhere = "0190d000-0000-7000-8000-00000000dead".to_owned();
+    let unseen = [
+        nowhere,
+        section("SECRETA", "private"),
+        section("De Ana", "shared_summary"),
+    ];
+    let seen = section("Dólares", "shared_full");
+    let card = joint_card(&a, "Tarjeta", json!({}));
+    exchange(&a, &b);
+    b.tick();
+    change(&b, &card, json!({ "name": "Visa" })).unwrap();
+    let new = joint_card(&b, "Nueva", json!({}));
+    let ask = |of: &str, link: &str| {
+        let to = a.twin(&format!("f136-{link}"));
+        let (mut batch, late) = next(&b, &to);
+        row(&mut batch, of)["fields"]["linked_account_id"] = json!([link, late, b.device]);
+        let answer = heard(&to, &b, &batch);
+        let name = |id: &str| to.ok("account_get", json!({ "id": id }))["account"]["name"].clone();
+        assert_eq!([name(&card), name(&new)], [json!("Visa"), json!("Nueva")]);
+        assert_eq!(super::push(&to, &b), 0);
+        (answer, link_of(&to, of))
+    };
+    for of in [&card, &new] {
+        let answers = unseen.each_ref().map(|link| ask(of, link));
+        assert!(answers[0].0.is_ok(), "{:?}", answers[0]);
+        assert_eq!(answers[0].1, Value::Null);
+        assert_eq!(answers[1], answers[0]);
+        assert_eq!(answers[2], answers[0]);
+        assert_eq!(ask(of, &seen).1, json!(seen));
+    }
+}
+
+/// F137. Deleted, it was taken whatever its amount. Restored, it counts again.
+#[test]
+fn restoring_an_amount_over_the_limit_is_refused() {
+    for (amount, refusal) in [
+        (MAX_AMOUNT_MINOR, None),
+        (MAX_AMOUNT_MINOR + 1, Some(ErrorCode::Validation)),
+    ] {
+        let (a, b) = home(&format!("f137-{}", refusal.is_some()));
+        let account = b.account("Corriente", "shared_full");
+        let entry = b.spend(&account, &food(), "1000", "pan");
+        let (paid, category) = (part(&b, &entry, "account"), part(&b, &entry, "category"));
+        let answer = craft(&b, &a, |batch, late| {
+            row(batch, &paid)["fields"]["amount_minor"][0] = json!(-amount);
+            row(batch, &category)["fields"]["amount_minor"][0] = json!(amount);
+            row(batch, &entry)["fields"]["deleted"] = json!([1, late, b.device]);
+        });
+        assert_eq!(answer.err(), None);
+        let is_refused = refusal.is_some();
+        assert_eq!(code(a.call("tx_restore", json!({ "id": entry }))), refusal);
+        assert_eq!(get(&a, &entry)["deleted"], is_refused);
+    }
+}
+
+/// F140, F35. The app has no command that reconciles yet.
+#[test]
+fn the_partners_words_get_one_answer_whether_or_not_the_hidden_side_is_reconciled() {
+    let (a, mut b) = home("f140");
+    let secret = a.account("SECRETA", "private");
+    let entry = split_expense(&a, &secret, "20000", &a.halves());
+    exchange(&a, &b);
+    let macs = [a.twin("f140-open"), a.twin("f140-reconciled")];
+    let leg = part(&a, &entry, "account");
+    macs[1].exec(&format!(
+        "INSERT INTO reconciliation (id, account_id, statement_date, statement_balance_minor, \
+             status, hlc, hlc_device) VALUES ('r', '{secret}', '2026-11-30', -20000, 'balanced', 0, ''); \
+         UPDATE posting SET status = 'reconciled', reconciliation_id = 'r' WHERE id = '{leg}';"
+    ));
+    b.tick();
+    b.ok(
+        "tx_edit_details",
+        details(&b, &entry, json!({ "description": "feria" })),
+    );
+    let (batch, _) = next(&b, &macs[0]);
+    let answers = macs.each_ref().map(|mac| heard(mac, &b, &batch));
+    assert!(answers[0].is_ok(), "{:?}", answers[0]);
+    assert_eq!(answers[1], answers[0]);
+    for mac in &macs {
+        assert_eq!(get(mac, &entry)["description"], "feria");
+        assert_eq!(super::push(mac, &b), 0);
+    }
+    let status = format!("SELECT status FROM posting WHERE id = '{leg}'");
+    assert_eq!(macs[1].text(&status), "reconciled");
+}
+
+/// X-772, F100. Whatever is left out or stops a sync says why, and never of which row.
+#[test]
+fn the_log_names_the_rule_and_no_id() {
+    let log = super::info_log("sync-log-no-ids", || {
+        let (a, b) = home("log-over");
+        let account = a.account("Corriente", "shared_full");
+        let entry = a.spend(&account, &food(), "1000", "pan");
+        set_amount(&a, &entry, MAX_AMOUNT_MINOR + 1);
+        assert_eq!(try_push(&a, &b).err(), None);
+
+        let (a, b) = home("log-budget");
+        let line = "0190d000-0000-7000-8000-0000000000b1";
+        let sql = format!(
+            "INSERT INTO budget_line (id, period, category_id, scope, member_id, amount_minor, \
+             currency_code, hlc, hlc_device) VALUES ('{line}', '2026-11', '{}', 'personal', \
+             '{}', 30000, 'CLP', 0, '')",
+            food(),
+            a.me()
+        );
+        b.forge("budget_line", line, &sql);
+        assert_eq!(try_push(&b, &a).err(), None);
+
+        // The partner hasn't heard that the account was hidden.
+        let (a, mut b) = home("log-hidden");
+        let open = a.account("Corriente", "shared_full");
+        let empty = a.account("Vista", "shared_full");
+        let shared = split_expense(&a, &open, "20000", &a.halves());
+        exchange(&a, &b);
+        for account in [&open, &empty] {
+            change(&a, account, json!({ "visibility": "private" })).unwrap();
+        }
+        b.tick();
+        let (opening, money, whose) = (
+            b.twin("log-hidden-opening"),
+            b.twin("log-hidden-money"),
+            b.twin("log-hidden-whose"),
+        );
+        change(&opening, &empty, with_opening("700")).unwrap();
+        money.edit(&shared, json!({ "amount": clp("30000") }));
+        let sql = format!("UPDATE account SET visibility = 'shared_summary' WHERE id = '{open}'");
+        whose.forge("account", &open, &sql);
+        for (n, from) in [&opening, &money, &whose].into_iter().enumerate() {
+            let answer = try_push(from, &a.twin(&format!("log-hidden-{n}")));
+            assert_eq!(answer.err(), None, "{n}");
+        }
+
+        let (a, b) = home("log-lost");
+        let theirs = b.account("De Beto", "shared_full");
+        exchange(&a, &b);
+        let entry = split_expense(&a, &theirs, "9000", &a.halves());
+        let leg = part(&a, &entry, "account");
+        let answer = craft(&a, &b, |batch, _| {
+            let fields = &mut row(batch, &leg)["fields"];
+            fields["leg"] = json!(["hidden"]);
+            fields["account_id"] = json!([null]);
+            fields["status"] = json!([null]);
+        });
+        assert_eq!(answer, Ok(0));
+
+        let (a, b) = home("log-large");
+        let account = a.account("Corriente", "shared_full");
+        super::large_entry(&a, &account, MAX_BATCH_BYTES * 5 / 4);
+        let refused = a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err();
+        assert!(matches!(refused, Some(SyncError::TooLarge { .. })));
+
+        let (a, b) = home("log-name");
+        a.category("Mascotas");
+        b.category("Mascotas");
+        assert_eq!(try_push(&b, &a), Err(SyncError::Storage));
+
+        let (a, b) = home("log-rule");
+        let household = b.text("SELECT id FROM household");
+        let sql =
+            format!("UPDATE household SET base_currency_code = 'USD' WHERE id = '{household}'");
+        b.forge("household", &household, &sql);
+        assert_eq!(try_push(&b, &a), Err(SyncError::Malformed));
+    });
+    for said in [
+        "over the limit of an amount",
+        "only its member's own Mac changes a budget",
+        "an opening balance of an account not shared",
+        "only the Mac with the account changes its money",
+        "only its owner changes who sees an account",
+        "an account of this Mac's member is missing",
+        "too large to send",
+        "UNIQUE constraint failed",
+        "a field that no command changes",
+    ] {
+        assert!(log.contains(said), "{said}\n{log}");
+    }
+    let is_id = |word: &&str| word.len() == 36 && word.matches('-').count() == 4;
+    let words = log.split(|c: char| !c.is_ascii_hexdigit() && c != '-');
+    let ids: Vec<&str> = words.filter(is_id).collect();
+    assert_eq!(ids, Vec::<&str>::new(), "{log}");
 }

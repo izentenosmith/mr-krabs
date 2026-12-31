@@ -52,9 +52,12 @@ static TABLES: [Table; 12] = [
         fixed: &["base_currency_code"],
         ..table("household", Place::Catalogue)
     },
-    table("member", Place::Catalogue),
     Table {
-        fixed: &["kind"],
+        fixed: &["household_id"],
+        ..table("member", Place::Catalogue)
+    },
+    Table {
+        fixed: &["kind", "seed_key"],
         ..table("category", Place::Catalogue)
     },
     Table {
@@ -83,14 +86,31 @@ static TABLES: [Table; 12] = [
         descriptive: &["category_id", "memo"],
         ..table("posting", Place::Part)
     },
-    table("entry_share", Place::Part),
+    Table {
+        // An edit of a split deletes the share and makes another.
+        fixed: &[
+            "member_id",
+            "participant_id",
+            "amount_minor",
+            "currency_code",
+        ],
+        ..table("entry_share", Place::Part)
+    },
     table("installment_plan", Place::Part),
     Table {
         withheld: &["paid_entry_id"],
         ..table("installment", Place::Part)
     },
-    table("budget_line", Place::Alone),
-    table("fx_rate", Place::Alone),
+    Table {
+        // Not its category: merging two categories moves it. Its currency is the household's, which
+        // never changes.
+        fixed: &["period", "scope", "member_id", "currency_code"],
+        ..table("budget_line", Place::Alone)
+    },
+    Table {
+        fixed: &["base_code", "quote_code", "rate_date"],
+        ..table("fx_rate", Place::Alone)
+    },
 ];
 
 const fn table(name: &'static str, place: Place) -> Table {
@@ -142,15 +162,32 @@ pub struct Merged {
 
 impl From<StoreError> for SyncError {
     fn from(e: StoreError) -> Self {
-        // Names of constraints and columns, never values.
-        tracing::warn!(error = %e, "sync stopped by the database");
+        tracing::warn!(cause = %e.cause(), "sync stopped by the database");
         Self::Storage
     }
+}
+
+/// What came breaks `rule`. The log says which one and never of what: no id leaves it (X-772).
+pub fn broken(rule: &'static str) -> SyncError {
+    tracing::warn!(rule, "sync refused what came");
+    SyncError::Malformed
+}
+
+/// This Mac can't go on, though nobody may have done wrong: what came can't be merged yet, or what is
+/// here can't be used. Logged as in [`broken`].
+pub fn stopped(rule: &'static str) -> SyncError {
+    tracing::warn!(rule, "sync stopped");
+    SyncError::Storage
 }
 
 impl Table {
     fn named(name: &str) -> Option<&'static Self> {
         TABLES.iter().find(|t| t.name == name)
+    }
+
+    /// The table of a row that came.
+    fn of(row: &Row) -> SyncResult<&'static Self> {
+        Self::named(&row.table).ok_or_else(|| broken("a table that doesn't travel"))
     }
 
     fn sends(&self, column: &str) -> bool {
@@ -310,7 +347,7 @@ impl Store {
                 continue;
             };
             if is_over_limit(&rows) {
-                tracing::warn!(entry = %id, "over the limit of an amount: it stays on this Mac");
+                tracing::warn!("over the limit of an amount: it stays on this Mac");
                 continue;
             }
             let lacking = lacking(&rows, peer, &payload.from);
@@ -442,7 +479,8 @@ fn add_groups<'p>(
     let (mut groups, mut lacks, mut early) = (Vec::new(), Vec::new(), Vec::new());
     let is_here = |id: &str| added.contains(id) || together.iter().any(|p| p.id == id);
     for p in together {
-        let mut rows = shared_rows(conn, p.table, &p.id, viewer)?.ok_or(SyncError::Storage)?;
+        let mut rows = shared_rows(conn, p.table, &p.id, viewer)?
+            .ok_or_else(|| stopped("what was to be sent is no longer shared"))?;
         let seen = seen(conn, &rows)?;
         let held_back = hold_back_settlements(conn, &mut rows, is_here, &has)?;
         lacks.extend(p.lacks.iter().filter(|s| !held_back.contains(s)).cloned());
@@ -639,12 +677,26 @@ fn knows(peer: &str, held: &Position, rows: &[Row]) -> bool {
     stamps.all(|s| s.device == peer || held.holds(s))
 }
 
+/// What `viewer` may see of a row, or of an entry with its parts, and is told; `None` for nothing.
+/// An entry that is reconciled on an account they see waits for slice 6 of M7. One that is on an
+/// account they don't see goes as any other: waiting would tell them (F140).
+fn shared_rows(
+    conn: &Connection,
+    table: &Table,
+    id: &str,
+    viewer: Viewer<'_>,
+) -> Result<Option<Vec<Row>>> {
+    let is_reconciled = |r: &Row| text(r, "status") == Some("reconciled");
+    let rows = visible_rows(conn, table, id, viewer)?;
+    Ok(rows.filter(|rows| !rows.iter().any(is_reconciled)))
+}
+
 /// A row, or an entry with its parts, as `viewer` may see it; `None` when they may not.
 ///
 /// A member sees an entry when they see one of its accounts whole, or when it is household data
 /// (ADR-0016): it has shares, it is a payment between members, or a friend's reimbursement. An
 /// account they don't see whole goes as a hidden part.
-fn shared_rows(
+fn visible_rows(
     conn: &Connection,
     table: &Table,
     id: &str,
@@ -695,10 +747,6 @@ fn is_entry_shared(
         let postings = parts.iter().filter(|p| p.table == "posting");
         postings.filter(|p| is_dead(entry) || !is_dead(p))
     };
-    // Reconciled entries wait for slice 6 of M7, whoever may see them.
-    if legs().any(|p| text(p, "status") == Some("reconciled")) {
-        return Ok(false);
-    }
     let is_live_share = |p: &Row| p.table == "entry_share" && !is_dead(p);
     if text(entry, "kind") == Some("settlement") || parts.iter().any(is_live_share) {
         return Ok(true);
@@ -1147,8 +1195,8 @@ impl Write<'_> {
             .local_device_id()
             .ok_or(StoreError::NoLocalDevice)?;
         check_shape(conn, payload)?;
-        if links_nowhere(conn, payload)? {
-            return Err(SyncError::Malformed);
+        if payload.catalogue.iter().any(links_itself) {
+            return Err(broken("a card linked to itself"));
         }
         // Asked of every row before this Mac looks at its own: see `has_lost_changes`.
         let sent = self.store().last_sent(me)?;
@@ -1166,7 +1214,7 @@ impl Write<'_> {
             devices.raise(device, hlc);
         }
         if devices.iter().count() > MAX_DEVICES {
-            return Err(SyncError::Malformed);
+            return Err(broken("too many devices"));
         }
         // Also of the rows that are left out: the batch's position counts them.
         if is_clock_ahead(payload.rows().flat_map(Row::stamps), self.store().now_ms()) {
@@ -1181,7 +1229,7 @@ impl Write<'_> {
         for rows in self.open_rows(payload, (peer, viewer), (me, member))? {
             let mut group = Vec::new();
             for theirs in rows {
-                let table = Table::named(&theirs.table).ok_or(SyncError::Malformed)?;
+                let table = Table::of(theirs)?;
                 let mine = read(conn, table, &theirs.id)?;
                 // The deletion of a part this Mac never had.
                 if mine.is_none() && is_deleted_hidden(theirs) {
@@ -1193,7 +1241,7 @@ impl Write<'_> {
                         .any(|of| text(m, of) != text(theirs, of))
                 };
                 if table.place == Place::Part && mine.as_ref().is_some_and(is_moved) {
-                    return Err(SyncError::Malformed);
+                    return Err(broken("a part moved to another entry"));
                 }
                 let is_refixed = |m: &Row| {
                     table
@@ -1211,7 +1259,7 @@ impl Write<'_> {
                     .as_ref()
                     .is_some_and(|m| is_refixed(m) || is_recoined(m))
                 {
-                    return Err(SyncError::Malformed);
+                    return Err(broken("a field that no command changes"));
                 }
                 let mut shown = mine.clone();
                 if let Some(row) = &mut shown {
@@ -1220,7 +1268,9 @@ impl Write<'_> {
                 let told = mine.as_ref().zip(shown.as_ref());
                 let told = told.map(|(mine, shown)| only_told(mine, shown, theirs, me));
                 let mut won = winners(told.as_ref(), theirs, me, self.store().now_ms())?;
-                if mine.is_some() && has_had_link(conn, theirs)? {
+                if (mine.is_some() && has_had_link(conn, theirs)?)
+                    || !may_link(conn, payload, theirs, viewer)?
+                {
                     won.retain(|f| *f != "linked_account_id");
                 }
                 let is_moved = mine
@@ -1269,7 +1319,7 @@ impl Write<'_> {
         let is_open = |g: &&Group| !held_here.contains(g.rows[0].id.as_str());
         for group in payload.groups.iter().filter(is_open) {
             if money_side_met(conn, payload, group, viewer)? {
-                return Err(SyncError::Storage);
+                return Err(stopped("the money changed on both Macs"));
             }
         }
 
@@ -1296,7 +1346,9 @@ impl Write<'_> {
         let handed_over = changes.iter().filter(|c| is_handed_over(c));
         for account in handed_over.map(|c| c.theirs) {
             if has_unknown_payment(conn, &account.id, (peer, viewer), &payload.held)? {
-                return Err(SyncError::Storage);
+                return Err(stopped(
+                    "an account handed over with a payment not known there",
+                ));
             }
         }
         self.hold(&payload.to, me)?;
@@ -1326,28 +1378,28 @@ impl Write<'_> {
         let mut open: Vec<&[Row]> = Vec::new();
         for rows in catalogue.chain(groups) {
             if names_anothers_plan(conn, &rows[0])? {
-                return Err(SyncError::Malformed);
+                return Err(broken("another purchase's plan"));
             }
             if is_unknown_deletion(conn, rows)? || self.is_late(payload, rows)? {
                 continue;
             }
             if is_my_budget(&rows[0], member, viewer) {
-                tracing::warn!(line = %rows[0].id, "only its member's own Mac changes a budget");
+                tracing::warn!("only its member's own Mac changes a budget");
                 continue;
             }
             if opens_hidden_account(conn, rows, viewer)? {
-                tracing::warn!(entry = %rows[0].id, "an opening balance of an account not shared");
+                tracing::warn!("an opening balance of an account not shared");
                 continue;
             }
             if is_lost_here(conn, rows, member)? {
                 // Slice 11 decides what the person sees of it.
-                tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
+                tracing::warn!("an account of this Mac's member is missing");
             } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
                 open.push(rows);
             } else if self.takes_over(&rows[0], peer, (member, viewer))? {
-                tracing::warn!(account = %rows[0].id, "only its owner changes who sees an account");
+                tracing::warn!("only its owner changes who sees an account");
             } else if !self.is_old_news(rows, me)? {
-                return Err(SyncError::Malformed);
+                return Err(broken("a change of something kept to this Mac"));
             }
         }
         Ok(open)
@@ -1555,7 +1607,7 @@ impl Write<'_> {
 fn check_shape(conn: &Connection, payload: &Payload) -> SyncResult<()> {
     let mut columns: HashMap<&str, BTreeMap<String, Column>> = HashMap::new();
     for row in payload.rows() {
-        let table = Table::named(&row.table).ok_or(SyncError::Malformed)?;
+        let table = Table::of(row)?;
         if !columns.contains_key(table.name) {
             columns.insert(table.name, sent_columns(conn, table)?);
         }
@@ -1579,7 +1631,7 @@ fn check_shape(conn: &Connection, payload: &Payload) -> SyncResult<()> {
             bare != *row
         };
         if !is_whole || is_other_household || !is_bare || says_more {
-            return Err(SyncError::Malformed);
+            return Err(broken("columns or values that are not sent"));
         }
     }
     let place = |r: &Row| Table::named(&r.table).map(|t| t.place);
@@ -1601,13 +1653,13 @@ fn check_shape(conn: &Connection, payload: &Payload) -> SyncResult<()> {
     let mut plans = HashSet::new();
     let mut named = payload.groups.iter().filter_map(|g| g.rows.first());
     if !named.all(|r| text(r, "installment_plan_id").is_none_or(|plan| plans.insert(plan))) {
-        return Err(SyncError::Malformed);
+        return Err(broken("two purchases with one plan"));
     }
     let is_catalogue = |r: &Row| place(r) == Some(Place::Catalogue);
     if payload.catalogue.iter().all(is_catalogue) && payload.groups.iter().all(is_group) {
         Ok(())
     } else {
-        Err(SyncError::Malformed)
+        Err(broken("rows out of their place"))
     }
 }
 
@@ -1647,7 +1699,7 @@ fn hidden_roots<'p>(
     let catalogue = payload.catalogue.iter();
     let catalogue = catalogue.filter(|r| r.table != "external_participant");
     for root in catalogue.chain(groups) {
-        let table = Table::named(&root.table).ok_or(SyncError::Malformed)?;
+        let table = Table::of(root)?;
         if read(conn, table, &root.id)?.is_some()
             && shared_rows(conn, table, &root.id, viewer)?.is_none()
         {
@@ -1891,7 +1943,7 @@ fn keep_money(
             c.won = won.into_iter().filter(|f| is_free(c, f)).collect();
         }
     }
-    tracing::warn!(entry = %entry.id, "only the Mac with the account changes its money");
+    tracing::warn!("only the Mac with the account changes its money");
     Ok(true)
 }
 
@@ -2058,7 +2110,7 @@ fn has_unknown_payment(
     (peer, viewer): (&str, Viewer<'_>),
     held: &Position,
 ) -> SyncResult<bool> {
-    let entries = Table::named("journal_entry").ok_or(SyncError::Storage)?;
+    let entries = Table::named("journal_entry").ok_or_else(|| stopped("no table of entries"))?;
     let mut stmt = conn
         .prepare_cached(
             "SELECT DISTINCT e.id FROM posting p JOIN journal_entry e ON e.id = p.entry_id \
@@ -2160,7 +2212,7 @@ fn changed_roots<'p>(
                 .map(|g| &g.rows[0]),
         )
         .map(|r| {
-            let table = Table::named(&r.table).ok_or(SyncError::Malformed)?;
+            let table = Table::of(r)?;
             Ok((table, r.id.as_str()))
         })
         .collect()
@@ -2190,19 +2242,20 @@ fn check_result(
             "household" | "member" | "account" | "external_participant"
         ) && read(conn, table, id)?.is_some_and(|r| is_dead(&r))
         {
-            return Err(SyncError::Malformed);
+            return Err(broken("a deletion of what nothing deletes"));
         }
         // What names a friend may come in a later batch.
         if table.name == "external_participant" {
             continue;
         }
         let rows = if member.is_some() {
-            shared_rows(conn, table, id, member)?.ok_or(SyncError::Malformed)?
+            visible_rows(conn, table, id, member)?
+                .ok_or_else(|| broken("something this member may not see"))?
         } else {
             whole(conn, table, id)?
         };
         if is_over_limit(&rows) && brings_amount(changes, &rows) {
-            return Err(SyncError::Malformed);
+            return Err(broken("an amount over the limit"));
         }
     }
     // An account that isn't sent is never named, and the rest goes before what names it.
@@ -2213,7 +2266,7 @@ fn check_result(
                 if let Some(id) = text(row, column)
                     && !exists(conn, table, id)?
                 {
-                    return Err(SyncError::Malformed);
+                    return Err(broken("a row that names another that is nowhere"));
                 }
             }
         }
@@ -2221,7 +2274,7 @@ fn check_result(
     if changed.iter().any(|(table, _)| *table == "category")
         && (has_category_loop(conn, "parent_id")? || has_category_loop(conn, "merged_into_id")?)
     {
-        return Err(SyncError::Storage);
+        return Err(stopped("a loop of categories"));
     }
     let is_opening = |g: &Group| text(&g.rows[0], "kind") == Some("opening_balance");
     if payload
@@ -2230,7 +2283,7 @@ fn check_result(
         .any(|g| is_opening(g) && touches(g, changed))
         && has_two_openings(conn)?
     {
-        return Err(SyncError::Storage);
+        return Err(stopped("two opening balances of an account"));
     }
     Ok(())
 }
@@ -2248,21 +2301,23 @@ fn brings_amount(changes: &[Change<'_>], rows: &[Row]) -> bool {
     })
 }
 
-/// A card linked to itself, or to an account that is neither here nor in the batch. Asked of every
-/// one before the card here is read: one that has a link its sender isn't told of keeps it, and then
-/// only a card without one would have refused.
-fn links_nowhere(conn: &Connection, payload: &Payload) -> Result<bool> {
-    let accounts = || payload.catalogue.iter().filter(|r| r.table == "account");
-    for row in accounts() {
-        let Some(link) = text(row, "linked_account_id") else {
-            continue;
-        };
-        let is_coming = accounts().any(|r| r.id == link);
-        if link == row.id || (!is_coming && !exists(conn, "account", link)?) {
-            return Ok(true);
-        }
+/// Asked of every card before the one here is read: it says nothing of what this Mac has.
+fn links_itself(row: &Row) -> bool {
+    row.table == "account" && text(row, "linked_account_id") == Some(row.id.as_str())
+}
+
+/// The account that a card comes linked to is one its sender may see, or comes with it. Any other
+/// link is left out and the rest of the card is taken, whether the account is here or not: two
+/// answers would tell (F136).
+fn may_link(conn: &Connection, payload: &Payload, card: &Row, sender: Viewer<'_>) -> Result<bool> {
+    let Some(link) = text(card, "linked_account_id") else {
+        return Ok(true);
+    };
+    if let Some(account) = account(conn, link)? {
+        return Ok(account.is_whole_for(sender));
     }
-    Ok(false)
+    let mut coming = payload.catalogue.iter();
+    Ok(coming.any(|r| r.table == "account" && r.id == link))
 }
 
 /// Columns of a group that name a row of another table.
@@ -2330,7 +2385,7 @@ fn refusal(e: rusqlite::Error, c: &Change<'_>) -> SyncError {
         })
     });
     if is_check && is_as_sent {
-        SyncError::Malformed
+        broken("a check of the schema")
     } else {
         StoreError::from(e).into()
     }

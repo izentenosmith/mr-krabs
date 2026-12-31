@@ -25,8 +25,8 @@ use crate::shares::{
     HouseholdPart, RECEIVABLE, add_up, insert_shares, participant_of, share_money, share_row,
 };
 use crate::support::{
-    Fields, account_hidden, check_id, command, currency_code, domain_error, ensure_no_hidden,
-    field_error, is_hidden, new_id, parse_amount, posting_row, stored_leg, wire,
+    Fields, account_hidden, check_id, check_sum, command, currency_code, domain_error,
+    ensure_no_hidden, field_error, is_hidden, new_id, parse_amount, posting_row, stored_leg, wire,
 };
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
@@ -597,6 +597,10 @@ impl App {
                     ErrorCode::Conflict,
                     "a deleted reimbursement is recorded again, not restored",
                 ));
+            }
+            // One that came deleted from the other Mac may be over the limit (F137).
+            for leg in &legs {
+                check_sum("amount", leg.posting.amount)?;
             }
             self.ensure_shares_add_up(&entry, &legs)?;
             if entry.kind == INSTALLMENT_PURCHASE {

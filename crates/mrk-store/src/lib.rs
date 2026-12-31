@@ -55,7 +55,7 @@ pub use rules::{
     RuleConditionRow, RuleRow,
 };
 pub use shares::ParticipantRow;
-pub use sync::Merged;
+pub use sync::{Merged, broken, stopped};
 pub use write::Write;
 
 pub use categories::{
@@ -173,6 +173,24 @@ impl fmt::Display for StoreError {
 }
 
 impl std::error::Error for StoreError {}
+
+impl StoreError {
+    /// What failed, for the log of a sync. The whole text may have an id, a value, a statement or a
+    /// path; what SQLite says of a constraint has only names of the schema.
+    fn cause(&self) -> String {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(..)) => self.to_string(),
+            Self::Sqlite(_) => "sqlite: a value or a statement it can't use".to_owned(),
+            Self::Io(e) => format!("io: {}", e.kind()),
+            Self::NotTracked { entity, .. } => format!("no tracked row of {entity}"),
+            Self::Clock(_) => "clock".to_owned(),
+            Self::SchemaTooNew { .. }
+            | Self::ForeignKeyViolation { .. }
+            | Self::NoLocalDevice
+            | Self::UnloggableValue { .. } => self.to_string(),
+        }
+    }
+}
 
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
@@ -437,6 +455,37 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         assert_eq!(s.migrate().unwrap(), Store::latest_version());
         s
+    }
+
+    /// X-772: SQLite's own text has the statement, and that of a row that is missing its id.
+    #[test]
+    fn the_cause_of_an_error_has_no_id_value_or_statement() {
+        let s = migrated();
+        let run = |sql: &str| StoreError::from(s.conn.execute_batch(sql).unwrap_err());
+        let missing = StoreError::NotTracked {
+            entity: "posting".into(),
+            id: "RESERVADO".into(),
+        };
+        let unread = s
+            .conn
+            .query_row("SELECT 'RESERVADO'", [], |r| r.get::<_, i64>(0));
+        let path = std::io::Error::new(std::io::ErrorKind::NotFound, "/RESERVADO");
+        let causes = [
+            missing,
+            unread.unwrap_err().into(),
+            path.into(),
+            run("SELECT nada FROM member WHERE id = 'RESERVADO'"),
+            run(
+                "INSERT INTO member (id, household_id, display_name, hlc, hlc_device) \
+                 VALUES ('RESERVADO', 'RESERVADO', NULL, 0, '')",
+            ),
+        ]
+        .map(|e| e.cause());
+        assert!(
+            causes.iter().all(|c| !c.contains("RESERVADO")),
+            "{causes:?}"
+        );
+        assert!(causes[4].contains("member.display_name"), "{causes:?}");
     }
 
     fn scratch(name: &str) -> PathBuf {
