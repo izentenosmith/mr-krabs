@@ -1,13 +1,14 @@
 //! Unpaired while connected (REQ-813).
 
+use std::sync::Arc;
 use std::thread;
 
-use mrk_net::{Farewell, Frame};
+use mrk_net::{Farewell, Frame, JoinWord};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use crate::air::ms;
-use crate::fake::APPLY;
+use crate::fake::{APPLY, Words};
 use crate::mac::Net;
 use crate::wire::{Bridge, batch, knock, within};
 
@@ -52,6 +53,33 @@ fn a_batch_that_waits_for_the_app_is_not_applied_after_the_answer() {
     thread::sleep(ms(1_000));
     assert_eq!(mac.engine.received(), received);
     assert_eq!(mac.engine.count(APPLY), 1);
+}
+
+/// The engine asks whether they are paired, in its own transaction. Nothing before it could: the
+/// batch was taken while they were.
+#[test]
+fn what_was_already_taken_does_nothing_once_it_is_unpaired() {
+    let net = Net::new("already-taken");
+    let words = Arc::new(Words::default());
+    let given = words.clone();
+    let mac = net.mac_with(1, 2, |setup| setup.joining = Some(given));
+    let mut peer = mac.peer();
+    peer.catches_up();
+    mac.is_up_to_date();
+    let door = mac.engine.door.lock().unwrap();
+    peer.send(batch(0, b"ajeno"));
+    within(ms(5_000), "the call", || mac.engine.count(APPLY) == 1);
+    peer.send(Frame::Word(JoinWord::Staying));
+    thread::sleep(ms(300));
+    mac.ok("sync_unpair", json!({}));
+    drop(door);
+    assert_eq!(peer.end(), [Frame::Closing(Farewell::Unpaired)]);
+    within(ms(5_000), "the engine's answer", || {
+        mac.engine.refused() == 1
+    });
+    thread::sleep(ms(300));
+    assert!(mac.engine.received().is_empty());
+    assert!(words.heard.lock().unwrap().is_empty());
 }
 
 /// One that takes no more bytes can't be told: it is cut, and unpairing doesn't wait for it.

@@ -7,7 +7,7 @@ use mrk_net::{Frame, Limits};
 use pretty_assertions::assert_eq;
 
 use crate::air::{ms, quick};
-use crate::fake::{HELLO, holds};
+use crate::fake::{APPLY, HELLO, holds};
 use crate::mac::Net;
 use crate::wire::{Cable, Peer, batch, knock, throw, within};
 
@@ -89,6 +89,25 @@ fn the_first_message_out_of_turn_ends_it() {
         );
         assert_eq!(mac.has_problem("unreadable")["state"], "needsYou", "{what}");
     }
+}
+
+/// Whoever breaks the rules can't keep it open for as long as the engine takes.
+#[test]
+fn it_ends_at_once_also_while_the_engine_is_busy() {
+    let net = Net::new("busy");
+    let mac = net.mac(1, 2);
+    let mut peer = mac.peer();
+    peer.catches_up();
+    mac.is_up_to_date();
+    let door = mac.engine.door.lock().unwrap();
+    peer.send(batch(0, b"ajeno"));
+    within(ms(5_000), "the call", || mac.engine.count(APPLY) == 1);
+    let since = Instant::now();
+    peer.try_send(Frame::Receipt(holds(0)));
+    assert!(peer.end().is_empty());
+    assert!(since.elapsed() < ms(2_000), "{:?}", since.elapsed());
+    drop(door);
+    mac.has_problem("unreadable");
 }
 
 #[test]

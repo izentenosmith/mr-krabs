@@ -82,6 +82,23 @@ fn a_change_made_while_connected_arrives_by_itself_within_two_seconds() {
 }
 
 #[test]
+fn it_says_that_it_syncs_while_a_batch_is_being_applied() {
+    let net = Net::new("applying");
+    let mac = net.mac(1, 2);
+    let mut peer = mac.peer();
+    peer.catches_up();
+    mac.is_up_to_date();
+    let door = mac.engine.door.lock().unwrap();
+    peer.send(batch(0, b"ajeno"));
+    within(ms(5_000), "the call", || mac.engine.count(APPLY) == 1);
+    assert_eq!(mac.status()["state"], "syncing");
+    drop(door);
+    peer.gets(&Frame::Receipt(holds(1)));
+    peer.send(Frame::NothingMore);
+    mac.is_up_to_date();
+}
+
+#[test]
 fn a_private_change_puts_nothing_on_the_wire_and_neither_does_applying() {
     let net = Net::new("private");
     let mac = net.mac(1, 2);

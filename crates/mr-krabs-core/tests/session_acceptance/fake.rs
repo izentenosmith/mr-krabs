@@ -25,7 +25,10 @@ pub struct Fake {
     calls: Mutex<Vec<&'static str>>,
     inside: AtomicUsize,
     most_inside: AtomicUsize,
+    refused: AtomicUsize,
     home: Mutex<Option<(Arc<Mutex<App>>, PathBuf)>>,
+    /// Held by a test, a call that has begun doesn't get to the app.
+    pub door: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -76,6 +79,10 @@ impl Fake {
     pub fn calls(&self) -> usize {
         self.calls.lock().unwrap().len()
     }
+    /// How many calls were refused because the other Mac isn't paired.
+    pub fn refused(&self) -> usize {
+        self.refused.load(Ordering::SeqCst)
+    }
     /// The most calls there were at once.
     pub fn most_inside(&self) -> usize {
         self.most_inside.load(Ordering::SeqCst)
@@ -90,12 +97,14 @@ impl Fake {
         self.calls.lock().unwrap().push(name);
         let inside = self.inside.fetch_add(1, Ordering::SeqCst) + 1;
         self.most_inside.fetch_max(inside, Ordering::SeqCst);
+        drop(self.door.lock().unwrap());
         let (app, path) = self.home.lock().unwrap().clone().unwrap();
         let guard = app.lock().unwrap();
         thread::sleep(self.rows.lock().unwrap().takes);
         let is_paired = Store::open(&path).unwrap().is_paired(peer.as_str());
         let mut rows = self.rows.lock().unwrap();
         let out = if !is_paired.unwrap() {
+            self.refused.fetch_add(1, Ordering::SeqCst);
             Err(SyncError::UnknownPeer)
         } else if let Some(error) = rows.fails.get(name) {
             Err(error.clone())

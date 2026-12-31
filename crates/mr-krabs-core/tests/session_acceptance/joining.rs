@@ -1,6 +1,7 @@
 //! The two words about joining (X-807, X-809). Who decides them and stores them is C2.
 
 use std::sync::Arc;
+use std::thread;
 
 use mrk_net::JoinWord::{Leaving, Staying};
 use mrk_net::{Farewell, Frame, JoinWord};
@@ -139,6 +140,34 @@ fn a_mac_that_leaves_sends_no_batch_and_applies_none() {
     within(ms(5_000), "the confirmation", || {
         *words.confirmed.lock().unwrap() == [Leaving]
     });
+}
+
+/// The other Mac may never come back to say it again.
+#[test]
+fn a_word_that_came_just_before_the_end_counts() {
+    let net = Net::new("last-words");
+    for is_told in [true, false] {
+        let (mac, words) = joining(&net);
+        let mut peer = mac.peer();
+        peer.catches_up();
+        say(&words, Some(Staying));
+        peer.gets(&Frame::Word(Staying));
+        let door = mac.engine.door.lock().unwrap();
+        peer.send(batch(0, b"ajeno"));
+        within(ms(5_000), "the call", || mac.engine.count(APPLY) == 1);
+        peer.send(Frame::Heard(Staying));
+        peer.send(Frame::Word(Staying));
+        if is_told {
+            peer.send(Frame::Closing(Farewell::UpdateMine));
+        }
+        drop(peer);
+        thread::sleep(ms(500));
+        drop(door);
+        within(ms(5_000), "both words", || {
+            *words.confirmed.lock().unwrap() == [Staying]
+                && *words.heard.lock().unwrap() == [Staying]
+        });
+    }
 }
 
 #[test]

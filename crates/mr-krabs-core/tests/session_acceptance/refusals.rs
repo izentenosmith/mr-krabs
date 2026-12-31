@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::air::ms;
 use crate::fake::{APPLY, HELLO, NEXT, holds};
 use crate::mac::Net;
-use crate::wire::{Bridge, Cable, batch};
+use crate::wire::{Bridge, Cable, batch, within};
 
 fn too_large(id: &str) -> SyncError {
     SyncError::TooLarge {
@@ -191,6 +191,23 @@ fn a_stopped_connection_is_renewed_after_the_same_time_and_the_problem_goes() {
         mac.until("problem", json!(null));
         mac.is_up_to_date();
     }
+}
+
+/// It comes while this Mac is busy, whose own answer then has nowhere to go.
+#[test]
+fn why_the_other_mac_closed_shows_also_when_an_answer_was_due() {
+    let net = Net::new("told-busy");
+    let mac = net.mac(1, 2);
+    let mut peer = mac.peer();
+    peer.catches_up();
+    let door = mac.engine.door.lock().unwrap();
+    peer.send(batch(0, b"ajeno"));
+    within(ms(5_000), "the call", || mac.engine.count(APPLY) == 1);
+    peer.send(Frame::Closing(Farewell::UpdateYours));
+    drop(door);
+    mac.has_problem("updateThisMac");
+    // What it had taken is kept all the same.
+    assert_eq!(mac.engine.received(), [b"ajeno"]);
 }
 
 /// The hellos alone don't settle it: it would come and go with each connection.

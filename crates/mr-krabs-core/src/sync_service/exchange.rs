@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mrk_net::{
-    Closer, End, Farewell, Frame, JoinWord, Receiver, Sender, Session, Stop, Talk,
-};
+use mrk_net::{Closer, End, Farewell, Frame, JoinWord, Receiver, Sender, Session, Stop, Talk};
 use mrk_sync::{
     MAX_BATCH_BYTES, MAX_HELLO_BYTES, MAX_RECEIPT_BYTES, PeerId, SyncEngine, SyncError,
 };
@@ -21,15 +19,12 @@ use crate::support::lock;
 /// Between looks at whether something changed here.
 const LOOK: Duration = Duration::from_secs(1);
 
-/// For the other Mac to hear that it is no longer paired.
-const FAREWELL: Duration = Duration::from_secs(1);
-
 /// What a connection needs, the same for all of them while the pairing lasts.
 pub(super) struct Terms {
     pub engine: Arc<dyn SyncEngine>,
     pub joining: Option<Arc<dyn Joining>>,
     pub peer: PeerId,
-    /// [`super::RENEW_AFTER`], or less in a test. A connection where something stopped is closed after this long, to try again.
+    /// [`super::RENEW_AFTER`], or less in a test.
     pub renew_after: Duration,
     pub health: Mutex<Health>,
 }
@@ -37,16 +32,19 @@ pub(super) struct Terms {
 /// A connection, for the thread that serves it and for whoever cuts it.
 pub(super) struct Line {
     talk: Talk,
+    /// Then this Mac says its hello first.
+    is_dialer: bool,
     sender: Mutex<Sender>,
     closer: Closer,
 }
 
 impl Line {
     pub fn new(session: Session) -> (Arc<Self>, Receiver) {
-        let closer = session.closer();
+        let (is_dialer, closer) = (session.is_dialer(), session.closer());
         let (sender, receiver) = session.split();
         let line = Self {
             talk: Talk::default(),
+            is_dialer,
             sender: Mutex::new(sender),
             closer,
         };
@@ -57,8 +55,9 @@ impl Line {
         self.closer.close();
     }
 
-    /// From here on nothing more is sent, but that it is no longer paired. That takes
-    /// [`FAREWELL`] at most, on another thread: the one that serves may be waiting for the engine.
+    /// From here on nothing more is sent, but that it is no longer paired. That is on another
+    /// thread, since the one that serves may be waiting for the engine, and ends the connection in
+    /// 3 s at most.
     pub fn unpair(self: Arc<Self>) {
         if !self.talk.unpair() {
             return self.cut();
@@ -66,13 +65,9 @@ impl Line {
         let line = self.clone();
         let telling = thread::Builder::new().spawn(move || {
             let _ = lock(&line.sender).send(Frame::Closing(Farewell::Unpaired));
+            line.cut();
         });
-        let closer = self.closer.clone();
-        let cutting = thread::Builder::new().spawn(move || {
-            thread::sleep(FAREWELL);
-            closer.close();
-        });
-        if telling.is_err() || cutting.is_err() {
+        if telling.is_err() {
             self.cut();
         }
     }
@@ -82,21 +77,22 @@ impl Line {
 pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver: Receiver) {
     // Another link's may still be waiting for the engine.
     let _one_at_a_time = lock(&shared.serving);
-    let since = Instant::now();
     let listening = line.clone();
-    let reading = thread::Builder::new().spawn(move || listening.talk.listen(|| receiver.recv()));
-    let reading = match reading {
-        Ok(reading) => reading,
-        Err(e) => {
-            tracing::warn!(reason = %e.kind(), "a session got no thread");
-            return line.cut();
-        }
+    let reading = thread::Builder::new().spawn(move || {
+        listening.talk.listen(|| receiver.recv());
+        // Now, however long the engine takes.
+        listening.cut();
+    });
+    let Ok(reading) = reading else {
+        tracing::warn!("a session got no thread");
+        return line.cut();
     };
     lock(&terms.health).phase = Phase::Busy;
     let mut side = Side {
         shared,
         terms,
         line,
+        has_greeted: false,
         state: None,
         in_flight: None,
         unmoved: None,
@@ -104,10 +100,11 @@ pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver
         position: 0,
         stopped: [false; 2],
         stopped_since: None,
-        batches: [0; 2],
     };
-    let end = side.go_on();
-    let [taken, sent] = side.batches;
+    let end = match side.go_on() {
+        Err(end @ (End::Told(_) | End::Lost)) => Err(side.hear_the_last(end)),
+        end => end,
+    };
     // Whoever unpaired it cuts it, once the other Mac has been told.
     if !line.talk.is_unpaired() {
         line.cut();
@@ -118,14 +115,14 @@ pub(super) fn run(shared: &Shared, terms: &Terms, line: &Arc<Line>, mut receiver
     let problem = match end {
         Err(End::Broken) => Some(SyncProblem::Unreadable),
         Err(End::Told(why)) => Some(told(why)),
-        Ok(()) | Err(End::Lost | End::Unpaired | End::Closed) => None,
+        // The last is a fault of this Mac, and the log has it.
+        Ok(()) | Err(End::Lost | End::Unpaired | End::Closed | End::OutOfTurn) => None,
     };
     if let Some(problem) = problem {
         health.failed_whole(problem);
     }
     drop(health);
-    let seconds = since.elapsed().as_secs();
-    tracing::info!(?end, seconds, taken, sent, "exchange ended");
+    tracing::info!(?end, "exchange ended");
 }
 
 /// What the other Mac's last message means here.
@@ -143,6 +140,8 @@ struct Side<'a> {
     shared: &'a Shared,
     terms: &'a Terms,
     line: &'a Line,
+    /// Or has tried to.
+    has_greeted: bool,
     /// The other Mac's: its hello, and then its last receipt. Never kept for another connection.
     state: Option<Vec<u8>>,
     /// The batch without an answer.
@@ -156,8 +155,6 @@ struct Side<'a> {
     /// By either Mac: what this one takes, and what it sends.
     stopped: [bool; 2],
     stopped_since: Option<Instant>,
-    /// Taken and sent.
-    batches: [u32; 2],
 }
 
 /// `Ok` when this Mac ended it.
@@ -176,21 +173,25 @@ impl Side<'_> {
                 }
             }
             let is_leaving = word == Some(JoinWord::Leaving);
-            match self.line.talk.next(LOOK)? {
+            if self.line.is_dialer && !is_leaving {
+                self.greet()?;
+            }
+            let frame = self.line.talk.next(LOOK)?;
+            // Also before what may take long.
+            self.note_phase();
+            match frame {
                 None => {}
-                Some(Frame::Word(word)) => {
-                    if self.hear(word)? {
+                Some(frame @ (Frame::Word(_) | Frame::Heard(_))) => {
+                    if self.hear(&frame)? {
                         return Ok(());
-                    }
-                }
-                Some(Frame::Heard(word)) => {
-                    if let Some(joining) = &self.terms.joining {
-                        joining.confirmed(&self.terms.peer, word);
                     }
                 }
                 // Who isn't joining neither takes nor sends anything.
                 Some(_) if is_leaving => {}
-                Some(Frame::Hello(state)) => self.greet(state)?,
+                Some(Frame::Hello(state)) => {
+                    self.greet()?;
+                    (self.state, self.must_look) = (Some(state), true);
+                }
                 Some(Frame::Batch { bytes, .. }) => self.take(&bytes)?,
                 Some(Frame::Receipt(state)) => self.follow(state)?,
                 Some(Frame::NothingMore) => self.went_well(Stop::Taking),
@@ -204,8 +205,11 @@ impl Side<'_> {
                 self.look()?;
             }
             self.note_phase();
-            let is_due = |since: Instant| since.elapsed() >= self.terms.renew_after;
-            if self.stopped_since.is_some_and(is_due) {
+            let after = self.terms.renew_after;
+            if self
+                .stopped_since
+                .is_some_and(|since| since.elapsed() >= after)
+            {
                 return Ok(());
             }
         }
@@ -215,33 +219,26 @@ impl Side<'_> {
         self.line.talk.begin(&frame)?;
         let sent = lock(&self.line.sender).send(frame);
         self.line.talk.sent();
-        // The reader knows why, unless it was this Mac's own system that failed.
+        // Why, the reader knows: see `hear_the_last`.
         sent.map_err(|_| End::Lost)
     }
 
     /// The engine asks too, in its own transaction. This is for one that didn't.
     fn check_paired(&self) -> Ended {
         let peer = self.shared.peers.known().peer;
-        let is_it = |peer: Peer| peer.has_joined && peer.device == self.terms.peer.as_str();
-        if peer.is_some_and(is_it) {
-            Ok(())
-        } else {
-            Err(End::Lost)
-        }
+        let is_it = |peer: &Peer| peer.has_joined && peer.device == self.terms.peer.as_str();
+        peer.filter(is_it).map(|_| ()).ok_or(End::Unpaired)
     }
 
-    // ---- What arrives ----
-
-    fn greet(&mut self, state: Vec<u8>) -> Ended {
+    /// Once.
+    fn greet(&mut self) -> Ended {
+        if std::mem::replace(&mut self.has_greeted, true) {
+            return Ok(());
+        }
         self.check_paired()?;
         let hello = self.terms.engine.hello(&self.terms.peer);
         match hello.and_then(|bytes| within(bytes, MAX_HELLO_BYTES)) {
-            Ok(hello) => {
-                self.say(Frame::Hello(hello))?;
-                self.state = Some(state);
-                self.must_look = true;
-                Ok(())
-            }
+            Ok(hello) => self.say(Frame::Hello(hello)),
             Err(e) => {
                 self.refuse(Stop::Taking, &e)?;
                 self.refuse(Stop::Sending, &e)
@@ -254,7 +251,6 @@ impl Side<'_> {
         let applied = self.terms.engine.apply(&self.terms.peer, batch);
         match applied.and_then(|applied| within(applied.receipt, MAX_RECEIPT_BYTES)) {
             Ok(receipt) => {
-                self.batches[0] += 1;
                 self.went_well(Stop::Taking);
                 lock(&self.terms.health).got_through();
                 self.say(Frame::Receipt(receipt))
@@ -281,23 +277,42 @@ impl Side<'_> {
         Ok(())
     }
 
-    /// Whether the connection is over.
-    fn hear(&mut self, word: JoinWord) -> Result<bool, End> {
-        let joining = self.terms.joining.as_ref();
-        if joining.is_some_and(|joining| joining.heard(&self.terms.peer, word)) {
-            self.say(Frame::Heard(word))?;
-            if word == JoinWord::Leaving {
-                self.say(Frame::Closing(Farewell::Unpaired))?;
-                return Ok(true);
+    /// A word about joining, or that this Mac's was heard. Whether the connection is over.
+    fn hear(&mut self, frame: &Frame) -> Result<bool, End> {
+        self.check_paired()?;
+        let (joining, peer) = (self.terms.joining.as_ref(), &self.terms.peer);
+        match (frame, joining) {
+            (Frame::Heard(word), Some(joining)) => joining.confirmed(peer, *word),
+            (Frame::Word(word), _) => {
+                let is_leaving = *word == JoinWord::Leaving;
+                if is_leaving {
+                    self.state = None;
+                }
+                if joining.is_some_and(|joining| joining.heard(peer, *word)) {
+                    self.say(Frame::Heard(*word))?;
+                    if is_leaving {
+                        self.say(Frame::Closing(Farewell::Unpaired))?;
+                        return Ok(true);
+                    }
+                }
             }
-        }
-        if word == JoinWord::Leaving {
-            self.state = None;
+            _ => {}
         }
         Ok(false)
     }
 
-    // ---- What this Mac sends ----
+    /// What came before the other Mac ended it: it may never come back to say it again. And how it
+    /// ended, which who fails to send doesn't know.
+    fn hear_the_last(&mut self, end: End) -> End {
+        loop {
+            match self.line.talk.next(LOOK) {
+                // There is nobody left to answer.
+                Ok(Some(frame)) => _ = self.hear(&frame),
+                Ok(None) => return end,
+                Err(end) => return end,
+            }
+        }
+    }
 
     /// Sends the next batch, or says once that there is none. A change that the other Mac may not
     /// see sends nothing at all, so that it can't tell that there was one.
@@ -331,7 +346,6 @@ impl Side<'_> {
                 self.stop(Stop::Sending, SyncProblem::Unreadable)
             }
             Ok(Some(batch)) => {
-                self.batches[1] += 1;
                 self.in_flight = Some(batch.bytes.clone());
                 self.say(Frame::Batch {
                     bytes: batch.bytes,
@@ -340,8 +354,6 @@ impl Side<'_> {
             }
         }
     }
-
-    // ---- What goes wrong ----
 
     /// The other Mac hears only what its person has to do something about. What it could use to
     /// learn something private is one word for all, and the cause stays here.
@@ -396,36 +408,29 @@ impl Side<'_> {
         lock(&self.terms.health).failed(what, problem);
     }
 
-    // ---- What the screens show ----
-
     fn went_well(&self, what: Stop) {
         lock(&self.terms.health).went_well(what);
     }
 
     fn note_phase(&self) {
         let is_done = self.line.talk.is_up_to_date();
-        let phase = if is_done {
-            Phase::UpToDate
-        } else {
-            Phase::Busy
-        };
         let mut health = lock(&self.terms.health);
-        let before = std::mem::replace(&mut health.phase, phase);
-        if is_done {
-            health.got_through();
+        let before = std::mem::replace(&mut health.phase, Phase::Busy);
+        if !is_done {
+            return;
         }
+        health.phase = Phase::UpToDate;
+        health.got_through();
         drop(health);
-        if is_done && before != phase {
+        if before != Phase::UpToDate {
             self.shared.synced();
         }
     }
 }
 
+/// Its place in [`Side::stopped`].
 fn at(what: Stop) -> usize {
-    match what {
-        Stop::Taking => 0,
-        Stop::Sending => 1,
-    }
+    usize::from(what == Stop::Sending)
 }
 
 /// The engine keeps its caps; if it didn't, the network would refuse the message.
@@ -434,4 +439,104 @@ fn within(bytes: Vec<u8>, most: usize) -> Result<Vec<u8>, SyncError> {
         return Err(SyncError::Storage);
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use mrk_net::{Dialer, Limits, Listener, StaticKey, Trust};
+    use mrk_store::DeviceRow;
+    use mrk_sync::{Applied, Batch};
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::{App, KeyStore, KeyStoreError, Machine, StoredKey, SyncNetwork, SyncService};
+
+    struct NoKeys;
+
+    impl KeyStore for NoKeys {
+        fn load(&self) -> Result<Option<StoredKey>, KeyStoreError> {
+            Ok(None)
+        }
+        fn save(&self, _: &StoredKey) -> Result<(), KeyStoreError> {
+            Err(KeyStoreError::Refused)
+        }
+        fn delete(&self) -> Result<(), KeyStoreError> {
+            Ok(())
+        }
+    }
+
+    /// Counts its hellos, and has nothing else to say.
+    #[derive(Default)]
+    struct Quiet(AtomicU32);
+
+    impl SyncEngine for Quiet {
+        fn hello(&self, _: &PeerId) -> Result<Vec<u8>, SyncError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![7])
+        }
+        fn next_batch(&self, _: &PeerId, _: &[u8]) -> Result<Option<Batch>, SyncError> {
+            Ok(None)
+        }
+        fn apply(&self, _: &PeerId, _: &[u8]) -> Result<Applied, SyncError> {
+            Err(SyncError::Malformed)
+        }
+        fn position(&self) -> u64 {
+            0
+        }
+    }
+
+    /// The app doesn't dial yet, so no acceptance test can see this.
+    #[test]
+    fn the_mac_that_dialled_says_its_hello_first_and_only_once() {
+        const OTHER: &str = "02020202-0202-0202-0202-020202020202";
+        let app = App::open_in_memory().unwrap();
+        let row = DeviceRow {
+            id: OTHER.to_owned(),
+            name: "Mac Inventado".to_owned(),
+            public_key: None,
+            member_id: None,
+            paired_at: Some("2026-12-01T00:00:00.000000Z".to_owned()),
+            revoked_at: None,
+        };
+        app.store.write(|w| w.put_other_device(&row)).unwrap();
+        app.reload_peers();
+        let machine = Machine {
+            keys: Arc::new(NoKeys),
+            computer_name: "Otro Mac Inventado".to_owned(),
+        };
+        let app = Arc::new(Mutex::new(app));
+        let service = SyncService::new(app, machine, SyncNetwork::loopback(8_248));
+
+        let trust: Trust = Arc::new(|_| true);
+        let anywhere = "127.0.0.1:0".parse().unwrap();
+        let far_key = StaticKey::generate().unwrap();
+        let far = Listener::start(anywhere, &far_key, trust.clone(), Limits::default()).unwrap();
+        let near_key = StaticKey::generate().unwrap();
+        let mut dialer = Dialer::new(&near_key, trust, Limits::default());
+        let (line, receiver) = Line::new(dialer.next(far.local_address()).unwrap());
+        let (mut to_near, mut from_near) = {
+            let session = far.next(Duration::from_secs(20)).unwrap();
+            session.unwrap().split()
+        };
+
+        let engine = Arc::new(Quiet::default());
+        let terms = Terms {
+            engine: engine.clone(),
+            joining: None,
+            peer: PeerId::from_device_id(OTHER.to_owned()),
+            renew_after: Duration::from_secs(60),
+            health: Mutex::default(),
+        };
+        thread::scope(|scope| {
+            scope.spawn(|| run(&service.0, &terms, &line, receiver));
+            // Before the other has said anything.
+            assert_eq!(from_near.recv(), Ok(Frame::Hello(vec![7])));
+            to_near.send(Frame::Hello(vec![8])).unwrap();
+            assert_eq!(from_near.recv(), Ok(Frame::NothingMore));
+            to_near.send(Frame::Closing(Farewell::PairAgain)).unwrap();
+        });
+        assert_eq!(engine.0.load(Ordering::SeqCst), 1);
+    }
 }

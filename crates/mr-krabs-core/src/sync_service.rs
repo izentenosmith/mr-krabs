@@ -1,5 +1,5 @@
-//! Pairing with the household's other Mac, syncing with it and unpairing (docs/05): beside the app for as long as it
-//! is open.
+//! Pairing, syncing and unpairing with the household's other Mac (docs/05): beside the app for as
+//! long as it is open.
 //!
 //! Commands start something or read the state, and return; threads do all the waiting. They lock the
 //! app for one short transaction, never while they wait for the network, the key store or a person.

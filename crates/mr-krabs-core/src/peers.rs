@@ -186,11 +186,8 @@ impl App {
         };
         let mut description = entry.description;
         if description.trim().is_empty() {
-            let legs = self.store.postings_of(&[entry.id])?.into_iter();
-            let mut categories = legs
-                .filter(|leg| !leg.deleted)
-                .filter_map(|leg| leg.category_id);
-            if let Some(id) = categories.next() {
+            let mut legs = self.store.postings_of(&[entry.id])?.into_iter();
+            if let Some(id) = legs.find_map(|leg| leg.category_id.filter(|_| !leg.deleted)) {
                 let category = self.store.category(&id)?;
                 description = category.map(|c| c.name).unwrap_or_default();
             }

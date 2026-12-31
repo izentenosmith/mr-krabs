@@ -29,6 +29,7 @@ pub fn knock(at: SocketAddr, own: u8, wanted: u8, limits: Limits) -> Result<Sess
 /// The other Mac, step by step.
 pub struct Peer {
     sender: Sender,
+    closer: Closer,
     inbox: mpsc::Receiver<Result<Frame, NetError>>,
 }
 
@@ -39,8 +40,16 @@ pub fn batch(index: usize, bytes: &[u8]) -> Frame {
     }
 }
 
+/// The half that reads would keep it open.
+impl Drop for Peer {
+    fn drop(&mut self) {
+        self.closer.close();
+    }
+}
+
 impl Peer {
     pub fn of(session: Session) -> Self {
+        let closer = session.closer();
         let (sender, mut receiver) = session.split();
         let (tell, inbox) = mpsc::channel();
         thread::spawn(move || {
@@ -52,7 +61,11 @@ impl Peer {
                 }
             }
         });
-        Self { sender, inbox }
+        Self {
+            sender,
+            closer,
+            inbox,
+        }
     }
 
     pub fn send(&mut self, frame: Frame) {
