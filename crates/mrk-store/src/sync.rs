@@ -336,16 +336,19 @@ impl Store {
             }
         }
         // An account entered for the other member and its opening balance are never cut apart: once
-        // their Mac has the account, and it is theirs alone, it takes no opening balance for it.
+        // their Mac has the account, and it is theirs alone, it takes no opening balance for it. One
+        // removed before their Mac had it isn't sent: it would take the room of one that counts.
         let mine = self.local_member_id()?;
-        let is_anothers = |r: &&Row| {
-            let account = Account::of_row(r);
-            r.table == "account" && !account.is_household && !account.belongs_to(mine.as_deref())
-        };
         for (one, rows) in openings {
-            let account = rows.iter().find_map(|r| text(r, "account_id"));
-            let mut sent = payload.catalogue.iter().filter(is_anothers);
-            if sent.any(|r| Some(r.id.as_str()) == account) {
+            let id = rows.iter().find_map(|r| text(r, "account_id"));
+            let of = id.map(|id| account(conn, id)).transpose()?.flatten();
+            let is_anothers = of.is_some_and(|a| !a.is_household && !a.belongs_to(mine.as_deref()));
+            let made = rows[0].fields.get("kind").and_then(|f| f.stamp.as_ref());
+            if is_anothers && is_dead(&rows[0]) && made.is_some_and(|s| one.lacks.contains(s)) {
+                continue;
+            }
+            let mut sent = payload.catalogue.iter().filter(|r| r.table == "account");
+            if is_anothers && sent.any(|r| Some(r.id.as_str()) == id) {
                 let seen = seen(conn, &rows)?;
                 payload.groups.push(Group { seen, rows });
                 lacks.extend(one.lacks);

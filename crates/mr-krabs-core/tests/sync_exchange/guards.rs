@@ -2822,7 +2822,8 @@ fn a_reimbursement_of_more_expenses_than_a_batch_holds_closes_them_all() {
 }
 
 /// The ceiling (docs/05): what is never cut, four rows for each of these accounts beside the 39 of a
-/// new household, has to fit in one batch. One more stops the direction, and nothing is lost.
+/// new household, has to fit in one batch. One more stops the direction, and nothing is lost: it
+/// goes on once an opening balance is removed (F116).
 #[test]
 fn two_hundred_and_forty_accounts_for_the_partner_fit_with_their_opening_balances() {
     let (a, b) = about_to_join("f87-ceiling", MAX_BATCH_ROWS, |a, beto| {
@@ -2841,12 +2842,20 @@ fn two_hundred_and_forty_accounts_for_the_partner_fit_with_their_opening_balance
     let hello = b.hello_for(&a);
     let batch = a.batch_for(&b, &hello).unwrap();
     assert_eq!(batch.remaining, 0);
-    account_of(&a, &beto, "Una más", "private", with_opening("5000"));
+    let more = account_of(&a, &beto, "Una más", "private", with_opening("5000"));
     let refused = a.engine.next_batch(&b.peer(), &hello).err();
     assert!(
         matches!(refused, Some(SyncError::TooLarge { .. })),
         "{refused:?}"
     );
+    let without = a.twin("f87-way-out");
+    change(&without, &more, json!({ "openingBalance": null })).unwrap();
+    let batch_without = without.batch_for(&b, &hello).unwrap();
+    assert_eq!(batch_without.remaining, 0);
+    let to = b.twin("f87-way-out-to");
+    to.take(&without, &batch_without).unwrap();
+    assert_eq!((to.int(opened), has_opened(&to, &more)), (240, (1, 0)));
+    assert!(without.batch_for(&to, &to.hello_for(&without)).is_none());
     b.take(&a, &batch).unwrap();
     assert_eq!(b.int(opened), 240);
     // What is over goes once the rest is there.
