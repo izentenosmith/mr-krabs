@@ -9,6 +9,7 @@ use mrk_store::{ImportOutcome, ImportRowRow};
 
 use crate::api::{CategorySource, ImportDecision, ImportField, ImportSeenBefore, ImportSides};
 use crate::import_enrich::{EnrichLine, Enriched, FileCategory, ImportEnricher};
+use crate::import_places::{Places, SheetCell, kind_of, part_of};
 use crate::import_row::row_issues;
 use crate::support::{currency_code, wire};
 use crate::{ApiError, App};
@@ -45,7 +46,7 @@ pub(crate) fn side_of(minor: i64) -> ImportSides {
 
 /// Prepares the rows of one review.
 pub(crate) struct Preparer {
-    account_id: String,
+    places: Places,
     names: Names,
     enricher: ImportEnricher,
 }
@@ -54,7 +55,7 @@ impl App {
     /// `batch_id`: the review whose resolved names count, before its format's.
     pub(crate) fn preparer(
         &self,
-        account_id: &str,
+        places: Places,
         profile_id: Option<&str>,
         batch_id: Option<&str>,
     ) -> Result<Preparer, ApiError> {
@@ -84,7 +85,7 @@ impl App {
             }
         }
         Ok(Preparer {
-            account_id: account_id.to_owned(),
+            places,
             names: Names(names),
             enricher: self.import_enricher()?,
         })
@@ -96,6 +97,10 @@ impl Preparer {
     /// user did to the row goes, its corrected cells and turned sign included.
     pub(crate) fn prepare(&self, row: &mut ImportRowRow) -> Result<(), ApiError> {
         undo_corrections(row)?;
+        row.account_id = None;
+        if let (Some(label), Some(cell)) = (self.places.label(row), SheetCell::of(row)?) {
+            row.amount_minor = cell.as_picked(part_of(&label.sheet_part)?, kind_of(label)?);
+        }
         row.outcome = if row.is_set_aside {
             omitted()
         } else {
@@ -118,10 +123,12 @@ impl Preparer {
         row: &mut ImportRowRow,
         before: &ImportRowRow,
     ) -> Result<(), ApiError> {
+        // The note that the user wrote in the sheet goes before a rule's.
+        let note = SheetCell::of(row)?.and_then(|cell| cell.note);
         let given = |e: Option<Enriched>| {
             let (category, memo, status) =
                 e.map_or((None, None, None), |e| (e.category, e.memo, e.status));
-            let memo = memo.map(|m| m.value);
+            let memo = note.clone().or(memo.map(|m| m.value));
             (category, memo, status.map(|s| wire(s.value)))
         };
         let (_, old_memo, old_status) = given(self.enrich(before)?);
@@ -146,16 +153,25 @@ impl Preparer {
         let (Some(date), Some(minor)) = (&row.txn_date, row.amount_minor) else {
             return Ok(None);
         };
+        let Some(account_id) = self.places.account_of(row) else {
+            return Ok(None);
+        };
         let amount = Money::new(minor, currency_code(&row.currency_code)?);
+        let file_category = match (self.places.label(row), &row.source_category) {
+            (Some(label), _) => match &label.category_id {
+                // Money out has no category of income: one with a minus waits for its own.
+                Some(id) if minor >= 0 || !self.enricher.is_income(id) => FileCategory::Known(id),
+                _ => FileCategory::Unknown,
+            },
+            (None, Some(name)) => self.names.category(name, amount),
+            (None, None) => FileCategory::Absent,
+        };
         Ok(Some(self.enricher.enrich(&EnrichLine {
             description: &row.description,
             amount,
-            account_id: &self.account_id,
+            account_id,
             date: date.parse().map_err(ApiError::internal)?,
-            file_category: match &row.source_category {
-                Some(name) => self.names.category(name, amount),
-                None => FileCategory::Absent,
-            },
+            file_category,
         })))
     }
 }
