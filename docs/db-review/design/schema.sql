@@ -118,6 +118,8 @@ CREATE TABLE account (
     system_role TEXT CHECK (system_role IS NULL OR system_role = 'receivable'),
     -- M5 (DEC-550): how its imported purchases arrive shared, `mode` and `parts` as typed.
     usual_split_json TEXT,
+    -- M7 (DEC-766): who created it, and so who can make it somebody's. Written once.
+    created_by_member_id TEXT REFERENCES member(id),
     UNIQUE (id, currency_code),                                                -- [D-04] target of composite FKs
     CHECK ((scope = 'personal' AND owner_member_id IS NOT NULL) OR (scope = 'household' AND owner_member_id IS NULL)),
     CHECK (visibility = 'shared_full' OR scope = 'personal'),

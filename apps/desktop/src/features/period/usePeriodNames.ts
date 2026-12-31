@@ -26,6 +26,8 @@ function periodNames(t: TFunction, lng: string) {
   const year = (ym: string) => yearFormat.format(new Date(0).setUTCFullYear(monthParts(ym).year));
   const dayNumber = (d: number) => dayFormat.format(Date.UTC(2000, 0, d));
   const names = {
+    /** "Noviembre", where the year is already said. */
+    monthOnly: (ym: string) => t(`period.month.${month(ym)}`),
     /** "Noviembre 2026" (stepper label). */
     label: (ym: string) => t("period.label", { month: t(`period.month.${month(ym)}`), year: year(ym) }),
     /** "noviembre 2026" (inside a sentence). */

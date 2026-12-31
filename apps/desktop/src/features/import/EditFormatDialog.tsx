@@ -56,6 +56,7 @@ export function EditFormatDialog({
     if (busy || isUnknown) return;
     setFailure(null);
     if (name.trim() === "") return refuse("errors.field.required");
+    if (name.trim() === format.name && scope === format.scope) return onCancel(); // what is stored may be newer than what this shows
     setBusy(true);
     try {
       await onSave({ id: format.id, name: name.trim(), scope });
@@ -71,7 +72,7 @@ export function EditFormatDialog({
 
   return (
     <Dialog open onOpenChange={(open) => open || busy || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={(e) => e.preventDefault()}>
+      <DialogContent saving={busy} showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>{t("import.formats.editTitle")}</DialogTitle>
         </DialogHeader>

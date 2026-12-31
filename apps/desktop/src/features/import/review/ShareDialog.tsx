@@ -139,7 +139,7 @@ function ShareForm({
   const accountName = accountOf(undefined)?.name;
   return (
     <Dialog open onOpenChange={(open) => open || isSaving || onCancel()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined} className="sm:max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={isSaving} showCloseButton={false} aria-describedby={undefined} className="sm:max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t(isForSeveral ? "import.review.shareRows" : "import.review.shareRow", { n: rows.length })}</DialogTitle>
         </DialogHeader>

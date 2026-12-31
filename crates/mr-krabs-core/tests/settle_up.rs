@@ -1125,6 +1125,32 @@ fn ac14_reimbursement_refusals() {
     assert_eq!(env.state(), before);
 }
 
+/// DEC-771: what a friend pays back at once is held to the limit too, though nobody typed it.
+#[test]
+fn a_reimbursement_over_the_limit_of_an_amount_is_refused() {
+    let Two {
+        mut env, a, acc_a, ..
+    } = two("reimburse-limit");
+    let largest = clp("1.000.000.000.000.000");
+    let spend = |with: Value| {
+        let split = equal(vec![m(&a), with]);
+        shared(&acc_a, largest.clone(), "2026-11-20", split)
+    };
+    let first = env.create(spend(friend("Ana")));
+    let ana = env.participant("Ana");
+    let mut shares = vec![env.share(&first, &ana)];
+    for _ in 0..2 {
+        let entry = env.create(spend(p(&ana)));
+        shares.push(env.share(&entry, &ana));
+    }
+    let before = env.state();
+    let e = env.err("reimbursement_create", reimbursement(&ana, &shares, &acc_a));
+    field(&e, ErrorCode::Validation, "shareIds", Some("outOfRange"));
+    assert_eq!(env.state(), before);
+    // Two halves are the limit itself.
+    env.reimburse(&ana, &shares[..2], &acc_a);
+}
+
 /// AC15 (X-210): no reimbursement for an entry with no friend share; a deleted reimbursement
 /// reads back as its two legs.
 #[test]
