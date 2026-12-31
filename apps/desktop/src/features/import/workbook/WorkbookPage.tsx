@@ -65,6 +65,8 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   const hasSaved = useRef(false);
   const [asked, setAsked] = useState<{ change: BookChange; name: string; opener: Element | null } | null>(null);
   const [isPreparing, setPreparing] = useState(false);
+  /** "Descartar" was confirmed: what still waits to go on to the review doesn't. */
+  const isDiscarding = useRef(false);
   const [failure, setFailure] = useState<ApiError | null>(null);
 
   const queries = [book, ...lists];
@@ -80,7 +82,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
     if (!ready || hasArrived.current) return;
     hasArrived.current = true;
     // Coming back to this entry later isn't arriving from the review.
-    if (isFromReview) void navigate({ to: ".", replace: true, state: (state) => ({ ...state, isFromReview: undefined }) });
+    if (isFromReview) void navigate({ to: ".", replace: true, resetScroll: false, state: (state) => ({ ...state, isFromReview: undefined }) });
     const active = document.activeElement;
     if (!isFromReview || (active !== document.body && !active?.hasAttribute("data-page-title"))) return;
     const archived = ready.labels.find((l) => l.kind !== null && (l.categoryId !== null || isArchivedAccount(l.accountId, names)) && gapOf(l, names) !== null);
@@ -106,7 +108,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
     try {
       // A change on its way may be refused, or decide what is missing.
       const now = await changes.settled();
-      if (!now || !changes.isHere.current) return;
+      if (!now || !changes.isHere.current || isDiscarding.current) return;
       if (now.missingCount > 0) {
         if (![active, primary.current, document.body].includes(document.activeElement)) return; // the user went on (R10)
         const left = new Set(now.labels.filter((l) => l.isMissing).map(labelKey));
@@ -115,7 +117,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         return;
       }
       await changes.save({ isPrepared: true });
-      if (changes.isHere.current) void navigate({ to: "/import/$batchId", params: { batchId } });
+      if (changes.isHere.current && !isDiscarding.current) void navigate({ to: "/import/$batchId", params: { batchId } });
     } catch (raw) {
       const error = await changes.explain(raw);
       // A row was left without a target meanwhile: the page, read again, says how many.
@@ -246,7 +248,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
         <DefaultAccountDialog
           accountId={batch.accountId ?? ""}
           currency={account?.currency}
-          warns={batch.hasChoices}
+          warns={batch.hasChoices || isChoosing}
           onCancel={() => setDialog(null)}
           onSave={async (accountId) => {
             await changes.save({ accountId });
@@ -263,8 +265,13 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
       )}
       {dialog === "discard" && <DiscardReview
           discard={async () => {
-            await changes.settled(); // what is on its way would find no review
-            await discard();
+            isDiscarding.current = true;
+            try {
+              await changes.settled(); // what is on its way would find no review
+              await discard();
+            } finally {
+              isDiscarding.current = false;
+            }
           }}
           hasEnded={hasEnded} menu={menu} onClose={() => setDialog(null)} />}
       <WorkbookDialog home={workbookPath(batchId)} onCancelled={() => menu.current?.focus()} />

@@ -203,6 +203,7 @@ export function ImportPage() {
           cancelLabel={t("import.cancel")}
           submitLabel={t("import.discard.submit")}
           destructive
+          lock={lock}
           onCancel={close}
           onCloseAutoFocus={unfinishedFocus.onCloseAutoFocus}
           onConfirm={() => write(dialog.batch.id, () => api.import.discard(dialog.batch.id), t("import.gone"))}

@@ -103,7 +103,8 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
     const cache = qc.getMutationCache();
     const made = new Set<Mutation>();
     for (;;) {
-      const pending = cache.findAll({ mutationKey, status: "pending" });
+      // Not who else waits: two would wait for each other for ever.
+      const pending = cache.findAll({ mutationKey, status: "pending", predicate: (m) => m.state.variables !== WAIT });
       if (pending.length === 0) break;
       pending.forEach((m) => made.add(m));
       await mutateAsync(WAIT);

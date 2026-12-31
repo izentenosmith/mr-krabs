@@ -7,7 +7,7 @@ import i18n from "@/i18n";
 
 import { api, balance, book, db, deferred, holdUpdate, ID, label, loadBook, loose, month, refusal, report, resetBook, row, settle, step, warning, year } from "./m5-workbook-fixtures";
 import {
-  absent, action, button, checkbox, chooseFile, click, combo, control, dialog, dialogGone, expectLocked, focused, go, LEAD, openBook, openImport, pick, pickTarget, press, saved, sent, shown, STEP, text, title, TITLE, toHeadings, type,
+  absent, action, button, checkbox, chooseFile, click, combo, control, dialog, dialogGone, expectLocked, focused, go, LEAD, LOSES, openBook, openImport, pick, pickTarget, press, saved, sent, shown, STEP, text, title, TITLE, toHeadings, type,
 } from "./m5-workbook-screen";
 import { check, openTable, rowOf } from "./m5-review-screen";
 
@@ -112,6 +112,73 @@ describe("Revisar movimientos pressed with changes still being saved", () => {
   });
 });
 
+describe("two at once wait for the changes", () => {
+  /** Two that wait for each other would never yield: past this many steps, it fails instead of hanging. */
+  const capped = (qc: Awaited<ReturnType<typeof openBook>>["qc"]) => {
+    const cache = qc.getMutationCache();
+    const build = cache.build.bind(cache);
+    let left = 50;
+    vi.spyOn(cache, "build").mockImplementation(((...args: Parameters<typeof build>) => {
+      if (left-- === 0) throw new Error("the waits never end");
+      return build(...args);
+    }) as typeof cache.build);
+  };
+
+  it("Revisar movimientos and then Descartar: it is discarded, and not prepared", async () => {
+    loadBook();
+    const { qc, at } = await openBook();
+    capped(qc);
+    const answer = holdUpdate();
+    await pickTarget("Va a de Feria", "Salud");
+    await press("Revisar movimientos");
+    await action("Descartar…");
+    click(await dialog("¿Descartar esta revisión?"), "Descartar");
+    await act(async () => answer());
+    await title("Importar");
+    expect(api.import.discard).toHaveBeenCalledTimes(1);
+    expect(sent()).not.toContainEqual({ isPrepared: true });
+    expect(at()).toBe("/import");
+  });
+
+  it("Revisar movimientos, another page, back and Revisar movimientos again: the review opens", async () => {
+    loadBook();
+    const { qc, at, back } = await openBook();
+    capped(qc);
+    const answer = holdUpdate();
+    await pickTarget("Va a de Feria", "Salud");
+    await press("Revisar movimientos");
+    go("Categorías");
+    await title("Categorías");
+    back();
+    await control("Va a de Feria");
+    await press("Revisar movimientos");
+    await act(async () => answer());
+    await title(REVIEW);
+    expect(at()).toBe(`/import/${ID}`);
+    expect(sent().filter((s) => "isPrepared" in s)).toHaveLength(1);
+  });
+
+  it("a discard that is refused leaves the page as it was, and Revisar movimientos goes on when pressed again", async () => {
+    loadBook();
+    const { qc } = await openBook();
+    capped(qc);
+    const answer = holdUpdate();
+    await pickTarget("Va a de Feria", "Salud");
+    await press("Revisar movimientos");
+    await action("Descartar…");
+    api.import.discard.mockRejectedValueOnce(reject("INTERNAL"));
+    const d = await dialog("¿Descartar esta revisión?");
+    click(d, "Descartar");
+    await act(async () => answer());
+    await d.findByRole("alert");
+    expect(sent()).not.toContainEqual({ isPrepared: true });
+    click(d, "Cancelar");
+    await dialogGone();
+    await press("Revisar movimientos");
+    await title(REVIEW);
+  });
+});
+
 describe("changes that cross", () => {
   it("an old refusal goes away once a later choice there is saved", async () => {
     loadBook();
@@ -199,6 +266,18 @@ describe("what the review changed is known on the page", () => {
     click(within(await screen.findByRole("alertdialog", { name: "¿Cambiar «Feria»?" })), "Cancelar");
     expect(sent()).toEqual([{ isPrepared: true }]);
     await waitFor(() => expect(screen.getByRole("table").closest("[aria-busy=true]")).toBeInTheDocument());
+  });
+
+  it("Cambiar cuenta… warns too while the choice is still being saved", async () => {
+    loadBook({ isPrepared: true });
+    await openTable();
+    await check("Feria");
+    api.import.updateRows.mockReturnValueOnce(new Promise(() => {}));
+    await press("Omitir");
+    await press("Ver planilla");
+    await title(TITLE);
+    await action("Cambiar cuenta…");
+    expect((await dialog("Cuenta por defecto")).getByText(LOSES)).toBeInTheDocument();
   });
 
   it("asks too while the choice is still being saved", async () => {
@@ -325,6 +404,20 @@ describe("arriving at the page", () => {
     await control("Va a de Perro");
     await act(() => new Promise<void>((r) => setTimeout(r, 30)));
     expect(heading1(TITLE)).toHaveFocus();
+  });
+
+  it("from the review, what was archived stays in view", async () => {
+    loadBook({ isPrepared: true });
+    await openTable();
+    book.labels = [label("Bencina"), label("Perro", { categoryId: "c-old" })];
+    settle();
+    /** What had focus each time the window went to the top. */
+    const left: (Element | null)[] = [];
+    vi.spyOn(window, "scrollTo").mockImplementation(() => void left.push(document.activeElement));
+    await press("Ver planilla");
+    await focused(() => combo(screen, "Va a de Perro"));
+    await act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    expect(left).not.toContain(combo(screen, "Va a de Perro"));
   });
 
   it("by its file, with something archived: its title", async () => {
