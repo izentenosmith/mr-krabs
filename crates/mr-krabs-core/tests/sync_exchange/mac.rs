@@ -402,11 +402,15 @@ impl Mac {
         )
     }
 
-    /// The postings whose account is not told, or not known, here.
+    /// The postings on an account of this Mac that the other member doesn't see.
     pub fn hidden_postings(&self) -> Vec<String> {
         let raw = self.raw();
         raw.connection().execute_batch(HIDDEN).unwrap();
-        lines_of(&raw, "SELECT id FROM hidden_posting")
+        lines_of(
+            &raw,
+            "SELECT h.id FROM hidden_posting h JOIN posting p ON p.id = h.id \
+             WHERE p.leg <> 'hidden'",
+        )
     }
 
     /// All of a deleted entry but its `hidden` parts: see [`Mac::hidden_part`].
@@ -435,8 +439,8 @@ impl Mac {
         out
     }
 
-    /// What a part of a deleted entry that is `hidden` on some Mac says to each: whether it is
-    /// deleted, and since when. `None` on one that never had it.
+    /// What a part that is `hidden` on some Mac says to each: whether it is deleted, and since
+    /// when. `None` on one that never had it.
     pub fn hidden_part(&self, id: &str) -> Option<String> {
         let sql = format!(
             "SELECT p.deleted, c.hlc, c.device_id FROM posting p LEFT JOIN field_clock c \

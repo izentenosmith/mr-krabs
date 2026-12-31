@@ -1109,14 +1109,21 @@ pub fn run(copies: usize, cases: u32) {
                     prop_assert_eq!(&pair[0], &pair[1]);
                 }
             }
-            // The same rule for a part: who never had it ignores its deletion.
-            for id in hidden.intersection(&out) {
+            // The same rule for a part, of any entry: who never had it ignores its deletion, and
+            // the others say the same of it.
+            for id in &hidden {
                 let told: BTreeSet<String> = world
                     .macs
                     .iter()
                     .filter_map(|m| m.hidden_part(id))
                     .collect();
                 prop_assert_eq!(told.len(), 1, "{}: {:?}", id, told);
+            }
+            // A part is hidden because the copy that has its account keeps it.
+            for mac in &world.macs {
+                for id in mac.lines("SELECT id FROM posting WHERE leg = 'hidden'") {
+                    prop_assert!(hidden.contains(&id), "{} hides {}", mac.device, id);
+                }
             }
             let seen = |mac: &Mac| {
                 let mut lines = mac.shared();
