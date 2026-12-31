@@ -444,6 +444,7 @@ fn within(bytes: Vec<u8>, most: usize) -> Result<Vec<u8>, SyncError> {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc;
 
     use mrk_net::{Dialer, Limits, Listener, StaticKey, Trust};
     use mrk_store::DeviceRow;
@@ -529,14 +530,25 @@ mod tests {
             renew_after: Duration::from_secs(60),
             health: Mutex::default(),
         };
-        thread::scope(|scope| {
+        let (tell, came) = mpsc::channel();
+        let said = thread::scope(|scope| {
             scope.spawn(|| run(&service.0, &terms, &line, receiver));
+            scope.spawn(
+                move || while from_near.recv().is_ok_and(|frame| tell.send(frame).is_ok()) {},
+            );
+            let next = || came.recv_timeout(Duration::from_secs(10)).ok();
             // Before the other has said anything.
-            assert_eq!(from_near.recv(), Ok(Frame::Hello(vec![7])));
-            to_near.send(Frame::Hello(vec![8])).unwrap();
-            assert_eq!(from_near.recv(), Ok(Frame::NothingMore));
-            to_near.send(Frame::Closing(Farewell::PairAgain)).unwrap();
+            let first = next();
+            let _ = to_near.send(Frame::Hello(vec![8]));
+            let second = next();
+            // Whatever came: the scope waits for both threads.
+            line.cut();
+            [first, second]
         });
+        assert_eq!(
+            said,
+            [Some(Frame::Hello(vec![7])), Some(Frame::NothingMore)]
+        );
         assert_eq!(engine.0.load(Ordering::SeqCst), 1);
     }
 }

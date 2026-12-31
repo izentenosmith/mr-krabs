@@ -85,7 +85,7 @@ pub struct Setup {
 }
 
 pub struct Mac {
-    dir: PathBuf,
+    pub dir: PathBuf,
     path: PathBuf,
     pub own: u8,
     pub other: u8,

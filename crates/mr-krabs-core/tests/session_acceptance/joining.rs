@@ -6,6 +6,7 @@ use std::thread;
 use mrk_net::JoinWord::{Leaving, Staying};
 use mrk_net::{Farewell, Frame, JoinWord};
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use crate::air::ms;
 use crate::fake::{APPLY, Words, holds};
@@ -168,6 +169,34 @@ fn a_word_that_came_just_before_the_end_counts() {
                 && *words.heard.lock().unwrap() == [Staying]
         });
     }
+}
+
+/// It was still waiting when a restore ended the pairing.
+#[test]
+fn a_word_from_before_a_restore_is_not_given() {
+    let net = Net::new("restored");
+    let (mac, words) = joining(&net);
+    let passphrase = "una frase inventada para probar";
+    let input = json!({ "folder": mac.dir, "passphrase": passphrase });
+    let made = mac.ok("backup_create", json!({ "input": input }));
+    let backup = mac.dir.join(made["fileName"].as_str().unwrap());
+    let mut peer = mac.peer();
+    peer.catches_up();
+    mac.is_up_to_date();
+    let door = mac.engine.door.lock().unwrap();
+    peer.send(batch(0, b"ajeno"));
+    within(ms(5_000), "the call", || mac.engine.count(APPLY) == 1);
+    peer.send(Frame::Word(Staying));
+    drop(peer);
+    thread::sleep(ms(500));
+    let input = json!({ "path": backup, "passphrase": passphrase });
+    mac.ok("backup_restore", json!({ "input": input }));
+    drop(door);
+    within(ms(5_000), "the engine's answer", || {
+        mac.engine.refused() == 1
+    });
+    thread::sleep(ms(300));
+    assert!(words.heard.lock().unwrap().is_empty());
 }
 
 #[test]
