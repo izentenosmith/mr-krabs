@@ -2,7 +2,7 @@
 
 Two Mr Krabs instances in the same household converge over the home LAN — no server, no cloud relay.
 
-**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; `mrk-net`, which finds, pairs and connects two Macs, and has the messages of a session with the rules on their order, which nothing uses yet; and pairing by commands ([04](04-command-boundary.md#pairing-m8)), which no screen uses yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; exchanging anything between paired Macs is M8.
+**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; `mrk-net`, which finds, pairs and connects two Macs, and has the messages of a session with the rules on their order; the core's side of a session, which serves the paired Mac when it connects, tested only against a stand-in engine, since no shell gives it a real one; and pairing by commands ([04](04-command-boundary.md#pairing-m8)), which no screen uses yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; exchanging anything between paired Macs is M8.
 
 ## Goals & non-goals
 - ✅ Offline-first: each device is fully functional alone; sync is opportunistic.
