@@ -26,7 +26,7 @@ pub enum End {
     Told(Farewell),
     /// This Mac's person unpaired it.
     Unpaired,
-    /// This Mac said its last message.
+    /// This Mac said its last message, or cut it.
     Closed,
     /// This Mac was about to break the rules itself, and didn't send it.
     OutOfTurn,
@@ -107,7 +107,8 @@ impl State {
 }
 
 impl Talk {
-    /// Takes in what arrives until the connection ends. It never sends nor waits for who does.
+    /// Takes in what arrives until the connection ends or the other Mac may say no more. It never
+    /// sends nor waits for who does. Close the connection when it returns: it may still be open.
     pub fn listen(&self, mut receive: impl FnMut() -> Result<Frame, NetError>) {
         while self.hear(receive()) {}
     }
@@ -130,6 +131,8 @@ impl Talk {
                 }
             }
             Err(NetError::Malformed | NetError::TooLarge) => state.finish(End::Broken),
+            // Only this Mac's own cut gives it.
+            Err(NetError::Closed) => state.finish(End::Closed),
             Err(_) => state.finish(End::Lost),
         }
         let goes_on = state.end.is_none();
@@ -151,8 +154,8 @@ impl Talk {
     }
 
     /// Before sending `frame`, and noted before it can be answered. An error says not to send it:
-    /// it has ended, or `frame` would break the rules, and that ends it. What waits is still given
-    /// by [`next`](Self::next).
+    /// it has ended, or `frame` would break the rules, and that ends it. Take
+    /// [`next`](Self::next) until its error before leaving, or a word that waits is lost.
     pub fn begin(&self, frame: &Frame) -> Result<(), End> {
         let mut state = lock(&self.state);
         if let Some(end) = state.end {
@@ -176,7 +179,8 @@ impl Talk {
         lock(&self.state).is_sending = false;
     }
 
-    /// Ends it here, whatever ended it before. Whether there is time for a last message: not with one halfway.
+    /// Ends it here, whatever ended it before. Whether there is time for a last message: not with
+    /// one halfway.
     pub fn unpair(&self) -> bool {
         let mut state = lock(&self.state);
         let has_time = state.end.is_none() && !state.is_sending;
@@ -337,6 +341,23 @@ mod tests {
         assert_eq!(talk.next(Duration::ZERO), Err(End::Broken));
     }
 
+    /// A restored database must not hear what was said to the one before.
+    #[test]
+    fn nothing_that_waits_is_given_once_this_mac_cuts_it() {
+        for end in [End::Unpaired, End::Closed] {
+            let talk = after(&[]);
+            for frame in [BATCH, Frame::Word(JoinWord::Staying)] {
+                assert!(talk.hear(Ok(frame)));
+            }
+            if end == End::Unpaired {
+                talk.unpair();
+            } else {
+                assert!(!talk.hear(Err(NetError::Closed)));
+            }
+            assert_eq!(talk.next(Duration::ZERO), Err(end));
+        }
+    }
+
     #[test]
     fn what_cant_be_read_breaks_the_rules() {
         for error in [NetError::Malformed, NetError::TooLarge] {
@@ -480,7 +501,7 @@ mod tests {
             if last.is_some() {
                 talk.begin(&RECEIPT).unwrap();
             }
-            last.take().ok_or(NetError::Closed)
+            last.take().ok_or(NetError::Disconnected)
         });
         assert_eq!(talk.next(Duration::ZERO), Err(End::Lost));
     }
