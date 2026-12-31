@@ -173,3 +173,36 @@ fn the_payments_of_an_import_are_read_from_the_log() {
     );
     assert!(s.payments_of_import("b2").unwrap().is_empty());
 }
+
+/// Ordered by when each was recorded, also one that was undone since (X-510).
+#[test]
+fn what_each_import_did_to_an_opening_balance_stays_after_its_undo() {
+    let s = store();
+    s.connection()
+        .execute_batch(
+            r#"INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
+                   VALUES ('b3','chk','tres.csv','03','workbook','staged','2026-12-03',0,'');
+               INSERT INTO import_batch_local (batch_id) VALUES ('b3');
+               INSERT INTO import_change (batch_id,seq,unit,entity,entity_id,op,field,old_json,new_json)
+                   VALUES ('b1',1,1,'account','chk','updated','opening_minor','0','5'),
+                          ('b1',2,1,'account','other','updated','opening_minor','0','6'),
+                          ('b2',3,3,'account','chk','updated','opening_minor','5','7'),
+                          ('b3',1,1,'account','chk','updated','opening_minor','7','9');
+               INSERT INTO change_log (change_id,hlc,device_id,entity,entity_id,op,fields_json,visibility,applied_at)
+                   SELECT b.id, b.hlc, d.id, 'import_batch', b.id, 'upsert', '{}', 'household', ''
+                       FROM import_batch b, (SELECT id FROM device LIMIT 1) d WHERE b.id <> 'b3'"#,
+        )
+        .unwrap();
+    s.write(|w| w.revert_import_batch("b1", "2026-12-03T10:00:00Z", Visibility::Household))
+        .unwrap();
+    let undone = s.import_stamp("b1").unwrap();
+    let changes = s.opening_changes_of(&["chk".into()]).unwrap().into_iter();
+    let changes = changes.map(|c| (c.batch_id, c.new_json, c.recorded_hlc, c.undone_hlc));
+    assert_eq!(
+        changes.collect::<Vec<_>>(),
+        [
+            ("b1".into(), "5".into(), 50, undone),
+            ("b2".into(), "7".into(), 70, None),
+        ]
+    );
+}

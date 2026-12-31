@@ -397,6 +397,20 @@ fn reading<T>(
     })
 }
 
+/// A name for a format that no saved one has: with a number when it is taken.
+pub(crate) fn free_name(saved: &[ImportProfileRow], start: &str, end: &str) -> Option<String> {
+    let taken: Vec<String> = saved.iter().map(|p| normalize_name(&p.name)).collect();
+    let mut names = (1..).map(|n: u32| {
+        let end = match n {
+            1 => end.to_owned(),
+            _ => format!("{end} {n}"),
+        };
+        let start = start.chars().take(NAME_MAX - end.chars().count());
+        start.collect::<String>() + &end
+    });
+    names.find(|name| !taken.contains(&normalize_name(name)))
+}
+
 pub(crate) fn no_format(id: &str) -> ApiError {
     ApiError::new(ErrorCode::NotFound, format!("no format {id}"))
 }
@@ -462,18 +476,9 @@ impl App {
                 mapping: None,
             });
         }
-        let taken: Vec<String> = saved.iter().map(|p| normalize_name(&p.name)).collect();
-        let names = (1..).map(|n: u32| {
-            let end = match n {
-                1 => " (PDF)".to_owned(),
-                _ => format!(" (PDF) {n}"),
-            };
-            let start = account_name.chars().take(NAME_MAX - end.chars().count());
-            start.collect::<String>() + &end
-        });
-        let mut free = names.filter(|name| !taken.contains(&normalize_name(name)));
+        let name = free_name(&saved, account_name, " (PDF)");
         let key = LAYOUTS.iter().find(|(known, ..)| *known == layout);
-        let (Some(name), Some((_, key, doc_type))) = (free.next(), key) else {
+        let (Some(name), Some((_, key, doc_type))) = (name, key) else {
             return Err(ApiError::internal("a layout that can't be kept"));
         };
         Ok(ReadFormat {
