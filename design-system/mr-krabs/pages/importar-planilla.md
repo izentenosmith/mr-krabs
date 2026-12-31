@@ -352,6 +352,11 @@ before Commit (DEC-503).
 - **Two quick changes to different rows:** one `import_workbook_update` at a time (R5); the second select is `aria-busy`
   and sent when the first ends, so nothing the user chose is lost *(DEC-513)*. This is
   an override of R5, which would ignore the second.
+- **"Revisar movimientos" waits for the changes still being saved** *(approved, M5/DEC-591)*. From the press until the
+  review opens, or until something that couldn't be saved keeps the page here, the rows, the months and the "⋯" menu can't be
+  changed: they keep their look, value and focus, and only the button is dimmed (R4). This is an override of MASTER §7.3 R4,
+  which leaves the rest of the page usable: a change made meanwhile could miss the review. The sidebar and Atrás stay free, and
+  coming back during the wait finds the page still locked until the wait ends; the page then stays, for the user to press again.
 - **Balances and counts** always belong to the latest answer; an older one is dropped (R9).
 - **Transactions changed elsewhere meanwhile:** a refetch updates "Ya tienes…". If they change after the last read, Commit
   answers `needs_review` (importar.md).
