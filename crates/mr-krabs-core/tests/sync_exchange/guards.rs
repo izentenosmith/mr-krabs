@@ -2918,6 +2918,36 @@ fn an_edit_by_whoever_made_the_account_waits_until_it_is_shared_again() {
     }
 }
 
+/// F112. The same when the account came in a batch that was cut, so that nothing says yet that this
+/// Mac has it.
+#[test]
+fn an_edit_waits_too_when_the_account_came_in_a_batch_that_was_cut() {
+    let (a, mut b) = home("f112");
+    let mut a = a.with_batch_rows(FEW_ROWS);
+    let hers = a.account("Corriente", "shared_full");
+    exchange(&a, &b);
+    a.tick();
+    for note in ["pan", "leche", "queso", "fruta", "arroz", "aceite"] {
+        a.spend(&hers, &food(), "1000", note);
+    }
+    a.tick();
+    let theirs = account_of(&a, &b.me(), "De Beto", "shared_full", json!({}));
+    assert!(take_one(&a, &b), "it takes several batches");
+    assert_eq!(has_opened(&b, &theirs), (1, 0));
+    b.tick();
+    change(&b, &theirs, json!({ "visibility": "private" })).unwrap();
+    a.tick();
+    change(&a, &theirs, json!({ "name": "Sueldo" })).unwrap();
+    assert_eq!(try_push(&a, &b), Err(SyncError::Malformed));
+    b.tick();
+    change(&b, &theirs, json!({ "visibility": "shared_full" })).unwrap();
+    exchange(&a, &b);
+    for mac in [&a, &b] {
+        let name = mac.ok("account_get", json!({ "id": theirs }))["account"]["name"].clone();
+        assert_eq!(name, "Sueldo");
+    }
+}
+
 /// F94. A card of the household that stops being one, with a link in the bytes: the same with a
 /// hidden link here and with none.
 #[test]

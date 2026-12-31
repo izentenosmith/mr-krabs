@@ -1294,7 +1294,6 @@ impl Write<'_> {
         (me, member): (&str, Viewer<'_>),
     ) -> SyncResult<Vec<&'p [Row]>> {
         let conn: &Connection = self.tx();
-        let held = self.store().held()?;
         let hidden = hidden_roots(conn, payload, viewer)?;
         let catalogue = payload.catalogue.iter().map(std::slice::from_ref);
         let groups = payload.groups.iter().map(|g| g.rows.as_slice());
@@ -1319,7 +1318,7 @@ impl Write<'_> {
                 tracing::warn!(entry = %rows[0].id, "an account of this Mac's member is missing");
             } else if !hidden.contains(&(rows[0].table.as_str(), rows[0].id.as_str())) {
                 open.push(rows);
-            } else if takes_over(conn, &rows[0], (peer, &held), (member, viewer))? {
+            } else if self.takes_over(&rows[0], peer, (member, viewer))? {
                 tracing::warn!(account = %rows[0].id, "only its owner changes who sees an account");
             } else if !self.is_old_news(rows, me)? {
                 return Err(SyncError::Malformed);
@@ -1339,6 +1338,34 @@ impl Write<'_> {
         }
         let brings_nothing = self.store().held()?.covers(&payload.to);
         Ok(brings_nothing || read(self.tx(), table, &rows[0].id)?.is_some())
+    }
+
+    /// The other member's Mac says it changed who sees this one's private account, or whose it is.
+    /// Told from what came alone: an answer that depended on the values or stamps here would give
+    /// them away. A stamp this Mac has had says nothing new: who made the account for its owner has
+    /// some for good, and they may have come in a batch that couldn't claim them.
+    fn takes_over(
+        &self,
+        theirs: &Row,
+        peer: &str,
+        (member, sender): (Viewer<'_>, Viewer<'_>),
+    ) -> Result<bool> {
+        let Some(table) = Table::named(&theirs.table) else {
+            return Ok(false);
+        };
+        let mine = read(self.tx(), table, &theirs.id)?;
+        if !mine.is_some_and(|m| is_of(&m, member, sender)) {
+            return Ok(false);
+        }
+        for field in OWNERS {
+            let stamp = theirs.fields.get(field).and_then(|f| f.stamp.as_ref());
+            if let Some(stamp) = stamp.filter(|s| s.device == peer)
+                && !self.are_known(std::iter::once(stamp))?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// These rows hold no change this Mac hasn't had. It is told from what the sender knows already,
@@ -1854,26 +1881,6 @@ fn names_anothers_plan(conn: &Connection, root: &Row) -> Result<bool> {
              WHERE installment_plan_id = ?1 AND id <> ?2)",
         )?
         .query_row([plan, &root.id], |r| r.get(0))?)
-}
-
-/// The other member's Mac says it changed who sees this one's private account, or whose it is. Told
-/// from what came alone: an answer that depended on the values or stamps here would give them away.
-/// A stamp this Mac has had says nothing new: who made the account for its owner has some for good.
-fn takes_over(
-    conn: &Connection,
-    theirs: &Row,
-    (peer, held): (&str, &Position),
-    (member, sender): (Viewer<'_>, Viewer<'_>),
-) -> Result<bool> {
-    let Some(table) = Table::named(&theirs.table) else {
-        return Ok(false);
-    };
-    let is_mine = read(conn, table, &theirs.id)?.is_some_and(|m| is_of(&m, member, sender));
-    let is_theirs = |f: &&str| {
-        let stamp = theirs.fields.get(*f).and_then(|f| f.stamp.as_ref());
-        stamp.is_some_and(|s| s.device == peer && !held.holds(s))
-    };
-    Ok(is_mine && OWNERS.iter().any(is_theirs))
 }
 
 /// Whether [`Store::has_joined`] was so at `millis`. A Mac whose join was cancelled by then is none.
