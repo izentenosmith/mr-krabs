@@ -1,0 +1,336 @@
+// REQ-518, criteria 22 to 27 of `.workflow/brief.md` (U4): the way into the review, the review of a workbook, Importar's lists and axe (pages/importar-planilla.md), through the whole App.
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
+import { ApiError } from "@mr-krabs/api-client";
+
+import i18n from "@/i18n";
+
+import { expectNoAxeViolations } from "@/test/axe";
+
+import { api, bare, book, change, clp, committed, corrects, db, FILE, ID, label, loadBook, loose, month, none, plant, income, report, resetBook, review, row, step, warning, year } from "./m5-workbook-fixtures";
+import {
+  absent, action, actions, button, chooseFile, choose, click, combo, control, dialog, dialogGone, expectLocked, focused, open, openBook, openImport, optionsOf, press, saved, sent, shown, text, title, TITLE, toHeadings,
+} from "./m5-workbook-screen";
+import { openRow, openTable, patch, rowOf, saved as rowSaved } from "./m5-review-screen";
+import { load as loadStatement, unknown } from "./m5-review-fixtures";
+
+vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
+  api: (await import("./m5-workbook-fixtures")).api,
+  transport: "http",
+}));
+
+const reject = (code: string, fields?: Record<string, string>) => new ApiError(code as "NOT_FOUND", "x", fields);
+beforeEach(() => {
+  resetBook(reject);
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(async () => {
+  toast.dismiss();
+  await i18n.changeLanguage("es-CL");
+});
+
+const REVIEW = "Revisar importación";
+const opened = (batch: Parameters<typeof loadBook>[1] = {}, rows = [row(9, "Feria")], over: Parameters<typeof loadBook>[0] = {}) => loadBook({ isPrepared: true, ...over }, batch, rows);
+
+describe("C22: from the page to the review and back", () => {
+  it("Revisar movimientos saves that the page is done and opens the review", async () => {
+    loadBook();
+    const { at } = await openBook();
+    await press("Revisar movimientos");
+    await title(REVIEW);
+    expect(at()).toBe(`/import/${ID}`);
+    expect(sent()).toEqual([{ isPrepared: true }]);
+    await rowOf("Feria");
+    await focused(() => screen.getByRole("heading", { level: 1, name: REVIEW }));
+  });
+
+  it("Continuar and the review's address lead where it was left", async () => {
+    for (const [isPrepared, name, path] of [
+      [false, TITLE, `/import/${ID}/workbook`],
+      [true, REVIEW, `/import/${ID}`],
+    ] as const) {
+      loadBook({ isPrepared });
+      const app = await openImport();
+      fireEvent.click(await button(`Continuar con ${FILE}`));
+      await title(name);
+      expect(app.at()).toBe(path);
+      app.unmount();
+      const direct = open(`/import/${ID}`);
+      await title(name);
+      expect(direct.at()).toBe(path);
+      direct.unmount();
+    }
+  });
+
+  it("a review that Rust closes while it is shown leads to the page", async () => {
+    opened();
+    const app = await openTable();
+    book.labels = [label("Feria", { categoryId: "c-old" })];
+    await api.importWorkbook.get(ID); // Rust closes it
+    await act(async () => void app.qc.invalidateQueries());
+    await title(TITLE);
+    expect(app.at()).toBe(`/import/${ID}/workbook`);
+    await text("Está archivada; elige otra opción.");
+  });
+
+  it("Rust's refusal to open it keeps the user on the page", async () => {
+    loadBook();
+    const { at } = await openBook();
+    book.labels = [loose("Feria")];
+    await press("Revisar movimientos");
+    await saved();
+    await text("Falta 1 fila por asociar.");
+    expect(at()).toBe(`/import/${ID}/workbook`);
+  });
+
+  it("Ver planilla goes back to the page, and the review keeps its choices", async () => {
+    opened({}, [bare(9, "Kiosco"), row(10, "Feria")]);
+    const app = await openTable();
+    change("r-9", { decision: "skip" });
+    await press("Ver planilla");
+    await title(TITLE);
+    expect(app.at()).toBe(`/import/${ID}/workbook`);
+    await focused(() => screen.getByRole("heading", { level: 1, name: TITLE }));
+    expect(api.importWorkbook.update).not.toHaveBeenCalled();
+    expect(review.rows[0]!.decision).toBe("skip");
+  });
+});
+
+describe("C23: the review of a workbook", () => {
+  it("names the year and the way to its page, and has nothing of a statement's", async () => {
+    opened();
+    await openTable();
+    const main = screen.getByRole("main");
+    expect(main).toHaveTextContent(FILE);
+    expect(main).toHaveTextContent(TITLE);
+    expect(await button("Ver planilla")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cambiar" })).not.toBeInTheDocument();
+    expect(main).not.toHaveTextContent(/ene 2026|dic 2026|saldo final/i);
+    expect(api.import.unknownCategories).not.toHaveBeenCalled();
+    absent(/que no reconocemos/);
+    expect((await actions()).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Descartar…"]);
+  });
+
+  it.each([
+    [1, "Importar 1 movimiento"],
+    [1200, "Importar 1.200 movimientos"],
+  ])("its primary counts %i and names no account", async (transactionCount, name) => {
+    opened({ transactionCount });
+    await openTable();
+    expect(await button(name)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Importar.*Visa Hogar/ })).not.toBeInTheDocument();
+  });
+
+  it("with nothing left to write it finishes without transactions", async () => {
+    opened({}, [row(9, "Feria", { decision: "skip" })]);
+    await openTable();
+    expect(await button("Terminar sin movimientos")).toBeInTheDocument();
+    expect(await button("Ver planilla")).toBeInTheDocument();
+  });
+
+  it("a row in another account than the default says which", async () => {
+    opened({}, [row(9, "Feria"), row(10, "Bencina", { accountId: "a-mine" })]);
+    await openTable();
+    expect(await rowOf("Bencina")).toHaveTextContent("Cuenta propia");
+    expect(await rowOf("Feria")).not.toHaveTextContent("Visa Hogar");
+  });
+
+  it("until it can be recorded, a press says so and keeps everything", async () => {
+    opened();
+    const { at } = await openTable();
+    await press("Importar 1 movimiento");
+    await text("Aún no disponible");
+    absent(/^No se importó nada/);
+    expect(at()).toBe(`/import/${ID}`);
+    await rowOf("Feria");
+    expect(api.import.commit).toHaveBeenCalledExactlyOnceWith(ID);
+  });
+});
+
+describe("C24: one transaction in another account", () => {
+  it("offers Cuenta, and sends it only when it was changed", async () => {
+    opened({}, [row(9, "Feria"), row(10, "Bencina")]);
+    await openTable();
+    const d = await openRow("Feria");
+    const account = combo(d, "Cuenta");
+    expect(shown(account)).toBe("Visa Hogar");
+    for (const name of ["Dólares", "Cuenta antigua", "Por cobrar"]) expect(optionsOf(account)).not.toContain(name);
+    choose(account, "Cuenta propia");
+    click(d, "Guardar");
+    await rowSaved();
+    await dialogGone();
+    expect(patch()).toMatchObject({ rows: { type: "ids", ids: ["r-9"] }, patch: { accountId: "a-mine" } });
+    expect(await rowOf("Feria")).toHaveTextContent("Cuenta propia");
+
+    const other = await openRow("Bencina");
+    fireEvent.change(other.getByLabelText("Nota"), { target: { value: "a medias" } });
+    click(other, "Guardar");
+    await rowSaved(2);
+    expect(patch().patch).not.toHaveProperty("accountId");
+  });
+
+  it("stays open when Rust asks again, looking for duplicates in that account", async () => {
+    opened();
+    await openTable();
+    const d = await openRow("Feria");
+    choose(combo(d, "Cuenta"), "Cuenta propia");
+    corrects("r-9", { accountId: "a-mine", decision: "pending", pendingReason: "category_missing", categoryId: null }, { dropped: ["category"] });
+    click(d, "Guardar");
+    expect(await d.findByText("Con este cambio se perdió: la categoría.")).toBeInTheDocument();
+    expect(shown(combo(d, "Cuenta"))).toBe("Cuenta propia");
+  });
+
+  it("a statement's row has no Cuenta", async () => {
+    // The workbook's does, in the same dialog.
+    opened();
+    const book_ = await openTable();
+    expect(combo(await openRow("Feria"), "Cuenta")).toBeInTheDocument();
+    book_.unmount();
+    loadStatement([row(9, "Cine")]);
+    await openTable();
+    expect((await openRow("Cine")).queryByRole("combobox", { name: "Cuenta" })).not.toBeInTheDocument();
+  });
+});
+
+describe("C25: what the review says of the accounts", () => {
+  const changes = (...accountIds: string[]) => ({ openingBalanceCount: accountIds.length, warnings: [warning("opening_balance_changes", { accountIds })] });
+
+  it("one opening balance, with both amounts", async () => {
+    opened(changes("a-home"));
+    await openTable();
+    expect(await text("Saldo inicial de Visa Hogar: $500.000 → $1.840.000")).toBeInTheDocument();
+  });
+
+  it("several, counted, with the way to see them", async () => {
+    opened(changes("a-home", "a-mine", "a-save"));
+    await openTable();
+    const line = await text(/^Cambian 3 saldos iniciales/);
+    fireEvent.click(within(line.closest<HTMLElement>("li, p, div")!).getByRole("button", { name: "Ver planilla" }));
+    await title(TITLE);
+  });
+
+  it("none, no line", async () => {
+    opened();
+    await openTable();
+    await button("Ver planilla");
+    absent(/Saldo inicial de|saldos iniciales/);
+  });
+
+  it("an archived default account blocks it, and says where to change it", async () => {
+    opened({ accountId: "a-old", warnings: [warning("account_archived", { accountIds: ["a-old"] })] });
+    await openTable();
+    const line = "La cuenta Cuenta antigua está archivada. Reactívala o elige otra en «Ver planilla».";
+    expect(await screen.findByRole("alert")).toHaveTextContent(line);
+    await expectLocked(/^Importar 1/, line);
+    await press(/^Importar 1/);
+    await focused(() => screen.getByRole("button", { name: "Ver planilla" }));
+    expect(api.import.commit).not.toHaveBeenCalled();
+  });
+});
+
+describe("C26: Importar's lists, and a locked search list", () => {
+  it("an opened workbook shows its year and what is left", async () => {
+    opened({}, [bare(9, "Kiosco"), row(10, "Feria")]);
+    await openImport();
+    const line = (await text(FILE)).closest("li")!;
+    expect(line).toHaveTextContent(TITLE);
+    expect(line).toHaveTextContent("1 por resolver · 2 filas");
+    expect(line).not.toHaveTextContent(/ene|dic/);
+  });
+
+  it("a recorded one shows the year as its period", async () => {
+    db.batches = [committed("b-7", FILE, { kind: "workbook", year: 2026, periodStart: "2026-01-05", periodEnd: "2026-12-28", committedAt: "2027-01-10T15:00:00.000000Z" })];
+    await openImport();
+    const line = (await text(FILE)).closest("li")!;
+    expect(within(line).getByText("2026")).toBeInTheDocument();
+    expect(line).not.toHaveTextContent(/5 ene|28 dic/);
+  });
+
+  it("locked, it doesn't open, and it closes if it was open", async () => {
+    loadStatement([bare(9, "KIOSCO")], {}, [unknown("Super", 14)]);
+    await openTable();
+    const picker = await control("Categoría para Super");
+    fireEvent.click(picker);
+    await screen.findByRole("listbox");
+    await act(async () => report(step({ step: "matching" })));
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(picker).toHaveAttribute("aria-disabled", "true");
+    act(() => picker.focus());
+    fireEvent.click(picker);
+    await act(async () => {});
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(picker).toHaveFocus();
+    await act(async () => report(null));
+    await waitFor(() => expect(picker).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(picker);
+    await screen.findByRole("listbox");
+  });
+});
+
+describe("C27: axe and English", () => {
+  it("nothing on either step of the dialog", async () => {
+    book.headings = [income, plant, none];
+    book.unused = [{ key: "Gas", name: "Gas" }];
+    await openImport();
+    await chooseFile();
+    await dialog("Importar planilla del hogar");
+    await expectNoAxeViolations();
+    await toHeadings();
+    await expectNoAxeViolations();
+  });
+
+  it("nothing on the page with rows missing, a month in use and one that doesn't add up", async () => {
+    loadBook({
+      labels: [loose("Feria", { kind: null, part: null }), label("Perro", { categoryId: "c-old" }), label("Bencina", { accountId: "a-mine" })],
+      months: year(month(1, 84), month(2, 60, { agrees: false }), month(11, 91, { isIncluded: false, existingCount: 37 })),
+      sumsLeftOut: 3,
+    });
+    await openBook();
+    await expectNoAxeViolations();
+    await action("Cambiar cuenta…");
+    await dialog("Cuenta por defecto");
+    await expectNoAxeViolations();
+  });
+
+  it("nothing on the review of a workbook, nor its row dialog", async () => {
+    opened({ openingBalanceCount: 1, warnings: [warning("opening_balance_changes", { accountIds: ["a-home"] })] }, [row(9, "Feria"), row(10, "Bencina", { accountId: "a-mine" })]);
+    await openTable();
+    await button("Ver planilla");
+    await expectNoAxeViolations();
+    await openRow("Feria");
+    await expectNoAxeViolations();
+  });
+
+  it("in English, with its singular forms", async () => {
+    loadBook({
+      labels: [loose("Feria", { kind: null }), label("Bencina", { accountId: "a-mine" })],
+      months: year(month(1, 1), month(2, 60, { agrees: false, rowsTotal: clp("−$190.000"), sheetTotal: clp("−$200.000") }), month(11, 91, { isIncluded: false, existingCount: 1 })),
+      sumsLeftOut: 1,
+    });
+    await openBook();
+    await act(async () => void (await i18n.changeLanguage("en")));
+    await title("Workbook 2026");
+    const main = screen.getByRole("main");
+    for (const line of [
+      "1 row left to match.",
+      "Workbook rows",
+      "Expense",
+      "For this import only",
+      "1 row that only adds others up was left out.",
+      "1 transaction",
+      "60 transactions",
+      "You already have 1 transaction this month",
+      "The rows add up to −$190.000; the sheet says −$200.000.",
+      "No transactions",
+      "Opening balance after",
+      "Today's balance doesn't change: the opening balance is adjusted.",
+    ])
+      expect(main).toHaveTextContent(line);
+    expect(combo(screen, "Type of Feria")).toBeInTheDocument();
+    expect(combo(screen, "Target of Bencina")).toBeInTheDocument();
+    expect(combo(screen, "Account of Bencina")).toBeInTheDocument();
+    expect(await button("Review transactions")).toBeInTheDocument();
+  });
+});
