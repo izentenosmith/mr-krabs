@@ -45,7 +45,7 @@ export function SpendingByGroup({
           const credit = isNegative(amount);
           return (
             <tr key={category.id} {...CUT_ROW} className="h-9">
-              <th scope="row" className="w-[180px] max-w-[180px] overflow-hidden pr-3 text-left font-normal">
+              <th scope="row" className="w-[180px] max-w-[180px] pr-3 text-left font-normal">
                 <DrillDownLink
                   search={{ categoryId: category.id, month, ...(member ? { memberId: member.id } : {}) }}
                   label={t("dashboard.groupLink", { group: category.name, month: names.inText(month) })}

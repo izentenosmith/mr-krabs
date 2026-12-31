@@ -55,7 +55,7 @@ export function MoveCategoryDialog({ tree, kind, node, parentId, showArchived, o
   });
   return (
     <Dialog open onOpenChange={(open) => formState.isSubmitting || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
+      <DialogContent saving={formState.isSubmitting} showCloseButton={false} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t("categories.moveDialog.title", { name: node.name })}</DialogTitle>
         </DialogHeader>
