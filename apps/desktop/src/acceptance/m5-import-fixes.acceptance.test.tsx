@@ -8,7 +8,7 @@ import i18n from "@/i18n";
 
 import { batch, detected, detectedPdf, PATH, PDF_PATH, profile, remembered } from "./m5-import-fixtures";
 import { button, choose, dialogGone, focused, openColumns, openImport, press, radio, rowOf } from "./m5-import-screen";
-import { doubtful, load, unread } from "./m5-review-fixtures";
+import { doubtful, load, unknown, unread } from "./m5-review-fixtures";
 import { check, dialog, openRow, openTable, option, primary } from "./m5-review-screen";
 import { openRules } from "./m5-rules-screen";
 import { api, db, loadBook, report, resetBook, row, step } from "./m5-workbook-fixtures";
@@ -110,6 +110,41 @@ describe("C41: Enter on a refused group of radios says why at once", () => {
     await waitFor(() => expect(group).toHaveAttribute("aria-describedby"));
     expect(screen.getAllByRole("alert").map((a) => a.id)).toContain(group.getAttribute("aria-describedby"));
   });
+});
+
+it("C39: when the unknown-categories panel gets shorter, its control in use is scrolled back into sight", async () => {
+  // jsdom lays nothing out: the test says the height, and tells the observers.
+  const told: (() => void)[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(tell: () => void) { told.push(tell); }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  let height = 176;
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => height);
+  const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  load([row(9, "CINE")], {}, [unknown("Super", 3), unknown("Ocio", 2)]);
+  await openTable();
+  const el = await button("Crear categoría para Ocio");
+  act(() => el.focus());
+  const resize = (to: number) => {
+    height = to;
+    scrolled.mockClear();
+    act(() => told.forEach((tell) => tell()));
+  };
+  resize(200);
+  expect(scrolled).not.toHaveBeenCalled();
+  resize(110);
+  expect(scrolled.mock.contexts).toEqual([el]);
+  expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+  act(() => el.blur());
+  resize(80);
+  expect(scrolled).not.toHaveBeenCalled();
 });
 
 it("C42: the review's primary is called what it shows", async () => {
