@@ -27,7 +27,7 @@ export function Radios<T extends string>({
       <p id={id} className={isLabelHidden ? "sr-only" : "text-sm font-medium"}>
         {label}
       </p>
-      <div role="radiogroup" aria-labelledby={id} aria-describedby={error && `${id}-error`} className="flex flex-wrap gap-x-4 gap-y-1">
+      <div id={`${id}-group`} role="radiogroup" aria-labelledby={id} aria-describedby={error && `${id}-error`} className="flex flex-wrap gap-x-4 gap-y-1">
         {options.map(([option, text], i) => (
           <label key={option} className="flex items-center gap-2 text-sm">
             <input
@@ -43,7 +43,7 @@ export function Radios<T extends string>({
           </label>
         ))}
       </div>
-      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      {error && <FieldError key={error} id={`${id}-error`} controlId={`${id}-group`}>{error}</FieldError>}
     </div>
   );
 }

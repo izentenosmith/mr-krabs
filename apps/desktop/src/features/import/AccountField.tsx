@@ -8,11 +8,14 @@ import { accountsListQuery } from "@/features/accounts/queries";
 
 import { QueryNote } from "./QueryNote";
 
-/** The accounts a file can be of, and the chosen one while it is still live. */
-export function useFileAccounts(accountId: string) {
+/** The accounts a file can be of, those of one `currency` when it is given, and the chosen one while it is still live. */
+export function useFileAccounts(accountId: string, currency?: string) {
   const accounts = useQuery(accountsListQuery("combined"));
   // "Por cobrar" keeps itself; no file is of it.
-  const offered = useMemo(() => accounts.data?.filter((a) => a.account.systemRole === null) ?? [], [accounts.data]);
+  const offered = useMemo(
+    () => accounts.data?.filter(({ account }) => account.systemRole === null && (currency === undefined || account.currency === currency)) ?? [],
+    [accounts.data, currency],
+  );
   return {
     query: accounts,
     offered,
@@ -24,24 +27,26 @@ export function useFileAccounts(accountId: string) {
 
 export type FileAccounts = ReturnType<typeof useFileAccounts>;
 
-/** "Cuenta" of Asociar columnas and of a PDF; `noneId` names why there is none to choose. */
+/** "Cuenta" of Asociar columnas and of a PDF, or another `label`; `noneId` names why there is none to choose. */
 export function AccountField({
   accounts: { query, offered, account, hasNone },
   noneId,
   primary,
+  label,
   error,
   onChange,
 }: {
   accounts: FileAccounts;
   noneId: string;
   primary?: RefObject<HTMLButtonElement | null>;
+  label?: string;
   error?: string;
   onChange: (accountId: string) => void;
 }) {
   const { t } = useTranslation();
   return (
     <>
-      <Field label={t("import.columns.account")} error={error}>
+      <Field label={label ?? t("import.columns.account")} error={error}>
         <select value={account?.id ?? ""} onChange={(e) => onChange(e.target.value)} className={controlClass}>
           <option value="">{t("import.columns.chooseOne")}</option>
           {groupAccounts(offered).map((g) => (

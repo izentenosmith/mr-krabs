@@ -14,23 +14,31 @@ import {
   type ImportProgressDto,
   type ImportStageInput,
   type ImportUndoDto,
+  type ImportWorkbookHeadingsDto,
+  type ImportWorkbookHeadingsInput,
 } from "@mr-krabs/api-client";
 
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
-import { undoToast } from "@/lib/undoToast";
+import { leaveToast, undoToast } from "@/lib/undoToast";
 
 import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { inLine } from "./inLine";
-import { importQuery, keepBatch, readAgain, refreshImports, refreshReviews } from "./queries";
+import { useKeptStep } from "./keptStep";
+import { importQuery, keepBatch, readAgain, refreshImports, refreshReviews, workbookQuery } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
 import { useAfterRunning } from "./useAfterRunning";
+import { type BookForm, type BookStep, finalAnswers, hasChanged, newForm } from "./workbook/bookStep";
+import { isUnprepared } from "./workbook/labels";
 
 const IMPORT = "/import";
 const COLUMNS = "/import/columns";
+export const workbookPath = (id: string) => `${IMPORT}/${id}/workbook`;
+/** One of the pages of an open review. */
+const isOf = (path: string, id: string) => path === `${IMPORT}/${id}` || path === workbookPath(id);
 /** A shorter import shows no block (pages/importar.md "Progress and cancelling"). */
 const BLOCK_AFTER_MS = 300;
 
@@ -90,6 +98,8 @@ interface RunningImport {
   matching: (Matching & { wasOpened?: boolean; wasLeft?: boolean }) | null;
   /** What Importar asks of the PDF just read. */
   pdfStep: PdfStep | null;
+  /** What the household workbook's dialog asks, on the page that is its home. */
+  bookStep: BookStep | null;
   /** The review opened because its file was chosen again; `hasSheets`: it has others to read. */
   alreadyOpen: { batchId: string; hasSheets: boolean } | null;
   /** Follows whatever import runs, started here or not, while a page that shows it is open. Returns the function that stops. */
@@ -98,6 +108,13 @@ interface RunningImport {
   openPdf: (step: PdfStep, password: string) => Promise<void>;
   preparePdf: (step: PdfStep, accountId: string) => Promise<void>;
   forgetPdf: () => void;
+  /** Asks for the file of an open workbook again, to say its headings or its year anew. */
+  changeBook: (batch: ImportBatchDto, asks: { asksYear: boolean }) => void;
+  forgetBook: () => void;
+  /** `null` when another import runs. */
+  readHeadings: (input: ImportWorkbookHeadingsInput, batch?: ImportBatchDto) => Promise<ImportWorkbookHeadingsDto | null>;
+  /** Prepares the workbook's review; refused, its dialog asks again. */
+  prepareBook: (step: Omit<BookStep, "refusal">) => Promise<void>;
   /** Refuses with what the page shows; anything else it takes care of itself. */
   stage: (matching: Matching, input: Omit<ImportStageInput, "path">, form: ColumnsForm) => Promise<void>;
   /** Records a review and goes to Importar; or `refused` says why not. */
@@ -152,7 +169,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const [matching, setMatching] = useState<RunningImport["matching"]>(null);
   const [alreadyOpen, setAlreadyOpen] = useState<(RunningImport["alreadyOpen"] & { wasSeen?: boolean }) | null>(null);
   const [committed, setCommitted] = useState<string | null>(null);
-  const pdf = usePdfStep(path === IMPORT);
+  const pdf = usePdfStep(path);
+  const book = useKeptStep<BookStep>(path, (step) => step.home);
   const [undoing, setUndoing] = useState<{ batch: ImportBatchDto; opener: Element | null; handlers: UndoHandlers } | null>(null);
 
   // While one runs here or a page watches, and until Rust says that the one it told of ended.
@@ -223,18 +241,28 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setMatching((m) => (!m ? m : path === COLUMNS ? { ...m, wasOpened: true } : !m.wasOpened ? m : running.current ? { ...m, wasLeft: true } : null));
     if (path !== IMPORT) hasLeft.current = true;
-    setAlreadyOpen((o) => (!o ? o : path === `${IMPORT}/${o.batchId}` ? { ...o, wasSeen: true } : o.wasSeen ? null : o));
+    setAlreadyOpen((o) => (!o ? o : isOf(path, o.batchId) ? { ...o, wasSeen: true } : o.wasSeen ? null : o));
     if (path !== IMPORT) setRefusal(null);
     setRefused((r) => (r && path === `${IMPORT}/${r.batchId}` ? r : null));
     setCommitted((id) => (path === IMPORT || path === `${IMPORT}/${id}` ? id : null));
   }, [path]);
 
-  const openReview = (id: string) => void navigate({ to: "/import/$batchId", params: { batchId: id } });
+  const openReview = (id: string) => navigate({ to: "/import/$batchId", params: { batchId: id } });
+  /** "Abrir" of a toast: what it opens takes focus, wherever the user was (R13). */
+  const openFromToast = (open: () => Promise<void>) => ({
+    label: t("import.open"),
+    onClick: async () => {
+      leaveToast();
+      (document.activeElement as HTMLElement | null)?.blur();
+      await open();
+      if (document.activeElement === document.body) focusPageTitle();
+    },
+  });
   /** On the page that waits for it; anywhere else nothing navigates and a toast says how it ended (R7). */
   const isWaiting = () => at.current === IMPORT || at.current === COLUMNS;
-  const showReview = (batch: Pick<ImportBatchDto, "id" | "fileName">) => {
-    if (isWaiting()) openReview(batch.id);
-    else toast(t("import.ready", { file: inLine(batch.fileName) }), { action: { label: t("import.open"), onClick: () => openReview(batch.id) } });
+  const showReview = (batch: Pick<ImportBatchDto, "id" | "fileName">, { isHere = isWaiting(), open = openReview } = {}) => {
+    if (isHere) void open(batch.id);
+    else toast(t("import.ready", { file: inLine(batch.fileName) }), { action: openFromToast(() => open(batch.id)) });
   };
   /** A step the user has to take: Importar opens it, now or when they go back. */
   const askStep = (next: Matching) => {
@@ -242,7 +270,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     if (!isWaiting()) sayStepMissing(next.found.fileName);
   };
   const sayStepMissing = (file: string) =>
-    toast(t("import.stepMissing", { file: inLine(file) }), { action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) } });
+    toast(t("import.stepMissing", { file: inLine(file) }), { action: openFromToast(() => navigate({ to: IMPORT })) });
   const askPdf = (next: PdfStep) => {
     const isHere = at.current === IMPORT;
     pdf.ask(next, { isHere, keepsPassword: isHere && !hasLeft.current });
@@ -254,6 +282,13 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     qc.setQueryData(importQuery(batch.id).queryKey, batch);
     void refreshImports(qc);
     showReview(batch);
+  };
+
+  /** Asked where the user waits for it, else on Importar, now or when they go back. */
+  const askBook = (next: BookStep) => {
+    const isHere = at.current === IMPORT || at.current === next.home;
+    book.ask({ ...next, home: isHere ? at.current : IMPORT }, isHere);
+    if (!isHere) sayStepMissing(next.form.fileName);
   };
 
   /** Runs what Importar started. It ends as a review, as a step for the user, or refused on the page. */
@@ -298,7 +333,10 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         setAlreadyOpen({ batchId: found.openBatchId, hasSheets: found.sheets.length > 1, wasSeen: at.current === `${IMPORT}/${found.openBatchId}` });
         return showReview({ id: found.openBatchId, fileName: found.fileName });
       }
-      if (found.kind === "workbook") return notAvailableToast(t); // until U4
+      if (found.kind === "workbook") {
+        const form = newForm({ path, fileName: found.fileName, year: found.year === null ? "" : String(found.year), accountId: "" });
+        return askBook({ home: IMPORT, asks: "start", form });
+      }
       const accountId = profile?.lastAccountId;
       if (!accountId || others.length > 0) return isPdf ? askPdf({ asks: "account", path, password }) : askStep({ path, found });
       const saved: ImportProfileChoice = { type: "saved", id: profile.id };
@@ -333,16 +371,26 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  /** Why it recorded nothing; `null` when it recorded it, or the review is gone. */
-  const refusalOfCommit = async (raw: unknown, id: string): Promise<CommitRefusal | null> => {
+  /** Why it recorded nothing: `reopened`, its workbook's page needs the user again. `null` when it recorded it, or the review is gone. */
+  const refusalOfCommit = async (raw: unknown, { id, kind }: ImportBatchDto): Promise<CommitRefusal | "reopened" | null> => {
     if (ApiError.from(raw).code === "IMPORT_CANCELLED") {
       toast(t("import.cancelled"));
       return null;
     }
+    if (isNotImplemented(raw)) {
+      notAvailableToast(t);
+      return null;
+    }
     try {
+      // First its workbook, whose page lists what is missing first: the review gives way to it as soon as it is read.
+      if (kind === "workbook") await qc.fetchQuery({ ...workbookQuery(id), staleTime: 0, retry: false }).catch(() => {});
       // Only its answer may have failed: the review says whether it was recorded.
       const now = await readAgain(qc, id);
-      if (now.status === "staged") return { type: "failed", messageKey: "import.review.failed" };
+      if (now.status === "staged") {
+        if (!isUnprepared(now)) return { type: "failed", messageKey: "import.review.failed" };
+        void qc.invalidateQueries(); // what it lost isn't known here
+        return "reopened";
+      }
     } catch (again) {
       // Nobody knows whether it was: say only that something failed.
       if (ApiError.from(again).code !== "NOT_FOUND") return { type: "failed", messageKey: answerCopyKey(raw) };
@@ -352,24 +400,27 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   };
   const commit: RunningImport["commit"] = async (batch) => {
     const isHere = () => at.current === `${IMPORT}/${batch.id}`;
+    /** On its review or on the workbook's page: with it recorded, neither has anything to show. */
+    const isOnIt = () => isOf(at.current, batch.id);
     const done = await during({ kind: "commit", fileName: batch.fileName, batchId: batch.id }, async () => {
       try {
         const answer = await api.import.commit(batch.id);
         if (answer.type === "committed") {
-          if (isHere()) setCommitted(batch.id); // before it ends: its page knows it as its own
+          if (isOnIt()) setCommitted(batch.id); // before it ends: its page knows it as its own
           return answer;
         }
         await readAgain(qc, batch.id).catch(() => {}); // its page says so
         return answer;
       } catch (raw) {
-        return refusalOfCommit(raw, batch.id);
+        return refusalOfCommit(raw, batch);
       }
     });
     const answer = done?.result;
     if (!answer) return;
+    if (answer === "reopened") return void toast.error(t("import.review.nothingImported"));
     if (answer.type === "committed") {
       const n = answer.batch.transactionCount;
-      if (isHere()) void navigate({ to: IMPORT });
+      if (isOnIt()) void navigate({ to: IMPORT });
       undoToast(
         n === 0 ? t("import.review.importedNothing") : t("import.review.imported", { count: n }),
         t("import.review.undo"),
@@ -407,13 +458,61 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const readHeadings: RunningImport["readHeadings"] = async (input, batch) => {
+    const done = await during({ kind: "read", fileName: fileNameOf(input.path), batchId: batch?.id }, async () => {
+      const list = await api.importWorkbook.headings(input);
+      if (cancelling.current) throw new ApiError("IMPORT_CANCELLED", "too late for Rust");
+      return list;
+    });
+    return done && done.result;
+  };
+
+  const prepareBook: RunningImport["prepareBook"] = async (step) => {
+    const { form, replaces } = step;
+    const { path, fileName, accountId, list } = form;
+    if (!list || running.current) return;
+    book.forget();
+    setRefusal(null);
+    const year = Number(form.year);
+    const refuse = async (refusal: ApiError) => {
+      if (!hasChanged(refusal)) return askBook({ ...step, refusal });
+      // Its headings are others now: they are shown as Rust proposes them.
+      const again: BookForm = { ...newForm(form), list: await api.importWorkbook.headings({ path, year, answers: [] }), listYear: form.year };
+      if (cancelling.current) throw new ApiError("IMPORT_CANCELLED", "too late for Rust");
+      askBook({ ...step, form: again, refusal });
+    };
+    await during({ kind: "stage", fileName, batchId: replaces?.batch.id }, async () => {
+      try {
+        const replacesBatchId = replaces?.batch.id;
+        const answers = finalAnswers(list, form.answers);
+        const prepared = await api.importWorkbook.stage({ path, year, accountId, answers, fingerprint: list.fingerprint, ...(replacesBatchId && { replacesBatchId }) });
+        const { batch } = prepared;
+        qc.setQueryData(workbookQuery(batch.id).queryKey, prepared);
+        qc.setQueryData(importQuery(batch.id).queryKey, batch);
+        void refreshImports(qc);
+        // The review it replaces is no longer there: its page gives way to this one, and isn't one to go back to.
+        const isOnOld = replaces !== undefined && isOf(at.current, replaces.batch.id);
+        const open = (batchId: string) => navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: isOnOld });
+        showReview(batch, { isHere: at.current === IMPORT || isOnOld, open });
+      } catch (raw) {
+        const error = ApiError.from(raw);
+        await (error.code === "IMPORT_CANCELLED" ? Promise.reject(error) : refuse(error)).catch((again: unknown) => {
+          const last = ApiError.from(again);
+          if (last.code === "IMPORT_CANCELLED") toast(t("import.cancelled"));
+          else askBook({ ...step, refusal: last });
+        });
+      }
+    });
+  };
+
   const detectAgain: RunningImport["detectAgain"] = async (batch, path) => {
+    const from = at.current;
     const done = await during({ kind: "read", fileName: batch.fileName, batchId: batch.id }, async () => {
       const found = await api.import.detect({ path });
       if (cancelling.current) throw new ApiError("IMPORT_CANCELLED", "too late for Rust");
       return found;
     });
-    return done && at.current === `${IMPORT}/${batch.id}` ? done.result : null;
+    return done && at.current === from ? done.result : null;
   };
 
   const undo = async (input: Parameters<typeof api.import.undo>[0]): Promise<ImportUndoDto | null> => {
@@ -457,12 +556,20 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     refusal,
     matching,
     pdfStep: pdf.step,
+    bookStep: book.step,
     alreadyOpen,
     watch,
     read: (path) => readFile(path),
     openPdf: ({ path }, password) => readFile(path, password),
     preparePdf,
     forgetPdf: pdf.forget,
+    changeBook: (batch, { asksYear }) => {
+      const form = newForm({ path: "", fileName: batch.fileName, year: String(batch.year ?? ""), accountId: batch.accountId ?? "" });
+      book.ask({ home: at.current, asks: "start", form, replaces: { batch, asksYear } }, true);
+    },
+    forgetBook: book.forget,
+    readHeadings,
+    prepareBook,
     stage,
     commit,
     setAccount,
@@ -479,16 +586,12 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     afterRunning,
   };
 
-  const closeUndo = () => {
-    const opener = undoing?.opener;
-    setUndoing(null);
-    // After the dialog unmounts and after the press that closed it (R11 b).
-    setTimeout(() => {
-      if (document.activeElement !== document.body) return;
-      // A toast's button is gone by then (R11 d).
-      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) opener.focus();
-      else focusPageTitle();
-    }, 0);
+  /** Focus once the undo's dialog is gone (R11 b). */
+  const leaveUndo = (opener: Element | null) => {
+    if (document.activeElement !== document.body) return;
+    // A toast's button is gone by then (R11 d).
+    if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) opener.focus();
+    else focusPageTitle();
   };
 
   return (
@@ -505,10 +608,11 @@ export function ImportProvider({ children }: { children: ReactNode }) {
           isAccepted={run?.kind === "undo" && said?.step === "undoing"}
           undo={undo}
           onClose={(how) => {
-            closeUndo();
+            setUndoing(null);
             if (how === "cancelled") undoing.handlers.onCancel?.();
             if (how === "accepted") undoing.handlers.onAccepted?.();
           }}
+          onClosed={() => leaveUndo(undoing.opener)}
           onLateError={(raw) => (isNotImplemented(raw) ? notAvailableToast(t) : toast.error(t(refusalKey(raw))))}
         />
       )}

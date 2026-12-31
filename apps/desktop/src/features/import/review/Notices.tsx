@@ -2,7 +2,7 @@
 import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Info, TriangleAlert } from "lucide-react";
-import type { ImportBatchDto } from "@mr-krabs/api-client";
+import type { ImportBalanceDto, ImportBatchDto } from "@mr-krabs/api-client";
 
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import type { RuleNames } from "@/features/rules/names";
@@ -28,17 +28,27 @@ function Notice({ tone, isBusy, children, action }: { tone: keyof typeof ICONS; 
 /** The id of an archived account's notice, a reason the primary can't be used. */
 export const archivedNotice = (prefix: string, accountId: string) => `${prefix}-${accountId}`;
 
+const archivedKey = (isOwn: boolean, isWorkbook: boolean) =>
+  isOwn ? (isWorkbook ? "import.review.archivedBook" : "import.review.archived") : isWorkbook ? "import.review.archivedRows" : "import.review.archivedTransfers";
+
 /** What the user should know before importing (pages/importar.md); only an archived account stops them. */
 export function Notices({
   batch,
+  balances,
+  isReadingBalances,
   names,
   archivedId,
   isBusy,
   lock,
   seeArchived,
   onSee,
+  onSeeBook,
 }: {
   batch: ImportBatchDto;
+  /** A workbook's, once they are read. */
+  balances?: ImportBalanceDto[];
+  /** They are about to be others (R9 a). */
+  isReadingBalances: boolean;
   names: RuleNames;
   /** Of `archivedNotice`. */
   archivedId: string;
@@ -48,9 +58,12 @@ export function Notices({
   /** "Ver" of the transfers to an archived account, their way out. */
   seeArchived: Ref<HTMLButtonElement>;
   onSee: (rowIds: string[]) => void;
+  /** Goes to the workbook's page. */
+  onSeeBook: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const dates = usePeriodNames();
+  const isWorkbook = batch.kind === "workbook";
   const { closing, checks, warnings } = batch;
   const wrong = checks?.filter((c) => !c.matches) ?? [];
   const see = (rowIds: string[], ref?: Ref<HTMLButtonElement>) => (
@@ -115,13 +128,36 @@ export function Notices({
               return (
                 <div key={accountId} role="alert" id={archivedNotice(archivedId, accountId)}>
                   <Notice tone="warning" action={!isOwn && see(w.rowIds, seeArchived)}>
-                    {t(isOwn ? "import.review.archived" : "import.review.archivedTransfers", { account: account(accountId) })}
+                    {t(archivedKey(isOwn, isWorkbook), { account: account(accountId) })}
                   </Notice>
                 </div>
               );
             });
-          default:
-            return null; // a workbook's
+          case "opening_balance_changes": {
+            if (w.accountIds.length > 1)
+              return (
+                <Notice
+                  key={i}
+                  tone="info"
+                  isBusy={isBusy}
+                  action={
+                    <LockedButton locked={false} type="button" variant="ghost" size="sm" className="text-foreground -my-1.5 shrink-0" onClick={onSeeBook}>
+                      {t("import.review.seeBook")}
+                    </LockedButton>
+                  }
+                >
+                  {t("import.review.balances", { n: w.accountIds.length })}
+                </Notice>
+              );
+            const balance = balances?.find((b) => b.accountId === w.accountIds[0]);
+            if (!balance) return null;
+            const amounts = { account: account(balance.accountId), after: balance.openingAfter.display };
+            return (
+              <Notice key={i} tone="info" isBusy={isBusy || isReadingBalances}>
+                {balance.openingBefore ? t("import.review.balance", { ...amounts, before: balance.openingBefore.display }) : t("import.review.balanceNew", amounts)}
+              </Notice>
+            );
+          }
         }
       })}
     </>

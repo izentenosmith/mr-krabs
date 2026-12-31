@@ -8,7 +8,7 @@ import { LockedButton } from "@/components/LockedButton";
 
 import type { Lock } from "../ImportProvider";
 
-/** File, account and period, and how many rows still hold Commit back. */
+/** File, account and period, or a workbook's year, and how many rows still hold Commit back. */
 export function SummaryLine({
   batch,
   account,
@@ -25,11 +25,12 @@ export function SummaryLine({
   change: RefObject<HTMLButtonElement | null>;
   onChange: () => void;
 }) {
+  const isWorkbook = batch.kind === "workbook";
   const { t } = useTranslation();
   const dates = usePeriodNames();
   const { unresolved } = batch.counts;
   const rest = [
-    batch.periodStart && batch.periodEnd && dates.range(batch.periodStart, batch.periodEnd),
+    !isWorkbook && batch.periodStart && batch.periodEnd && dates.range(batch.periodStart, batch.periodEnd),
     batch.suggestedCount > 0 && t("import.review.suggested", { count: batch.suggestedCount }),
   ].filter(Boolean);
   return (
@@ -37,9 +38,11 @@ export function SummaryLine({
       <div {...CUT_ROW} className="flex min-w-0 items-center gap-1.5">
         <CutText className="min-w-0">{batch.fileName}</CutText>
         <span aria-hidden>·</span>
-        {account && <CutText className="max-w-48 shrink-0">{account}</CutText>}
-        <LockedButton {...lock} ref={change} variant="ghost" size="sm" className="text-foreground -my-1.5 shrink-0" onClick={onChange}>
-          {t("import.review.change")}
+        {isWorkbook && <span className="shrink-0">{t("import.workbook.pageTitle", { year: batch.year ?? "" })}</span>}
+        {!isWorkbook && account && <CutText className="max-w-48 shrink-0">{account}</CutText>}
+        {/* The way to the workbook's page changes nothing. */}
+        <LockedButton {...(isWorkbook ? { locked: false } : lock)} ref={change} variant="ghost" size="sm" className="text-foreground -my-1.5 shrink-0" onClick={onChange}>
+          {t(isWorkbook ? "import.review.seeBook" : "import.review.change")}
         </LockedButton>
         {rest.length > 0 && <span className="shrink-0">· {rest.join(" · ")}</span>}
       </div>

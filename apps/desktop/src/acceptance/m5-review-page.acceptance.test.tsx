@@ -516,14 +516,12 @@ describe("C9: when there is no review to show", () => {
     await focused(() => screen.getByRole("heading", { level: 1, name: "Importar" }));
   });
 
-  it("never offers to import a workbook's review", async () => {
-    load([row(9, "CINE")], { kind: "workbook", accountId: null, year: 2026 });
+  it("names the account it writes to for a statement, never for a workbook", async () => {
+    load([row(9, "CINE")], { kind: "workbook", year: 2026 });
     const book = await openReview();
-    expect(await alone("Aún no disponible")).toBeInTheDocument();
-    absent("CINE");
-    expect(screen.queryByRole("button", { name: /^Importar 1/ })).not.toBeInTheDocument();
+    expect(await button("Importar 1 movimiento")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /en Visa Hogar$/ })).not.toBeInTheDocument();
     book.unmount();
-    // The same one of a statement does offer it.
     load([row(9, "CINE")]);
     await openTable();
     expect(await button("Importar 1 en Visa Hogar")).toBeInTheDocument();

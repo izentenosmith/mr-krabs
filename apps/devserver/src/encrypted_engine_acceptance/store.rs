@@ -44,10 +44,11 @@ fn a_database_made_with_a_key_reopens_with_it_and_its_files_show_nothing() {
     assert!(again.integrity_ok().unwrap());
 }
 
-/// The database that the version before E1 left on a disk; [`write_todays_version`] made it.
+/// The database that the version before E1 left on a disk, at schema 13; [`write_todays_version`]
+/// made it.
 fn todays_version() -> PathBuf {
     FsPath::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/fixtures/synthetic/before-encryption-v12.sqlite")
+        .join("src/fixtures/synthetic/before-encryption-v13.sqlite")
 }
 
 /// Criterion 2. The contrast is the same file with a key, which is refused.
@@ -172,6 +173,7 @@ fn a_database_with_a_key_keeps_the_disk_settings() {
     for (setting, value) in [
         ("journal_mode", "wal"),
         ("synchronous", "2"),
+        ("checkpoint_fullfsync", "1"),
         ("secure_delete", "1"),
         ("foreign_keys", "1"),
     ] {
