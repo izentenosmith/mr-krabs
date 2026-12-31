@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
@@ -21,17 +21,19 @@ import {
 } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
+import { RetryButton } from "@/components/RetryButton";
 import { MemberDot } from "@/components/MemberDot";
-import { Field, controlClass } from "@/components/form/Field";
+import { DateInput } from "@/components/form/DateInput";
+import { Field, FieldError, controlClass } from "@/components/form/Field";
 import { FormError } from "@/components/form/FormError";
 import { useRefusedFocus } from "@/components/form/useRefusedFocus";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { MemberOptions } from "@/components/form/MemberOptions";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { LockedButton } from "@/components/LockedButton";
 import { applyServerErrors, errorCopyKey, fieldMessage } from "@/lib/api-errors";
+import { focusByKey } from "@/lib/focusByKey";
 import { cn } from "@/lib/utils";
 
 import { CategoryOptionList } from "./CategoryOptionList";
@@ -181,6 +183,7 @@ export function TxDialog(props: TxDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(next) => (next || !busy) && onOpenChange(next)}>
       <DialogContent
+        saving={busy}
         showCloseButton={false}
         aria-describedby={undefined}
         // Wide enough for the five type labels at 1024×700 (#30, DEC-115).
@@ -358,7 +361,7 @@ function ReadOnlyBody({
     setTimeout(() => closeRef.current?.focus(), 0);
     return true;
   });
-  useEffect(() => onBusy(deleting), [deleting, onBusy]);
+  useLayoutEffect(() => onBusy(deleting), [deleting, onBusy]);
   // An entry with a hidden account is deleted on its member's Mac, but a payment from any that has a side of it.
   const canDelete = !!onDelete && (!hasHiddenAccount(detail) || isHalfHiddenPayment(detail));
   return (
@@ -417,6 +420,7 @@ function TxForm({
   const { form, refused } = useRefusedFocus(formState.isSubmitting);
   // Messages are i18n keys (ours or the server's); `Field` wires id and aria (MASTER §7.1).
   const err = (field: TxField) => fieldMessage(t, formState.errors[field]?.message);
+  const countError = err("installments");
   const type = watch("type");
   const refund = isRefund({ type, refund: watch("refund") });
   useEffect(() => {
@@ -518,7 +522,19 @@ function TxForm({
   // Guardar was pressed on a refund with Compartir on.
   const [refundUnshareable, setRefundUnshareable] = useState(false);
   const refundSwitch = useRef<HTMLButtonElement>(null);
+  // Where focus goes when the members' "Reintentar" leaves (transactions.md States, R11 a).
+  const saveButton = useRef<HTMLButtonElement>(null);
   const typeGroup = useRef<HTMLFieldSetElement>(null);
+  // The arrows as the browser's own, but with the ring: after a press WebKit moves them without it.
+  const onTypeKeyDown = (e: KeyboardEvent<HTMLFieldSetElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    const radios = [...e.currentTarget.querySelectorAll<HTMLInputElement>("input")];
+    const next = radios.at((radios.indexOf(e.target as HTMLInputElement) + step) % radios.length)!;
+    focusByKey(next);
+    next.click();
+  };
   const focusType = () => typeGroup.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
 
   const sourceId = type === "installment_purchase" ? cardId : accountId;
@@ -587,7 +603,7 @@ function TxForm({
   const { deleting, remove, refusal, button: deleteButton } = useDelete(onDelete, !!initial?.split, () => turnedHidden("delete", getValues()));
   const saving = formState.isSubmitting;
   const busy = deleting || saving;
-  useEffect(() => onBusy(busy), [busy, onBusy]);
+  useLayoutEffect(() => onBusy(busy), [busy, onBusy]);
 
   // When the picker's list arrives or changes while open (a tree that failed and recovered),
   // the select shows the value that will be sent (#33 F19).
@@ -814,7 +830,7 @@ function TxForm({
   );
   const dateField = (label: string) => (
     <Field key="date" label={label} error={err("date")}>
-      <input type="date" {...register("date")} className={controlClass} />
+      <DateInput {...register("date")} />
     </Field>
   );
   // Tab order (transactions.md Keyboard): … Descripción → Compartir → Partes → Atribuir a → Nota.
@@ -844,14 +860,25 @@ function TxForm({
           ref={typeGroup}
           className="flex gap-1 rounded-md border p-1"
           aria-describedby={typeError ? "tx-type-error" : undefined}
+          onKeyDown={onTypeKeyDown}
         >
           <legend className="sr-only">{t("tx.type.legend")}</legend>
           {(mode === "create" ? TX_TYPES : TX_TYPES.slice(0, 3)).map((value) => (
             <label
               key={value}
-              className="has-[:checked]:bg-accent has-[:focus-visible]:ring-focus-ring flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
+              // `relative`: the hidden radio stays here, so focus brings its label into view.
+              className="has-[:checked]:bg-accent relative has-[:focus-visible]:ring-focus-ring flex-1 cursor-pointer rounded px-2 py-1 text-center text-sm whitespace-nowrap has-[:checked]:font-medium has-[:focus-visible]:ring-[3px]"
             >
-              <input type="radio" value={value} {...typeField} className="sr-only" />
+              <input
+                type="radio"
+                value={value}
+                {...typeField}
+                // One Tab stop, the chosen type: the dialog's focus trap counts every radio.
+                tabIndex={value === type ? 0 : -1}
+                // WebKit gives a pressed radio no focus, and the arrows would then do nothing.
+                onClick={(e) => e.currentTarget.focus({ preventScroll: true })}
+                className="sr-only"
+              />
               {t(`tx.type.${value}`)}
             </label>
           ))}
@@ -883,13 +910,23 @@ function TxForm({
               <MoneyInput currency={currencyOf(cardId)} {...register("price")} />
             </Field>
             <div className="grid grid-cols-[5rem_1fr] gap-4">
-              <Field label={t("tx.form.count")} error={err("installments")}>
+              <div id="tx-count">
+              <Field label={t("tx.form.count")} error={countError} errorId="tx-count-error">
                 <input inputMode="numeric" autoComplete="off" {...register("installments")} className={controlClass} />
               </Field>
+              </div>
               <Field label={t("tx.form.installmentAmount")} describedBy="tx-installment-hint" error={err("installmentAmount")}>
                 <MoneyInput currency={currencyOf(cardId)} {...register("installmentAmount")} />
               </Field>
             </div>
+            {/* Under both fields: "Cuotas" is too narrow for its message (Design/DEC-1071). */}
+            {countError && (
+              <div className="-mt-2">
+                <FieldError key={countError} id="tx-count-error" controlId="tx-count">
+                  {countError}
+                </FieldError>
+              </div>
+            )}
             <p id="tx-installment-hint" className="text-muted-foreground -mt-2 text-xs">{t("tx.form.installmentHint")}</p>
             <Field label={t("tx.form.interestCategory")} error={err("interestCategoryId")}>
               <select
@@ -965,9 +1002,7 @@ function TxForm({
       {household?.status === "error" && (
         <ErrorAlert>
           <p>{t("tx.split.membersFailed")}</p>
-          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={household.retry}>
-            {t("shell.retry")}
-          </Button>
+          <RetryButton size="sm" className="mt-2" focusNext={saveButton} onClick={household.retry} />
         </ErrorAlert>
       )}
 
@@ -978,7 +1013,7 @@ function TxForm({
         <LockedButton type="button" variant="outline" locked={busy} onClick={() => onOpenChange(false)}>
           {t("tx.form.cancel")}
         </LockedButton>
-        <LockedButton type="submit" locked={busy || membersBlockSave} aria-busy={saving || undefined}>
+        <LockedButton ref={saveButton} type="submit" locked={busy || membersBlockSave} aria-busy={saving || undefined}>
           {t("tx.form.save")}
         </LockedButton>
       </DialogFooter>

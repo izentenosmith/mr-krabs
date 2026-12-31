@@ -2,6 +2,7 @@
 // where focus is while a dialog saves and after it, the way back from Reglas, and cut names.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { ApiError, type CategoryNodeDto } from "@mr-krabs/api-client";
 
 import { renderApp, testQueryClient, withHousehold } from "@/acceptance/harness";
@@ -202,6 +203,28 @@ describe("Categorías' dialogs (DEC-1005, DEC-1006)", () => {
     await act(async () => reload.resolve(WITHOUT_BUS));
     await waitFor(() => expect(screen.queryByRole("rowheader", { name: /^Transporte/ })).not.toBeInTheDocument());
     expect(link).toHaveFocus();
+  });
+
+  it("undoing an archive brings the focused row back into view, as rows come back above it (Design/DEC-1070)", async () => {
+    toast.dismiss(); // another test's
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Deshacer" })).toBeNull());
+    await openPage();
+    api.category.archive.mockResolvedValue(null);
+    const trigger = screen.getByRole("button", { name: "Más acciones para Transporte" });
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    api.category.tree.mockResolvedValue(WITHOUT_BUS);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archivar" }));
+    await waitFor(() => expect(rowOf("Ocio")).toHaveFocus());
+    const shown: Element[] = [];
+    const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      shown.push(this);
+    });
+    onTestFinished(() => spy.mockRestore());
+    api.category.tree.mockResolvedValue(TREE);
+    fireEvent.click(await screen.findByRole("button", { name: "Deshacer" }));
+    await waitFor(() => expect(rowOf("Transporte")).toBeInTheDocument());
+    await waitFor(() => expect(shown).toContain(rowOf("Ocio")));
   });
 
   it("archive: the next row takes focus though the menu is still fading out when the tree is back", async () => {
