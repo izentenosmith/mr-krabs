@@ -277,7 +277,8 @@ describe("C38: one request, with the last saved state", () => {
     const read = api.import.rows.getMockImplementation()!;
     api.import.rows.mockImplementation(async (input: unknown) => (await rows.promise, read(input as never)));
     await act(async () => answer.reject(reject("TRANSPORT")));
-    await waitFor(() => expect(document.querySelector("[data-sonner-toast]")).toBeInTheDocument());
+    await waitFor(() => expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("No pudimos conectar con el núcleo. Intenta de nuevo."));
+    expect(await button(/^Importar \d movimiento/)).toHaveAttribute("aria-disabled", "true");
     await act(async () => rows.resolve());
     await rowOf("Bencina");
     await button("Importar 2 movimientos");

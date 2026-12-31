@@ -7,7 +7,7 @@ import { api, ApiError, type ImportWorkbookDto, type ImportWorkbookUpdateInput }
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-import { bookChangesKey, importQuery, importsQuery, keepBatch, workbookQuery } from "../queries";
+import { bookChangesKey, bookRereadKey, importQuery, importsQuery, keepBatch, workbookQuery } from "../queries";
 import { refreshRows } from "../review/queries";
 import { useIsGone } from "../review/useIsGone";
 import { type BookChange, controlOf, controlOfChange, controlsOf, inputOf, type LabelField, withChanges } from "./labels";
@@ -47,6 +47,10 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
   const steps = useMutationState({ filters: { mutationKey, status: "pending" }, select: (m) => m.state.variables as Step });
   const [refusals, setRefusals] = useState<readonly Refusal[]>([]);
 
+  const { mutate: readAgain } = useMutation({
+    mutationKey: bookRereadKey(batchId),
+    mutationFn: () => Promise.all([qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey }), refreshRows(qc, batchId)]),
+  });
   const { mutateAsync } = useMutation({
     mutationKey,
     scope: { id: "import_workbook_update" },
@@ -71,9 +75,8 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
           await keepBatch(qc, now.batch);
           await refreshRows(qc, batchId);
         } else {
-          // Nothing answers: that is told now, and the review reads again on its own.
-          void qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
-          void refreshRows(qc, batchId);
+          // Nothing answers: that is told now, and the review waits for what it reads again.
+          readAgain();
         }
         throw raw;
       }
