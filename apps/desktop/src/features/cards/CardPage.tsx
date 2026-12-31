@@ -215,7 +215,7 @@ export function CardPage({ accountId }: { accountId: string }) {
         </div>
       ) : detail.isError && !detail.data ? (
         // A first load that failed; a failed refetch keeps what is shown (R9). One retry asks both.
-        <LoadError
+        <LoadError focusTitle
           error={detail.error}
           onRetry={() => {
             void detail.refetch();
@@ -230,7 +230,7 @@ export function CardPage({ accountId }: { accountId: string }) {
         isNotImplemented(summary.error) ? (
           <NotAvailable />
         ) : (
-          <LoadError error={summary.error} onRetry={() => void summary.refetch()} />
+          <LoadError focusTitle error={summary.error} onRetry={() => void summary.refetch()} />
         )
       ) : (
         <>

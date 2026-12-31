@@ -724,6 +724,7 @@ export const esCL = {
     copied_one: "Se copió {{count, number}} monto de {{from}}",
     copied_many: "Se copiaron {{count, number}} montos de {{from}}",
     copied_other: "Se copiaron {{count, number}} montos de {{from}}",
+    archivedPlan: "Está archivada; reactívala para subir su plan.",
     copiedNone: "No había montos nuevos para copiar",
     variance: {
       unplanned: "sin presupuesto",
