@@ -8,7 +8,7 @@ import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
 import { importsQuery, keepBatch } from "../queries";
-import { refreshReview } from "../review/queries";
+import { forgetRows } from "../review/queries";
 import { useIsGone } from "../review/useIsGone";
 import { type BookChange, controlOf, controlOfChange, inputOf, type LabelField, withChanges } from "./labels";
 import { workbookQuery } from "./queries";
@@ -50,7 +50,7 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
         await qc.cancelQueries({ queryKey: query.queryKey });
         qc.setQueryData(query.queryKey, answer);
         await keepBatch(qc, answer.batch);
-        void refreshReview(qc, batchId);
+        forgetRows(qc, batchId);
         void qc.invalidateQueries({ queryKey: importsQuery.queryKey });
       } catch (raw) {
         // What it was refused for may have changed, or only its answer failed: the next one starts from what there is.

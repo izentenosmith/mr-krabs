@@ -371,6 +371,10 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       toast(t("import.cancelled"));
       return null;
     }
+    if (isNotImplemented(raw)) {
+      notAvailableToast(t);
+      return null;
+    }
     try {
       // Only its answer may have failed: the review says whether it was recorded.
       const now = await readAgain(qc, id);
@@ -384,11 +388,13 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   };
   const commit: RunningImport["commit"] = async (batch) => {
     const isHere = () => at.current === `${IMPORT}/${batch.id}`;
+    /** On its review or on the workbook's page: with it recorded, neither has anything to show. */
+    const isOnIt = () => isOf(at.current, batch.id);
     const done = await during({ kind: "commit", fileName: batch.fileName, batchId: batch.id }, async () => {
       try {
         const answer = await api.import.commit(batch.id);
         if (answer.type === "committed") {
-          if (isHere()) setCommitted(batch.id); // before it ends: its page knows it as its own
+          if (isOnIt()) setCommitted(batch.id); // before it ends: its page knows it as its own
           return answer;
         }
         await readAgain(qc, batch.id).catch(() => {}); // its page says so
@@ -401,7 +407,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     if (!answer) return;
     if (answer.type === "committed") {
       const n = answer.batch.transactionCount;
-      if (isHere()) void navigate({ to: IMPORT });
+      if (isOnIt()) void navigate({ to: IMPORT });
       undoToast(
         n === 0 ? t("import.review.importedNothing") : t("import.review.imported", { count: n }),
         t("import.review.undo"),

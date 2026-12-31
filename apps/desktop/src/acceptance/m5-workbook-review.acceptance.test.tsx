@@ -7,12 +7,12 @@ import i18n from "@/i18n";
 
 import { expectNoAxeViolations } from "@/test/axe";
 
-import { api, balance, bare, book, change, clp, committed, corrects, db, FILE, ID, label, loadBook, loose, month, none, plant, income, report, resetBook, review, row, step, warning, year } from "./m5-workbook-fixtures";
+import { api, balance, bare, book, change, clp, committed, corrects, db, deferred, FILE, ID, label, loadBook, loose, month, none, plant, income, report, resetBook, review, row, step, warning, year } from "./m5-workbook-fixtures";
 import {
   absent, action, actions, button, chooseFile, choose, click, combo, control, dialog, dialogGone, expectLocked, focused, open, openBook, openImport, optionsOf, press, saved, sent, shown, text, title, TITLE, toHeadings,
 } from "./m5-workbook-screen";
 import { openRow, openTable, patch, rowOf, saved as rowSaved } from "./m5-review-screen";
-import { load as loadStatement, unknown } from "./m5-review-fixtures";
+import { load as loadStatement, record, unknown } from "./m5-review-fixtures";
 
 vi.mock("@mr-krabs/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mr-krabs/api-client")>()),
@@ -175,6 +175,23 @@ describe("C23: the review of a workbook", () => {
     expect(at()).toBe(`/import/${ID}`);
     await rowOf("Feria");
     expect(api.import.commit).toHaveBeenCalledExactlyOnceWith(ID);
+  });
+
+  it("recorded while its page is on screen, goes to Importar and never says that it no longer exists", async () => {
+    loadBook();
+    const answer = deferred<unknown>();
+    api.import.commit.mockReturnValueOnce(answer.promise);
+    const { at, back } = await openBook();
+    await press("Revisar movimientos");
+    await rowOf("Feria");
+    await press(/^Importar \d/);
+    back();
+    await title(TITLE);
+    await act(async () => answer.resolve(record({ kind: "workbook", year: 2026, transactionCount: 1 })));
+    await title("Importar");
+    expect(at()).toBe("/import");
+    await text("Se importó 1 movimiento");
+    absent("Esa revisión ya no existe.");
   });
 });
 

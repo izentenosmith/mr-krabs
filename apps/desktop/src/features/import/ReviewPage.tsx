@@ -1,4 +1,5 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import type { ImportFilter } from "@mr-krabs/api-client";
 
@@ -18,6 +19,7 @@ import { useOpenReview } from "./useOpenReview";
 /** `/import/{batchId}`: every row of a file, decided before it is recorded (pages/importar.md "Revisar importación"). */
 export function ReviewPage({ batchId, filter }: { batchId: string; filter?: ImportFilter }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const loadingId = useId();
   const { review, batch, isGone, discard, hasEnded } = useOpenReview(batchId);
   const [isDiscarding, setDiscarding] = useState(false);
@@ -25,6 +27,11 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
   const [isReadingAgain, setReadingAgain] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const isOpen = batch !== undefined && !isGone;
+  // Rust gives a workbook's review no rows until its page is done.
+  const isUnprepared = isOpen && batch.kind === "workbook" && !batch.isPrepared;
+  useEffect(() => {
+    if (isUnprepared) void navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: true });
+  }, [isUnprepared, batchId, navigate]);
 
   // It opens on what is left to do, and stays there until the user chooses another.
   const [opensOn, setOpensOn] = useState<ImportFilter>();
@@ -55,13 +62,11 @@ export function ReviewPage({ batchId, filter }: { batchId: string; filter?: Impo
         </div>
       </header>
       <AlreadyOpenNote batchId={batchId} />
-      {isOpen && batch.kind === "statement" ? (
+      {isOpen && !isUnprepared ? (
         primarySlot && shown && <Review batch={batch} review={review} filter={shown} primarySlot={primarySlot} isCovered={isReadingAgain || isDiscarding} />
       ) : (
         <>
           {isOpen && <p className="text-muted-foreground text-sm break-words">{batch.fileName}</p>}
-          {/* A workbook's review, until U4. */}
-          {isOpen && <NotAvailable className="justify-center rounded-lg border p-8" />}
           <div id={loadingId}>
             {review.isPending && (
               <p aria-busy className="text-muted-foreground text-sm">
