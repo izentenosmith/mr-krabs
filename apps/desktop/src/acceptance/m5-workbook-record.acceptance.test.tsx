@@ -255,23 +255,29 @@ describe("C38: one request, with the last saved state", () => {
     await pickTarget("Va a de Bencina", "Salud");
     app.back();
     await rowOf("Feria");
-    change("r-9", { fileDescription: "Feria de los sábados" });
+    review.rows = [...review.rows, row(10, "Bencina")];
+    settle();
     await act(async () => answer.reject(reject("TRANSPORT")));
-    await rowOf("Feria de los sábados");
+    await rowOf("Bencina");
+    await button("Importar 2 movimientos");
   });
 
   it("with no row left, the one that had focus gives it to the button", async () => {
-    const app = await changing();
+    loadBook({ isPrepared: true, labels: [label("Feria"), label("Bencina")] }, {}, [row(9, "Feria", { decision: "pending" }), row(10, "Bencina")]);
+    const app = open(`/import/${ID}?filter=unresolved`);
+    await rowOf("Feria");
+    await press("Ver planilla");
+    await title(TITLE);
     const answer = holdUpdate();
     await pickTarget("Va a de Bencina", "Salud");
     app.back();
-    const cell = await rowOf("Feria");
-    act(() => cell.closest<HTMLElement>('[role="row"]')!.focus());
-    review.rows = [];
+    const feria = await rowOf("Feria");
+    act(() => feria.focus());
+    review.rows = review.rows.filter((r) => r.id !== "r-9");
+    settle();
     await act(async () => answer());
     await waitFor(() => expect(screen.queryByText("Feria")).not.toBeInTheDocument());
-    await settle30();
-    expect(document.body).not.toHaveFocus();
+    await focused(() => screen.getByRole("button", { name: "Importar 1 movimiento" }));
   });
 
   it("waits for a change of the workbook's page that is still being saved", async () => {
