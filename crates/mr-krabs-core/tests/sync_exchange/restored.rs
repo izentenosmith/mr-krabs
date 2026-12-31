@@ -805,6 +805,48 @@ fn ac22_no_hello_after_a_new_identity_has_a_stamp_of_a_private_change() {
     }
 }
 
+/// DEC-795. She had moved it to a private account, from one of hers or of the household. The backup
+/// has it where it was, and Beto's Mac knows only that it left.
+#[test]
+fn ac44_an_expense_moved_out_of_sight_after_the_backup_is_kept_without_its_account() {
+    for scope in ["personal", "household"] {
+        let (mut a, b) = home(&format!("ac44-{scope}"));
+        let seen = id(&a.ok(
+            "account_create",
+            json!({ "input": { "name": "Corriente", "kind": "checking", "currency": "CLP",
+                "scope": scope, "visibility": "shared_full" } }),
+        ));
+        let private = a.account("Secreta", "private");
+        a.spend(&seen, &food(), "1000", "pan");
+        let moved = a.spend(&seen, &food(), "7654321", "RESERVADO");
+        exchange(&a, &b);
+        assert!(is_live(&b, &moved));
+        let file = a.backup();
+        a.tick();
+        a.edit(&moved, json!({ "accountId": private }));
+        exchange(&a, &b);
+        assert!(!is_live(&b, &moved));
+
+        restore(&mut a, &file);
+        assert_eq!(balance(&a, &seen), "-7655321", "the backup's");
+        pair_anew(&a, &b);
+        let mut said = String::new();
+        for _ in 0..2 {
+            push(&b, &a);
+            said.push_str(&sent(&a, &b));
+        }
+        exchange(&a, &b);
+        assert!(is_live(&a, &moved), "{scope}");
+        assert_eq!(hidden_parts(&a, &moved), 1);
+        for mac in [&a, &b] {
+            assert_eq!(balance(mac, &seen), "-1000", "{scope}");
+        }
+        assert_eq!(balance(&a, &private), "0", "it isn't guessed");
+        assert!(!is_live(&b, &moved));
+        assert!(!said.contains("7654321") && !said.contains("RESERVADO"));
+    }
+}
+
 // ── Put back by hand ──
 
 /// An older file of `mac` takes the place of the live one, with the app closed.
