@@ -253,6 +253,7 @@ Focus ring always visible on controls: `ring-[3px] ring-focus-ring` (Tailwind `f
 A native `<select>` draws the same ring as an outline, by one rule in `index.css`, because WebKit
 drops its shadow *(approved, M9/DEC-967)*. So does a date field, while its day, month or year has focus: WebKit
 puts the focus on that part, not on the field *(approved, Design/DEC-1064)*.
+A checkbox and a radio button draw it as an outline too *(approved, Design/DEC-1070)*.
 **Skip link:** the first stop of the Tab key is "Ir al contenido", an `outline` button at the top left
 (8px from each edge, above the sidebar), seen only while it has focus. It moves focus to the page's title. The first screen, loading and
 start errors have none *(approved, Design/DEC-1055)*.
@@ -296,6 +297,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   ghost button in the default text colour (it is not destructive). It brings back that account
   only, without confirmation. An archived card takes no payment until then.
 - Empty: "Crea tu primera cuenta" text and an outline small button "Nueva cuenta".
+- Editar cuenta opens on Nombre, once the account arrives, unless the user moved focus meanwhile
+  *(approved, Design/DEC-1071)*.
 - **Focus after the account dialog** *(X-109; approved, Design/DEC-1004)*: a cancel returns to the button that
   opened it (§7.3 R11 b). After a save, once the list shows the result, focus goes to that
   account's edit button (R6); after an archive that hides the row, to the next row's, else the
@@ -313,7 +316,8 @@ no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outl
   `other_asset` and have no edit button (core creates and names them, DEC-201 Q5).
 - **Text that does not fit** *(approved, DEC-247)*: a name (account, description, category,
   member) truncates with "…" and, when truncated, shows its full text in a tooltip (`bg-popover`,
-  border, `shadow-md`, `text-xs`) on hover and on focus of its row's controls. An amount
+  border, `shadow-md`, `text-xs`) on hover and on focus of its row's controls. The tooltip stays at
+  least 8px from the window's edge *(approved, Design/DEC-1071)*. An amount
   (`MoneyDto.display`, "mi parte {monto}") never truncates: the amount column of a list grows to
   its widest rendered amount (never below its base width), taking space from the name columns, or
   the share line wraps under the amount. In the sidebar, the edit button takes no width until its
@@ -812,6 +816,8 @@ Lists over 50 rows are virtualized (NFR-05).
 ### 7.1 Form fields
 - Label above the control (`text-sm font-medium`); control `h-9 rounded-md border
   border-input bg-transparent px-3 text-sm`, focus ring per §5.
+- An empty date field shows its text in `muted-foreground` until a date is chosen, because WebKit writes today's
+  date there *(approved, Design/DEC-1071)*.
 - Short fixed lists (currency, account kind) use a native `<select>` with the same styling:
   the macOS popup menu is the native feel (§1.4). Searchable or
   long lists use `SearchSelect` (a `Popover` with a `Command` inside). Its popover is named by the
@@ -894,7 +900,8 @@ these rules apply. R4's rule for a button that started a write holds on every pa
   drops focus). *(approved, M4/DEC-115)*: a control that cannot be made
   read-only natively (a radio group) ignores its change and arrow keys instead. *(approved,
   M4/DEC-115, from `TxDialog` #31 F42)*: a dialog whose write is in flight cannot be closed by Esc,
-  its overlay or "Cancelar". Other parts of the page stay usable.
+  its overlay or "Cancelar". Its fields can't be changed until the answer arrives *(approved, Design/DEC-1071)*.
+  Other parts of the page stay usable.
 - **R5 — One write of a kind at a time (categories.md "Saving", from M2/DEC-57).** categories.md
   rules that no rename starts on any row while one is in flight. *(approved, M4/DEC-115)*: on a page specified from M4 on, while one inline edit or row action is in flight,
   no other that sends **the same command** can start on that page (its triggers do nothing,

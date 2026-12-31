@@ -71,7 +71,7 @@ export function ImportRatesDialog({ currencyLabel, baseLabel, onOpenChange, pick
 
   return (
     <Dialog open onOpenChange={(open) => running || onOpenChange(open)}>
-      <DialogContent showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent saving={running} showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t("rates.importTitle", { currency: currencyLabel, base: baseLabel })}</DialogTitle>
           <DialogDescription>{t("rates.importBody")}</DialogDescription>

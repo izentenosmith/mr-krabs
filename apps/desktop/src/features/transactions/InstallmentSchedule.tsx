@@ -125,5 +125,10 @@ export function InstallmentPreview({ state }: { state: PreviewState }) {
         {t("tx.form.preview.error")}
       </p>
     );
-  return <ScheduleRegion busy={state.status !== "empty" && state.busy}>{line}</ScheduleRegion>;
+  // In a box of its own, as above: a region that scrolls would shrink to nothing in the form's grid.
+  return (
+    <div>
+      <ScheduleRegion busy={state.status !== "empty" && state.busy}>{line}</ScheduleRegion>
+    </div>
+  );
 }
