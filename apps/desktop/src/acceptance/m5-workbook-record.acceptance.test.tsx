@@ -262,6 +262,27 @@ describe("C38: one request, with the last saved state", () => {
     await button("Importar 2 movimientos");
   });
 
+  it("C66: one that failed with nothing answering is told at once, and the count comes later", async () => {
+    const app = await changing();
+    const answer = deferred<never>();
+    api.importWorkbook.update.mockReturnValueOnce(answer.promise);
+    await pickTarget("Va a de Bencina", "Salud");
+    app.back();
+    await rowOf("Feria");
+    await settle30();
+    review.rows = [...review.rows, row(10, "Bencina")];
+    settle();
+    api.importWorkbook.get.mockRejectedValueOnce(reject("TRANSPORT"));
+    const rows = deferred<void>();
+    const read = api.import.rows.getMockImplementation()!;
+    api.import.rows.mockImplementation(async (input: unknown) => (await rows.promise, read(input as never)));
+    await act(async () => answer.reject(reject("TRANSPORT")));
+    await waitFor(() => expect(document.querySelector("[data-sonner-toast]")).toBeInTheDocument());
+    await act(async () => rows.resolve());
+    await rowOf("Bencina");
+    await button("Importar 2 movimientos");
+  });
+
   it("with no row left, the one that had focus gives it to the button", async () => {
     loadBook({ isPrepared: true, labels: [label("Feria"), label("Bencina")] }, {}, [row(9, "Feria", { decision: "pending" }), row(10, "Bencina")]);
     const app = open(`/import/${ID}?filter=unresolved`);

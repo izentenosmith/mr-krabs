@@ -7,7 +7,7 @@ import { api, ApiError, type ImportWorkbookDto, type ImportWorkbookUpdateInput }
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
 
-import { bookChangesKey, importsQuery, keepBatch, workbookQuery } from "../queries";
+import { bookChangesKey, importQuery, importsQuery, keepBatch, workbookQuery } from "../queries";
 import { refreshRows } from "../review/queries";
 import { useIsGone } from "../review/useIsGone";
 import { type BookChange, controlOf, controlOfChange, controlsOf, inputOf, type LabelField, withChanges } from "./labels";
@@ -66,8 +66,15 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
       } catch (raw) {
         // What it was refused for may have changed, or only its answer failed: the next one starts from what there is.
         await qc.cancelQueries({ queryKey: query.queryKey });
-        await read().then((now) => keepBatch(qc, now.batch)).catch(() => {});
-        await refreshRows(qc, batchId);
+        const now = await read().catch(() => null);
+        if (now) {
+          await keepBatch(qc, now.batch);
+          await refreshRows(qc, batchId);
+        } else {
+          // Nothing answers: that is told now, and the review reads again on its own.
+          void qc.invalidateQueries({ queryKey: importQuery(batchId).queryKey });
+          void refreshRows(qc, batchId);
+        }
         throw raw;
       }
     },
