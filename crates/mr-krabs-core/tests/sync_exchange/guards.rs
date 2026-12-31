@@ -2300,6 +2300,41 @@ fn a_deleted_amount_over_the_limit_is_not_restored() {
     assert_eq!(a.int(&deleted), 1);
 }
 
+/// F130. The partner was never told of it, and changes its category or its words: nobody's fault.
+#[test]
+fn an_amount_that_was_over_the_limit_here_doesnt_stop_the_partners_words() {
+    let (a, mut b) = home("f130");
+    let account = a.account("Corriente", "shared_full");
+    let entry = a.spend(&account, &food(), "1000", "pan");
+    a.budget("2026-11", &food(), "household", "50000");
+    exchange(&a, &b);
+    set_amount(&a, &entry, MAX_AMOUNT_MINOR + 1);
+    let over = MAX_AMOUNT_MINOR + 1;
+    a.exec(&format!("UPDATE budget_line SET amount_minor = {over}"));
+    let words = json!({ "description": "feria" });
+    b.tick();
+    b.ok("tx_edit_details", details(&b, &entry, words));
+    let into = json!({ "id": food(), "mergeIntoId": super::mac::delivery() });
+    b.ok("category_delete", json!({ "input": into }));
+    assert_eq!(try_push(&b, &a).err(), None);
+    assert_eq!(get(&a, &entry)["description"], "feria");
+    let moved = format!(
+        "SELECT count(*) FROM budget_line WHERE amount_minor = {over} AND category_id = '{}'",
+        super::mac::delivery()
+    );
+    assert_eq!(a.int(&moved), 1);
+
+    // Another amount over it is still refused there.
+    let (paid, category) = (part(&b, &entry, "account"), part(&b, &entry, "category"));
+    b.tick();
+    b.edit(&entry, json!({ "amount": clp("2000") }));
+    let answer = craft(&b, &a, |batch, _| {
+        row(batch, &paid)["fields"]["amount_minor"][0] = json!(-over - 1);
+        row(batch, &category)["fields"]["amount_minor"][0] = json!(over + 1);
+    });
+    assert_eq!(answer, Err(SyncError::Malformed));
+}
+
 /// The latest change of this Mac that it says it ever sent.
 fn last_sent(mac: &Mac) -> u64 {
     let sql = format!(

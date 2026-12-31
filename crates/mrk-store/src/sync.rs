@@ -1287,7 +1287,7 @@ impl Write<'_> {
                 .restamp(self.tx(), k.entity, &k.theirs.id, &k.fields, after)?;
         }
 
-        check_result(conn, payload, &changed, member)?;
+        check_result(conn, payload, (&changes, &changed), member)?;
         let handed_over = changes.iter().filter(|c| is_handed_over(c));
         for account in handed_over.map(|c| c.theirs) {
             if has_unknown_payment(conn, &account.id, (peer, viewer), &payload.held)? {
@@ -2124,7 +2124,7 @@ fn touches(group: &Group, changed: &HashSet<(&str, &str)>) -> bool {
     group.rows.iter().any(is_changed)
 }
 
-/// What changed is something this Mac's `member` may see and holds no amount over the limit, the
+/// What changed is something this Mac's `member` may see and brings no amount over the limit, the
 /// categories still form a tree and none was merged into itself by way of others, and no account has
 /// two opening balances.
 ///
@@ -2133,7 +2133,7 @@ fn touches(group: &Group, changed: &HashSet<(&str, &str)>) -> bool {
 fn check_result(
     conn: &Connection,
     payload: &Payload,
-    changed: &HashSet<(&str, &str)>,
+    (changes, changed): (&[Change<'_>], &HashSet<(&str, &str)>),
     member: Viewer<'_>,
 ) -> SyncResult<()> {
     for (table, id) in changed_roots(payload, changed)? {
@@ -2154,7 +2154,7 @@ fn check_result(
         } else {
             whole(conn, table, id)?
         };
-        if is_over_limit(&rows) {
+        if is_over_limit(&rows) && brings_amount(changes, &rows) {
             return Err(SyncError::Malformed);
         }
     }
@@ -2186,6 +2186,19 @@ fn check_result(
         return Err(SyncError::Storage);
     }
     Ok(())
+}
+
+/// Of an entry or a budget line, the merge changed an amount, where it is or whether it counts. One
+/// from before the limit that was here as it is stays: the other Mac was never told of it, and may
+/// change its words or its category.
+fn brings_amount(changes: &[Change<'_>], rows: &[Row]) -> bool {
+    let counts = ["amount_minor", "account_id", "deleted"];
+    changes.iter().any(|c| {
+        let is_of_these = rows
+            .iter()
+            .any(|r| r.table == c.table.name && r.id == c.theirs.id);
+        is_of_these && (c.mine.is_none() || counts.iter().any(|f| c.won.contains(f)))
+    })
 }
 
 /// A card linked to itself, or to an account that is neither here nor in the batch. Asked of every
