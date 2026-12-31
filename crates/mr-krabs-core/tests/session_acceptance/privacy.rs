@@ -50,6 +50,8 @@ fn no_name_description_amount_id_or_key_is_logged() {
         setup.renews_after = std::time::Duration::from_secs(1);
     });
     let id = mac.spends("Descripcion Inconfundible", "98.765.432");
+    // Writing an entry logs its id at `debug`. This is about the sessions.
+    sink.0.lock().unwrap().clear();
     let row = b"fila-irrepetible";
     mac.engine.add(row);
     let mut peer = mac.peer();
@@ -90,6 +92,13 @@ fn no_name_description_amount_id_or_key_is_logged() {
         }
     }
     mac.engine.work();
+    // What ended a whole connection shows until something gets through.
+    let mut peer = mac.peer();
+    peer.greets(1);
+    peer.gets(&Frame::NothingMore);
+    peer.send(Frame::NothingMore);
+    mac.is_up_to_date();
+    drop(peer);
     // The Mac still names it to its own person.
     mac.engine.fail(NEXT, too_large);
     let mut peer = mac.peer();

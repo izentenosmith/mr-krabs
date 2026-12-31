@@ -115,9 +115,11 @@ fn a_private_change_puts_nothing_on_the_wire_and_neither_does_applying() {
     mac.is_up_to_date();
 
     // What it takes moves its engine too: the receipt, and nothing after it.
+    // It may look before the receipt gets here.
+    let asked = mac.engine.count(NEXT);
     peer.send(batch(0, b"ajeno"));
     peer.gets(&Frame::Receipt(holds(1)));
-    let (sent, asked) = (cable.sent_by_mac(), mac.engine.count(NEXT));
+    let sent = cable.sent_by_mac();
     peer.hears_nothing_for(ms(2_500));
     assert!(mac.engine.count(NEXT) > asked, "it never looked");
     assert_eq!(cable.sent_by_mac(), sent);

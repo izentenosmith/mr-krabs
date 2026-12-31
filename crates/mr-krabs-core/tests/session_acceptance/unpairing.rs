@@ -86,17 +86,28 @@ fn what_was_already_taken_does_nothing_once_it_is_unpaired() {
 #[test]
 fn with_a_batch_halfway_it_is_cut_at_once() {
     let net = Net::new("halfway");
-    let mac = net.mac(1, 2);
-    mac.engine.add(&vec![7; 4_000_000]);
-    let (mut sender, mut receiver) = knock(mac.address, 2, 1, crate::air::quick())
-        .unwrap()
-        .split();
-    sender.send(Frame::Hello(crate::fake::holds(0))).unwrap();
-    assert!(matches!(receiver.recv(), Ok(Frame::Hello(_))));
-    // Nobody reads, so the system's buffers fill up.
-    thread::sleep(ms(1_500));
-    let since = std::time::Instant::now();
-    mac.ok("sync_unpair", json!({}));
-    assert!(since.elapsed() < ms(1_000), "{:?}", since.elapsed());
-    assert!(receiver.recv().is_err(), "the batch was finished");
+    // Now and then the system takes the whole batch, and none is halfway.
+    let was_halfway = (0..5).any(|_| {
+        let mac = net.mac(1, 2);
+        mac.engine.add(&vec![7; 4_000_000]);
+        let (mut sender, mut receiver) = knock(mac.address, 2, 1, crate::air::quick())
+            .unwrap()
+            .split();
+        sender.send(Frame::Hello(crate::fake::holds(0))).unwrap();
+        assert!(matches!(receiver.recv(), Ok(Frame::Hello(_))));
+        // Nobody reads, so the system's buffers fill up.
+        thread::sleep(ms(1_500));
+        let since = std::time::Instant::now();
+        mac.ok("sync_unpair", json!({}));
+        assert!(since.elapsed() < ms(1_000), "{:?}", since.elapsed());
+        let Ok(batch) = receiver.recv() else {
+            return true;
+        };
+        assert!(matches!(batch, Frame::Batch { .. }));
+        // It had all left, so there was time to tell it.
+        assert_eq!(receiver.recv(), Ok(Frame::Closing(Farewell::Unpaired)));
+        eprintln!("the system took it whole");
+        false
+    });
+    assert!(was_halfway, "the batch was always finished");
 }

@@ -116,7 +116,8 @@ impl Peer {
 }
 
 /// Joins two Macs that both wait to be dialled. The first one gets the other's hello from here, and
-/// so the other's own answer is dropped.
+/// so the other's own answer is dropped. Like a Mac that dials, the first one says nothing after its
+/// hello until the other has answered.
 pub struct Bridge {
     closers: [Closer; 2],
     has_ended: Arc<AtomicBool>,
@@ -148,11 +149,15 @@ impl Bridge {
         let (to_b, from_b) = far.split();
         to_a.send(Frame::Hello(holds(b.engine.received().len())))
             .unwrap();
-        for (from, to, drops_hello) in [(from_a, to_b, false), (from_b, to_a, true)] {
+        let (answered, answer) = mpsc::channel();
+        for (from, to, opening) in [
+            (from_a, to_b, Opening::Waits(answer)),
+            (from_b, to_a, Opening::Answers(answered)),
+        ] {
             let (left, closers) = (left.clone(), bridge.closers.clone());
             let has_ended = bridge.has_ended.clone();
             thread::spawn(move || {
-                carry_frames(from, to, drops_hello, &left);
+                carry_frames(from, to, &opening, &left);
                 has_ended.store(true, Ordering::SeqCst);
                 for closer in closers {
                     closer.close();
@@ -167,15 +172,30 @@ impl Bridge {
     }
 }
 
-fn carry_frames(mut from: Receiver, mut to: Sender, drops_hello: bool, left: &AtomicUsize) {
+/// What each way of a [`Bridge`] does with the hello.
+enum Opening {
+    Waits(mpsc::Receiver<()>),
+    Answers(mpsc::Sender<()>),
+}
+
+fn carry_frames(mut from: Receiver, mut to: Sender, opening: &Opening, left: &AtomicUsize) {
     while let Ok(frame) = from.recv() {
-        if drops_hello && matches!(frame, Frame::Hello(_)) {
-            continue;
+        let is_hello = matches!(frame, Frame::Hello(_));
+        if let Opening::Answers(answered) = opening {
+            // Whatever it is: it may refuse instead.
+            let _ = answered.send(());
+            if is_hello {
+                continue;
+            }
         }
         let one_less = |left: usize| left.checked_sub(1);
-        let may = left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, one_less);
+        let may = left.try_update(Ordering::SeqCst, Ordering::SeqCst, one_less);
         if may.is_err() || to.send(frame).is_err() {
             return;
+        }
+        if let (Opening::Waits(answer), true) = (opening, is_hello) {
+            // Or the other way has ended.
+            let _ = answer.recv();
         }
     }
 }
