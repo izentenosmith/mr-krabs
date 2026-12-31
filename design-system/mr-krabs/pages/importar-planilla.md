@@ -102,7 +102,9 @@ hogar-2026.xlsx                                      Falta 1 fila por asociar.
   - "No es un encabezado" and "Es un encabezado" ask Rust for the list again, because the counts of the others change. The answers
     already given stay. One that was said to be none stays on the list while something is under it, so it can be changed back. A name
     that the user made a heading goes back to the last line instead: its answer is taken out, not sent as "No es un encabezado".
-  - "Volver" goes to the first step and keeps the answers; with another year they are asked again. Closing the dialog loses them, and
+  - "Volver" goes to the first step and keeps the answers; with another year they are asked again. While the list is read again it
+    isn't dimmed: it cancels that reading and goes at once, keeping the answer that started it too *(DEC-593)*. What that reading
+    still answers is dropped, and "Continuar" reads the list again with those answers. Closing the dialog loses them, and
     nothing is remembered for next year's file.
   - The file changed since the list was read (`headingsChanged`): the new list, with "La planilla cambió. Confirma los encabezados
     de nuevo." above it (`role="alert"`).
@@ -211,7 +213,7 @@ before Commit (DEC-503).
 - **Loading:** "Cargando…" in each card with `aria-busy`; the header shows at once with the primary `aria-disabled`.
 - **Empty:** a workbook with no movements is refused: the dialog comes back with "La planilla no
   tiene datos para {año}." under Año.
-- **Workbook not as expected** (a missing monthly sheet, or two for one month): the dialog's form-level message "No
+- **Workbook not as expected** (a missing monthly sheet, or two for one month): before the dialog opens, Importar says why the file was refused *(DEC-593)*: "No
   encontramos las hojas de los doce meses. Revisa que sea la planilla del hogar." Nothing is kept.
   When the months that are there all have their year ("Enero 2026"), it is taken for a statement instead (docs/06).
 - **Days or names not understood** *(DEC-571)* (a row of days that can't be read, no sheet that says its days, or an amount with neither a
