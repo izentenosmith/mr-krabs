@@ -272,6 +272,9 @@ impl Sender {
     /// Returns once the system has taken it all, which says nothing about the other Mac having
     /// applied it. A frame over its cap is refused before any byte leaves, and the session goes
     /// on; any other error is its end.
+    ///
+    /// [`Frame::Closing`] ends it: this waits [`Limits::farewell`] at most for the other Mac to
+    /// close, and closes. Keep reading meanwhile, so that what crosses it doesn't destroy it.
     pub fn send(&mut self, frame: Frame) -> Result<(), NetError> {
         let link = &self.0.0;
         link.check_open()?;
@@ -279,7 +282,11 @@ impl Sender {
         if !message.fits(&link.limits) {
             return Err(NetError::TooLarge);
         }
-        link.write(&message).map_err(|e| link.end(e))
+        let written = match &message {
+            Message::Frame(Frame::Closing(_)) => link.write_last(&message),
+            _ => link.write(&message),
+        };
+        written.map_err(|e| link.end(e))
     }
 }
 
