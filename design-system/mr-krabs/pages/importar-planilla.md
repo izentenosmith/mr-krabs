@@ -327,7 +327,7 @@ before Commit (DEC-503).
 - The headings' step opens on the first empty select, else on "Confirmar". "Confirmar" is `aria-disabled` while one is empty; pressing it then
   moves focus to the first. "Volver": Año. A list made again keeps focus on the select that asked, or on the new heading's.
 - "Crear categoría…" cancelled or created: that row's Va a. "¿Cambiar «{nombre}»?" cancelled or confirmed: the control that opened it.
-- Arriving from "Ver planilla" with a target archived: the first control that says so.
+- Arriving from "Ver planilla" with a target archived or deleted: the first control that has to be chosen again.
 - Arriving at the page: its title (R13). Arriving at the review from it: the review's title (R13); "Ver planilla" back
   to this page's title (R13).
 - Choosing Tipo, Va a or Cuenta keeps focus on that select. A row that is no longer unmatched keeps its place until
