@@ -147,8 +147,9 @@ function LabelRow({
   const gap = (isArchivedFirst ? archivedOf(label, names) : null) ?? gapOf(label, names);
   const errorOf = (field: LabelField) => {
     const error = refused.get(controlOf(id, field));
-    if (error) return fieldMessage(t, error.fields?.[`labels.0.${field}`]) ?? t(answerCopyKey(error));
-    const isArchived = field === "categoryId" ? categoryId !== null && names.category(categoryId).archived : field === "accountId" && isArchivedAccount(accountId, names);
+    const refusal = error?.fields?.[`labels.0.${field}`];
+    if (error && refusal !== "errors.field.archived") return fieldMessage(t, refusal) ?? t(answerCopyKey(error));
+    const isArchived = error || (field === "categoryId" ? categoryId !== null && names.category(categoryId).archived : field === "accountId" && isArchivedAccount(accountId, names));
     return isArchived ? t("import.workbook.rows.archived") : undefined;
   };
   const isOnlyHere = kind !== "skip" && categoryId !== null && !label.isRemembered;
