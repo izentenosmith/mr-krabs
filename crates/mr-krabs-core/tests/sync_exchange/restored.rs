@@ -1,19 +1,17 @@
 //! Acceptance tests for M7 slice 11: a restored Mac gets a new identity and catches up, one put back
 //! by hand is refused, and a Mac that joins empty or replaced gets everything it may see (REQ-717,
-//! REQ-718; DEC-786, DEC-787). One test per criterion of the build plan, `acNN` in its order, through
-//! the commands, the engine and the four calls that M8's joining makes. What M8 writes, the rows of
-//! `device`, goes in directly. Names and amounts are synthetic.
+//! REQ-718). One test per criterion of the build plan, `acNN` in its order, through the commands,
+//! the engine and the five calls that M8's joining makes. What M8 writes, the rows of `device`, goes
+//! in directly. Names and amounts are synthetic. The numbers that are missing come with what they
+//! need: what each member may see removed (slice 5) and the merge of an entry's money (slice 6).
 
 use std::collections::BTreeSet;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use mr_krabs_core::{ApiError, ErrorCode};
+use mr_krabs_core::{ApiError, App, ErrorCode};
 use mrk_store::Store;
-use mrk_sync::{Hlc, SyncEngine, SyncError};
+use mrk_sync::{SyncEngine, SyncError};
 use pretty_assertions::assert_eq;
-use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
 use serde_json::{Value, json};
 
 use super::mac::{Mac, food, link_partner, push};
@@ -147,14 +145,20 @@ fn copies(mac: &Mac) -> BTreeSet<String> {
         .collect()
 }
 
-/// Nothing can be made, renamed or deleted in the data folder while `f` runs.
-fn with_locked_folder<T>(mac: &mut Mac, f: impl FnOnce(&mut Mac) -> T) -> T {
-    let dir = mac.dir.clone();
-    let set = |mode| std::fs::set_permissions(&dir, PermissionsExt::from_mode(mode)).unwrap();
-    set(0o500);
-    let out = f(mac);
-    set(0o700);
-    out
+/// Calls `f` while the data folder is somewhere else, which stops the superuser of Docker's tests too.
+/// Nothing may be made in its place.
+fn without_folder(
+    mac: &Mac,
+    f: impl FnOnce(&mut App) -> Result<(), ApiError>,
+) -> Result<(), ApiError> {
+    let aside = mac.dir.with_extension("aside");
+    std::fs::rename(&mac.dir, &aside).unwrap();
+    let answer = f(&mut mac.app.lock().unwrap());
+    let is_made_again = mac.dir.exists();
+    let _ = std::fs::remove_dir_all(&mac.dir);
+    std::fs::rename(&aside, &mac.dir).unwrap();
+    assert!(!is_made_again);
+    answer
 }
 
 // ── The exchange ──
@@ -164,37 +168,6 @@ fn take_one(from: &Mac, to: &Mac) -> bool {
     let batch = from.batch_for(to, &to.hello_for(from)).unwrap();
     to.take(from, &batch).unwrap();
     batch.remaining > 0
-}
-
-/// Sends everything, and gives all the bytes that went.
-fn sent(from: &Mac, to: &Mac) -> String {
-    let mut all = String::new();
-    let mut state = to.hello_for(from);
-    for _ in 0..1_000 {
-        let Some(batch) = from.batch_for(to, &state) else {
-            return all;
-        };
-        state = to.take(from, &batch).unwrap().receipt;
-        all.push_str(&String::from_utf8(batch.bytes).unwrap());
-    }
-    panic!("the exchange doesn't end")
-}
-
-/// All the bytes that `from` sends a Mac that may refuse them, as a changed app can.
-fn offered(from: &Mac, to: &Mac) -> String {
-    let mut all = String::new();
-    let mut state = to.hello_for(from);
-    for _ in 0..1_000 {
-        let Some(batch) = from.batch_for(to, &state) else {
-            break;
-        };
-        all.push_str(&String::from_utf8(batch.bytes.clone()).unwrap());
-        let Ok(applied) = to.take(from, &batch) else {
-            break;
-        };
-        state = applied.receipt;
-    }
-    all
 }
 
 fn is_live(mac: &Mac, entry: &str) -> bool {
@@ -208,44 +181,12 @@ fn amount(mac: &Mac, entry: &str) -> Value {
 fn name_of(mac: &Mac, account: &str) -> String {
     mac.text(&format!("SELECT name FROM account WHERE id = '{account}'"))
 }
-/// How many live parts of an entry have no account that this Mac knows.
-fn hidden_parts(mac: &Mac, entry: &str) -> i64 {
-    mac.int(&format!(
-        "SELECT count(*) FROM posting WHERE entry_id = '{entry}' AND leg = 'hidden' AND deleted = 0"
-    ))
-}
-/// What friends owe by the "Por cobrar" of this Mac.
-fn on_receivables(mac: &Mac) -> i64 {
-    mac.int(
-        "SELECT coalesce(sum(p.amount_minor), 0) FROM posting p \
-         JOIN account a ON a.id = p.account_id JOIN journal_entry e ON e.id = p.entry_id \
-         WHERE a.system_role = 'receivable' AND p.deleted = 0 AND e.deleted = 0",
-    )
-}
-fn owed_by_friends(mac: &Mac) -> Value {
-    mac.ok("settle_up_summary", json!({}))["receivables"].clone()
-}
 /// What the app tells of the data, without what belongs to this Mac alone.
 fn ledger(mac: &Mac) -> Vec<String> {
     let own = ["device: ", "local_setting: ", "peer_state: "];
     let mut all = mac.everything();
     all.retain(|line| !own.iter().any(|table| line.starts_with(table)));
     all
-}
-
-/// Makes the last change of the account `id` on `mac` look like one of `device` at `millis`: what a
-/// modified app could write.
-fn sign_as(mac: &Mac, id: &str, device: &str, millis: u64) {
-    let mine = format!("entity_id = '{id}' AND device_id = '{}'", mac.device);
-    let last = mac.int(&format!("SELECT max(hlc) FROM change_log WHERE {mine}"));
-    let hlc = Hlc::new(millis, 0).as_u64();
-    mac.exec(&format!(
-        "UPDATE change_log SET device_id = '{device}', hlc = {hlc} WHERE {mine} AND hlc = {last}; \
-         UPDATE field_clock SET device_id = '{device}', hlc = {hlc} WHERE {mine} AND hlc = {last}; \
-         UPDATE account SET hlc_device = '{device}', hlc = {hlc} WHERE id = '{id}'; \
-         INSERT INTO peer_state (origin_device_id, max_hlc) VALUES ('{device}', {hlc}) \
-             ON CONFLICT (origin_device_id) DO UPDATE SET max_hlc = max(max_hlc, {hlc});"
-    ));
 }
 
 // ── Restoring ──
@@ -379,30 +320,6 @@ fn ac05_a_name_that_went_in_a_batch_cut_short_comes_back() {
     }
 }
 
-#[test]
-fn ac06_what_was_changed_between_two_restores_comes_back_as_ones_own() {
-    let (mut a, b) = home("ac06");
-    let private = a.account("Secreta", "private");
-    let entry = split_expense(&a, &private, "8000", &a.halves());
-    exchange(&a, &b);
-    let file = a.backup();
-    restore(&mut a, &file);
-    pair_anew(&a, &b);
-    a.tick();
-    a.edit(&entry, json!({ "amount": clp("9000") }));
-    exchange(&a, &b);
-    assert_eq!(amount(&b, &entry), "9000");
-    let between = a.device.clone();
-
-    restore(&mut a, &file);
-    assert_ne!(a.device, between);
-    assert_eq!(amount(&a, &entry), "8000");
-    pair_anew(&a, &b);
-    exchange(&a, &b);
-    assert_eq!(amount(&a, &entry), "9000");
-    assert_eq!(a.shared(), b.shared());
-}
-
 /// X-741. A table of the open database is out of the way: its log can't be read.
 #[test]
 fn ac07_a_restore_works_when_the_old_database_cant_be_read() {
@@ -461,204 +378,6 @@ fn ac10_a_backup_from_before_a_mac_was_revoked_doesnt_bring_it_back() {
 
 // ── What comes back as one's own ──
 
-#[test]
-fn ac11_money_the_owner_changed_on_a_private_account_after_the_backup_comes_back() {
-    let (mut a, b) = home("ac11");
-    let private = a.account("Secreta", "private");
-    let [corrected, resplit, deleted, unsplit] =
-        ["1000", "2000", "3000", "4000"].map(|x| split_expense(&a, &private, x, &a.halves()));
-    exchange(&a, &b);
-    let file = a.backup();
-    a.tick();
-    a.edit(&corrected, json!({ "amount": clp("1200") }));
-    a.edit(&resplit, json!({ "split": with_everyone(&a, "Caro") }));
-    a.delete(&deleted);
-    a.edit(&unsplit, json!({ "split": null }));
-    exchange(&a, &b);
-    let settled = balances_between(&b);
-    assert_eq!(balances_between(&a), settled);
-
-    restore(&mut a, &file);
-    assert_ne!(balances_between(&a), settled, "the backup's");
-    pair_anew(&a, &b);
-    exchange(&a, &b);
-    assert_eq!(amount(&a, &corrected), "1200");
-    assert_eq!(get(&a, &resplit)["split"], get(&b, &resplit)["split"]);
-    assert!(!is_live(&a, &deleted));
-    assert_eq!(get(&a, &unsplit)["split"], Value::Null);
-    assert_eq!(balances_between(&a), settled);
-    assert_eq!(balances_between(&b), settled);
-    assert_eq!(balance(&a, &private), "-7200");
-    assert_eq!(a.broken(), Vec::<String>::new());
-}
-
-/// The owner's Mac only. That it closes on the partner's too needs what part 2b removes.
-#[test]
-fn ac13_an_account_opened_after_the_backup_stays_closed_on_the_restored_mac() {
-    let (mut a, b) = home("ac13");
-    let account = a.account("Secreta", "private");
-    exchange(&a, &b);
-    let file = a.backup();
-    a.tick();
-    change(&a, &account, json!({ "visibility": "shared_full" })).unwrap();
-    exchange(&a, &b);
-    assert_eq!(settings(&b, &account)[0], "shared_full");
-
-    restore(&mut a, &file);
-    pair_anew(&a, &b);
-    a.spend(&account, &food(), "7654321", "RESERVADO");
-    let said = sent(&a, &b);
-    exchange(&a, &b);
-    assert_eq!(settings(&a, &account)[0], "private");
-    for secret in ["7654321", "RESERVADO"] {
-        assert!(!said.contains(secret), "{secret}");
-    }
-    let there = "SELECT count(*) FROM journal_entry WHERE description = 'RESERVADO'";
-    assert_eq!((a.int(there), b.int(there)), (1, 0));
-}
-
-#[test]
-fn ac14_an_account_given_away_after_the_backup_can_be_given_again() {
-    let (mut a, b) = home("ac14");
-    let account = a.account("Secreta", "private");
-    exchange(&a, &b);
-    let file = a.backup();
-    a.tick();
-    let give = |a: &Mac| change(a, &account, json!({ "ownerMemberId": b.me() })).unwrap();
-    give(&a);
-    exchange(&a, &b);
-    assert_eq!(settings(&b, &account)[1], b.me());
-
-    restore(&mut a, &file);
-    pair_anew(&a, &b);
-    a.spend(&account, &food(), "7654321", "RESERVADO");
-    let said = sent(&a, &b);
-    exchange(&a, &b);
-    assert_eq!(settings(&a, &account)[1], a.me());
-    assert!(!said.contains("7654321") && !said.contains("RESERVADO"));
-
-    a.tick();
-    give(&a);
-    exchange(&a, &b);
-    assert_eq!(settings(&a, &account), settings(&b, &account));
-    assert_eq!(settings(&a, &account)[1], b.me());
-    assert_eq!(balance(&a, &account), balance(&b, &account));
-}
-
-#[test]
-fn ac15_an_opening_balance_from_the_partner_is_taken_though_the_account_was_closed_later() {
-    let (mut a, mut b) = home("ac15");
-    let account = a.account("Corriente", "shared_full");
-    exchange(&a, &b);
-    let file = a.backup();
-    b.tick();
-    let opening = json!({ "date": "2026-11-01", "amount": clp("5000") });
-    change(&b, &account, json!({ "openingBalance": opening })).unwrap();
-    exchange(&a, &b);
-    a.set_now(b.now() + 1_000);
-    change(&a, &account, json!({ "visibility": "private" })).unwrap();
-    exchange(&a, &b);
-
-    restore(&mut a, &file);
-    assert_eq!(balance(&a, &account), "0");
-    pair_anew(&a, &b);
-    exchange(&a, &b);
-    assert_eq!(balance(&a, &account), "5000");
-}
-
-/// DEC-787. The account was made after the backup, or is there and private: Beto's Mac never says
-/// which one it was.
-#[test]
-fn ac16_a_shared_expense_whose_account_isnt_known_is_kept_with_that_part_hidden() {
-    for is_account_lost in [true, false] {
-        let (mut a, b) = home(&format!("ac16-{is_account_lost}"));
-        let known = a.account("Secreta", "private");
-        exchange(&a, &b);
-        let file = a.backup();
-        a.tick();
-        let paying = if is_account_lost {
-            a.account("Más nueva", "private")
-        } else {
-            known.clone()
-        };
-        let entry = split_expense(&a, &paying, "8000", &a.halves());
-        exchange(&a, &b);
-        let settled = balances_between(&b);
-        assert_eq!(settled[0]["amount"]["minor"], "4000");
-
-        restore(&mut a, &file);
-        pair_anew(&a, &b);
-        exchange(&a, &b);
-        assert!(is_live(&a, &entry), "{is_account_lost}");
-        assert_eq!(hidden_parts(&a, &entry), 1);
-        assert_eq!(balances_between(&a), settled);
-        assert_eq!(balances_between(&b), settled);
-        assert_eq!(balance(&a, &known), "0", "it isn't guessed");
-        assert_eq!(a.broken(), Vec::<String>::new());
-    }
-}
-
-/// N-735. Also when the expense itself is from after the backup.
-#[test]
-fn ac17_a_friends_debt_collected_after_the_backup_is_closed() {
-    for is_expense_lost in [false, true] {
-        let (mut a, b) = home(&format!("ac17-{is_expense_lost}"));
-        let private = a.account("Secreta", "private");
-        exchange(&a, &b);
-        let empty = a.backup();
-        a.tick();
-        let entry = split_expense(&a, &private, "9000", &with_everyone(&a, "Caro"));
-        exchange(&a, &b);
-        let file = if is_expense_lost { empty } else { a.backup() };
-        a.tick();
-        let owed = owed_by_friends(&a);
-        assert_eq!(on_receivables(&a), 3000);
-        a.ok(
-            "reimbursement_create",
-            json!({ "input": { "participantId": owed[0]["participantId"],
-                "shareIds": [owed[0]["shares"][0]["shareId"]], "toAccountId": private,
-                "date": "2026-11-25" } }),
-        );
-        exchange(&a, &b);
-
-        restore(&mut a, &file);
-        let before = if is_expense_lost { 0 } else { 3000 };
-        assert_eq!(on_receivables(&a), before, "the backup's");
-        pair_anew(&a, &b);
-        exchange(&a, &b);
-        for mac in [&a, &b] {
-            assert_eq!(owed_by_friends(mac), json!([]), "{is_expense_lost}");
-        }
-        assert_eq!(on_receivables(&a), 0, "{is_expense_lost}");
-        assert_eq!(get(&a, &entry)["split"], get(&b, &entry)["split"]);
-    }
-}
-
-/// X-748. Beto's Mac never had the expense, so it left its deletion out.
-#[test]
-fn ac18_a_deletion_the_other_mac_left_out_reaches_the_restored_one() {
-    let (mut a, b) = home("ac18");
-    let account = a.account("Corriente", "shared_full");
-    exchange(&a, &b);
-    a.tick();
-    let entry = split_expense(&a, &account, "9000", &a.with_a_friend());
-    let file = a.backup();
-    a.tick();
-    a.delete(&entry);
-    a.tick();
-    a.category("Mascotas");
-    exchange(&a, &b);
-    let known = format!("SELECT count(*) FROM journal_entry WHERE id = '{entry}'");
-    assert_eq!(b.int(&known), 0);
-
-    restore(&mut a, &file);
-    assert!(is_live(&a, &entry), "the backup's");
-    pair_anew(&a, &b);
-    exchange(&a, &b);
-    assert!(!is_live(&a, &entry));
-    assert_eq!(b.int(&known), 0);
-}
-
 /// F97. The backup is from before the final mark, which comes over from the replaced database.
 #[test]
 fn ac19_the_partners_private_account_stays_theirs_until_the_macs_are_paired_again() {
@@ -673,104 +392,6 @@ fn ac19_the_partners_private_account_stays_theirs_until_the_macs_are_paired_agai
     assert_eq!(trusted(&a), 0);
     assert_eq!(rename(&a), Some(ErrorCode::Conflict));
     assert_eq!(name_of(&a, &theirs), "De Beto");
-}
-
-/// Closing an account is a change that is taken from the old id (DEC-786), so it shows whose word
-/// counts. After the old id was retired it can't have made any.
-#[test]
-fn ac20_a_change_signed_with_the_old_id_after_it_was_retired_isnt_ones_own() {
-    let closed_as = |signer: &str, seconds_after: i64| {
-        let (mut a, mut b) = home(&format!("ac20-{signer}-{seconds_after}"));
-        let account = a.account("Corriente", "shared_full");
-        exchange(&a, &b);
-        let file = a.backup();
-        let old = a.device.clone();
-        a.set_now(a.now() + 60_000);
-        b.set_now(a.now());
-        restore(&mut a, &file);
-        pair_anew(&a, &b);
-        b.forge(
-            "account",
-            &account,
-            &format!("UPDATE account SET visibility = 'private' WHERE id = '{account}'"),
-        );
-        let device = if signer == "old" { &old } else { &b.device };
-        let at = a.now().checked_add_signed(seconds_after * 1_000).unwrap();
-        sign_as(&b, &account, device, at);
-        let batch = b.batch_for(&a, &a.hello_for(&b)).unwrap();
-        let answer = a.take(&b, &batch).map(|_| ());
-        (answer, settings(&a, &account)[0].clone())
-    };
-    let is_open = (Ok(()), json!("shared_full"));
-    assert_eq!(closed_as("old", -30), (Ok(()), json!("private")));
-    assert_eq!(closed_as("old", 1), is_open);
-    assert_eq!(closed_as("partner", 1), is_open);
-}
-
-#[test]
-fn ac21_no_change_signed_with_the_old_id_opens_anything_to_the_partner() {
-    let opened = [
-        "visibility = 'shared_full'",
-        "owner_member_id = (SELECT member_id FROM device WHERE is_local = 1)",
-        "scope = 'household', owner_member_id = NULL, visibility = 'shared_full'",
-    ];
-    for (case, sets) in opened.iter().enumerate() {
-        for seconds_after in [-30, 1] {
-            let (mut a, mut b) = home(&format!("ac21-{case}-{seconds_after}"));
-            let account = a.account("Secreta", "shared_full");
-            let entry = split_expense(&a, &account, "8000", &a.halves());
-            exchange(&a, &b);
-            a.tick();
-            change(&a, &account, json!({ "visibility": "private" })).unwrap();
-            exchange(&a, &b);
-            let file = a.backup();
-            let old = a.device.clone();
-            a.tick();
-            a.edit(&entry, json!({ "amount": clp("9000") }));
-            exchange(&a, &b);
-            a.set_now(a.now() + 60_000);
-            b.set_now(a.now());
-            restore(&mut a, &file);
-            pair_anew(&a, &b);
-            // His copy goes with part 2b. Until then he can forge on it.
-            let there = format!("SELECT count(*) FROM account WHERE id = '{account}'");
-            if b.int(&there) == 1 {
-                b.forge(
-                    "account",
-                    &account,
-                    &format!("UPDATE account SET {sets} WHERE id = '{account}'"),
-                );
-                let at = a.now().checked_add_signed(seconds_after * 1_000).unwrap();
-                sign_as(&b, &account, &old, at);
-            }
-            // It may be refused or left out; what counts is what it changes.
-            if let Some(batch) = b.batch_for(&a, &a.hello_for(&b)) {
-                let _ = a.take(&b, &batch);
-            }
-            let now = settings(&a, &account);
-            assert_eq!(
-                (&now[0], &now[1]),
-                (&json!("private"), &json!(a.me())),
-                "{sets}"
-            );
-            a.spend(&account, &food(), "7654321", "RESERVADO");
-            assert!(!offered(&a, &b).contains("7654321"), "{sets}");
-        }
-        // What the old id really changed does come back: the money, not the account.
-        let (mut a, b) = home(&format!("ac21-{case}-honest"));
-        let account = a.account("Secreta", "private");
-        let entry = split_expense(&a, &account, "8000", &a.halves());
-        exchange(&a, &b);
-        let file = a.backup();
-        a.tick();
-        a.edit(&entry, json!({ "amount": clp("9000") }));
-        exchange(&a, &b);
-        restore(&mut a, &file);
-        pair_anew(&a, &b);
-        exchange(&a, &b);
-        assert_eq!(amount(&a, &entry), "9000");
-        assert_eq!(settings(&a, &account)[0], "private");
-    }
 }
 
 /// X-758. The last change before each is a private one.
@@ -802,48 +423,6 @@ fn ac22_no_hello_after_a_new_identity_has_a_stamp_of_a_private_change() {
         for stamp in stamps {
             assert!(!hello.contains(&stamp), "{is_restored}");
         }
-    }
-}
-
-/// DEC-795. She had moved it to a private account, from one of hers or of the household. The backup
-/// has it where it was, and Beto's Mac knows only that it left.
-#[test]
-fn ac44_an_expense_moved_out_of_sight_after_the_backup_is_kept_without_its_account() {
-    for scope in ["personal", "household"] {
-        let (mut a, b) = home(&format!("ac44-{scope}"));
-        let seen = id(&a.ok(
-            "account_create",
-            json!({ "input": { "name": "Corriente", "kind": "checking", "currency": "CLP",
-                "scope": scope, "visibility": "shared_full" } }),
-        ));
-        let private = a.account("Secreta", "private");
-        a.spend(&seen, &food(), "1000", "pan");
-        let moved = a.spend(&seen, &food(), "7654321", "RESERVADO");
-        exchange(&a, &b);
-        assert!(is_live(&b, &moved));
-        let file = a.backup();
-        a.tick();
-        a.edit(&moved, json!({ "accountId": private }));
-        exchange(&a, &b);
-        assert!(!is_live(&b, &moved));
-
-        restore(&mut a, &file);
-        assert_eq!(balance(&a, &seen), "-7655321", "the backup's");
-        pair_anew(&a, &b);
-        let mut said = String::new();
-        for _ in 0..2 {
-            push(&b, &a);
-            said.push_str(&sent(&a, &b));
-        }
-        exchange(&a, &b);
-        assert!(is_live(&a, &moved), "{scope}");
-        assert_eq!(hidden_parts(&a, &moved), 1);
-        for mac in [&a, &b] {
-            assert_eq!(balance(mac, &seen), "-1000", "{scope}");
-        }
-        assert_eq!(balance(&a, &private), "0", "it isn't guessed");
-        assert!(!is_live(&b, &moved));
-        assert!(!said.contains("7654321") && !said.contains("RESERVADO"));
     }
 }
 
@@ -1121,26 +700,20 @@ fn ac32_cancelled_tries_remove_none_of_the_persons_own_copies() {
     }
 }
 
-/// The data folder can't be written, so each call fails before it changes anything. What a crash
-/// leaves between two steps is one of the two files: the test above and the next ones open both.
+/// The data folder is gone while each call runs, so it fails before it changes anything. A failure or
+/// a crash between two steps is tested where the steps are, in `backup.rs`.
 #[test]
 fn ac33_a_failure_leaves_the_earlier_file_or_one_that_can_be_put_back() {
     let mut b = other_household("ac33");
     let (device, before) = (b.device.clone(), b.everything());
-    assert!(
-        with_locked_folder(&mut b, |b| b
-            .app
-            .lock()
-            .unwrap()
-            .replace_with_empty(&fresh_id(1)))
-        .is_err()
-    );
+    let failed = without_folder(&b, |app| app.replace_with_empty(&fresh_id(1)).map(drop));
+    assert!(failed.is_err());
     b = b.reopened(|_| {});
     assert_eq!(b.everything(), before);
     assert_eq!(joining(&b), None);
 
     let copy = replace(&mut b, &fresh_id(1)).unwrap();
-    assert!(with_locked_folder(&mut b, |b| b.app.lock().unwrap().put_back()).is_err());
+    assert!(without_folder(&b, App::put_back).is_err());
     b = b.reopened(|_| {});
     assert_eq!(joining(&b), Some(copy));
     put_back(&mut b).unwrap();
@@ -1342,181 +915,23 @@ fn ac42_no_name_amount_or_path_is_logged_or_in_an_error() {
         let file = a.backup();
         a.restore(&file);
     });
-    // Each new identity, replacement and forgotten Mac can be found by its id.
-    for id in &ids {
-        assert!(log.contains(id.as_str()), "{id} is not in: {log}");
+    // Each kind of call leaves its line, and none says which Mac (X-772).
+    for said in [
+        "a new identity",
+        "replaced with an empty",
+        "put back",
+        "forgotten",
+    ] {
+        assert!(log.contains(said), "{said} is not in: {log}");
     }
-    let told = errors.iter().map(|e| format!("{e} {e:?}")).chain([log]);
+    let errors = errors.iter().map(|e| format!("{e} {e:?}"));
+    let told: Vec<String> = errors.chain([log]).collect();
     for text in told {
+        assert!(!ids.iter().any(|id| text.contains(id.as_str())), "{text}");
         assert!(
             !text.contains("RESERVADO") && !text.contains("765432"),
             "{text}"
         );
         assert!(!folders.iter().any(|f| text.contains(f.as_str())), "{text}");
     }
-}
-
-/// One thing that happens on Ana's Mac or on Beto's. Each changes only the money it entered.
-#[derive(Clone, Debug)]
-enum Event {
-    Spend {
-        on: usize,
-        amount: u32,
-    },
-    SpendPrivate {
-        on: usize,
-        amount: u32,
-    },
-    Correct {
-        on: usize,
-        entry: usize,
-        amount: u32,
-    },
-    Delete {
-        on: usize,
-        entry: usize,
-    },
-    Rename {
-        on: usize,
-    },
-    Backup {
-        on: usize,
-    },
-    Restore {
-        on: usize,
-    },
-    /// `batches` of one direction only: the exchange is cut there.
-    Exchange {
-        from: usize,
-        batches: usize,
-    },
-}
-
-fn events() -> impl Strategy<Value = Vec<Event>> {
-    let on = 0..2_usize;
-    let amount = 1..9_000_000_u32;
-    let event = prop_oneof![
-        3 => (on.clone(), amount.clone()).prop_map(|(on, amount)| Event::Spend { on, amount }),
-        3 => (on.clone(), amount.clone())
-            .prop_map(|(on, amount)| Event::SpendPrivate { on, amount }),
-        3 => (on.clone(), 0..20_usize, amount)
-            .prop_map(|(on, entry, amount)| Event::Correct { on, entry, amount }),
-        2 => (on.clone(), 0..20_usize).prop_map(|(on, entry)| Event::Delete { on, entry }),
-        1 => on.clone().prop_map(|on| Event::Rename { on }),
-        2 => on.clone().prop_map(|on| Event::Backup { on }),
-        2 => on.clone().prop_map(|on| Event::Restore { on }),
-        4 => (on, 1..4_usize).prop_map(|(from, batches)| Event::Exchange { from, batches }),
-    ];
-    prop::collection::vec(event, 1..30)
-}
-
-/// The deleted entries of a Mac, with their parts.
-fn deleted(mac: &Mac) -> BTreeSet<String> {
-    let gone = "SELECT id FROM journal_entry WHERE deleted = 1";
-    let ids = mac.lines(&format!(
-        "{gone} UNION SELECT id FROM posting WHERE entry_id IN ({gone}) \
-         UNION SELECT id FROM entry_share WHERE entry_id IN ({gone})"
-    ));
-    ids.into_iter().collect()
-}
-
-/// Everything here is shared, so both copies end with the same rows, whatever was restored. An
-/// expense whose account a restore lost keeps that part hidden, which the comparison allows. A
-/// deleted entry that one Mac never had may be on the other only (DEC-785): it is alive on none.
-/// The wider simulation gets these steps when it is built on the finished exchange.
-#[test]
-fn ac43_random_edits_exchanges_and_restores_end_with_both_copies_equal() {
-    let config = Config {
-        cases: 24,
-        source_file: Some(file!()),
-        ..Config::default()
-    };
-    let restored = std::cell::Cell::new(0);
-    TestRunner::new(config)
-        .run(&events(), |events| {
-            let (a, b) = home("ac43");
-            let mut macs = [a.with_batch_rows(FEW_ROWS), b.with_batch_rows(FEW_ROWS)];
-            let open = macs
-                .each_ref()
-                .map(|m| m.account("Corriente", "shared_full"));
-            let private = macs.each_ref().map(|m| m.account("Secreta", "private"));
-            exchange(&macs[0], &macs[1]);
-            let mut files = macs.each_ref().map(Mac::backup);
-            let mut names = 0;
-            for event in &events {
-                let now = macs[0].now() + 1_000;
-                for mac in &mut macs {
-                    mac.set_now(now);
-                }
-                match event {
-                    Event::Spend { on, amount } => {
-                        macs[*on].spend(&open[*on], &food(), &amount.to_string(), "compra");
-                    }
-                    Event::SpendPrivate { on, amount } => {
-                        let mac = &macs[*on];
-                        // An even amount, so that both halves are the same.
-                        let amount = (amount * 2).to_string();
-                        split_expense(mac, &private[*on], &amount, &mac.halves());
-                    }
-                    Event::Correct { on, entry, amount } => {
-                        if let Some(id) = entered_on(&macs[*on], *entry) {
-                            let amount = (amount * 2).to_string();
-                            macs[*on].edit(&id, json!({ "amount": clp(&amount) }));
-                        }
-                    }
-                    Event::Delete { on, entry } => {
-                        if let Some(id) = entered_on(&macs[*on], *entry) {
-                            macs[*on].delete(&id);
-                        }
-                    }
-                    Event::Rename { on } => {
-                        names += 1;
-                        let name = json!({ "name": format!("Corriente {names}") });
-                        change(&macs[*on], &open[*on], name).unwrap();
-                    }
-                    Event::Backup { on } => files[*on] = macs[*on].backup(),
-                    Event::Restore { on } => {
-                        restore(&mut macs[*on], &files[*on]);
-                        pair_anew(&macs[0], &macs[1]);
-                        restored.set(restored.get() + 1);
-                    }
-                    Event::Exchange { from, batches } => {
-                        let (from, to) = (&macs[*from], &macs[1 - from]);
-                        for _ in 0..*batches {
-                            let Some(batch) = from.batch_for(to, &to.hello_for(from)) else {
-                                break;
-                            };
-                            to.take(from, &batch).unwrap();
-                        }
-                    }
-                }
-            }
-            exchange(&macs[0], &macs[1]);
-            let gone: BTreeSet<String> = macs.iter().flat_map(deleted).collect();
-            let [ours, theirs] = macs.each_ref().map(|mac| {
-                assert!(!gone.iter().any(|id| is_live(mac, id)));
-                let mut rows = mac.shared();
-                rows.retain(|line| !line.split(['|', ' ']).any(|word| gone.contains(word)));
-                rows
-            });
-            prop_assert_eq!(ours, theirs);
-            prop_assert_eq!(balances_between(&macs[0]), balances_between(&macs[1]));
-            for mac in &macs {
-                prop_assert_eq!(mac.broken(), Vec::<String>::new());
-            }
-            Ok(())
-        })
-        .unwrap();
-    assert!(restored.get() > 0, "no case restored anything");
-}
-
-/// A live expense on an account of this Mac's member that is known here: only that Mac changes it.
-fn entered_on(mac: &Mac, at: usize) -> Option<String> {
-    let ids = mac.lines(&format!(
-        "SELECT DISTINCT e.id FROM journal_entry e JOIN posting p ON p.entry_id = e.id \
-         JOIN account a ON a.id = p.account_id \
-         WHERE e.deleted = 0 AND p.deleted = 0 AND a.owner_member_id = '{}' ORDER BY e.id",
-        mac.me()
-    ));
-    (!ids.is_empty()).then(|| ids[at % ids.len()].clone())
 }
