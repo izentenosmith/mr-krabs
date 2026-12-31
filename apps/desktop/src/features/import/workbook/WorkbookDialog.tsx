@@ -7,6 +7,7 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 import { controlClass, Field } from "@/components/form/Field";
 import { LockedButton } from "@/components/LockedButton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useSavingLock } from "@/components/ui/useSavingLock";
 import { useRuleData } from "@/features/rules/queries";
 import { useSettings } from "@/features/settings/useSettings";
 import { fieldMessage } from "@/lib/api-errors";
@@ -170,6 +171,12 @@ function Steps({ step, onCancel }: { step: BookStep; onCancel: () => void }) {
         showCloseButton={false}
         className="sm:max-w-xl"
         {...(asks === "start" && !isAgain && { "aria-describedby": undefined })}
+        onOpenAutoFocus={(e) => {
+          // The menu that opened it still held focus when the step asked for it: here the year is first, or "Elegir archivo".
+          if (!isAgain || asksYear) return;
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).querySelector<HTMLElement>("[type=submit]")?.focus();
+        }}
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
         <DialogHeader>
@@ -258,6 +265,16 @@ function YearField({ form, errors, isReading, set }: Pick<StartProps, "form" | "
   );
 }
 
+/** The fields alone, while it reads: "Cancelar" cancels the reading, and `DialogContent`'s `saving` would stop it too. */
+function StartFields({ isReading, children }: { isReading: boolean; children: ReactNode }) {
+  const { ref, handlers } = useSavingLock<HTMLDivElement>(isReading);
+  return (
+    <div ref={ref} {...handlers} className="contents">
+      {children}
+    </div>
+  );
+}
+
 const yearIn = (scope: RefObject<HTMLElement | null>) => scope.current?.querySelector<HTMLElement>("[data-year]");
 
 function StartStep({ yearError, onErrors, onSubmit, ...props }: StartProps & { yearError?: string; onErrors: (errors: Errors) => void }) {
@@ -284,16 +301,18 @@ function StartStep({ yearError, onErrors, onSubmit, ...props }: StartProps & { y
         else onSubmit();
       }}
     >
-      <YearField {...props} />
-      <div className="flex flex-col gap-1.5">
-        <AccountField
-          accounts={base.data ? accounts : { ...accounts, query: base, hasNone: true }}
-          noneId={noneId}
-          label={t("import.workbook.account")}
-          error={errors.account}
-          onChange={(accountId) => set({ accountId })}
-        />
-      </div>
+      <StartFields isReading={props.isReading}>
+        <YearField {...props} />
+        <div className="flex flex-col gap-1.5">
+          <AccountField
+            accounts={base.data ? accounts : { ...accounts, query: base, hasNone: true }}
+            noneId={noneId}
+            label={t("import.workbook.account")}
+            error={errors.account}
+            onChange={(accountId) => set({ accountId })}
+          />
+        </div>
+      </StartFields>
       {errors.form && <ErrorAlert>{errors.form}</ErrorAlert>}
       {actions(
         <LockedButton ref={submit} type="submit" {...lock} locked={isLocked} aria-describedby={accounts.hasNone ? noneId : lock["aria-describedby"]}>

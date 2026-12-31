@@ -221,6 +221,7 @@ describe("C16: Formatos guardados", () => {
     await choose("Banco Prueba", EDIT);
     const d = await inDialog("Cambiar formato");
     api.importProfile.save.mockRejectedValueOnce(new ApiError("VALIDATION", "x", { name: "errors.field.duplicate" }));
+    fireEvent.change(d.getByRole("textbox", { name: "Nombre" }), { target: { value: "Tarjeta Prueba" } }); // unchanged, it would send nothing
     save(d);
     await waitFor(() => expect(d.getByRole("textbox", { name: "Nombre" })).toHaveAccessibleDescription(OWN_COPY.nameTaken));
     await focused(() => d.getByRole("textbox", { name: "Nombre" }));

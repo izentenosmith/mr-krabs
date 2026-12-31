@@ -21,14 +21,14 @@ use crate::api::{
     CategoryTreeQuery, CategoryUpdateInput,
 };
 use crate::support::{
-    Fields, command, currency_code, field_error, from_wire, new_id, sort_order, wire,
+    Fields, check_sum, command, currency_code, field_error, from_wire, new_id, sort_order, wire,
 };
 use crate::{ApiError, App, ErrorCode};
 
 /// Longest category name, in characters (DEC-30 Q10).
-const CATEGORY_NAME_MAX: usize = 80;
+pub(crate) const CATEGORY_NAME_MAX: usize = 80;
 /// Longest icon name, in characters.
-const ICON_MAX: usize = 64;
+pub(crate) const ICON_MAX: usize = 64;
 
 impl App {
     /// Seeded and user categories at any depth, siblings ordered by sort order, name, id.
@@ -233,6 +233,9 @@ impl App {
                 .collect::<Result<Vec<_>, ApiError>>()?;
             let plan = plan_merge(&nodes_of(&rows)?, &lines, id, into)
                 .map_err(|e| category_error("mergeIntoId", e))?;
+            for sum in &plan.sum_budget_lines {
+                check_sum("mergeIntoId", sum.amount)?;
+            }
             // Archived categories keep their history but take no new uses, and a merge is one
             // (DEC-30 Q10, X-29).
             let tree = category_tree_of(&rows)?;

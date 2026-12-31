@@ -92,6 +92,20 @@ impl Store {
             .optional()?)
     }
 
+    /// The member who created an account: the only one who can make it somebody's while it is the
+    /// household's (DEC-766).
+    pub fn account_creator(&self, id: &str) -> Result<Option<String>> {
+        let creator = self
+            .conn
+            .query_row(
+                "SELECT created_by_member_id FROM account WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(creator.flatten())
+    }
+
     /// Every live account, ordered by sort order, name, id.
     pub fn accounts(&self) -> Result<Vec<AccountRow>> {
         let mut stmt = self.conn.prepare(&format!(
@@ -159,8 +173,12 @@ impl Store {
 }
 
 impl Write<'_> {
+    /// Inserts an account, created by this Mac's member.
     pub fn insert_account(&self, a: &AccountRow) -> Result<()> {
-        self.insert("account", &a.id, a.log_visibility(), &account_cols(a))
+        let creator = self.store().local_member_id()?;
+        let mut cols = account_cols(a).to_vec();
+        cols.push(("created_by_member_id", &creator));
+        self.insert("account", &a.id, a.log_visibility(), &cols)
     }
 
     /// Writes every column of the account; only those that changed are logged.

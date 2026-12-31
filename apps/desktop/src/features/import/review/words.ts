@@ -123,8 +123,8 @@ export function useAnswerWords(row: ImportRowDto, names: RuleNames, isPayment: b
         return t(`import.review.row.${is}`);
     }
   };
-  const describe = (c: ImportCandidateDto) =>
-    joined(c.date && dates.dayShort(c.date), c.description, c.categoryId && names.category(c.categoryId).name, c.amount?.display);
+  /** All but its amount, which `Option` shows after it. */
+  const describe = (c: ImportCandidateDto) => joined(c.date && dates.dayShort(c.date), c.description, c.categoryId && names.category(c.categoryId).name);
   const takenBy = (c: ImportCandidateDto) =>
     c.takenByDate
       ? t("import.review.row.takenByRow", { date: dates.dayShort(c.takenByDate) })

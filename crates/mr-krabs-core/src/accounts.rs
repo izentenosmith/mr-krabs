@@ -27,8 +27,8 @@ use crate::support::{
 use crate::transactions::SETTLEMENT;
 use crate::{ApiError, App, ErrorCode, MoneyDto};
 
-const INSTITUTION_MAX: usize = 100;
-const NUMBER_MASK_MAX: usize = 20;
+pub(crate) const INSTITUTION_MAX: usize = 100;
+pub(crate) const NUMBER_MASK_MAX: usize = 20;
 /// A mask shows at most the last four digits (of any script) of a number, never the number.
 const NUMBER_MASK_DIGITS: usize = 4;
 /// Balances count every live leg, at any date (Q-household-accounts-2).
@@ -102,7 +102,9 @@ impl App {
                     "a receivable account is kept by the app",
                 ));
             }
+            self.ensure_open_to_me([id.as_str()])?;
             let (mut row, opening) = account_from_input(Some(&existing), &input, &me)?;
+            self.ensure_mine_to_change(&existing, &row, &me)?;
             // Who paid a shared expense or a settlement is its account's owner
             // (DEC-203 Q11 (4), DEC-243).
             if (row.scope != existing.scope || row.owner_member_id != existing.owner_member_id)
@@ -173,6 +175,79 @@ impl App {
         })
     }
 
+    /// Once both Macs are paired, who sees a personal account, whose it is and its type are its
+    /// owner's to change (DEC-739, DEC-747); an account of the household becomes somebody's only by
+    /// who created it (DEC-766); and no currency changes (DEC-767).
+    fn ensure_mine_to_change(
+        &self,
+        old: &AccountRow,
+        new: &AccountRow,
+        me: &str,
+    ) -> Result<(), ApiError> {
+        let has_joined = |member: &Option<String>| -> Result<bool, ApiError> {
+            Ok(match member {
+                Some(m) if m != me => self.store.has_joined(m)?,
+                _ => false,
+            })
+        };
+        let conflict = |message: &str| Err(ApiError::new(ErrorCode::Conflict, message));
+        let of = |a: &AccountRow| {
+            [
+                a.scope.clone(),
+                a.visibility.clone(),
+                a.kind.clone(),
+                a.owner_member_id.clone().unwrap_or_default(),
+            ]
+        };
+        if of(old) != of(new) && has_joined(&old.owner_member_id)? {
+            return conflict(
+                "only its owner changes who sees the account, whose it is and its type",
+            );
+        }
+        if old.scope != new.scope
+            && old.scope == "household"
+            && has_joined(&self.store.account_creator(&old.id)?)?
+        {
+            return conflict("only who created an account of the household can make it somebody's");
+        }
+        if old.currency_code != new.currency_code {
+            for member in self.store.members()? {
+                if has_joined(&Some(member.id))? {
+                    return conflict("an account's currency is fixed once both Macs are paired");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The other member's private account, or one of which this member sees only the balance, once
+    /// their Mac has joined: what is there is theirs to correct (DEC-759). New entries still go in.
+    pub(crate) fn is_closed_to_me(&self, account: &AccountRow) -> Result<bool, ApiError> {
+        let Some(owner) = &account.owner_member_id else {
+            return Ok(false);
+        };
+        Ok(account.scope == "personal"
+            && account.visibility != "shared_full"
+            && self.store.local_member_id()?.is_some_and(|me| me != *owner)
+            && self.store.has_joined(owner)?)
+    }
+
+    /// Every command that changes an account, or the money or existence of an entry already on it,
+    /// asks this first. The words of an entry this member still sees stay open (N-725).
+    pub(crate) fn ensure_open_to_me<'a>(
+        &self,
+        accounts: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), ApiError> {
+        for id in accounts {
+            if let Some(account) = self.store.account(id)?
+                && self.is_closed_to_me(&account)?
+            {
+                return Err(closed_to_me());
+            }
+        }
+        Ok(())
+    }
+
     pub fn account_archive(&mut self, id: String) -> Result<AccountDto, ApiError> {
         command("account_archive", || {
             let account = self.set_archived(&id, true)?;
@@ -196,6 +271,7 @@ impl App {
     fn set_archived(&mut self, id: &str, archived: bool) -> Result<AccountDto, ApiError> {
         let mut row = self.live_account(id)?;
         if row.is_archived != archived {
+            self.ensure_open_to_me([id])?;
             row.is_archived = archived;
             self.store.write(|w| w.update_account(&row))?;
         }
@@ -457,7 +533,7 @@ fn account_from_input(
     let institution = f.optional("institution", input.institution.as_deref(), INSTITUTION_MAX);
     let number_mask = f.optional("numberMask", input.number_mask.as_deref(), NUMBER_MASK_MAX);
     if let Some(mask) = &number_mask
-        && mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS
+        && is_full_number(mask)
     {
         f.add("numberMask", FieldReason::FullNumber);
     }
@@ -536,6 +612,19 @@ fn account_from_input(
         opening_tx(&row, o).expand().map_err(opening_error)?;
     }
     Ok((row, opening))
+}
+
+/// The one refusal of DEC-759.
+pub(crate) fn closed_to_me() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "only its owner changes what is on this account",
+    )
+}
+
+/// It has more digits, of any script, than a mask may show.
+pub(crate) fn is_full_number(mask: &str) -> bool {
+    mask.chars().filter(|c| c.is_numeric()).count() > NUMBER_MASK_DIGITS
 }
 
 fn opening_tx(row: &AccountRow, o: &Opening) -> NewTx {

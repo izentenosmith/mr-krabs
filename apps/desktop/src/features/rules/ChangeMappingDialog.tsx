@@ -75,6 +75,7 @@ export function ChangeMappingDialog({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    if (value === current) return onClose(); // what it goes to now may be newer than what this shows
     clearErrors();
     setBusy(true);
     try {

@@ -14,6 +14,16 @@
 //! The same receipt followed by a batch with the same bytes means no progress: the network stops
 //! with an error. After a dropped connection both sides start again at `hello`.
 //!
+//! **What the other Mac hears of a refusal.** `ClockAhead`, `Malformed` and `Storage` reach it as
+//! one word, "refused", with nothing that tells them apart: not the kind, not the id, not a pause
+//! of another length. A modified Mac sends one batch after another and compares the answers, and
+//! two different ones would tell it what this Mac keeps private. The kind stays on this Mac, for
+//! its log and its screen. `UpdateNeeded`, `OtherHousehold` and `IdentityReset` keep a word of
+//! their own: the people have to do something about them, and none depends on private data.
+//!
+//! **After a refusal the network does the same for every kind:** that direction stops until the
+//! next connection. It never tries the same batch again on this one, not even for `Storage`.
+//!
 //! All the bytes are opaque to the network, which frames, tags and encrypts them.
 //! They hold private household data: never log them.
 
@@ -119,8 +129,10 @@ pub enum SyncError {
     #[error("the other Mac is in another household")]
     OtherHousehold,
     /// This Mac lacks changes of its own that the other Mac already holds: its database was put
-    /// back outside the app's restore. It must take a new identity and pair again. Only this Mac
-    /// can tell, so the network has to let the other one know. Don't retry.
+    /// back outside the app's restore. It must take a new identity and pair again. Told from one
+    /// number, the latest change of its own that this Mac ever sent in a row: a later one that
+    /// comes back was sent by a database this Mac no longer has. Only this Mac can tell, so the
+    /// network has to let the other one know. Don't retry.
     #[error("this Mac lacks changes of its own and must pair again")]
     IdentityReset,
     /// The other Mac was never paired or is revoked, which can happen while connected. Don't
@@ -128,7 +140,8 @@ pub enum SyncError {
     #[error("the other Mac is not paired with this one")]
     UnknownPeer,
     /// The other Mac's stamps are more than [`MAX_DRIFT_MS`](crate::hlc::MAX_DRIFT_MS) ahead
-    /// of this Mac's clock; either clock may be the wrong one. Retry at the next connection.
+    /// of this Mac's clock; either clock may be the wrong one. The other Mac hears "refused".
+    /// Tried again at the next connection.
     #[error("the other Mac's changes are dated over 24 hours ahead of this Mac's clock")]
     ClockAhead,
     /// One group of rows this Mac has to send is over the caps by itself; `id` names it and
@@ -138,12 +151,14 @@ pub enum SyncError {
     TooLarge { id: String, bytes: u64 },
     /// The bytes received can't be read, are over the caps, or hold what this Mac takes from
     /// nobody. That includes an honest change of something this Mac no longer shares (docs/05).
-    /// Don't retry before the data changes.
+    /// The other Mac hears "refused". No retry solves it before the data changes; the next
+    /// connection tries once.
     #[error("the bytes received can't be read or are too many")]
     Malformed,
     /// The database failed, a call panicked, or a panic left the app's lock poisoned. Also the
     /// answer to right changes of the two Macs that can't be merged yet (docs/05), which no retry
-    /// solves until one of them changes something. May be retried, not without end.
+    /// solves until one of them changes something. The other Mac hears "refused". Tried again at
+    /// the next connection, never on the same one.
     #[error("this Mac's data could not be used")]
     Storage,
 }
@@ -151,18 +166,24 @@ pub enum SyncError {
 /// What the network needs from the engine of one Mac.
 ///
 /// Except for [`position`](Self::position), calls block, and each is one database transaction.
-/// The engine remembers nothing between calls, so any call may follow any other.
+/// Any call may follow any other. The engine remembers one thing between them, in the database: the
+/// latest change of its own that it ever sent, for [`SyncError::IdentityReset`].
 ///
 /// The other Mac is always the `peer` given. The engine trusts nothing the bytes say about who sent
 /// them.
 pub trait SyncEngine: Send + Sync {
-    /// What this Mac already holds, for `peer`. Works before this Mac has a household.
+    /// What this Mac already holds, for `peer`: only what [`apply`](Self::apply) left on the disk.
+    /// Works before this Mac has a household.
     fn hello(&self, peer: &PeerId) -> Result<Vec<u8>, SyncError>;
     /// The next rows `peer` lacks and may see, or `None` when there are none. `peer_state` is its
     /// hello or its last receipt. A Mac with no household yet has nothing to send: `None`,
     /// unless one of the errors applies.
     ///
     /// While nothing changes on this Mac, the same `peer_state` gives the same bytes.
+    ///
+    /// It may write the latest change of this Mac that it sends, which doesn't move
+    /// [`position`](Self::position). That is on the disk before the bytes are returned; when it
+    /// can't be saved the answer is [`SyncError::Storage`], and there are no bytes.
     ///
     /// Checks in its own transaction that `peer` is still paired. A group of rows that fits in no
     /// batch is [`SyncError::TooLarge`].
@@ -172,6 +193,15 @@ pub trait SyncEngine: Send + Sync {
     /// Batches may arrive twice, late or out of order. One that would leave a gap changes nothing,
     /// and its receipt says where to resume. One that leaves no gap and was not applied before
     /// always moves the receipt.
+    ///
+    /// Whether a batch is applied or refused, and what the receipt says, never depends on something
+    /// `peer` may not see. Where this Mac leaves a change out, the call is `Ok` and the receipt is
+    /// the one it would have been. `changed` does depend on it: it is for this Mac, never for
+    /// `peer`.
+    ///
+    /// The receipt is returned only once what it says is on the disk, because `peer` may then remove
+    /// or forget what this Mac says it holds. When that can't be done the answer is
+    /// [`SyncError::Storage`], and there is no receipt.
     ///
     /// Checks in its own transaction that `peer` is still paired. Works before this Mac has a
     /// household: the first batch brings it, with its members.

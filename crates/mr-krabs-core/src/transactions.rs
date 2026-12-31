@@ -13,7 +13,7 @@ use mrk_money::{Currency, Money};
 use mrk_store::{EntryFilter, EntryRow, EntryShareRow, PostingRow, ScopeFilter, Visibility, Write};
 
 use crate::FieldReason;
-use crate::accounts::OPENING_BALANCE;
+use crate::accounts::{OPENING_BALANCE, closed_to_me};
 use crate::api::{
     self, FxExchangeInput, ImportStatus, NewTxInput, Page, TxDetailDto, TxEditDetailsInput, TxKind,
     TxQuery, TxRowDto, View,
@@ -22,7 +22,7 @@ use crate::cards::{INSTALLMENT_PURCHASE, InstallmentLegs};
 use crate::categories::category_tree_of;
 use crate::recurring::RuleWrite;
 use crate::shares::{
-    HouseholdPart, RECEIVABLE, insert_shares, participant_of, share_money, share_row,
+    HouseholdPart, RECEIVABLE, add_up, insert_shares, participant_of, share_money, share_row,
 };
 use crate::support::{
     Fields, account_hidden, check_id, command, currency_code, domain_error, ensure_no_hidden,
@@ -36,7 +36,7 @@ pub(crate) const REGULAR: &str = "regular";
 /// `journal_entry.kind` of a settlement between members (DEC-201 Q4): a transfer.
 pub(crate) const SETTLEMENT: &str = "settlement";
 /// `journal_entry.kind` of an FX exchange (DEC-104 Q10): four legs, read-only once saved.
-const FX_EXCHANGE: &str = "fx_exchange";
+pub(crate) const FX_EXCHANGE: &str = "fx_exchange";
 /// `category.kind` of an expense category.
 const EXPENSE: &str = "expense";
 const LIMIT_DEFAULT: u32 = 100;
@@ -249,6 +249,7 @@ impl App {
                 return Err(not_found(&id));
             }
             ensure_no_hidden(&stored)?;
+            let only_words = self.is_only_words_mine(&entry, &stored)?;
             // A shared expense's receivable leg folds back into its category leg: the entry
             // is edited as its two-leg form, then split again (DEC-203 Q11 (2)).
             let (legs, receivable_leg) = self.fold(&stored)?;
@@ -339,6 +340,21 @@ impl App {
             {
                 return Err(reimbursed());
             }
+            if only_words {
+                let is_same_kind = (kind == TxKind::Refund) == to_refund;
+                if !is_same_kind || !has_same_money(&entry, &stored, &old_shares, &postings, &part)?
+                {
+                    return Err(closed_to_me());
+                }
+            }
+            for (leg, posting) in [&plan.account_leg, &plan.counter_leg]
+                .into_iter()
+                .zip(&postings)
+            {
+                let old = legs.iter().find(|l| l.id == leg.id);
+                let old = old.and_then(|l| account_of(&l.posting));
+                self.ensure_not_taken_out_of_sight(old, account_of(posting))?;
+            }
             let vis = self.visibility(&postings)?;
             self.store.write(|w| {
                 self.write_part(w, &part)?;
@@ -383,6 +399,83 @@ impl App {
         })
     }
 
+    /// Money on the other member's own account doesn't go to one they can't see: their Mac would not
+    /// take it off theirs, and the two would differ (DEC-764). Whoever corrects it deletes it there
+    /// and records it here.
+    fn ensure_not_taken_out_of_sight(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let (Some(from), Some(to)) = (from, to) else {
+            return Ok(());
+        };
+        let (Some(from), Some(to), Some(me)) = (
+            self.store.account(from)?,
+            self.store.account(to)?,
+            self.store.local_member_id()?,
+        ) else {
+            return Ok(());
+        };
+        let owner = from
+            .owner_member_id
+            .filter(|o| from.scope == "personal" && *o != me);
+        let is_seen_there = to.scope == "household"
+            || to.visibility == "shared_full"
+            || to.owner_member_id == owner;
+        match owner {
+            Some(owner) if !is_seen_there && self.store.has_joined(&owner)? => Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the other member could not see where this transaction went",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// A transfer between this member's private account and the other one's, which neither sees whole
+    /// (DEC-768). On this Mac a friend's reimbursement may look the same, but it closes a share.
+    fn is_between_private(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<bool, ApiError> {
+        let is_category = |l: &StoredLeg| matches!(l.posting.leg, Leg::Category(_));
+        if entry.kind != REGULAR || !legs.iter().any(is_hidden) || legs.iter().any(is_category) {
+            return Ok(false);
+        }
+        let me = self.store.local_member_id()?;
+        let mut has_mine = false;
+        for id in accounts_of(legs) {
+            has_mine |= self.store.account(id)?.is_some_and(|a| {
+                a.scope == "personal"
+                    && a.owner_member_id == me
+                    && a.visibility != "shared_full"
+                    && a.system_role.is_none()
+            });
+        }
+        let closed = std::slice::from_ref(&entry.id);
+        Ok(has_mine && self.store.shares_settled_by(closed)?.is_empty())
+    }
+
+    /// Whether this member may change only the words of this entry: part of it is on an account of
+    /// the other one's that they don't see whole, and the entry is one they still see (DEC-706).
+    /// `CONFLICT` when they no longer see it (DEC-759, N-725).
+    fn is_only_words_mine(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<bool, ApiError> {
+        let (mut has_closed, mut has_open) = (false, false);
+        for id in accounts_of(legs) {
+            if let Some(account) = self.store.account(id)? {
+                let is_closed = self.is_closed_to_me(&account)?;
+                has_closed |= is_closed;
+                has_open |= !is_closed;
+            }
+        }
+        if !has_closed {
+            return Ok(false);
+        }
+        let is_shared = !self.store.shares_of_entry(&entry.id)?.is_empty();
+        if has_open || is_shared || entry.kind == SETTLEMENT {
+            Ok(true)
+        } else {
+            Err(closed_to_me())
+        }
+    }
+
     /// Changes what a member may change of an entry whose account is hidden from them: its date,
     /// texts and category (REQ-705). Its amounts, accounts and shares are not in the input.
     pub fn tx_edit_details(&mut self, input: TxEditDetailsInput) -> Result<TxDetailDto, ApiError> {
@@ -424,6 +517,10 @@ impl App {
             };
             // As in `tx_update`: the category it has may be archived, a new one may not.
             self.check_category(&edited, input.category_id != *category)?;
+            if let Some(rule) = self.live_link(&entry)? {
+                let old: Vec<Posting> = legs.iter().map(|l| l.posting.clone()).collect();
+                self.keep_link(&rule, &old, &edited.postings())?;
+            }
             let row = self
                 .store
                 .entry_postings(&entry.id)?
@@ -461,12 +558,14 @@ impl App {
             if entry.deleted {
                 return Ok(());
             }
-            // Either member of a settlement may delete it, from the Mac with their side of it
-            // (DEC-712); any other entry, only from the Mac with its account.
+            // Either member may delete a settlement, or a transfer between their private accounts,
+            // from the Mac with their side of it (DEC-712, DEC-768); any other entry, only from the
+            // Mac with its account.
             let is_my_settlement =
                 entry.kind == SETTLEMENT && legs.iter().any(|l| account_of(&l.posting).is_some());
-            if !is_my_settlement {
+            if !is_my_settlement && !self.is_between_private(&entry, &legs)? {
                 ensure_no_hidden(&legs)?;
+                self.ensure_open_to_me(accounts_of(&legs))?;
             }
             ensure_unlocked(&legs).map_err(domain_error)?;
             // A friend's reimbursed share stays on its entry (DEC-203 Q11 (3)).
@@ -491,6 +590,7 @@ impl App {
             }
             self.ensure_import_stands(&entry)?;
             ensure_no_hidden(&legs)?;
+            self.ensure_open_to_me(accounts_of(&legs))?;
             ensure_unlocked(&legs).map_err(domain_error)?;
             // Its shares were reopened when it was deleted: it is recorded again (DEC-244).
             if self.is_reimbursement(&entry, &legs)? {
@@ -499,6 +599,7 @@ impl App {
                     "a deleted reimbursement is recorded again, not restored",
                 ));
             }
+            self.ensure_shares_add_up(&entry, &legs)?;
             if entry.kind == INSTALLMENT_PURCHASE {
                 self.check_installment_restorable(&entry.id)?;
                 // A shared installment purchase is a shared expense like any other: its card
@@ -560,6 +661,24 @@ impl App {
             ));
         }
         Ok(())
+    }
+
+    /// One that came deleted from the other Mac was never checked: it had nothing to add up yet.
+    fn ensure_shares_add_up(&self, entry: &EntryRow, legs: &[StoredLeg]) -> Result<(), ApiError> {
+        let shares = self.store.shares_of_entry(&entry.id)?;
+        let is_right = if entry.kind == INSTALLMENT_PURCHASE {
+            add_up(&shares, legs)?
+        } else {
+            add_up(&shares, &self.fold(legs)?.0)?
+        };
+        if is_right {
+            Ok(())
+        } else {
+            Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the shares of this expense don't add up to what it spent",
+            ))
+        }
     }
 
     /// A shared expense comes back only on a personal account its payer still owns: the AC 17
@@ -965,7 +1084,10 @@ impl App {
 
     /// The legs as edited and read: a shared expense's receivable leg folded back into its
     /// category leg (`fold_receivable`), and that receivable leg.
-    fn fold(&self, legs: &[StoredLeg]) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), ApiError> {
+    pub(crate) fn fold(
+        &self,
+        legs: &[StoredLeg],
+    ) -> Result<(Vec<StoredLeg>, Option<StoredLeg>), ApiError> {
         let receivables = self.receivable_ids()?;
         fold_receivable(legs, |a| receivables.iter().any(|r| r == a)).map_err(internal)
     }
@@ -1145,6 +1267,8 @@ impl App {
         }
         if entry.kind == FX_EXCHANGE {
             let x = FxExchange::of_legs(&legs).map_err(internal)?;
+            let (from, to) = fx_exchange_legs(&legs).map_err(internal)?;
+            let owner = self.hidden_owner()?;
             return Ok(TxDetailDto {
                 id: entry.id,
                 kind: TxKind::Transfer,
@@ -1153,7 +1277,7 @@ impl App {
                 memo: entry.memo,
                 account_id: x.from,
                 category_id: None,
-                to_account_id: Some(x.to),
+                to_account_id: target(&to.posting.leg),
                 amount: MoneyDto::from_money(x.from_amount),
                 status: entry_status(&legs),
                 recurring_rule_id: None,
@@ -1166,11 +1290,10 @@ impl App {
                 is_settlement: false,
                 reimbursed_participant_id: None,
                 refund_reopens_date: false,
-                // An exchange is never shared, so both its accounts are here.
-                is_account_hidden: false,
-                hidden_account_member_id: None,
-                is_counter_account_hidden: false,
-                hidden_counter_account_member_id: None,
+                is_account_hidden: is_hidden(from),
+                hidden_account_member_id: hidden_member(from, owner.as_deref()),
+                is_counter_account_hidden: is_hidden(to),
+                hidden_counter_account_member_id: hidden_member(to, owner.as_deref()),
                 is_receivable_hidden: false,
             });
         }
@@ -1875,25 +1998,66 @@ fn tx_kind(
     }
 }
 
+/// Whether an edit leaves alone everything that isn't words: accounts, amounts, who paid, whose it
+/// is and the split.
+fn has_same_money(
+    entry: &EntryRow,
+    stored: &[StoredLeg],
+    old_shares: &[EntryShareRow],
+    postings: &[Posting],
+    part: &HouseholdPart,
+) -> Result<bool, ApiError> {
+    let money = |legs: &mut dyn Iterator<Item = &Posting>| {
+        let mut money: Vec<_> = legs
+            .map(|p| {
+                let account = account_of(p).map(str::to_owned);
+                (account, p.amount.currency, p.amount.minor)
+            })
+            .collect();
+        money.sort();
+        money
+    };
+    let split = part.split.as_ref();
+    let new = split.map(|s| s.shares.as_slice()).unwrap_or_default();
+    let mut is_same_split = old_shares.len() == new.len();
+    for old in old_shares {
+        let (who, amount) = (participant_of(old)?, share_money(old)?);
+        is_same_split &= new
+            .iter()
+            .any(|n| n.participant == who && n.amount == amount);
+    }
+    Ok(is_same_split
+        && entry.payer_member_id == part.payer
+        && entry.attributed_member_id == part.attributed
+        && money(&mut stored.iter().map(|l| &l.posting)) == money(&mut postings.iter()))
+}
+
+pub(crate) fn accounts_of(legs: &[StoredLeg]) -> impl Iterator<Item = &str> {
+    legs.iter().filter_map(|l| account_of(&l.posting))
+}
+
 /// Whether an entry of this kind, with these live legs, is one that a command writes, so that the
-/// lists and the settling up can show it.
+/// lists and the settling up can show it. A friends' part is folded first; the legs of a purchase
+/// in cuotas are checked with its plan.
 pub(crate) fn has_known_shape(entry: &EntryRow, legs: &[StoredLeg], is_shared: bool) -> bool {
     let counter = || roles(legs).ok().map(|(_, counter)| &counter.posting.leg);
     let is_between_accounts = || {
-        roles(legs).is_ok_and(|(from, to)| {
-            matches!(to.posting.leg, Leg::Account(_)) && from.posting.leg != to.posting.leg
+        roles(legs).is_ok_and(|(from, to)| match (&from.posting.leg, &to.posting.leg) {
+            (Leg::Account(from), Leg::Account(to)) => from != to,
+            (_, to) => matches!(to, Leg::Account(_) | Leg::Hidden),
         })
     };
     let has_payer = entry.payer_member_id.is_some();
     match entry.kind.as_str() {
         REGULAR => match counter() {
             Some(Leg::Category(_)) => !is_shared || has_payer,
-            Some(Leg::Account(_)) => !is_shared && is_between_accounts(),
+            Some(Leg::Account(_) | Leg::Hidden) => !is_shared && is_between_accounts(),
             _ => false,
         },
         SETTLEMENT => !is_shared && has_payer && is_between_accounts(),
         OPENING_BALANCE => !is_shared && counter() == Some(&Leg::FxTrading),
         FX_EXCHANGE => !is_shared && fx_exchange_legs(legs).is_ok(),
+        INSTALLMENT_PURCHASE => !is_shared || has_payer,
         _ => false,
     }
 }
