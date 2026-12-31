@@ -131,8 +131,10 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
     setSelection((s) => without(s, before.ids.filter((row) => !now.has(row))));
   }, [rows, filter]);
 
-  // A change that leaves the filter empty takes the row, and the table, that had focus.
+  const isBookChanging = useIsMutating({ mutationKey: bookChangesKey(batchId) }) > 0;
+  // A change that leaves the filter empty takes the row, and the table, that had focus: also one made on the workbook's page.
   useEffect(() => {
+    if (isBookChanging) hasChanged.current = true;
     if (!hasChanged.current || query.isFetching) return;
     hasChanged.current = false;
     if (rows.length === 0 && document.activeElement === document.body && !dialog) focusPrimary();
@@ -318,7 +320,6 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
   const { unresolved } = batch.counts;
   const isMissing = query.isError && query.data === undefined && isNotImplemented(query.error);
   // The last change of its page is still being saved: what is recorded is what that leaves.
-  const isBookChanging = useIsMutating({ mutationKey: bookChangesKey(batchId) }) > 0;
   const waits = lock.locked || isBookChanging || isMissing || (!account && !isWorkbook) || review.isError; // Commit names the account it writes to
   /** No month ticked, or nothing to import in them: the workbook's page is the way out. */
   const isEmpty = isWorkbook && batch.counts.all === 0;

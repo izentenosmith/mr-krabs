@@ -66,7 +66,8 @@ export function useBookChanges(batchId: string, saved: ImportWorkbookDto | undef
       } catch (raw) {
         // What it was refused for may have changed, or only its answer failed: the next one starts from what there is.
         await qc.cancelQueries({ queryKey: query.queryKey });
-        await read().catch(() => {});
+        await read().then((now) => keepBatch(qc, now.batch)).catch(() => {});
+        await refreshRows(qc, batchId);
         throw raw;
       }
     },

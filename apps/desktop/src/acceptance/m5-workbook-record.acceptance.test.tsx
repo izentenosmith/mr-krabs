@@ -8,7 +8,7 @@ import i18n from "@/i18n";
 import { undoToast } from "@/lib/undoToast";
 
 import { undoPreview } from "./m5-import-fixtures";
-import { record } from "./m5-review-fixtures";
+import { record, review } from "./m5-review-fixtures";
 import { filter, rowOf } from "./m5-review-screen";
 import { menuItem } from "./m5-import-screen";
 import { api, book, change, committed, db, deferred, FILE, holdUpdate, ID, label, loadBook, loose, resetBook, row, settle } from "./m5-workbook-fixtures";
@@ -98,9 +98,12 @@ describe("C29: nothing was recorded", () => {
   });
 
   it("a label lost its category, deleted meanwhile: the workbook's page, at the control that is empty", async () => {
-    await openReview();
+    loadBook({ isPrepared: true, labels: [label("Bencina"), label("Feria")] }, {}, [row(9, "Feria"), row(10, "Bencina")]);
+    await openBook();
+    await press("Revisar movimientos");
+    await rowOf("Feria");
     api.import.commit.mockImplementationOnce(() => {
-      book.labels = [label("Bencina"), loose("Feria")];
+      book.labels = [loose("Feria"), label("Bencina")];
       settle();
       return Promise.reject(reject("VALIDATION"));
     });
@@ -108,6 +111,8 @@ describe("C29: nothing was recorded", () => {
     await title(TITLE);
     await text(NOTHING);
     await focused(() => combo(screen, "Va a de Feria"));
+    // Rust lists the empty one first, and so does the page: not as it was when the user left it.
+    expect(screen.getAllByRole("combobox", { name: /^Va a de/ })[0]).toBe(combo(screen, "Va a de Feria"));
   });
 
   it("isn't available: says so, and keeps everything", async () => {
@@ -215,6 +220,58 @@ describe("C38: one request, with the last saved state", () => {
     change("r-9", { fileDescription: "Feria de los sábados" });
     await act(async () => answer());
     await rowOf("Feria de los sábados");
+  });
+
+  const changing = async () => {
+    loadBook({ isPrepared: true, labels: [label("Feria"), label("Bencina")] }, {}, [row(9, "Feria")]);
+    const app = open(`/import/${ID}?filter=all`);
+    await rowOf("Feria");
+    await press("Ver planilla");
+    await title(TITLE);
+    return app;
+  };
+
+  it("and the button waits for them", async () => {
+    const app = await changing();
+    const answer = holdUpdate();
+    await pickTarget("Va a de Bencina", "Salud");
+    app.back();
+    await rowOf("Feria");
+    await settle30();
+    const rows = deferred<void>();
+    const read = api.import.rows.getMockImplementation()!;
+    api.import.rows.mockImplementation(async (input: unknown) => (await rows.promise, read(input as never)));
+    await act(async () => answer());
+    await settle30();
+    expect(await button("Importar 1 movimiento")).toHaveAttribute("aria-busy", "true");
+    await act(async () => rows.resolve());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Importar 1 movimiento" })).not.toHaveAttribute("aria-busy", "true"));
+  });
+
+  it("also when it was saved and only its answer failed", async () => {
+    const app = await changing();
+    const answer = deferred<never>();
+    api.importWorkbook.update.mockReturnValueOnce(answer.promise);
+    await pickTarget("Va a de Bencina", "Salud");
+    app.back();
+    await rowOf("Feria");
+    change("r-9", { fileDescription: "Feria de los sábados" });
+    await act(async () => answer.reject(reject("TRANSPORT")));
+    await rowOf("Feria de los sábados");
+  });
+
+  it("with no row left, the one that had focus gives it to the button", async () => {
+    const app = await changing();
+    const answer = holdUpdate();
+    await pickTarget("Va a de Bencina", "Salud");
+    app.back();
+    const cell = await rowOf("Feria");
+    act(() => cell.closest<HTMLElement>('[role="row"]')!.focus());
+    review.rows = [];
+    await act(async () => answer());
+    await waitFor(() => expect(screen.queryByText("Feria")).not.toBeInTheDocument());
+    await settle30();
+    expect(document.body).not.toHaveFocus();
   });
 
   it("waits for a change of the workbook's page that is still being saved", async () => {

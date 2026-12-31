@@ -372,7 +372,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   };
 
   /** Why it recorded nothing: `reopened`, its workbook's page needs the user again. `null` when it recorded it, or the review is gone. */
-  const refusalOfCommit = async (raw: unknown, id: string): Promise<CommitRefusal | "reopened" | null> => {
+  const refusalOfCommit = async (raw: unknown, { id, kind }: ImportBatchDto): Promise<CommitRefusal | "reopened" | null> => {
     if (ApiError.from(raw).code === "IMPORT_CANCELLED") {
       toast(t("import.cancelled"));
       return null;
@@ -382,6 +382,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       return null;
     }
     try {
+      // First its workbook, whose page lists what is missing first: the review gives way to it as soon as it is read.
+      if (kind === "workbook") await qc.fetchQuery({ ...workbookQuery(id), staleTime: 0, retry: false }).catch(() => {});
       // Only its answer may have failed: the review says whether it was recorded.
       const now = await readAgain(qc, id);
       if (now.status === "staged") {
@@ -410,7 +412,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         await readAgain(qc, batch.id).catch(() => {}); // its page says so
         return answer;
       } catch (raw) {
-        return refusalOfCommit(raw, batch.id);
+        return refusalOfCommit(raw, batch);
       }
     });
     const answer = done?.result;
