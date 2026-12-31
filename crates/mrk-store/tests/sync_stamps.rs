@@ -248,7 +248,7 @@ proptest! {
         }
         // The final row, read back, equals the replay.
         let mut st = s.connection().prepare("SELECT * FROM budget_line WHERE id='b'").unwrap();
-        let names: Vec<String> = st.column_names().iter().map(|n| n.to_string()).collect();
+        let names: Vec<String> = st.column_names().map(str::to_owned).collect();
         let row: Vec<Json> = st.query_row([], |r| Ok((0..names.len()).map(|i| json_of(r.get_ref(i).unwrap())).collect())).unwrap();
         for (name, value) in names.iter().zip(row) {
             match name.as_str() {
