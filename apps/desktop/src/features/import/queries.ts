@@ -1,8 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api, type ImportBatchDto, type ImportWorkbookDto } from "@mr-krabs/api-client";
 
-import { categoryTreeQuery } from "@/features/categories/queries";
-import { allAccountsQuery, mappingsQuery, profilesQuery } from "@/features/rules/queries";
+import { mappingsQuery, profilesQuery } from "@/features/rules/queries";
 
 export const importsKey = ["import"] as const;
 export const importsQuery = { queryKey: [...importsKey, "list"] as const, queryFn: () => api.import.list() };
@@ -48,15 +47,6 @@ export async function readAgain(qc: QueryClient, id: string) {
     mine = last;
   }
 }
-
-/** What the workbook's page shows, as it is now; whatever can't be read, the page says it. */
-export const readBookAgain = (qc: QueryClient, id: string) =>
-  Promise.all(
-    [workbookQuery(id), allAccountsQuery, categoryTreeQuery].map(async (query) => {
-      await qc.cancelQueries({ queryKey: query.queryKey });
-      await qc.fetchQuery<unknown>({ ...query, staleTime: 0, retry: false }).catch(() => {});
-    }),
-  );
 
 /** After a review was prepared or discarded, or a format changed: the imports, the formats and what they remember. */
 export const refreshImports = (qc: QueryClient) =>

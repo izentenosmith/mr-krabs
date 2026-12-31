@@ -26,12 +26,14 @@ export interface UndoDialogProps {
   /** Rust took the token and is undoing it: the dialog closes and its progress shows. */
   isAccepted: boolean;
   onClose: (how: "cancelled" | "accepted" | "done") => void;
+  /** It is no longer there, for focus. */
+  onClosed: () => void;
   /** It failed after the dialog had closed. */
   onLateError: (raw: unknown) => void;
 }
 
 /** pages/importar.md "Undo preview": what undoing an import does, or what prevents it. */
-export function UndoDialog({ batch, undo, isAccepted, onClose, onLateError }: UndoDialogProps) {
+export function UndoDialog({ batch, undo, isAccepted, onClose, onClosed, onLateError }: UndoDialogProps) {
   const { t } = useTranslation();
   const names = usePeriodNames();
   const title = useRef<HTMLHeadingElement>(null);
@@ -83,7 +85,10 @@ export function UndoDialog({ batch, undo, isAccepted, onClose, onLateError }: Un
         showCloseButton={false}
         aria-describedby={undefined}
         className="flex max-h-[calc(100vh-4rem)] flex-col sm:max-w-lg"
-        onCloseAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          onClosed();
+        }}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           title.current?.focus();

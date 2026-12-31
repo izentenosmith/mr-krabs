@@ -6,11 +6,15 @@ export const UNDO_MS = 8000; // MASTER §7.2 undo toast
 /** What "Deshacer" does in each undo toast, oldest first. */
 const undos = new Map<string | number, () => void>();
 
+/** Sonner gives focus back when it leaves the toast: now, not from under what its button opens. */
+export function leaveToast() {
+  if (document.activeElement?.closest("[data-sonner-toaster]")) (document.activeElement as HTMLElement).blur();
+}
+
 /** A toast that offers to undo what it says; ⌘Z runs the latest one still showing. */
 export function undoToast(text: string, label: string, undo: () => void) {
   const run = () => {
-    // Sonner gives focus back when it leaves the toast: now, not from under a dialog this opens.
-    if (document.activeElement?.closest("[data-sonner-toaster]")) (document.activeElement as HTMLElement).blur();
+    leaveToast();
     undos.delete(id);
     undo();
   };

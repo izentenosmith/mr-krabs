@@ -21,13 +21,13 @@ import {
 import { focusPageTitle } from "@/components/PageTitle";
 import { notAvailableToast } from "@/components/report/notAvailableToast";
 import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
-import { undoToast } from "@/lib/undoToast";
+import { leaveToast, undoToast } from "@/lib/undoToast";
 
 import type { ColumnsForm } from "./columnsForm";
 import { isPasswordAsked, type PdfStep, usePdfStep } from "./pdfStep";
 import { inLine } from "./inLine";
 import { useKeptStep } from "./keptStep";
-import { importQuery, keepBatch, readAgain, readBookAgain, refreshImports, refreshReviews, workbookQuery } from "./queries";
+import { importQuery, keepBatch, readAgain, refreshImports, refreshReviews, workbookQuery } from "./queries";
 import { refusalKey } from "./refusal";
 import { UndoDialog } from "./UndoDialog";
 import { useAfterRunning } from "./useAfterRunning";
@@ -247,12 +247,22 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     setCommitted((id) => (path === IMPORT || path === `${IMPORT}/${id}` ? id : null));
   }, [path]);
 
-  const openReview = (id: string) => void navigate({ to: "/import/$batchId", params: { batchId: id } });
+  const openReview = (id: string) => navigate({ to: "/import/$batchId", params: { batchId: id } });
+  /** "Abrir" of a toast: what it opens takes focus, wherever the user was (R13). */
+  const openFromToast = (open: () => Promise<void>) => ({
+    label: t("import.open"),
+    onClick: async () => {
+      leaveToast();
+      (document.activeElement as HTMLElement | null)?.blur();
+      await open();
+      if (document.activeElement === document.body) focusPageTitle();
+    },
+  });
   /** On the page that waits for it; anywhere else nothing navigates and a toast says how it ended (R7). */
   const isWaiting = () => at.current === IMPORT || at.current === COLUMNS;
   const showReview = (batch: Pick<ImportBatchDto, "id" | "fileName">, { isHere = isWaiting(), open = openReview } = {}) => {
-    if (isHere) open(batch.id);
-    else toast(t("import.ready", { file: inLine(batch.fileName) }), { action: { label: t("import.open"), onClick: () => open(batch.id) } });
+    if (isHere) void open(batch.id);
+    else toast(t("import.ready", { file: inLine(batch.fileName) }), { action: openFromToast(() => open(batch.id)) });
   };
   /** A step the user has to take: Importar opens it, now or when they go back. */
   const askStep = (next: Matching) => {
@@ -260,7 +270,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     if (!isWaiting()) sayStepMissing(next.found.fileName);
   };
   const sayStepMissing = (file: string) =>
-    toast(t("import.stepMissing", { file: inLine(file) }), { action: { label: t("import.open"), onClick: () => void navigate({ to: IMPORT }) } });
+    toast(t("import.stepMissing", { file: inLine(file) }), { action: openFromToast(() => navigate({ to: IMPORT })) });
   const askPdf = (next: PdfStep) => {
     const isHere = at.current === IMPORT;
     pdf.ask(next, { isHere, keepsPassword: isHere && !hasLeft.current });
@@ -362,7 +372,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   };
 
   /** Why it recorded nothing: `reopened`, its workbook's page needs the user again. `null` when it recorded it, or the review is gone. */
-  const refusalOfCommit = async (raw: unknown, { id, kind }: ImportBatchDto): Promise<CommitRefusal | "reopened" | null> => {
+  const refusalOfCommit = async (raw: unknown, id: string): Promise<CommitRefusal | "reopened" | null> => {
     if (ApiError.from(raw).code === "IMPORT_CANCELLED") {
       toast(t("import.cancelled"));
       return null;
@@ -372,13 +382,11 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       return null;
     }
     try {
-      // First what its page shows: the review gives way to it as soon as it is read.
-      if (kind === "workbook") await readBookAgain(qc, id);
       // Only its answer may have failed: the review says whether it was recorded.
       const now = await readAgain(qc, id);
       if (now.status === "staged") {
         if (!isUnprepared(now)) return { type: "failed", messageKey: "import.review.failed" };
-        void refreshImports(qc);
+        void qc.invalidateQueries(); // what it lost isn't known here
         return "reopened";
       }
     } catch (again) {
@@ -402,7 +410,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         await readAgain(qc, batch.id).catch(() => {}); // its page says so
         return answer;
       } catch (raw) {
-        return refusalOfCommit(raw, batch);
+        return refusalOfCommit(raw, batch.id);
       }
     });
     const answer = done?.result;
@@ -482,7 +490,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         void refreshImports(qc);
         // The review it replaces is no longer there: its page gives way to this one, and isn't one to go back to.
         const isOnOld = replaces !== undefined && isOf(at.current, replaces.batch.id);
-        const open = (batchId: string) => void navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: isOnOld });
+        const open = (batchId: string) => navigate({ to: "/import/$batchId/workbook", params: { batchId }, replace: isOnOld });
         showReview(batch, { isHere: at.current === IMPORT || isOnOld, open });
       } catch (raw) {
         const error = ApiError.from(raw);
@@ -576,16 +584,12 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     afterRunning,
   };
 
-  const closeUndo = () => {
-    const opener = undoing?.opener;
-    setUndoing(null);
-    // After the dialog unmounts and after the press that closed it (R11 b).
-    setTimeout(() => {
-      if (document.activeElement !== document.body) return;
-      // A toast's button is gone by then (R11 d).
-      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) opener.focus();
-      else focusPageTitle();
-    }, 0);
+  /** Focus once the undo's dialog is gone (R11 b). */
+  const leaveUndo = (opener: Element | null) => {
+    if (document.activeElement !== document.body) return;
+    // A toast's button is gone by then (R11 d).
+    if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) opener.focus();
+    else focusPageTitle();
   };
 
   return (
@@ -602,10 +606,11 @@ export function ImportProvider({ children }: { children: ReactNode }) {
           isAccepted={run?.kind === "undo" && said?.step === "undoing"}
           undo={undo}
           onClose={(how) => {
-            closeUndo();
+            setUndoing(null);
             if (how === "cancelled") undoing.handlers.onCancel?.();
             if (how === "accepted") undoing.handlers.onAccepted?.();
           }}
+          onClosed={() => leaveUndo(undoing.opener)}
           onLateError={(raw) => (isNotImplemented(raw) ? notAvailableToast(t) : toast.error(t(refusalKey(raw))))}
         />
       )}
