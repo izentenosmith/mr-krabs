@@ -132,8 +132,7 @@ impl Run<'_> {
     }
 
     /// A new key for each window, kept before anybody can see or type a code. The old entry is
-    /// deleted, not replaced: macOS may let this build delete what an earlier one left, and not
-    /// change it (X-803).
+    /// deleted first: if the new one can't be kept, none is left that could trust a Mac again.
     fn new_identity(&self) -> Result<ThisMac, PairingEnd> {
         let device = Uuid::parse_str(&self.shared.peers.known().device);
         let device = *device.map_err(|_| PairingEnd::Failed)?.as_bytes();
