@@ -200,12 +200,13 @@ impl App {
         let dto = self.rule_dto(rule, &self.names()?)?;
         let stored = as_input(dto, rule.template()?, split);
         let now = Some(rule.currency().to_owned());
-        let is_one_currency = self.currency_of(&input)? == now && self.currency_of(opened)? == now;
+        let is_one_currency =
+            self.template_currency(&input)? == now && self.template_currency(opened)? == now;
         Ok(resolved(input, opened, stored, is_one_currency))
     }
 
     /// The currency an input's amounts are typed in; with none, its account's.
-    fn currency_of(&self, input: &RecurringRuleInput) -> Result<Option<String>, ApiError> {
+    fn template_currency(&self, input: &RecurringRuleInput) -> Result<Option<String>, ApiError> {
         Ok(match &input.amount {
             Some(AmountExpectationInput::Exact(a)) => Some(a.amount.currency.clone()),
             Some(AmountExpectationInput::Approximate(a)) => Some(a.amount.currency.clone()),
