@@ -65,3 +65,28 @@ it("a read its screen froze, refused while locked, is read after unlocking", asy
   await settle();
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+it("a dialog that opens behind the lock leaves the lock screen to a screen reader", async () => {
+  let ask!: () => void;
+  // As an import that turns out to need the file's password.
+  function Import() {
+    const [isOpen, setOpen] = useState(false);
+    useEffect(() => void (ask = () => setOpen(true)), []);
+    return (
+      <Dialog open={isOpen}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Contraseña del archivo</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  renderGate(<Import />);
+  await hears(unlocked);
+  await hears(locked);
+  await act(async () => ask());
+  await settle();
+  expect(title()).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Desbloquear" })).toHaveAccessibleDescription(/Touch ID/);
+  await hears(unlocked);
+  expect(await screen.findByRole("dialog", { name: "Contraseña del archivo" })).toBeInTheDocument();
+});

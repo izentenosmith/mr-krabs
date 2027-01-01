@@ -41,6 +41,9 @@ const HELD = ["keydown", "keyup", "focusin", "focusout"];
 /** These do reach `over`, but not the dialogs, which close on a press outside. */
 const PRESSES = ["pointerdown", "mousedown", "touchstart"];
 
+/** The mark of the dialogs' library (`aria-hidden`), not of an icon that is hidden for good. */
+const HIDDEN_BY_DIALOG = "[data-aria-hidden]";
+
 function hold(e: Event) {
   e.stopImmediatePropagation();
   // WebKit would undo what was typed in a hidden field.
@@ -71,11 +74,22 @@ export function coverPage(over: HTMLElement): () => void {
   hide();
   const late = new MutationObserver(hide); // a toast or a dialog that comes meanwhile
   late.observe(document.body, { childList: true });
+  // That dialog also hides the rest of the page from screen readers, `over` with it, and marks what it hid.
+  const stayHeard = () => {
+    for (const el of [over, ...over.querySelectorAll(HIDDEN_BY_DIALOG)]) {
+      if (!el.matches(HIDDEN_BY_DIALOG)) continue;
+      el.removeAttribute("aria-hidden");
+      el.removeAttribute("data-aria-hidden");
+    }
+  };
+  const silenced = new MutationObserver(stayHeard);
+  silenced.observe(over, { attributeFilter: ["data-aria-hidden"], subtree: true });
   hasBeenCovered = true;
   setCovered(true);
 
   return () => {
     late.disconnect();
+    silenced.disconnect();
     over.remove();
     for (const el of hidden) {
       el.hidden = false;
