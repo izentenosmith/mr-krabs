@@ -44,3 +44,24 @@ it("an older answer to the unlock never shows the page after a newer lock", asyn
   expect(title()).toBeInTheDocument();
   expect(screen.queryByText("Cuenta inventada")?.closest("[hidden]")).not.toBeNull();
 });
+
+it("a read its screen froze, refused while locked, is read after unlocking", async () => {
+  const read = vi.fn().mockRejectedValueOnce(new ApiError("APP_LOCKED", "x")).mockResolvedValue("leído");
+  // As the preview of undoing an import: never again under the person's eyes.
+  function Preview() {
+    const { data } = useQuery({ queryKey: ["preview"], queryFn: read, staleTime: Infinity, refetchOnWindowFocus: false });
+    return <p>{data ?? "Cargando…"}</p>;
+  }
+  renderGate(<Preview />);
+  await hears(unlocked); // Rust has locked, and the page hasn't heard
+  await hears(locked);
+  await settle();
+  await hears(unlocked);
+  await settle();
+  expect(screen.getByText("leído")).toBeInTheDocument();
+  // What it has is frozen still.
+  await hears(locked);
+  await hears(unlocked);
+  await settle();
+  expect(read).toHaveBeenCalledTimes(2);
+});
