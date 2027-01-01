@@ -494,6 +494,26 @@ fn deleted_on_both_macs_is_no_conflict() {
     }
 }
 
+/// Each was the first to delete it on its own Mac. Both name the same one, and when.
+#[test]
+fn a_conflict_of_an_entry_deleted_on_both_names_the_same_deletion_on_both() {
+    for order in ORDERS {
+        for is_b_later in [true, false] {
+            let test = format!("both-deleted-{order:?}-{is_b_later}");
+            let (mut a, mut b, entry) = with_a_money_conflict(&test);
+            if is_b_later { &mut b } else { &mut a }.tick();
+            a.delete(&entry);
+            b.delete(&entry);
+            exchange(&a, &b, order);
+            let last = if is_b_later { &b } else { &a };
+            for mac in [&a, &b] {
+                assert!(is_deleted(mac, &entry));
+                assert_eq!(the_conflict(mac).in_force_device, last.device);
+            }
+        }
+    }
+}
+
 /// "a" deletes it and undoes that, and "b" deletes it in between.
 fn with_a_deletion_that_lost(test: &str, order: Order) -> (Mac, Mac, String) {
     let (mut a, mut b, entry) = with_an_expense(test);
