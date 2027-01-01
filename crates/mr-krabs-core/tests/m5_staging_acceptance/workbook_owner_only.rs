@@ -8,8 +8,8 @@ use super::undo::with;
 use super::workbook::{MARKET, SALARY, all_labels, label_of, minor};
 use super::*;
 
-/// The description of an expense of the partner's.
-const INVENTED: &str = "Regalo inventado";
+/// The description of an expense of the partner's, which no fixture has.
+const INVENTED: &str = "Encargo de la pareja";
 const PAN: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n";
 
 impl Env {
