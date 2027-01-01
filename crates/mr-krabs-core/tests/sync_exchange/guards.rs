@@ -219,24 +219,35 @@ fn the_partner_cant_move_a_hidden_posting_to_their_account() {
 
 #[test]
 fn the_partner_cant_change_the_amount_behind_a_hidden_part() {
-    let (a, b) = home("f05b");
-    let secret = a.account("SECRETA", "private");
-    let entry = split_expense(&a, &secret, "20000", &a.halves());
-    exchange(&a, &b);
-    for (table, sql) in [
-        ("posting", "SELECT id FROM posting"),
-        ("entry_share", "SELECT id FROM entry_share"),
+    // No command changes a share's amount (X-767).
+    for (name, tables, refusal) in [
+        ("f05b-legs", &["posting"][..], None),
+        (
+            "f05b-shares",
+            &["posting", "entry_share"],
+            Some(SyncError::Malformed),
+        ),
     ] {
-        for id in b.lines(&format!("{sql} WHERE entry_id = '{entry}'")) {
-            b.forge(
-                table,
-                &id,
-                &format!("UPDATE {table} SET amount_minor = amount_minor * 10 WHERE id = '{id}'"),
-            );
+        let (a, b) = home(name);
+        let secret = a.account("SECRETA", "private");
+        let entry = split_expense(&a, &secret, "20000", &a.halves());
+        exchange(&a, &b);
+        for table in tables {
+            for id in b.lines(&format!(
+                "SELECT id FROM {table} WHERE entry_id = '{entry}'"
+            )) {
+                b.forge(
+                    table,
+                    &id,
+                    &format!(
+                        "UPDATE {table} SET amount_minor = amount_minor * 10 WHERE id = '{id}'"
+                    ),
+                );
+            }
         }
+        assert_eq!(try_push(&b, &a).err(), refusal, "{name}");
+        assert_eq!(balance(&a, &secret), "-20000", "{name}");
     }
-    assert_eq!(try_push(&b, &a).err(), None);
-    assert_eq!(balance(&a, &secret), "-20000");
 }
 
 #[test]
@@ -1970,19 +1981,25 @@ fn an_old_date_doesnt_change_money_on_a_private_account() {
     let hidden_at = hlc_of(&a, &open, "visibility");
     b.set_now(b.now() + 120_000);
     b.edit(&entry, json!({ "description": "x" }));
-    let parts = b.lines(&format!(
-        "SELECT id FROM posting WHERE entry_id = '{entry}' UNION \
-         SELECT id FROM entry_share WHERE entry_id = '{entry}'"
-    ));
-    let answer = craft(&b, &a, |batch, _| {
-        for id in &parts {
-            let amount = &mut row(batch, id)["fields"]["amount_minor"];
-            let tenfold = amount[0].as_i64().unwrap() * 10;
-            *amount = json!([tenfold, hidden_at - 1, STRANGER]);
-        }
-    });
-    assert_eq!(answer.err(), None);
-    assert_eq!(balance(&a, &open), "-20000");
+    let of_entry = |table: &str| {
+        b.lines(&format!(
+            "SELECT id FROM {table} WHERE entry_id = '{entry}'"
+        ))
+    };
+    let (legs, shares) = (of_entry("posting"), of_entry("entry_share"));
+    let parts = [legs.clone(), shares].concat();
+    // No command changes a share's amount, whatever its date (X-767). Refused, it writes nothing.
+    for (ids, refusal) in [(&parts, Some(SyncError::Malformed)), (&legs, None)] {
+        let answer = craft(&b, &a, |batch, _| {
+            for id in ids {
+                let amount = &mut row(batch, id)["fields"]["amount_minor"];
+                let tenfold = amount[0].as_i64().unwrap() * 10;
+                *amount = json!([tenfold, hidden_at - 1, STRANGER]);
+            }
+        });
+        assert_eq!(answer.err(), refusal);
+        assert_eq!(balance(&a, &open), "-20000");
+    }
     // Something new, or there would be no batch.
     b.edit(&entry, json!({ "description": "y" }));
     let deleted = craft(&b, &a, |batch, _| {
