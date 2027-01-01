@@ -43,7 +43,7 @@ React shows `display`, sorts by the server's order, and sends user text back as 
 ```ts
 export type ApiError = {
   code: "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" | "NOT_IMPLEMENTED" | "CONFLICT" | "UNBALANCED_ENTRY" | "CURRENCY_MISMATCH"
-      | "IMPORT_PARSE" | "IMPORT_CANCELLED" | "BACKUP_PASSPHRASE" | "BACKUP_TOO_NEW" | "BACKUP_INVALID" | "AI_DISABLED" | "AI_PROVIDER" | "SYNC_UNPAIRED" | "SYNC_INCOMPATIBLE" | "INTERNAL";
+      | "IMPORT_PARSE" | "IMPORT_CANCELLED" | "BACKUP_PASSPHRASE" | "BACKUP_TOO_NEW" | "BACKUP_INVALID" | "AI_DISABLED" | "AI_PROVIDER" | "SYNC_UNPAIRED" | "SYNC_INCOMPATIBLE" | "APP_LOCKED" | "INTERNAL";
   message: string;                       // developer message (English)
   fields: Record<string, string> | null; // field → i18n key, for forms; null when no field is at fault
 };
@@ -185,6 +185,8 @@ M1/DEC-6 from C0's brief.)*
 | | `backup_restore` | `{ input: { path, passphrase } }` (file from `dialog_open_file`) | `RestoreDto { backupSchemaVersion, schemaVersion, preRestoreFileName }` — `BACKUP_PASSPHRASE` / `BACKUP_TOO_NEW` / `BACKUP_INVALID` (DEC-903 Q7; format: ADR-0017 "backup file format v1") |
 | | `backup_status` | — | `BackupStatusDto { lastBackup "YYYY-MM-DD"?, reminderDue }` — `reminderDue` from day 31 after the last backup, or after this Mac's first change when none is recorded (REQ-910). The day is device-local and never synced; each backup file carries its own, so a restore brings it back |
 | | `tx_export_csv` | `{ input: { query: TxQuery, path } }` (path from `dialog_save_file`; no `cursor` or `limit`) | `TxExportCsvDto { rows }` ([CSV export](#csv-export-m9)) |
+| **App lock** (M9, [below](#app-lock-m9)) | `lock_status` | – | `LockStatusDto { state: unlocked\|locked\|asking\|opening, problem: cancelled\|notAnswering\|tooNew\|cannotOpen\|openFailed\|null }` |
+| | `lock_unlock` | – | `LockStatusDto`, once the person has answered. At once if it is unlocked or already asking |
 | **Shell-only** | `dialog_open_file` / `dialog_open_folder` / `dialog_save_file` | filters | `string \| null` |
 
 ### Rules (M5)
@@ -247,6 +249,13 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 - **`problem`:** `pairAgain` (a backup was restored, or the database is another Mac's; no Mac is listed then), `keyMissing` (no key, or an entry that isn't one; or the other Mac's saved key can't be read), `keyRefused` (the key store didn't give it), `readingKey` (it hasn't answered yet).
 - `commands::dispatch` runs `sync_pair_changes` only. The rest outlive a call, so they go through `SyncService::dispatch`, which runs every other command too.
 - **Devserver:** it pairs over loopback only, with its key in memory, so after a restart it says `keyMissing`. `MRK_COMPUTER_NAME` and `MRK_SYNC_PORT` tell two of them apart and let them meet.
+
+### App lock (M9)
+
+While locked, only `lock_status` and `lock_unlock` answer, and they never carry a name, a path or an amount. Every other command is `APP_LOCKED`, those added later too: the list in `app_lock.rs` names what is allowed, not what is refused. A shell asks `AppLock::check` by name before it reads the arguments, and `dispatch` asks again once it has the `App`, so a command that waited while the app locked does nothing.
+
+- **An unlock asks the person once.** Two at the same time share one question. It is over after 2 minutes, or if the Mac locks or sleeps, and an answer that comes later doesn't count.
+- **Logs** say that it locked and why, that it unlocked, and the reason code of a refusal; never a path or the key.
 
 ### Events (Rust → React)
 

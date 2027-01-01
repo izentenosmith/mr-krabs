@@ -82,9 +82,20 @@ Every visual decision is in [MASTER.md](../design-system/mr-krabs/MASTER.md) and
 |---|---|---|
 | `GET` | `/api/health` | Core health (version, schema). Used by the compose healthcheck. |
 | `GET` | `/api/commands` | Command catalogue. |
-| `POST` | `/api/invoke/{command}` | Same commands as Tauri, JSON args/result. Errors: `422` refused input or file, `404` unknown, `409` conflict or a cancelled import, `501` registered but not built, `500` internal. |
+| `POST` | `/api/invoke/{command}` | Same commands as Tauri, JSON args/result. Errors: `422` refused input or file, `404` unknown, `409` conflict or a cancelled import, `423` while the app is locked (`/api/health` too), `501` registered but not built, `500` internal. |
 
 The devserver binds to `127.0.0.1:7878` by default (`MRK_BIND`), and its database is the file in `MRK_DB_PATH` (by default, one under `./.data/`). A second devserver on the same file is refused: it says that it is already open and exits. A request whose `Host` is not this machine or compose's `back` gets `403`, and so does one from a page of another site, by its `Origin`. The container sets `0.0.0.0` and compose publishes it on `127.0.0.1` only. Two devservers on this machine can be paired: give each its own `MRK_BIND`, `MRK_DB_PATH` and `MRK_COMPUTER_NAME`, and the same `MRK_SYNC_PORT` (7879 by default). It shuts down cleanly on Ctrl-C and SIGTERM (`docker stop`, cargo-watch restarts), and it is never packaged with the app.
+
+### The lock screen in a browser
+
+The app lock applies only with a `database-key` file beside the database. The devserver has a made-up chip and Mac to try it, which the desktop app doesn't have. Use a folder of its own, never one with real data:
+
+```bash
+mkdir -p .data/lock && touch .data/lock/database-key
+MRK_DB_PATH=.data/lock/mrkrabs.sqlite MRK_FAKE_LOCK=cancelled,approved cargo run -p mrk-devserver
+```
+
+`MRK_FAKE_LOCK` lists the answers in order, and the last one repeats: `approved`, `cancelled`, `not_now`, `too_new`, `cannot_open`. Each takes 3 seconds. The app locks again 30 seconds after each approval, or after `MRK_FAKE_LOCK_SECONDS`. Without `MRK_FAKE_LOCK` there is no chip, and nothing unlocks.
 
 ## Logs (desktop app)
 

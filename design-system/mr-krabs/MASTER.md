@@ -231,6 +231,8 @@ Minimum 12px anywhere. Body is 14px — between macOS native (13) and the web mi
 | ↑ ↓ / Enter / Esc | Move in tables / open / close |
 | ⌘Z | Undo: runs the `Deshacer` of the most recent undo toast still showing (a delete, import or archive, FR-TX-08, FR-IM-05); with none showing it does nothing. For an import, that action opens its undo preview and undoes nothing by itself (§7.2). Actions that show no undo toast (a category delete) are not undoable and leave an earlier toast's undo in place |
 
+While Mr Krabs is locked, none of these shortcuts acts.
+
 Focus ring always visible on controls: `ring-[3px] ring-focus-ring` (Tailwind `focus-visible:`). `focus-ring` is
 `ring` at 75%, 3:1 or more on every surface, and `index.css` is the only place that sets its strength.
 A native `<select>` draws the same ring as an outline, by one rule in `index.css`, because WebKit
@@ -238,8 +240,8 @@ drops its shadow. So does a date field, while its day, month or year has focus: 
 puts the focus on that part, not on the field.
 A checkbox and a radio button draw it as an outline too.
 **Skip link:** the first stop of the Tab key is "Ir al contenido", an `outline` button at the top left
-(8px from each edge, above the sidebar), seen only while it has focus. It moves focus to the page's title. The first screen, loading and
-start errors have none.
+(8px from each edge, above the sidebar), seen only while it has focus. It moves focus to the page's title. The first screen, loading,
+start errors and the lock screen have none.
 A page title that takes focus programmatically (`h1 tabIndex=-1`) is not a control and shows
 no ring (`focus-visible:outline-hidden`; forced-colors mode still draws its outline).
 
@@ -300,6 +302,7 @@ These hold on every page.
 - **Onboarding:** the same group, as a top-right ghost control above the card, so the language is chosen before any typing.
 - It switches at once (no reload, no confirmation, no toast), and keyboard focus stays on the toggle.
 - Not in the page header row.
+- **Lock screen:** it uses the language last shown on this Mac and has no toggle. Remembering that language isn't a choice: without one, the household's locale still applies after unlocking.
 
 ### 5.4 Pages and period stepper (M2)
 - **Sidebar order** (Lucide icon), in three groups, 8px apart, with no captions or lines *(not built: one
@@ -333,7 +336,7 @@ These hold on every page.
   the month number.
 - **Headings:** a page has one `h1`, its title; its sections, and the sidebar's "Cuentas", are `h2`.
 - **Window title:** the document's title is "{título de la página} · Mr Krabs", in the words and language on
-  screen (a card page gives the card's name). Loading, start errors and the first screen keep "Mr Krabs".
+  screen (a card page gives the card's name). Loading, start errors, the first screen and the lock screen keep "Mr Krabs".
   `PageTitle` sets it.
 - **Page header row** (44px): page title (§3) on the left, the page's controls after it,
   the page's single primary button last (if it has one). No page has a second toolbar, stepper or primary above it.
@@ -355,6 +358,12 @@ How a conflict, an account the viewer can't see and a balance-only account look,
 
 One state, chosen by Rust, shown in the sidebar footer and in Ajustes → Otro Mac, so they never disagree:
 [patterns/sync-status.md](patterns/sync-status.md).
+
+### 5.7 Lock screen
+
+What the window shows while Mr Krabs is locked, in the place of everything else: the first screen's centred card (§5.2)
+with the brand mark, the title, one line or the state's message, and "Desbloquear". It uses the language last shown on
+this Mac and has no language toggle. States, texts and focus are in `pages/lock.md`.
 
 ## 6. Motion
 
@@ -547,7 +556,7 @@ the app's dark mode is `prefers-color-scheme`). Tailwind utilities are `fill-cha
 - Errors say what happened and what to do; no raw error codes (UI maps `ApiError.code`).
 - Empty states invite an action ("Importa tu primera cartola").
 - Every text a person reads or hears, `aria-label` and the like included, comes from the i18n catalogues, in es-CL and en. Lint rejects hard-coded text.
-- One exception *(approved, M9/DEC-972, M9/DEC-973)*: the system message of a second copy of the app is shown before there is a page, so its texts are in Rust (`already_open_message`), in the Mac's language: English if it is English, Spanish otherwise.
+- Two exceptions: the system message of a second copy of the app (`already_open_message`) and the reason in macOS's dialog when unlocking. macOS shows them, not the page, so their texts are in Rust, in the Mac's language: English if it is English, Spanish otherwise.
 - Counts are grouped for the active language (1.234 in es-CL, 1,234 in en): write `{{count, number}}`, never a bare `{{count}}`. Money arrives formatted from Rust.
 - Calculated percentages always show one decimal, written for the active language: 12,5 % in es-CL (no-break space before the sign), 12.5% in en (no space). Rust sends both texts and the UI picks one.
 - **Dates** *(not built)* are written in words, in the active language, from the i18n catalogue. An ISO date
@@ -613,6 +622,7 @@ The decision behind each rule above, by section. Rules with no row came with M1.
 | Keyboard (NFR-11) | ⌘N | Design/DEC-1003, Design/DEC-1035 |
 | Keyboard (NFR-11) | ⌘Z | Design/DEC-1003, DEC-502 Q4 |
 | Keyboard (NFR-11) | Focus ring always visible on controls: `ring-[3px] ring-focus-ring`… | Design/DEC-1056, M9/DEC-967, Design/DEC-1064, Design/DEC-1070, Design/DEC-1055, DEC-66 |
+| Keyboard (NFR-11) | No shortcut acts while locked; the lock screen has no skip link | M9/DEC-979 |
 | 5.1 Text, hints and disabled controls | Text that does not fit | DEC-247, Design/DEC-1071, DEC-250 |
 | 5.1 Text, hints and disabled controls | Explanatory hints | Design/DEC-1010, Design/DEC-1016, Design/DEC-1018, Design/DEC-1052 |
 | 5.1 Text, hints and disabled controls | Several names in one row | DEC-256, DEC-259, M5/DEC-545, Design/DEC-1065, Design/DEC-1018, DEC-275 |
@@ -620,6 +630,7 @@ The decision behind each rule above, by section. Rules with no row came with M1.
 | 5.1 Text, hints and disabled controls | Disabled with a reason | DEC-216 |
 | 5.2 Onboarding | Joining | M8/DEC-822 |
 | 5.3 Language toggle | The UI language (es-CL / en) is a… | DEC-16 |
+| 5.3 Language toggle | Lock screen | M9/DEC-979 |
 | 5.4 Pages and period stepper (M2) | Sidebar order | M4/DEC-115, M3/DEC-219, M5/DEC-513, DEC-505 Q15 |
 | 5.4 Pages and period stepper (M2) | Sidebar footer | M4/DEC-115, M8/DEC-822 |
 | 5.4 Pages and period stepper (M2) | Period stepper | Design/DEC-1055, Design/DEC-1016, Design/DEC-1058 |
@@ -627,6 +638,7 @@ The decision behind each rule above, by section. Rules with no row came with M1.
 | 5.4 Pages and period stepper (M2) | Window title | Design/DEC-1055 |
 | 5.4 Pages and period stepper (M2) | Period helper | X-17 |
 | 5.4 Pages and period stepper (M2) | Shared page rules | DEC-100 Q3 |
+| 5.7 Lock screen | The whole section, and the window title while locked | M9/DEC-979 |
 | 6. Motion | Dialogs enter with motion and close at once;… | Design/DEC-1031 |
 | 7. Components | An off `Switch` has a `muted-foreground` border, darker… | Design/DEC-1011, Design/DEC-1057 |
 | 7.1 Form fields | An empty date field shows its text in… | Design/DEC-1071 |
@@ -646,6 +658,7 @@ The decision behind each rule above, by section. Rules with no row came with M1.
 | 8. Charts | Series values arrive pre-computed from Rust; the UI… | X-17 |
 | 8. Charts | Tooltip size and placement | DEC-127, X-106 |
 | 9. Copy | Dates | Owner, 2026-12-31 |
+| 9. Copy | Two exceptions: the texts that macOS shows are in Rust | M9/DEC-972, M9/DEC-973, M9/DEC-979 |
 | Money semantics | One minus sign | Owner, 2026-12-31 |
 | 7.1 Form fields | A category is always chosen with `SearchSelect` (replaces the native list of DEC-55) | Owner, 2026-12-31 |
 | 7. Components | `SectionCard`, `Select`, `LoadingLine`, `EmptyState`; a page doesn't draw its own | Owner, 2026-12-31 |
