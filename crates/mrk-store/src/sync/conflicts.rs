@@ -738,7 +738,7 @@ impl Store {
         for entry in entries {
             let conflicts = conflicts_of(&self.conn, &entry)?;
             let rows = entry_rows(&self.conn, &entry)?;
-            let made = made(&self.conn, &rows)?;
+            let made = made(&rows);
             for c in open_of(&conflicts, &rows) {
                 if let (Some(lost), Some(lost_change), Some(in_force_change)) =
                     (lost_version(c), change(c, "lost"), made.clone())
@@ -790,32 +790,19 @@ fn entry_rows(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
-/// The change that made this version of an entry: the last one that gave its money another value.
-/// Keeping it against the other Mac only stamps it again, and there, over a deletion, that looks like
-/// a restore: a real one is told by the postings, which come back with their entry. A deletion that
-/// is kept against a restore looks there like a new one, so both say when it was last stamped.
-fn made(conn: &Connection, rows: &[Row]) -> Result<Option<Stamp>> {
-    if rows.first().is_some_and(is_dead) {
-        return Ok(last_change(rows).cloned());
-    }
-    let mut stmt = conn.prepare_cached(
-        "SELECT fields_json FROM change_log \
-         WHERE entity = ?1 AND entity_id = ?2 AND hlc = ?3 AND device_id = ?4",
-    )?;
-    for (row, field, stamp) in money_changes(rows) {
-        if row.table == "journal_entry" && field == "deleted" && !is_dead(row) {
-            continue;
-        }
-        let of = params![row.table, row.id, column_hlc(stamp.hlc), stamp.device];
-        let fields: Option<String> = stmt.query_row(of, |r| r.get(0)).optional()?;
-        let fields: Map<String, Json> = fields
-            .and_then(|f| serde_json::from_str(&f).ok())
-            .unwrap_or_default();
-        if fields.get(field).is_none_or(|c| c["old"] != c["new"]) {
-            return Ok(Some(stamp.clone()));
-        }
-    }
-    Ok(last_change(rows).cloned())
+/// The change that made this version of an entry. Keeping one against the other Mac only stamps the
+/// entry's kind or its deletion again, which tell nothing by themselves: whoever edits, deletes or
+/// restores an entry changes its parts or its people too. Told from the rows, which are the same on
+/// both Macs, and not from the log: that says only what each one saw.
+fn made(rows: &[Row]) -> Option<Stamp> {
+    let is_kept = |row: &Row, field: &str| {
+        row.table == "journal_entry" && ["kind", "deleted"].contains(&field)
+    };
+    let mut changes = money_changes(rows).into_iter();
+    let made = changes.find(|(row, field, _)| !is_kept(row, field));
+    made.map(|(_, _, stamp)| stamp)
+        .or_else(|| last_change(rows))
+        .cloned()
 }
 
 /// The change that a pair of columns names.
