@@ -470,11 +470,11 @@ mod tests {
         assert!(!is_paired(&app), "unpaired by its person");
     }
 
-    /// Text that isn't text, in a Mac that is revoked: read, it would say that nobody is paired.
+    /// Makes "pair again" a text that isn't text: what is read of a Mac itself never fails for that.
     fn garble(app: &App) {
-        let sql = "UPDATE device SET name = CAST(x'FF' AS TEXT) WHERE is_local = 0";
+        let sql = "INSERT INTO local_setting VALUES ('sync.pair_again', CAST(x'FF' AS TEXT))";
         assert_eq!(app.store.connection().execute(sql, []).unwrap(), 1);
-        assert!(app.store.other_devices().is_err());
+        assert!(app.store.must_pair_again().is_err());
     }
 
     fn unpaired(mut app: App) -> App {
@@ -550,7 +550,7 @@ mod tests {
     }
 
     /// When a restore is needed most. A damaged page would also stop the copy that is kept of the
-    /// live database, so here only a name can't be read, and the restore gets to its end.
+    /// live database, so here only one value can't be read, and the restore gets to its end.
     #[test]
     fn a_restore_over_a_database_whose_pairing_cannot_be_read_asks_to_pair_again() {
         let name = format!("mrk-unread-pairing-{}", std::process::id());
