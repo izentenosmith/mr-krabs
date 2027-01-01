@@ -13,6 +13,7 @@ import { requiredText } from "@/components/form/required";
 import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
 import { CURRENCIES } from "@/lib/currencies";
 import { focusPageTitle } from "@/lib/page-focus";
+import { BrandCard } from "@/features/shell/BrandCard";
 import { LanguageToggle } from "@/features/shell/LanguageToggle";
 
 // Shape only; the core validates the values (CLAUDE.md rule 5).
@@ -66,37 +67,32 @@ export function OnboardingForm({ onSubmit }: OnboardingFormProps) {
   );
 
   return (
-    <main className="bg-background flex min-h-screen items-center justify-center p-8">
-      <LanguageToggle className="fixed top-4 right-4" />
-      <div className="bg-card text-card-foreground w-full max-w-md rounded-lg border p-6">
-        <img src="/favicon.png" alt="" className="mb-4 size-10" />
-        <h1 className="text-xl font-semibold">{t("onboarding.title")}</h1>
-        <p className="text-muted-foreground mt-1 text-sm">{t("onboarding.description")}</p>
-        <form ref={form} onSubmit={submit} noValidate className="mt-6 flex flex-col gap-4">
-          <Field label={t("onboarding.householdName")} error={fieldMessage(t, errors.name?.message)}>
-            <input className={controlClass} autoComplete="off" {...register("name")} />
-          </Field>
-          <Field label={t("onboarding.myName")} error={fieldMessage(t, errors.myName?.message)}>
-            <input className={controlClass} autoComplete="name" {...register("myName")} />
-          </Field>
-          <Field
-            label={t("onboarding.baseCurrency")}
-            error={fieldMessage(t, errors.baseCurrency?.message)}
-          >
-            <select className={controlClass} {...register("baseCurrency")}>
-              {CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {t(`currency.${c}`)}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <FormError code={errors.root?.server?.type?.toString()} />
-          <LockedButton type="submit" className="w-full" locked={isSubmitting} aria-busy={isSubmitting || undefined}>
-            {t("onboarding.submit")}
-          </LockedButton>
-        </form>
-      </div>
-    </main>
+    <BrandCard title={t("onboarding.title")} corner={<LanguageToggle className="fixed top-4 right-4" />}>
+      <p className="text-muted-foreground mt-1 text-sm">{t("onboarding.description")}</p>
+      <form ref={form} onSubmit={submit} noValidate className="mt-6 flex flex-col gap-4">
+        <Field label={t("onboarding.householdName")} error={fieldMessage(t, errors.name?.message)}>
+          <input className={controlClass} autoComplete="off" {...register("name")} />
+        </Field>
+        <Field label={t("onboarding.myName")} error={fieldMessage(t, errors.myName?.message)}>
+          <input className={controlClass} autoComplete="name" {...register("myName")} />
+        </Field>
+        <Field
+          label={t("onboarding.baseCurrency")}
+          error={fieldMessage(t, errors.baseCurrency?.message)}
+        >
+          <select className={controlClass} {...register("baseCurrency")}>
+            {CURRENCIES.map((c) => (
+              <option key={c} value={c}>
+                {t(`currency.${c}`)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <FormError code={errors.root?.server?.type?.toString()} />
+        <LockedButton type="submit" className="w-full" locked={isSubmitting} aria-busy={isSubmitting || undefined}>
+          {t("onboarding.submit")}
+        </LockedButton>
+      </form>
+    </BrandCard>
   );
 }

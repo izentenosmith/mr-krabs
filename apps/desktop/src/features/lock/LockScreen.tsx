@@ -5,6 +5,7 @@ import type { LockStatusDto } from "@mr-krabs/api-client";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { LockedButton } from "@/components/LockedButton";
+import { BrandCard } from "@/features/shell/BrandCard";
 import { StartError } from "@/features/shell/StartError";
 import { coverPage } from "@/lib/cover";
 
@@ -38,26 +39,20 @@ function LockCard({ status: { state, problem }, onUnlock }: LockScreenProps) {
   const news = isBusy ? (state === "opening" ? "opening" : "asking") : problem === "cancelled" ? "cancelled" : undefined;
   const failure = !isBusy && problem && problem !== "cancelled" && problem !== "openFailed" ? problem : undefined;
   return (
-    <main className="bg-background flex min-h-screen items-center justify-center p-8">
-      <div className="bg-card text-card-foreground w-full max-w-md rounded-lg border p-6">
-        <img src="/favicon.png" alt="" className="mb-4 size-10" />
-        <h1 id="lock-title" className="text-xl font-semibold">
-          {t("lock.title")}
-        </h1>
-        {/* Room for two lines, so the button stays where it is. */}
-        <div className="text-muted-foreground mt-1 min-h-10 text-sm">
-          {!news && !failure && <p id="lock-line">{t("lock.line")}</p>}
-          <div aria-live="polite">{news && <p>{t(`lock.${news}`)}</p>}</div>
-          {failure && (
-            <ErrorAlert>
-              <p>{t(`lock.${failure}`)}</p>
-            </ErrorAlert>
-          )}
-        </div>
-        <LockedButton ref={button} className="mt-6 w-full" locked={isBusy} aria-describedby="lock-title lock-line" onClick={onUnlock}>
-          {t("lock.unlock")}
-        </LockedButton>
+    <BrandCard title={t("lock.title")} titleId="lock-title">
+      {/* Room for two lines, so the button stays where it is. */}
+      <div className="text-muted-foreground mt-1 min-h-10 text-sm">
+        {!news && !failure && <p id="lock-line">{t("lock.line")}</p>}
+        <div aria-live="polite">{news && <p>{t(`lock.${news}`)}</p>}</div>
+        {failure && (
+          <ErrorAlert>
+            <p>{t(`lock.${failure}`)}</p>
+          </ErrorAlert>
+        )}
       </div>
-    </main>
+      <LockedButton ref={button} className="mt-6 w-full" locked={isBusy} aria-describedby="lock-title lock-line" onClick={onUnlock}>
+        {t("lock.unlock")}
+      </LockedButton>
+    </BrandCard>
   );
 }
