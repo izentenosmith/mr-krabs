@@ -267,8 +267,8 @@ pub(crate) fn was_paired(store: &Store) -> Result<bool, ApiError> {
     Ok(store.must_pair_again()? || others.any(|d| d.revoked_at.is_none()))
 }
 
-/// Trusts nobody until it is paired again, as part of the change `w`. Whoever has the app open calls
-/// [`App::reload_peers`] once it is saved.
+/// Trusts nobody until it is paired again, as part of the change `w`. Once that is saved, an open app
+/// needs [`App::reload_peers`].
 pub(crate) fn end_pairings(w: &Write<'_>) -> Result<(), ApiError> {
     w.revoke_other_devices(&now())?;
     w.set_must_pair_again(true)?;
