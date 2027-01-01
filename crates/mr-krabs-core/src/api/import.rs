@@ -615,7 +615,7 @@ pub struct ImportRowsQuery {
     /// Opaque: pass back a page's `nextCursor` unchanged.
     #[specta(optional)]
     pub cursor: Option<String>,
-    /// 1–500, default 100.
+    /// 1–20,000, default 100.
     #[specta(optional)]
     pub limit: Option<u32>,
 }

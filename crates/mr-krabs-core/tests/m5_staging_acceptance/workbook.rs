@@ -1326,7 +1326,15 @@ fn workbook_ac41_a_workbook_is_prepared_and_read_within_its_budget() {
         assert_eq!(seen.len(), 1);
         let one = label("Gasto inventado 1", "expense", "expense", Some(pharmacy()));
         let one = json!({ "input": { "batchId": id, "labels": [one] } });
+        // With every row on screen, the label's change waits for them (X-1502).
+        let whole = json!({ "query": { "batchId": id, "filter": "all", "limit": 20_000 } });
+        let start = std::time::Instant::now();
         time("import_workbook_update", one, most);
+        let read = time("import_rows", whole, 1_000);
+        let took = start.elapsed().as_millis();
+        println!("changed and read, {rows} rows: {took} ms");
+        assert!(took < 1_000, "changed and read, {rows} rows: {took} ms");
+        assert_eq!(array(&read["items"]).len(), rows);
         // Every row again, away from what is recorded and back to it.
         let accounts = [
             env.accounts["savings"].clone(),

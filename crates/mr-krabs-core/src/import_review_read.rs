@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mrk_domain::import_match::may_be_card_payment;
-use mrk_import::statement::PdfLayout;
+use mrk_import::statement::{MAX_ROWS, PdfLayout};
 use mrk_money::Money;
 use mrk_store::{
     AccountRow, EntryRow, ImportBatchRow, ImportCandidateRow, ImportRowRow, InstallmentPlanRow,
@@ -35,7 +35,8 @@ use crate::support::{Fields, check_id, currency_code, from_wire, wire};
 use crate::{ApiError, App, ErrorCode, transactions};
 
 const LIMIT_DEFAULT: u32 = 100;
-const LIMIT_MAX: u32 = 500;
+/// Every row a file can have: after an edit, the rows on screen are read again in one answer.
+const LIMIT_MAX: u32 = MAX_ROWS;
 
 /// A row as the user sees it, which is also what Commit writes.
 pub(crate) struct Shown<'a> {

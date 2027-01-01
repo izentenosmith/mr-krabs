@@ -2193,6 +2193,24 @@ fn c16_a_cancel_at_the_end_of_reading_is_seen_before_anything_else() {
     assert_eq!(heard, [json!(["reading", 0]), json!(["reading", 100])]);
 }
 
+/// X-1502: an edit reads again, at once, all the rows that scrolling had read.
+#[test]
+fn every_row_of_a_review_fits_in_one_answer() {
+    let mut env = Env::new("one-answer");
+    let file = sized::csv_of_movements(7, 700);
+    let batch = env.stage("700.csv", "checking", &file.bytes, month_mapping(CHECKING));
+    let ask = |limit: u32| json!({ "query": { "batchId": batch["id"], "filter": "all", "limit": limit } });
+    let whole = env.ok("import_rows", ask(20_000));
+    assert_eq!(array(&whole["items"]).len(), 700);
+    assert_eq!(whole["nextCursor"], Value::Null);
+    assert_eq!(array(&whole["items"]), env.rows_by(&batch, "all", 500));
+    for limit in [0, 20_001] {
+        let error = env.refused("import_rows", ask(limit));
+        assert_eq!(error.code, ErrorCode::Validation, "{limit}");
+        assert_eq!(field_of(&error), ["limit"], "{limit}");
+    }
+}
+
 /// F31
 #[test]
 fn c18_a_long_category_name_or_failed_cell_is_cut_too() {
@@ -2261,13 +2279,18 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
         let query = json!({ "batchId": batch["id"], "filter": "all", "limit": 1 });
         let one = time("import_rows", json!({ "query": query }), 1_000);
         let one = json!({ "type": "ids", "ids": [one["items"][0]["id"]] });
-        time(
-            "import_rows_update",
-            edit(&one, json!({ "memo": "x" })),
-            1_000,
-        );
         let skip = json!({ "choice": { "type": "skip" } });
-        time("import_rows_update", edit(&every, skip), 1_000);
+        // What the user waits for with every row on screen: the edit, and its rows again (X-1502).
+        let whole = json!({ "batchId": batch["id"], "filter": "all", "limit": 20_000 });
+        for (which, patch) in [(&one, json!({ "memo": "x" })), (&every, skip)] {
+            let start = Instant::now();
+            time("import_rows_update", edit(which, patch), 1_000);
+            let read = time("import_rows", json!({ "query": whole }), 1_000);
+            let took = start.elapsed().as_millis();
+            println!("edited and read, {rows} rows: {took} ms");
+            assert!(took < 1_000, "edited and read, {rows} rows: {took} ms");
+            assert_eq!(array(&read["items"]).len(), rows);
+        }
         let category = json!({ "choice": { "type": "create" }, "categoryId": food });
         time("import_rows_update", edit(&every, category), 1_000);
         time(
