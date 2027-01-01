@@ -718,7 +718,9 @@ export type ErrorCode = "VALIDATION" | "NOT_FOUND" | "UNKNOWN_COMMAND" |
  */
 "IMPORT_PARSE" | 
 /**  The user stopped the import: nothing was written. */
-"IMPORT_CANCELLED";
+"IMPORT_CANCELLED" | 
+/**  The app is locked: nothing ran. Only `lock_status` and `lock_unlock` answer (REQ-909). */
+"APP_LOCKED";
 
 export type ExactAmountDto = {
 	amount: MoneyDto,
@@ -1717,6 +1719,23 @@ export type LaterMergeDto = {
 export type LegStatus = "pending" | "cleared" | "reconciled";
 
 export type Locale = "es-CL" | "en";
+
+/**  What the last try to unlock ended in. */
+export type LockProblem = "cancelled" | "notAnswering" | "tooNew" | "cannotOpen" | 
+/**  Approved, but the database didn't open. */
+"openFailed";
+
+export type LockState = "unlocked" | "locked" | 
+/**  macOS's dialog is waiting for the person. */
+"asking" | 
+/**  Approved: the database is being opened. */
+"opening";
+
+/**  `lock_status`: states only, never a name, a path or an amount. */
+export type LockStatusDto = {
+	state: LockState,
+	problem: LockProblem | null,
+};
 
 /**
  *  A member's colour: a design-system token (`--member-a`, `--member-b`), never a hex value
