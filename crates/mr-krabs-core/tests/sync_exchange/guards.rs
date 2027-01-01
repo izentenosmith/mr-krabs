@@ -3400,3 +3400,85 @@ fn what_is_not_sent_yet_an_expense_moved_while_its_account_was_private() {
     assert_eq!(balance(&a, &open), "0");
     assert_eq!(balance(&b, &open), "-20000");
 }
+
+/// After a restore the earlier id is another one in the bytes, and what it changed in private is still
+/// Ana's alone. Beto sends three made-up uses of a stamp of it: on her private account, on an entry of
+/// his, and on a card's link. He hears the same, and is sent the same afterwards, whether it is the
+/// stamp of a change she made where he can't see or one of no change.
+#[test]
+fn a_stamp_of_an_earlier_id_doesnt_tell_when_something_private_changed() {
+    for is_held in [false, true] {
+        let (mut a, mut b) = home(&format!("earlier-{is_held}"));
+        let dollars = joint_card(&a, "Dólares", json!({ "currency": "USD" }));
+        let card = joint_card(&a, "Tarjeta", json!({}));
+        let usd = json!({ "kind": "credit_card", "currency": "USD" });
+        let linked = account_of(&a, &a.me(), "SECRETA", "private", usd);
+        let secret = a.account("SECRETA dos", "private");
+        let theirs = b.account("De Beto", "shared_full");
+        exchange(&a, &b);
+        a.set_now(a.now() + 5_000);
+        change(&a, &secret, json!({ "name": "SECRETA tres" })).unwrap();
+        a.tick();
+        set_link(&a, &card, Some(&linked));
+        let renamed = hlc_of(&a, &secret, "name");
+        let hidden = hlc_of(&a, &card, "linked_account_id");
+        if is_held {
+            a.tick();
+            a.category("De Ana");
+            exchange(&a, &b);
+        }
+        let earlier = a.device.clone();
+        let file = a.backup();
+        restore(&mut a, &file);
+        pair_anew(&a, &b);
+
+        b.set_now(a.now() + 1_000);
+        change(&b, &theirs, json!({ "name": "De Beto dos" })).unwrap();
+        let entry = b.spend(&theirs, &food(), "1000", "pan");
+        change(&b, &card, json!({ "name": "Visa" })).unwrap();
+        b.tick();
+        b.category("De Beto");
+        let (good, _) = next(&b, &a);
+        let restamp = |row: &mut Value, guess: u64| {
+            for field in row["fields"].as_object_mut().unwrap().values_mut() {
+                *field = json!([field[0], guess, earlier]);
+            }
+        };
+        let ask = |use_of: &str, guess: u64| {
+            let hers = a.twin(&format!("earlier-{is_held}-{use_of}-{guess}"));
+            let mut batch = good.clone();
+            match use_of {
+                "account" => {
+                    let account = row(&mut batch, &theirs);
+                    account["id"] = json!(secret);
+                    restamp(account, guess);
+                }
+                "entry" => {
+                    // It claims nothing, so it can't say that it brings something new.
+                    batch["to"] = json!({});
+                    let groups = batch["groups"].as_array_mut().unwrap().iter_mut();
+                    let mut groups = groups.filter(|g| g["rows"][0]["id"] == entry);
+                    for row in groups.next().unwrap()["rows"].as_array_mut().unwrap() {
+                        restamp(row, guess);
+                    }
+                }
+                _ => {
+                    let link = json!([dollars, guess, earlier]);
+                    row(&mut batch, &card)["fields"]["linked_account_id"] = link;
+                }
+            }
+            let heard = heard(&hers, &b, &batch);
+            assert!(heard.is_ok(), "{is_held} {use_of}: {heard:?}");
+            let sent = hers.batch_for(&b, &b.hello_for(&hers)).map(|b| b.bytes);
+            let sent = sent.map(|bytes| String::from_utf8(bytes).unwrap());
+            (heard, sent.map(|s| s.replace(&guess.to_string(), "?")))
+        };
+        for (use_of, real) in [("account", renamed), ("entry", renamed), ("link", hidden)] {
+            assert_eq!(
+                ask(use_of, real),
+                ask(use_of, real + 1),
+                "{is_held} {use_of}"
+            );
+        }
+    }
+}

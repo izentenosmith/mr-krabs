@@ -288,6 +288,12 @@ impl Write<'_> {
         )?;
         Ok(())
     }
+
+    pub fn remove_local_setting(&self, key: &str) -> Result<()> {
+        let sql = "DELETE FROM local_setting WHERE key = ?1";
+        self.tx().execute(sql, [key])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

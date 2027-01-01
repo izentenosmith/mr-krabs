@@ -6,8 +6,8 @@
 //! passphrase recipient) of a SQLite snapshot. The header lets a too-new file be refused before
 //! any scrypt work; the decrypted database's `user_version` is authoritative.
 //!
-//! Restore is the only way the live database is replaced (X-901: M7 adds its paired-device rule
-//! here). A restored Mac trusts no other until it is paired again (REQ-813). Everything that can
+//! Only a restore and a join (`joining.rs`, by the same steps) replace the live database. A restored
+//! Mac trusts no other until it is paired again (REQ-813). Everything that can
 //! fail runs on a temp copy first, so a refusal leaves the live file byte-identical.
 //!
 //! Never logged or returned in an error: the passphrase, any path, any row content.
@@ -20,7 +20,7 @@ use std::time::Instant;
 use age::secrecy::SecretString;
 use mrk_domain::backup_reminder_due;
 use mrk_domain::recurring::Date;
-use mrk_store::Store;
+use mrk_store::{Store, StoreError};
 use serde::{Deserialize, Serialize};
 
 use crate::FieldReason;
@@ -110,24 +110,29 @@ fn io_internal(e: io::Error) -> ApiError {
 
 /// A consistent copy of `store` at `dest` (VACUUM INTO). SQLite's error text names the target
 /// file, so it does not leave here (no path in an error).
-fn snapshot_into(store: &Store, dest: &Path) -> Result<(), ApiError> {
+pub(crate) fn snapshot_into(store: &Store, dest: &Path) -> Result<(), ApiError> {
     store
         .snapshot_to(dest)
         .map_err(|_| ApiError::internal("the database copy failed"))
 }
 
+/// Opens a copy that will take the place of the live database, to change it first.
+pub(crate) fn open_copy(path: &Path) -> Result<Store, StoreError> {
+    Store::open(path)
+}
+
 /// Removes the file (and its SQLite side files) when dropped, unless kept.
-struct TempFile(Option<PathBuf>);
+pub(crate) struct TempFile(Option<PathBuf>);
 
 impl TempFile {
-    fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         Self(Some(path))
     }
-    fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         self.0.as_deref().expect("temp file already kept")
     }
     /// The file is now someone else's: it is not removed.
-    fn keep(mut self) -> PathBuf {
+    pub fn keep(mut self) -> PathBuf {
         self.0.take().expect("temp file already kept")
     }
 }
@@ -241,7 +246,8 @@ impl App {
     pub fn backup_restore(&mut self, input: BackupRestoreInput) -> Result<RestoreDto, ApiError> {
         command("backup_restore", || {
             let started = Instant::now();
-            let out = self.restore(input);
+            let id = uuid::Uuid::now_v7().to_string();
+            let out = self.restore(input, &id);
             self.reload_peers();
             match &out {
                 Ok(dto) => tracing::info!(
@@ -256,17 +262,11 @@ impl App {
         })
     }
 
-    fn restore(&mut self, input: BackupRestoreInput) -> Result<RestoreDto, ApiError> {
+    /// `id`: the device id this Mac will have.
+    fn restore(&mut self, input: BackupRestoreInput, id: &str) -> Result<RestoreDto, ApiError> {
         let BackupRestoreInput { path, passphrase } = input;
         let passphrase = Passphrase::for_restore(passphrase);
-        let live = self
-            .store
-            .path()
-            .map(Path::to_path_buf)
-            .ok_or_else(|| ApiError::validation("restore needs a file-backed database"))?;
-        let data_dir = self
-            .data_dir()
-            .ok_or_else(|| ApiError::internal("the database file has no folder"))?;
+        let (live, data_dir) = self.live_file()?;
 
         // 1. Header, then decrypt into a temp file beside the live one.
         let file = File::open(&path).map_err(|_| {
@@ -283,7 +283,7 @@ impl App {
         decrypt_into(reader, candidate.path(), &passphrase)?;
 
         // 2. Check and migrate the copy; the live database is not touched.
-        let backup_schema_version = check_and_migrate(candidate.path(), &header, &self.store)?;
+        let backup_schema_version = check_and_migrate(candidate.path(), &header, &self.store, id)?;
 
         // 3. Swap: pre-restore copy, close, atomic rename, reopen.
         let pre_restore = self.pre_restore_copy(&data_dir)?;
@@ -297,6 +297,16 @@ impl App {
         })
     }
 
+    /// The live database file and its folder.
+    pub(crate) fn live_file(&self) -> Result<(PathBuf, PathBuf), ApiError> {
+        let live = self.store.path().map(Path::to_path_buf);
+        let live = live.ok_or_else(|| ApiError::validation("this needs a file-backed database"))?;
+        let data_dir = self
+            .data_dir()
+            .ok_or_else(|| ApiError::internal("the database file has no folder"))?;
+        Ok((live, data_dir))
+    }
+
     fn data_dir(&self) -> Option<PathBuf> {
         self.store
             .path()
@@ -305,7 +315,7 @@ impl App {
     }
 
     /// A consistent copy of the live database as `mrkrabs.pre-restore-<UTC ms>.sqlite`.
-    fn pre_restore_copy(&self, data_dir: &Path) -> Result<String, ApiError> {
+    pub(crate) fn pre_restore_copy(&self, data_dir: &Path) -> Result<String, ApiError> {
         loop {
             let now = jiff::Timestamp::now();
             let name = format!(
@@ -324,13 +334,19 @@ impl App {
 
     /// Closes the live store, renames `candidate` over `live` and reopens. Should the reopen
     /// fail, the pre-restore copy is put back and reopened.
-    fn swap_in(
+    ///
+    /// Both files are on the disk before the live one is replaced: a power cut leaves one of them.
+    pub(crate) fn swap_in(
         &mut self,
         live: &Path,
         candidate: &Path,
         pre_restore: &Path,
     ) -> Result<(), ApiError> {
         let candidate = TempFile::new(candidate.to_path_buf());
+        for file in [candidate.path(), pre_restore] {
+            let file = File::open(file).map_err(io_internal)?;
+            file.sync_all().map_err(io_internal)?;
+        }
         let old = self.replace_store(Store::open_in_memory()?);
         let renamed = old
             .close()
@@ -523,7 +539,14 @@ fn decrypt_into(reader: impl Read, dest: &Path, passphrase: &Passphrase) -> Resu
 
 /// Checks the decrypted copy and migrates it to the latest schema; returns its schema version
 /// as it was in the backup.
-fn check_and_migrate(candidate: &Path, header: &Header, live: &Store) -> Result<u32, ApiError> {
+///
+/// Then it makes the copy this Mac's again, with the device id `id`.
+fn check_and_migrate(
+    candidate: &Path,
+    header: &Header,
+    live: &Store,
+    id: &str,
+) -> Result<u32, ApiError> {
     let mut magic = [0u8; SQLITE_MAGIC.len()];
     let is_sqlite = File::open(candidate)
         .and_then(|mut f| f.read_exact(&mut magic))
@@ -533,7 +556,7 @@ fn check_and_migrate(candidate: &Path, header: &Header, live: &Store) -> Result<
         return Err(invalid("the backup does not hold a database"));
     }
     let mut store =
-        Store::open(candidate).map_err(|_| invalid("the backup database cannot be opened"))?;
+        open_copy(candidate).map_err(|_| invalid("the backup database cannot be opened"))?;
     let version = store
         .schema_version()
         .map_err(|_| invalid("the backup database cannot be read"))?;
@@ -576,9 +599,13 @@ fn check_and_migrate(candidate: &Path, header: &Header, live: &Store) -> Result<
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;
     store.stamp_after(live)?;
     end_pairing_in_copy(&store, live)?;
-    store.write(|w| w.keep_final_marks(live))?;
+    store.write(|w| {
+        w.keep_final_marks(live)?;
+        // It may have been made while this Mac was joining.
+        w.set_joined_from(None)
+    })?;
     // The other Mac may hold changes that this copy lacks: under a new id they come back.
-    give_new_id(&mut store, &uuid::Uuid::now_v7().to_string())?;
+    give_new_id(&mut store, id)?;
     store
         .close()
         .map_err(|_| invalid("the backup database cannot be closed"))?;
@@ -620,6 +647,62 @@ mod tests {
             "path leaked: {}",
             e.message
         );
+    }
+
+    /// Slice 11 of M7, N-739: on the copy, the pairing ends before the new id is given. That id is
+    /// taken here by the other Mac, so giving it fails in between.
+    #[test]
+    fn a_restore_that_stops_before_the_new_id_leaves_the_live_database_as_it_was() {
+        const TAKEN: &str = "0190d000-0000-7000-8000-0000000000d1";
+        let dir = std::env::temp_dir().join(format!("mrk-restore-stops-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let live = dir.join("mrkrabs.sqlite");
+        let mut app = App::open(&live).unwrap();
+        app.store
+            .write(|w| {
+                w.put_other_device(&mrk_store::DeviceRow {
+                    id: TAKEN.into(),
+                    name: "otro Mac".into(),
+                    public_key: None,
+                    member_id: None,
+                    paired_at: Some("2027-01-15T12:00:00Z".into()),
+                    revoked_at: None,
+                })
+            })
+            .unwrap();
+        app.reload_peers();
+        let folder = dir.join("respaldos");
+        fs::create_dir_all(&folder).unwrap();
+        let passphrase = "correct horse battery".to_owned();
+        let input = BackupCreateInput {
+            folder: folder.display().to_string(),
+            passphrase: passphrase.clone(),
+        };
+        let made = app.backup_create(input).unwrap();
+        app.store.empty_log().unwrap();
+        let (before, device) = (fs::read(&live).unwrap(), app.peers().known().device);
+
+        let input = BackupRestoreInput {
+            path: folder.join(made.file_name).display().to_string(),
+            passphrase,
+        };
+        assert!(app.restore(input, TAKEN).is_err());
+        assert!(fs::read(&live).unwrap() == before, "the live file changed");
+        // The app is still open on it, and still trusts the other Mac.
+        app.reload_peers();
+        let known = app.peers().known();
+        assert_eq!(known.device, device);
+        assert!(known.peer.is_some() && !known.must_pair_again);
+        app.store.write(|w| w.set_local_setting("k", "1")).unwrap();
+        for file in fs::read_dir(&dir).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            assert!(
+                !name.ends_with(".tmp") && !name.starts_with(PRE_RESTORE_PREFIX),
+                "{name}"
+            );
+        }
+        drop(app);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// An age stream of `plain`, written with scrypt cost 2^`cost`.

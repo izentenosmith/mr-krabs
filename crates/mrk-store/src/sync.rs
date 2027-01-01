@@ -225,6 +225,11 @@ impl Store {
         Ok(())
     }
 
+    /// The first sync with `peer` was over, in this pairing or an earlier one.
+    pub fn is_join_final(&self, peer: &str) -> Result<bool> {
+        Ok(self.local_setting(&format!("{JOINED}{peer}"))?.is_some())
+    }
+
     /// A Mac of this member is paired, or its join was final: then they decide about their own
     /// accounts for good, also once that Mac is gone (DEC-747).
     pub fn has_joined(&self, member: &str) -> Result<bool> {
@@ -254,8 +259,8 @@ impl Store {
     }
 
     /// Another Mac, which holds `held` and to which `came` from this one, names a change of this Mac
-    /// later than any it sent: the database was put back. It is told only from what the other one knows already, so no answer says when
-    /// something private changed (DEC-772).
+    /// later than any it sent: the database was put back. It is told only from what the other one
+    /// knows already, so no answer says when something private changed (DEC-772).
     pub fn has_lost_changes(&self, held: &Position, came: Option<Hlc>) -> Result<bool> {
         let me = self.local_device_id().ok_or(StoreError::NoLocalDevice)?;
         Ok(held.get(me).max(came) > self.last_sent(me)?)
@@ -278,12 +283,18 @@ impl Store {
 
     /// The ids that either member's Mac had before.
     fn retired_ids(&self, mine: Viewer<'_>, theirs: Viewer<'_>) -> Result<HashSet<String>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT id FROM device WHERE is_local = 0 AND revoked_at IS NOT NULL \
              AND member_id IN (?1, ?2)",
         )?;
         let ids = stmt.query_map([mine, theirs], |r| r.get(0))?;
         Ok(ids.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The ids this Mac had before. What they changed is its own, private things too: a stamp of one
+    /// is judged by the position, which the other Mac is told, and never by the log.
+    fn earlier_ids(&self) -> Result<HashSet<String>> {
+        self.retired_ids(self.local_member_id()?.as_deref(), None)
     }
 
     /// The next batch for `peer`, which holds `from`. One that `is_joining` has no household yet and
@@ -1184,6 +1195,11 @@ impl Write<'_> {
         Ok(())
     }
 
+    /// Undoes [`Write::note_came`].
+    pub(crate) fn forget_came(&self, peer: &str) -> Result<()> {
+        self.remove_local_setting(&format!("{CAME}{peer}"))
+    }
+
     /// Brings the final marks of `old`, which this database takes the place of: the other Mac's
     /// member decides about their own accounts for good (DEC-747). None if it can't be read.
     pub fn keep_final_marks(&self, old: &Store) -> Result<()> {
@@ -1283,7 +1299,7 @@ impl Write<'_> {
                 let told = mine.as_ref().zip(shown.as_ref());
                 let told = told.map(|(mine, shown)| only_told(mine, shown, theirs, me));
                 let mut won = winners(told.as_ref(), theirs, me, self.store().now_ms())?;
-                if mine.is_some() && has_had_link(conn, theirs)? {
+                if mine.is_some() && self.has_had_link(theirs)? {
                     won.retain(|f| *f != "linked_account_id");
                 }
                 let is_moved = mine
@@ -1461,25 +1477,47 @@ impl Write<'_> {
     /// never from the stamps here: about a row this Mac keeps to itself, the answer to one stamp
     /// after another would say when it changed.
     fn is_old_news(&self, rows: &[Row], me: &str) -> Result<bool> {
+        let earlier = self.store().earlier_ids()?;
         let stamps = rows.iter().flat_map(Row::stamps);
-        self.are_known(stamps.filter(|s| s.device != me))
+        self.are_known(stamps.filter(|s| s.device != me && !earlier.contains(&s.device)))
     }
 
     /// This Mac has had all of these changes: it holds them, or one came with a batch that could not
     /// claim it yet, and won. Its own it always has: the log is not asked for one, or the answer to
-    /// a made-up group would say when something private changed.
+    /// a made-up group would say when something private changed. Of an earlier id it has those it
+    /// holds: one that a restore lost comes back.
     fn are_known<'s>(&self, stamps: impl Iterator<Item = &'s Stamp>) -> Result<bool> {
         let held = self.store().held()?;
         let me = self.store().local_device_id();
+        let earlier = self.store().earlier_ids()?;
         let mut logged = self.tx().prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM change_log WHERE device_id = ?1 AND hlc = ?2)",
         )?;
         for s in stamps.filter(|s| Some(s.device.as_str()) != me && !held.holds(s)) {
-            if !logged.query_row(params![s.device, column_hlc(s.hlc)], |r| r.get(0))? {
+            if earlier.contains(&s.device)
+                || !logged.query_row(params![s.device, column_hlc(s.hlc)], |r| r.get(0))?
+            {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// This Mac took the link that an account comes with before. A row goes whole, so the other Mac
+    /// repeats it with any other change, also once it was replaced here by one they aren't told of.
+    fn has_had_link(&self, theirs: &Row) -> Result<bool> {
+        let link = theirs.fields.get("linked_account_id");
+        let Some(stamp) = link.and_then(|f| f.stamp.as_ref()) else {
+            return Ok(false);
+        };
+        if self.store().earlier_ids()?.contains(&stamp.device) {
+            return Ok(self.store().held()?.holds(stamp));
+        }
+        let changes = logged_changes(self.tx(), &theirs.table, &theirs.id, "seq")?;
+        let is_this = |(s, fields): &(Stamp, Map<String, Json>)| {
+            s == stamp && fields.contains_key("linked_account_id")
+        };
+        Ok(changes.iter().any(is_this))
     }
 
     fn write_change(&self, c: &Change<'_>) -> SyncResult<()> {
@@ -1826,20 +1864,6 @@ fn only_told(mine: &Row, shown: &Row, theirs: &Row, me: &str) -> Row {
         };
     }
     told
-}
-
-/// This Mac took the link that an account comes with before. A row goes whole, so the other Mac
-/// repeats it with any other change, also once it was replaced here by one they aren't told of.
-fn has_had_link(conn: &Connection, theirs: &Row) -> Result<bool> {
-    let link = theirs.fields.get("linked_account_id");
-    let Some(stamp) = link.and_then(|f| f.stamp.as_ref()) else {
-        return Ok(false);
-    };
-    let changes = logged_changes(conn, &theirs.table, &theirs.id, "seq")?;
-    let is_this = |(s, fields): &(Stamp, Map<String, Json>)| {
-        s == stamp && fields.contains_key("linked_account_id")
-    };
-    Ok(changes.iter().any(is_this))
 }
 
 /// An account that stops being a card with `won`, while it has a link here that the other Mac isn't
