@@ -81,7 +81,9 @@ pub struct App {
     imports: ImportControl,
     peers: Arc<peers::Peers>,
     /// Keeps other copies out ([`App::open_alone`]). After `store`, so that it is released last.
-    lock: Option<File>,
+    one_copy: Option<File>,
+    /// Refuses the commands that waited for the app while it locked (REQ-909).
+    app_lock: AppLock,
 }
 
 impl App {
@@ -105,7 +107,8 @@ impl App {
             today: None,
             imports: ImportControl::default(),
             peers: Arc::default(),
-            lock: None,
+            one_copy: None,
+            app_lock: AppLock::off(),
         };
         app.reload_peers();
         Ok(app)

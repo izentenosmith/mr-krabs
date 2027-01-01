@@ -145,6 +145,9 @@ pub const COMMANDS: &[&str] = &[
     "sync_pairing",
     "sync_pair_cancel",
     "sync_unpair",
+    // M9 (REQ-909)
+    "lock_status",
+    "lock_unlock",
 ];
 
 /// The ones that only [`crate::SyncService::dispatch`] runs: they outlive a call.
@@ -183,6 +186,7 @@ struct Query<T> {
 /// Executes a command by name with JSON arguments (`{}` when the command takes none).
 /// Arguments are deserialized before the command runs, so malformed input is `VALIDATION`.
 pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiError> {
+    app.app_lock.check(name)?; // it may have locked while the command waited for the app
     match name {
         "app_health" => to_value(app.health()?),
         "app_bootstrap" => to_value(app.bootstrap()?),
@@ -532,6 +536,10 @@ pub fn dispatch(app: &mut App, name: &str, args: Value) -> Result<Value, ApiErro
         "sync_pair_changes" => to_value(app.sync_pair_changes()?),
         name if OF_THE_SYNC_SERVICE.contains(&name) => {
             Err(ApiError::internal(format!("{name} needs the sync service")))
+        }
+        // The shell's own: they answer before there is an app.
+        "lock_status" | "lock_unlock" => {
+            Err(ApiError::internal(format!("{name} needs the app lock")))
         }
         other => while_running(&app.import_control(), other).unwrap_or_else(|| {
             Err(ApiError::new(
@@ -912,6 +920,8 @@ mod tests {
         ("sync_pair_cancel", ""),
         ("sync_unpair", ""),
     ];
+
+    const LOCK_KEYS: [(&str, &str); 2] = [("lock_status", ""), ("lock_unlock", "")];
 
     /// The M3 commands that take no arguments.
     const M3_NO_ARGS: [&str; 2] = ["participant_list", "settle_up_summary"];
@@ -1591,7 +1601,8 @@ mod tests {
         expected.extend(m9_calls().iter().map(|(n, _)| *n));
         expected.extend(M5_KEYS.iter().map(|(n, _)| *n));
         expected.extend(M8_KEYS.iter().map(|(n, _)| *n));
-        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 37 + 1 + 1 + 1 + 9);
+        expected.extend(LOCK_KEYS.iter().map(|(n, _)| *n));
+        assert_eq!(COMMANDS.len(), 47 + 8 + 3 + 37 + 1 + 1 + 1 + 9 + 2);
         let mut listed = COMMANDS.to_vec();
         listed.sort_unstable();
         expected.sort_unstable();
@@ -1882,15 +1893,12 @@ mod tests {
             .chain(m3_calls())
             .chain(m9_calls())
             .chain([("money_parse", json!({ "input": {} }))])
-            .chain(
-                M5_KEYS
-                    .into_iter()
-                    .chain(M8_KEYS)
-                    .map(|(name, key)| match key {
-                        "" => (name, json!({})),
-                        _ => (name, json!({ key: {} })),
-                    }),
-            );
+            .chain(M5_KEYS.into_iter().chain(M8_KEYS).chain(LOCK_KEYS).map(
+                |(name, key)| match key {
+                    "" => (name, json!({})),
+                    _ => (name, json!({ key: {} })),
+                },
+            ));
         for (name, args) in calls {
             let signature = source
                 .split(&format!("fn {name}("))
@@ -1900,7 +1908,7 @@ mod tests {
             let mut params: Vec<&str> = signature
                 .split(',')
                 .filter_map(|p| p.split_once(':').map(|(name, _)| name.trim()))
-                .filter(|p| !["core", "imports", "sync"].contains(p))
+                .filter(|p| !["core", "imports", "sync", "lock"].contains(p))
                 .collect();
             params.sort_unstable();
             let mut keys: Vec<&str> = args
@@ -2045,7 +2053,9 @@ mod tests {
             .register::<AccountChangeDto>()
             .register::<JoinCodeInput>()
             .register::<PairingDto>()
-            .register::<SyncStatusDto>();
+            .register::<SyncStatusDto>()
+            // M9 (REQ-909)
+            .register::<crate::LockStatusDto>();
         let generated = specta_typescript::Typescript::default()
             .header(
                 "// Generated from crates/mr-krabs-core/src/api.rs by the `bindings_are_fresh` test.\n\

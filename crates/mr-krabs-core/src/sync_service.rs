@@ -213,7 +213,10 @@ impl SyncService {
     /// This Mac shows a code. Ends the window before.
     pub fn pair_start(&self) -> Result<PairingDto, ApiError> {
         command("sync_pair_start", || {
-            self.0.with_app(|app| app.check_has_partner())?;
+            self.0.with_app(|app| {
+                app.app_lock.check("sync_pair_start")?; // it may have locked while this waited
+                app.check_has_partner()
+            })?;
             self.0.open_window(Role::ShowsCode)
         })
     }

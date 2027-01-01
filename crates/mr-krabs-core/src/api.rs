@@ -50,6 +50,8 @@ pub enum ErrorCode {
     ImportParse,
     /// The user stopped the import: nothing was written.
     ImportCancelled,
+    /// The app is locked: nothing ran. Only `lock_status` and `lock_unlock` answer (REQ-909).
+    AppLocked,
 }
 
 impl ErrorCode {
@@ -68,6 +70,7 @@ impl ErrorCode {
         ErrorCode::BackupInvalid,
         ErrorCode::ImportParse,
         ErrorCode::ImportCancelled,
+        ErrorCode::AppLocked,
     ];
 }
 

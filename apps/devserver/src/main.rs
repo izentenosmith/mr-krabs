@@ -5,9 +5,11 @@
 //! it through `@mr-krabs/api-client`'s HTTP transport when it is not running inside Tauri.
 //! It is never shipped to users.
 
+mod fake_lock;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
@@ -16,11 +18,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mr_krabs_core::{
-    ApiError, App, ErrorCode, ImportControl, KeyStore, KeyStoreError, Machine, StoredKey,
-    SyncNetwork, SyncService, commands,
+    ApiError, App, AppLock, ErrorCode, ImportControl, KeySource, KeyStore, KeyStoreError,
+    LockStatusDto, MacState, Machine, OpenAloneError, StoredKey, SyncNetwork, SyncService,
+    commands,
 };
 use serde_json::Value;
 use tower_http::trace::TraceLayer;
+
+use fake_lock::FakeLock;
 
 type Shared = Arc<Mutex<App>>;
 
@@ -28,12 +33,91 @@ type Shared = Arc<Mutex<App>>;
 /// only.
 const SYNC_PORT: u16 = 7_879;
 
-/// The app's service, which runs every command, and its imports' progress and cancel, which answer
-/// without waiting for the app.
+/// The app lock, which answers before there is an app, and what is open behind it.
 #[derive(Clone)]
 struct Shell {
+    lock: AppLock,
+    open: Arc<OnceLock<Open>>,
+    computer_name: String,
+    sync_port: u16,
+}
+
+/// The app's service, which runs every command, and its imports' progress and cancel, which answer
+/// without waiting for the app.
+struct Open {
+    #[cfg(test)]
+    app: Shared,
     sync: Arc<SyncService>,
     imports: ImportControl,
+}
+
+impl Shell {
+    fn new(lock: AppLock, computer_name: String, sync_port: u16) -> Self {
+        Self {
+            lock,
+            open: Arc::default(),
+            computer_name,
+            sync_port,
+        }
+    }
+
+    /// On a database file. If the lock applies, the app opens with the first approval.
+    fn start(
+        db_path: &std::path::Path,
+        keys: Arc<dyn KeySource>,
+        mac: Arc<dyn MacState>,
+        computer_name: String,
+        sync_port: u16,
+    ) -> Result<Self, OpenAloneError> {
+        let (lock, app) = AppLock::start(db_path, keys, mac)?;
+        let shell = Self::new(lock, computer_name, sync_port);
+        if let Some(app) = app {
+            shell.serve(Arc::new(Mutex::new(app)));
+        }
+        Ok(shell)
+    }
+
+    fn serve(&self, app: Shared) {
+        let imports = app
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .import_control();
+        let sync = sync_service(app.clone(), self.computer_name.clone(), self.sync_port);
+        let _ = self.open.set(Open {
+            #[cfg(test)]
+            app,
+            sync,
+            imports,
+        });
+    }
+
+    /// What doesn't wait for the app or for a person; `None` for the rest.
+    fn answer_now(&self, command: &str) -> Option<Result<Value, ApiError>> {
+        if let Err(locked) = self.lock.check(command) {
+            return Some(Err(locked));
+        }
+        match command {
+            "lock_status" => Some(to_json(self.lock.status())),
+            _ => commands::while_running(&self.open.get()?.imports, command),
+        }
+    }
+
+    fn answer(&self, command: &str, args: Value) -> Result<Value, ApiError> {
+        if command == "lock_unlock" {
+            let status = self
+                .lock
+                .unlock(|app| self.serve(Arc::new(Mutex::new(app))));
+            return to_json(status);
+        }
+        match self.open.get() {
+            Some(open) => open.sync.dispatch(command, args),
+            None => Err(ApiError::internal("no database is open")),
+        }
+    }
+}
+
+fn to_json(status: LockStatusDto) -> Result<Value, ApiError> {
+    serde_json::to_value(status).map_err(ApiError::internal)
 }
 
 /// The key of a devserver, gone when it stops: it must be paired again then.
@@ -68,48 +152,53 @@ fn sync_service(app: Shared, computer_name: String, port: u16) -> Arc<SyncServic
     Arc::new(SyncService::new(app, machine, SyncNetwork::loopback(port)))
 }
 
-/// The shell on a database file, with the app lock's fakes. `app` is empty until it opens.
+/// The shell on a database file, with the app lock's fakes.
 #[cfg(test)]
 pub struct Started {
     pub router: Router,
-    pub app: Arc<std::sync::OnceLock<Shared>>,
+    pub app: OpenedApp,
 }
 
-/// Declared for the lock's acceptance tests and not built yet: nothing locks.
+/// Empty until the app opens.
+#[cfg(test)]
+pub struct OpenedApp(Shell);
+
+#[cfg(test)]
+impl OpenedApp {
+    pub fn get(&self) -> Option<&Shared> {
+        self.0.open.get().map(|open| &open.app)
+    }
+}
+
 #[cfg(test)]
 pub fn start_on(
     db_path: &std::path::Path,
-    keys: Arc<dyn mr_krabs_core::KeySource>,
-    mac: Arc<dyn mr_krabs_core::MacState>,
+    keys: Arc<dyn KeySource>,
+    mac: Arc<dyn MacState>,
     sync_port: u16,
-) -> Result<Started, mr_krabs_core::OpenAloneError> {
-    let (_lock, app) = mr_krabs_core::AppLock::start(db_path, keys, mac)?;
-    let app = Arc::new(Mutex::new(app.expect("nothing locks yet")));
-    let sync = sync_service(app.clone(), "Mac de prueba".into(), sync_port);
+) -> Result<Started, OpenAloneError> {
+    let shell = Shell::start(db_path, keys, mac, "Mac de prueba".into(), sync_port)?;
     Ok(Started {
-        router: router_with(&app, sync),
-        app: Arc::new(app.into()),
+        router: router_with(shell.clone()),
+        app: OpenedApp(shell),
     })
 }
 
 #[cfg(test)]
 pub fn router(app: Shared) -> Router {
-    let sync = sync_service(app.clone(), "Mac de prueba".into(), SYNC_PORT);
-    router_with(&app, sync)
+    let shell = Shell::new(AppLock::off(), "Mac de prueba".into(), SYNC_PORT);
+    shell.serve(app);
+    router_with(shell)
 }
 
-fn router_with(app: &Shared, sync: Arc<SyncService>) -> Router {
-    let imports = app
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .import_control();
+fn router_with(shell: Shell) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/commands", get(list_commands))
         .route("/api/invoke/{command}", post(invoke))
         .layer(middleware::from_fn(local_host_only))
         .layer(TraceLayer::new_for_http())
-        .with_state(Shell { sync, imports })
+        .with_state(shell)
 }
 
 /// Serves only requests addressed to this machine or to compose's `back` (the Vite proxy's
@@ -185,10 +274,10 @@ async fn invoke(
 }
 
 async fn run(shell: Shell, command: String, args: Value) -> Response {
-    let result = match commands::while_running(&shell.imports, &command) {
+    let result = match shell.answer_now(&command) {
         Some(result) => result,
         // Waiting for the app must not hold a worker: progress and cancel need one.
-        None => tokio::task::spawn_blocking(move || shell.sync.dispatch(&command, args))
+        None => tokio::task::spawn_blocking(move || shell.answer(&command, args))
             .await
             .unwrap_or_else(|_| Err(ApiError::internal("the command panicked"))),
     };
@@ -210,6 +299,7 @@ fn status_for(code: ErrorCode) -> StatusCode {
         ErrorCode::NotFound | ErrorCode::UnknownCommand => StatusCode::NOT_FOUND,
         ErrorCode::Conflict | ErrorCode::ImportCancelled => StatusCode::CONFLICT,
         ErrorCode::NotImplemented => StatusCode::NOT_IMPLEMENTED,
+        ErrorCode::AppLocked => StatusCode::LOCKED,
         ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -236,20 +326,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(_) => SYNC_PORT,
     };
 
+    let fake = Arc::new(FakeLock::from_env()?);
     // As text: `main` prints its error's `Debug`.
-    let app = App::open_alone(&db_path).map_err(|e| e.to_string())?;
-    let app = Arc::new(Mutex::new(app));
-    let sync = sync_service(app.clone(), computer_name, sync_port);
+    let shell = Shell::start(&db_path, fake.clone(), fake, computer_name, sync_port)
+        .map_err(|e| e.to_string())?;
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     // The port it got: with port 0 the system picks a free one.
     let bind = listener.local_addr()?;
     tracing::info!(db = %db_path.display(), %bind, "mr krabs devserver ready");
 
-    axum::serve(listener, router_with(&app, sync.clone()))
+    axum::serve(listener, router_with(shell.clone()))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
-    sync.close();
+    if let Some(open) = shell.open.get() {
+        open.sync.close();
+    }
     Ok(())
 }
 

@@ -39,8 +39,9 @@ use mr_krabs_core::api::{
 };
 use mr_krabs_core::api::{TxEditDetailsInput, TxExportCsvDto, TxExportCsvInput};
 use mr_krabs_core::{
-    ApiError, App, HealthDto, ImportControl, KeyStore, KeyStoreError, Machine, MoneyDto,
-    MoneyInput, OpenAloneError, StoredKey, SyncNetwork, SyncService, already_open_message,
+    ApiError, App, AppLock, HealthDto, ImportControl, KeyStore, KeyStoreError, LockStatusDto,
+    Machine, MoneyDto, MoneyInput, OpenAloneError, StoredKey, SyncNetwork, SyncService,
+    already_open_message,
 };
 use tauri::{Emitter, Manager, RunEvent, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -727,6 +728,17 @@ fn sync_unpair(sync: State<'_, SyncService>) -> Result<SyncStatusDto, ApiError> 
 
 // The rest of pairing never waits for the app, the network or the key store.
 
+#[tauri::command(async)]
+fn lock_status(lock: State<'_, AppLock>) -> LockStatusDto {
+    lock.status()
+}
+
+/// Nothing to unlock here yet (`AppLock::off`), so there is never an app to take.
+#[tauri::command(async)]
+fn lock_unlock(lock: State<'_, AppLock>) -> LockStatusDto {
+    lock.unlock(|_| {})
+}
+
 #[tauri::command]
 fn sync_status(sync: State<'_, SyncService>) -> SyncStatusDto {
     sync.status()
@@ -815,6 +827,9 @@ fn manage_core(app: &tauri::App, core: App) {
         let _ = handle.emit("import:progress", progress);
     });
     app.manage(imports);
+    // The Mac's own key and state come with the lock's second part (REQ-909). Until then no
+    // database is encrypted, and nothing locks.
+    app.manage(AppLock::off());
     let core: Core = Arc::new(Mutex::new(core));
     let machine = Machine {
         keys: Arc::new(NoKeyStore),
@@ -962,6 +977,8 @@ pub fn run() {
             sync_pairing,
             sync_pair_cancel,
             sync_unpair,
+            lock_status,
+            lock_unlock,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Mr Krabs");

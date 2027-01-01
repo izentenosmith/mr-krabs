@@ -51,18 +51,24 @@ impl App {
     /// `open` itself takes no lock, because a restore reopens the live file with it while this
     /// process holds the lock.
     pub fn open_alone(db_path: &Path) -> Result<Self, OpenAloneError> {
-        let lock = match lock_beside(db_path) {
-            Ok(lock) => Some(lock),
-            Err(TryLockError::WouldBlock) => return Err(OpenAloneError::AlreadyOpen),
-            // Nobody is kept out of their data because the lock doesn't work (DEC-973).
-            Err(TryLockError::Error(e)) => {
-                tracing::warn!(kind = ?e.kind(), "no lock: a second copy would not be stopped");
-                None
-            }
-        };
+        let one_copy = keep_others_out(db_path)?;
         let mut app = Self::open(db_path)?;
-        app.lock = lock;
+        app.one_copy = one_copy;
         Ok(app)
+    }
+}
+
+/// The first half of [`App::open_alone`], for a lock that is needed before there is an app. It lasts
+/// as long as the file returned; `None` if it can't be had.
+pub(crate) fn keep_others_out(db_path: &Path) -> Result<Option<File>, OpenAloneError> {
+    match lock_beside(db_path) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Err(OpenAloneError::AlreadyOpen),
+        // Nobody is kept out of their data because the lock doesn't work (DEC-973).
+        Err(TryLockError::Error(e)) => {
+            tracing::warn!(kind = ?e.kind(), "no lock: a second copy would not be stopped");
+            Ok(None)
+        }
     }
 }
 
