@@ -172,7 +172,7 @@ M1/DEC-6 from C0's brief.)*
 | **AI** (M6, not built) | `ai_status` | – | `{ enabled, provider, model, reachable }` |
 | | `ai_configure` | `{ provider: "ollama"\|"openai_compatible"\|"anthropic", baseUrl?, model }` (+ key via `secret_set`) | `AiStatusDto` |
 | **Secrets** (M6, not built) | `secret_set` / `secret_clear` | `{ name, value }` | `()` — shell stores in Keychain; value never returned |
-| **Pairing** (M8, [below](#pairing-m8)) | `sync_status` | – | `SyncStatusDto { pairedMac: { computerName } \| null, problem }` |
+| **Pairing** (M8, [below](#pairing-m8)) | `sync_status` | – | `SyncStatusDto { pairedMac: { computerName } \| null, state, problem, tooLarge, lastSyncAt }` |
 | | `sync_pair_changes` | – | `AccountChangeDto[] { id, name, stays, canChange }`: the partner's accounts that show less here once paired. `NOT_FOUND` without a household |
 | | `sync_pair_start` | – | `PairingDto`: this Mac shows a code. `CONFLICT` with a Mac paired or no partner; `NOT_FOUND` without a household |
 | | `sync_join_start` | – | `PairingDto`: this Mac looks for one that shows a code. `CONFLICT` with a Mac paired |
@@ -244,7 +244,27 @@ Built by L1. How a category is suggested is in [docs/06](06-statement-ingestion.
 - **`PairingDto`, by `step`.** The Mac that shows the code: `preparing`, `showingCode { code, secondsLeft, triesLeft, hasFailedTry, computerName, network }`, `codeGone { why }`, `waitingForOther`. The one that types it: `preparing`, `searching { macs, network, isChecking, lastTry }`, `confirm { computerName }`, `confirming`. Both: `paired { computerName }`, `ended { why }`.
 - **Cancelling** while a code is being tried ends that try only, and it stays counted. At any other step it ends the window. Once the other Mac has accepted it is too late: the window says `paired`.
 - **How it ends is a state, not an error:** `ended.why`. Nothing was paired. After `noAnswer` the other Mac may list this one, which can't be known from here. If the save can't be undone, as with a full disk, the reason stays the same and this Mac lists the other with `keyMissing`: it has no key left to connect with.
-- **`problem`:** `pairAgain` (a backup was restored, or the database is another Mac's; no Mac is listed then), `keyMissing` (no key, or an entry that isn't one; or the other Mac's saved key can't be read), `keyRefused` (the key store didn't give it), `readingKey` (it hasn't answered yet).
+- **`state`:** `upToDate` (connected, and neither Mac has anything left to send), `syncing`, `unreachable` (not connected), `needsYou` (there is a `problem`; `readingKey` goes with `unreachable`), or `null` when no Mac is paired and nothing is wrong. With no sync engine, as in both shells today, a paired Mac is always `unreachable` or `needsYou`.
+- **`lastSyncAt`:** when the two were last brought up to date, in UTC; it doesn't move while nothing changes. It stays on this Mac, outlives the app and goes with a new pairing.
+- **`problem`:** one at a time, the first of this list. It holds until what failed works, also while the two are apart, or until something else fails on a later connection; closing the app forgets those of the connection.
+
+| `problem` | What happened |
+|---|---|
+| `pairAgain` | A backup was restored or the database is another Mac's, and no Mac is listed then; or this database went back to an earlier copy, and the Mac is still listed |
+| `unpairedByOther` | The other Mac unpaired this one |
+| `updateThisMac`, `updateOtherMac` | The two versions don't understand each other |
+| `otherHousehold` | The other Mac's ledger is another household's |
+| `otherMustPairAgain` | The other Mac's database went back to an earlier copy |
+| `clocksApart` | The other Mac's changes are dated over a day ahead |
+| `tooLarge` | Something doesn't fit in a batch. When it is a transaction of this Mac, `tooLarge { description, date }` says which, with its category's name if it has no description |
+| `unreadable` | What the other Mac sent can't be read or breaks the rules, or its answers don't move |
+| `thisMacsData` | This Mac couldn't read or save its own data, or can't merge the two Macs' changes yet ([05](05-sync.md)). It doesn't mean that anything is damaged |
+| `stoppedThere` | The other Mac stopped, and only it knows why |
+| `keyRefused` | The key store didn't give the key |
+| `keyMissing` | No key, or an entry that isn't one; or the other Mac's saved key can't be read |
+| `readingKey` | The key store hasn't answered yet |
+
+- **Trying again:** after a problem of one direction the other goes on. A connection that isn't up to date for 15 minutes is closed, whatever the cause, and the next one tries again. The other Mac learns only what its person has to act on ([05](05-sync.md)).
 - `commands::dispatch` runs `sync_pair_changes` only. The rest outlive a call, so they go through `SyncService::dispatch`, which runs every other command too.
 - **Devserver:** it pairs over loopback only, with its key in memory, so after a restart it says `keyMissing`. `MRK_COMPUTER_NAME` and `MRK_SYNC_PORT` tell two of them apart and let them meet.
 

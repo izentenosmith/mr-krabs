@@ -297,10 +297,28 @@ pub fn wrong(code: &str) -> String {
 }
 
 pub fn listed(other: &Mac) -> Value {
-    json!({ "pairedMac": { "computerName": other.name }, "problem": null })
+    listed_with(&other.name, Value::Null)
 }
 pub fn alone() -> Value {
-    json!({ "pairedMac": null, "problem": null })
+    status_of(Value::Null, Value::Null, Value::Null)
+}
+/// This Mac is listed with a problem. Nothing is synced here, so with none it is unreachable.
+pub fn listed_with(name: &str, problem: impl Into<Value>) -> Value {
+    let problem = problem.into();
+    let is_waiting = problem.is_null() || problem == "readingKey";
+    let state = if is_waiting {
+        "unreachable"
+    } else {
+        "needsYou"
+    };
+    status_of(json!({ "computerName": name }), json!(state), problem)
+}
+pub fn pair_again() -> Value {
+    status_of(Value::Null, json!("needsYou"), json!("pairAgain"))
+}
+fn status_of(mac: Value, state: Value, problem: Value) -> Value {
+    json!({ "pairedMac": mac, "state": state, "problem": problem,
+            "tooLarge": null, "lastSyncAt": null })
 }
 
 /// Two people who agree to everything, by commands only.

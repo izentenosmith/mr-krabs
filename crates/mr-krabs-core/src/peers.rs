@@ -7,7 +7,7 @@ use mrk_net::{OtherMac, PublicKey};
 use mrk_store::{DeviceRow, Store};
 use uuid::Uuid;
 
-use crate::api::{AccountChangeDto, WhatStays};
+use crate::api::{AccountChangeDto, TooLargeDto, WhatStays};
 use crate::shares::RECEIVABLE;
 use crate::support::{command, lock};
 use crate::{ApiError, App, ErrorCode};
@@ -22,14 +22,19 @@ pub(crate) struct Known {
     pub peer: Option<Peer>,
     /// A restored backup ended the pairing.
     pub must_pair_again: bool,
+    /// With `peer`, when neither had anything left to send.
+    pub last_sync: Option<String>,
 }
 
 /// The other Mac: saved and not revoked.
 #[derive(Clone)]
 pub(crate) struct Peer {
+    pub device: String,
     pub name: String,
     /// `None` when it can't be read, as in a damaged database: then nobody is trusted.
     pub key: Option<PublicKey>,
+    /// Whether joining has begun. Until then nothing is sent to it nor taken from it.
+    pub has_joined: bool,
 }
 
 /// The app's copy of [`Known`], which changes with the database.
@@ -128,6 +133,7 @@ impl App {
             w.set_local_key(Some(key.as_bytes()))?;
             w.put_other_device(&before.saved)?;
             w.set_must_pair_again(false)?;
+            w.set_last_sync(None)?;
             Ok(before)
         })?;
         self.reload_peers();
@@ -160,6 +166,36 @@ impl App {
         })?;
         self.reload_peers();
         Ok(())
+    }
+
+    /// Neither Mac had anything left to send just now. Nothing to do if it has been unpaired
+    /// meanwhile.
+    pub(crate) fn note_sync(&mut self) -> Result<(), ApiError> {
+        if self.peers.known().peer.is_none() {
+            return Ok(());
+        }
+        self.store.write(|w| w.set_last_sync(Some(&now())))?;
+        self.reload_peers();
+        Ok(())
+    }
+
+    /// The transaction with this id as its person knows it, if it is one.
+    pub(crate) fn too_large(&self, id: &str) -> Result<Option<TooLargeDto>, ApiError> {
+        let Some(entry) = self.store.entry(id)? else {
+            return Ok(None);
+        };
+        let mut description = entry.description;
+        if description.trim().is_empty() {
+            let mut legs = self.store.postings_of(&[entry.id])?.into_iter();
+            if let Some(id) = legs.find_map(|leg| leg.category_id.filter(|_| !leg.deleted)) {
+                let category = self.store.category(&id)?;
+                description = category.map(|c| c.name).unwrap_or_default();
+            }
+        }
+        Ok(Some(TooLargeDto {
+            description,
+            date: entry.entry_date,
+        }))
     }
 
     /// Trusts nobody until it is paired again: this database isn't the one that was paired.
@@ -236,14 +272,17 @@ fn read_known(store: &Store) -> Result<Known, ApiError> {
     let mut others = store.other_devices()?.into_iter();
     let key = |bytes: Option<Vec<u8>>| bytes.and_then(|b| PublicKey::try_from(&b[..]).ok());
     let peer = others.find(|d| d.revoked_at.is_none()).map(|d| Peer {
+        device: d.id,
         name: d.name,
         key: key(d.public_key),
+        has_joined: d.paired_at.is_some(),
     });
     Ok(Known {
         device: me.id,
         key: key(me.public_key),
         peer,
         must_pair_again: store.must_pair_again()?,
+        last_sync: store.last_sync()?,
     })
 }
 
@@ -313,6 +352,27 @@ mod tests {
         app.undo_peer(&before).unwrap();
         assert_eq!(rows(&app), [("Uno".to_owned(), true)]);
         assert!(peers.known().key == Some(key(1)));
+    }
+
+    #[test]
+    fn the_time_of_the_last_sync_moves_with_each_and_goes_with_a_new_pairing() {
+        let mut app = App::open_in_memory().unwrap();
+        let me = app.peers().known().device;
+        let last = |app: &App| app.peers().known().last_sync;
+        app.note_sync().unwrap();
+        assert_eq!(last(&app), None, "with nobody");
+        app.save_peer(&me, &key(1), &other(2, 2), "Uno").unwrap();
+        let start = now();
+        app.note_sync().unwrap();
+        let first = last(&app).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        app.note_sync().unwrap();
+        let second = last(&app).unwrap();
+        assert!(start <= first && first < second && second <= now());
+
+        app.revoke_peers().unwrap();
+        app.save_peer(&me, &key(1), &other(3, 3), "Dos").unwrap();
+        assert_eq!(last(&app), None, "it is the other Mac's");
     }
 
     /// Undoing it later would take away the notice, or bring back what was revoked.

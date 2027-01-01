@@ -1,11 +1,13 @@
-//! Pairing with the household's other Mac, and unpairing (docs/05): beside the app for as long as it
-//! is open.
+//! Pairing, syncing and unpairing with the household's other Mac (docs/05): beside the app for as
+//! long as it is open.
 //!
 //! Commands start something or read the state, and return; threads do all the waiting. They lock the
 //! app for one short transaction, never while they wait for the network, the key store or a person.
 //! **Order of the locks:** the app, then the service's state, then what is known of the peers.
 //! Nobody asks for the app while holding the state.
 
+mod exchange;
+mod health;
 mod link;
 mod run;
 mod window;
@@ -16,16 +18,21 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use mrk_net::discovery::Interface;
-use mrk_net::{Discovery, Limits, NetError, Network, ReadableName, StaticKey, Tries};
+use mrk_net::{Discovery, JoinWord, Limits, NetError, Network, ReadableName, StaticKey, Tries};
+use mrk_sync::{PeerId, SyncEngine};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::api::{JoinCodeInput, PairedMacDto, PairingDto, SyncProblem, SyncStatusDto};
+use crate::api::{
+    JoinCodeInput, PairedMacDto, PairingDto, SyncProblem, SyncState, SyncStatusDto, TooLargeDto,
+};
 use crate::commands::{self, Input, from_args, to_value};
 use crate::key_store::{KeyStore, StoredKey};
 use crate::peers::{Peers, already_paired, conflict};
 use crate::support::{command, lock};
 use crate::{ApiError, App};
+use exchange::Terms;
+use health::{Health, Phase};
 use link::Link;
 use run::{Role, Run};
 use window::{Step, Window};
@@ -37,6 +44,20 @@ const CLOSING: Duration = Duration::from_secs(3);
 /// Before trying again to delete a key; each wait doubles the one before.
 const DELETE_AGAIN: Duration = Duration::from_secs(1);
 const DELETE_AT_MOST: Duration = Duration::from_secs(60);
+
+/// A connection that isn't up to date for this long is closed, to try again.
+const RENEW_AFTER: Duration = Duration::from_secs(15 * 60);
+
+/// What each Mac tells the other about joining (C2). Called with no lock held that a command needs.
+/// It asks in its own transaction whether `peer` is still paired, and never panics.
+pub trait Joining: Send + Sync {
+    /// The word there is to say now. Asked until there is one, about once a second.
+    fn to_say(&self, peer: &PeerId) -> Option<JoinWord>;
+    /// Only stores it; whether it did. End the pairing only after "heard" and "closing" are sent.
+    fn heard(&self, peer: &PeerId, word: JoinWord) -> bool;
+    /// The other Mac has stored this one's.
+    fn confirmed(&self, peer: &PeerId, word: JoinWord);
+}
 
 /// What a shell knows of the Mac it runs on.
 pub struct Machine {
@@ -51,6 +72,7 @@ pub struct SyncNetwork {
     /// The port of a search that never leaves this machine; `None` for the home network's.
     loopback_port: Option<u16>,
     limits: Limits,
+    renew_after: Duration,
 }
 
 impl SyncNetwork {
@@ -59,6 +81,7 @@ impl SyncNetwork {
             address: Ipv4Addr::UNSPECIFIED,
             loopback_port: None,
             limits: Limits::default(),
+            renew_after: RENEW_AFTER,
         }
     }
 
@@ -68,12 +91,19 @@ impl SyncNetwork {
             address: Ipv4Addr::LOCALHOST,
             loopback_port: Some(port),
             limits: Limits::default(),
+            renew_after: RENEW_AFTER,
         }
     }
 
     #[doc(hidden)] // For the tests, so as not to wait.
     pub fn with_limits(self, limits: Limits) -> Self {
         Self { limits, ..self }
+    }
+
+    #[doc(hidden)] // As above.
+    pub fn renewing_after(mut self, renew_after: Duration) -> Self {
+        self.renew_after = renew_after;
+        self
     }
 
     fn discovery(&self) -> Result<Discovery, NetError> {
@@ -104,6 +134,11 @@ struct Shared {
     /// The computer's, as the other Mac will show it.
     name: ReadableName,
     network: SyncNetwork,
+    /// `None` in the app: nothing is synced yet.
+    engine: Option<Arc<dyn SyncEngine>>,
+    joining: Option<Arc<dyn Joining>>,
+    /// Held by the one connection that may use the engine.
+    serving: Mutex<()>,
     discovery: Result<Discovery, NetError>,
     state: Mutex<State>,
     /// Of the codes typed here, in whichever window.
@@ -142,6 +177,18 @@ impl SyncService {
     /// A paired app begins to read its key, and one that isn't touches neither the key store nor the
     /// network. Don't call it while holding the app.
     pub fn new(app: Arc<Mutex<App>>, machine: Machine, network: SyncNetwork) -> Self {
+        Self::with_engine(app, machine, network, None, None)
+    }
+
+    /// As [`SyncService::new`], and with an engine it syncs with the paired Mac once their pairing
+    /// counts.
+    pub fn with_engine(
+        app: Arc<Mutex<App>>,
+        machine: Machine,
+        network: SyncNetwork,
+        engine: Option<Arc<dyn SyncEngine>>,
+        joining: Option<Arc<dyn Joining>>,
+    ) -> Self {
         let peers = lock(&app).peers();
         let name = ReadableName::new(&machine.computer_name);
         let name = name.or_else(|| ReadableName::new(FALLBACK_NAME));
@@ -152,6 +199,9 @@ impl SyncService {
             name: name.expect("the fallback is readable"),
             discovery: network.discovery(),
             network,
+            engine,
+            joining,
+            serving: Mutex::default(),
             state: Mutex::new(State {
                 is_closed: false,
                 key: KeyState::None,
@@ -284,9 +334,12 @@ impl Shared {
     fn status(&self) -> SyncStatusDto {
         let state = lock(&self.state);
         let known = self.peers.known();
-        let alone = |problem| SyncStatusDto {
+        let alone = |problem: Option<SyncProblem>| SyncStatusDto {
             paired_mac: None,
+            state: problem.map(|_| SyncState::NeedsYou),
             problem,
+            too_large: None,
+            last_sync_at: None,
         };
         if known.must_pair_again {
             return alone(Some(SyncProblem::PairAgain));
@@ -300,18 +353,49 @@ impl Shared {
             KeyState::Missing => Some(SyncProblem::KeyMissing),
             KeyState::Refused => Some(SyncProblem::KeyRefused),
         };
-        match known.peer {
-            None => alone(None),
-            Some(peer) => SyncStatusDto {
-                problem: match peer.key {
-                    Some(_) => problem,
-                    None => Some(SyncProblem::KeyMissing),
-                },
-                paired_mac: Some(PairedMacDto {
-                    computer_name: peer.name,
-                }),
-            },
+        let Some(peer) = known.peer else {
+            return alone(None);
+        };
+        let terms = state.link.as_ref().and_then(|link| link.terms.as_ref());
+        let health = terms.map(|terms| lock(&terms.health));
+        let problem = match peer.key {
+            None => Some(SyncProblem::KeyMissing),
+            // The key's are the last ones, and there is no link with them.
+            Some(_) => problem.or(health.as_ref().and_then(|health| health.problem())),
+        };
+        let phase = health.as_ref().map(|health| health.phase);
+        SyncStatusDto {
+            paired_mac: Some(PairedMacDto {
+                computer_name: peer.name,
+            }),
+            state: Some(match (problem, phase) {
+                (Some(SyncProblem::ReadingKey), _) => SyncState::Unreachable,
+                (Some(_), _) => SyncState::NeedsYou,
+                (None, Some(Phase::Busy)) => SyncState::Syncing,
+                (None, Some(Phase::UpToDate)) => SyncState::UpToDate,
+                (None, Some(Phase::Apart) | None) => SyncState::Unreachable,
+            }),
+            too_large: health
+                .filter(|_| problem == Some(SyncProblem::TooLarge))
+                .and_then(|health| health.too_large.clone()),
+            problem,
+            last_sync_at: known.last_sync,
         }
+    }
+
+    /// Neither Mac has anything left to send.
+    fn synced(&self) {
+        if let Err(e) = self.with_app(App::note_sync) {
+            tracing::warn!(code = ?e.code, "the time of the last sync was not saved");
+        }
+    }
+
+    fn too_large(&self, id: &str) -> Option<TooLargeDto> {
+        let found = self.with_app(|app| app.too_large(id));
+        found.unwrap_or_else(|e| {
+            tracing::warn!(code = ?e.code, "what is too large could not be read");
+            None
+        })
     }
 
     // ---- The window ----
@@ -464,7 +548,7 @@ impl Shared {
                 tracing::warn!("the key was not deleted: no thread for it");
             }
         }
-        let peer = known.peer.and_then(|peer| peer.key);
+        let peer = known.peer.and_then(|peer| peer.key.map(|key| (key, peer)));
         let wanted = match (&state.key, peer) {
             (KeyState::Held(key), Some(peer))
                 if !state.is_closed && state.cuts == 0 && known.key == Some(key.public()) =>
@@ -473,17 +557,26 @@ impl Shared {
             }
             _ => None,
         };
-        let Some((key, peer)) = wanted else {
+        let Some((key, (peer_key, peer))) = wanted else {
             state.link = None;
             return;
         };
-        if state.link.as_ref().is_some_and(|l| l.is_of(&key, &peer)) {
+        let engine = self.engine.clone().filter(|_| peer.has_joined);
+        let link = state.link.as_ref();
+        if link.is_some_and(|link| link.is_of(&key, &peer_key, engine.is_some())) {
             return;
         }
+        let terms = engine.map(|engine| Terms {
+            engine,
+            joining: self.joining.clone(),
+            peer: PeerId::from_device_id(peer.device),
+            renew_after: self.network.renew_after,
+            health: Mutex::new(Health::default()),
+        });
         // The old one first: it announces too.
         state.link = None;
         let discovery = self.discovery.as_ref().map_err(|e| *e);
-        match discovery.and_then(|discovery| Link::open(self, discovery, &key, peer)) {
+        match discovery.and_then(|discovery| Link::open(self, discovery, &key, peer_key, terms)) {
             Ok(link) => state.link = Some(link),
             Err(e) => tracing::warn!(code = e.code(), "it can't listen for the paired Mac"),
         }
@@ -503,7 +596,9 @@ impl Shared {
         }
         state.window = state.window.take().filter(|window| !window.has_ended());
         state.cuts += 1;
-        state.link = None;
+        if let Some(link) = state.link.take() {
+            link.unpair();
+        }
         drop(state);
 
         // It may wait for an import to end; the other Mac is cut off already.
@@ -535,11 +630,11 @@ impl Shared {
         if let Some(window) = &mut state.window {
             window.end();
         }
-        state.link = None;
+        let serving = state.link.take().and_then(Link::close);
         let last_job = state.last_job.take();
         drop(state);
-        if let Some(job) = last_job {
-            let since = Instant::now();
+        let since = Instant::now();
+        for job in [last_job, serving].into_iter().flatten() {
             while !job.is_finished() && since.elapsed() < CLOSING {
                 thread::sleep(Duration::from_millis(10));
             }

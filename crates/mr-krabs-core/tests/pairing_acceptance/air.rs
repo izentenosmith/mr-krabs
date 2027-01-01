@@ -14,7 +14,7 @@ const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const SERVICE: &str = "_mrkrabs._tcp.local";
 
 /// Each test has a port for itself, so that none hears another.
-static FREE: LazyLock<Mutex<Vec<u16>>> = LazyLock::new(|| Mutex::new((8230..=8236).collect()));
+static FREE: LazyLock<Mutex<Vec<u16>>> = LazyLock::new(|| Mutex::new(crate::PORTS.collect()));
 static ONE_IS_FREE: Condvar = Condvar::new();
 
 type Heard = Arc<Mutex<Vec<(SocketAddr, Vec<u8>)>>>;

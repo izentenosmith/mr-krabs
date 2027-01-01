@@ -2,7 +2,7 @@
 
 Two Mr Krabs instances in the same household converge over the home LAN — no server, no cloud relay.
 
-**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; `mrk-net`, which finds, pairs and connects two Macs, and has the messages of a session with the rules on their order, which nothing uses yet; and pairing by commands ([04](04-command-boundary.md#pairing-m8)), which no screen uses yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; exchanging anything between paired Macs is M8.
+**What exists today:** the clock (`mrk-sync`), and the change log with its per-field clocks (`mrk-store`), written since M1 ([ADR-0010](adr/0010-change-log-from-m1.md)); the exchange between two databases ([ADR-0021](adr/0021-what-the-exchange-sends.md)), which no screen or network uses yet; `mrk-net`, which finds, pairs and connects two Macs, and has the messages of a session with the rules on their order; the core's side of a session, which serves the paired Mac when it connects, tested only against a stand-in engine, since no shell gives it a real one; and pairing by commands ([04](04-command-boundary.md#pairing-m8)), which no screen uses yet. Everything else here is design: conflicts and the rest of merging are later slices of M7; exchanging anything between paired Macs is M8.
 
 ## Goals & non-goals
 - ✅ Offline-first: each device is fully functional alone; sync is opportunistic.
@@ -125,7 +125,7 @@ The same write updates `field_clock(entity, entity_id, field) = (hlc, device)` f
 - **An import** whose transaction now has a hidden account can't be undone. Merging categories still moves these entries.
 
 ## The messages of a session
-Two paired Macs exchange these once the handshake is done. `mrk-net` has them (`Frame`) and judges what may come when (`Talk`). What a Mac does with each is the core's, and isn't built yet: what is said of it here is the agreed design (M8, REQ-807).
+Two paired Macs exchange these once the handshake is done. `mrk-net` has them (`Frame`) and judges what may come when (`Talk`). What a Mac does with each is the core's (M8, REQ-807): it serves the Mac that connects. Looking for the other Mac and dialling it isn't built yet.
 
 | Kind | Message | Body | Largest | When | Answered by |
 |---|---|---|---|---|---|
@@ -143,7 +143,8 @@ Kinds 5 to 7 are pairing's and never come here.
 
 - **Up to date** is both having said "nothing more to send", with no batch in hand. A later batch takes it back, and so do "I can't go on sending" and "I'm not joining".
 - **A change that the other Mac may not see sends nothing at all**, so it can't tell that there was one.
-- **"Stopped" is for one direction** and lasts until the next connection, whatever changes meanwhile. The Mac closes such a connection after 15 minutes, to try again. The other direction goes on. It never says why, and its two values are as long as any other one-byte message.
+- **"Stopped" is for one direction** and lasts until the next connection, whatever changes meanwhile. The other direction goes on. It never says why, and its two values are as long as any other one-byte message.
+- **A connection that isn't up to date for 15 minutes is closed**, to try again: something stopped, the other Mac doesn't answer, or a word came and couldn't be stored. A first sync that takes longer is closed too, and the next connection goes on from there.
 - **After "I'm not joining"** its sender says nothing but "heard" and "closing".
 - **What breaks the rules ends the connection**, with no word: a message over its limit, by the length it claims; an unknown kind or byte; one out of turn. So this Mac never keeps two equal ones waiting, whatever the other sends, nor more than one batch besides the one it is reading. Which Mac greets first is not judged: nothing depends on it.
 - **What this Mac may not say** isn't sent, and ends the connection too: it would be a fault here.

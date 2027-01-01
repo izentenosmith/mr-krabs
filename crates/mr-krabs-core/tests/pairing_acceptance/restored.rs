@@ -3,15 +3,11 @@
 use std::thread;
 
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::air::{Air, ms, quick, soon};
 use crate::mac::*;
 use crate::peer::*;
-
-fn pair_again() -> Value {
-    json!({ "pairedMac": null, "problem": "pairAgain" })
-}
 
 /// Says that it must be paired again, and nobody gets in or hears of it.
 fn is_shut(mac: &Mac, door: &Door, key: &mrk_net::StaticKey, air: &Air) {

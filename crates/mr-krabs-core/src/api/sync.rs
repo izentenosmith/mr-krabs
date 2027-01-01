@@ -10,7 +10,35 @@ use specta::Type;
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatusDto {
     pub paired_mac: Option<PairedMacDto>,
+    /// `None` when there is nothing to say of syncing: this Mac isn't paired.
+    pub state: Option<SyncState>,
+    /// The first in the order of the list. It holds until what failed works.
     pub problem: Option<SyncProblem>,
+    /// Goes with the problem `tooLarge`, when it is a transaction.
+    pub too_large: Option<TooLargeDto>,
+    /// When the two were last brought up to date, in UTC. `None` until the first time.
+    pub last_sync_at: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncState {
+    /// Connected, and neither Mac has anything left to send.
+    UpToDate,
+    Syncing,
+    /// Not connected with the other Mac.
+    Unreachable,
+    /// Something waits for a person: see `problem`.
+    NeedsYou,
+}
+
+/// A transaction of this Mac that can't be sent.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TooLargeDto {
+    /// Or its category's name, when it has none.
+    pub description: String,
+    pub date: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -19,16 +47,32 @@ pub struct PairedMacDto {
     pub computer_name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// In the order in which they are shown when there are several.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum SyncProblem {
-    /// A backup was restored, or the database came from another Mac. There is no paired Mac then.
+    /// A backup was restored, the database came from another Mac, or it went back to an earlier
+    /// copy. Only in the last case is there still a paired Mac.
     PairAgain,
+    UnpairedByOther,
+    UpdateThisMac,
+    UpdateOtherMac,
+    OtherHousehold,
+    OtherMustPairAgain,
+    /// The other Mac's changes are dated over a day ahead of this Mac's clock.
+    ClocksApart,
+    TooLarge,
+    /// What the other Mac sent, or its answers didn't move.
+    Unreadable,
+    /// It couldn't be read or saved, or the two Macs' changes can't be merged yet.
+    ThisMacsData,
+    /// On the other Mac, which knows why.
+    StoppedThere,
+    /// The key store didn't give the key.
+    KeyRefused,
     /// The key store has no key, or an entry that isn't one; or the other Mac's saved key can't be
     /// read.
     KeyMissing,
-    /// The key store didn't give the key.
-    KeyRefused,
     /// The key store hasn't answered yet: it may be asking the person.
     ReadingKey,
 }

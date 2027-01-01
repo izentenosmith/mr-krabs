@@ -38,7 +38,7 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 | Reconciliation | Not scheduled |
 | M6 Optional AI extraction | Not started |
 | M7 Sync core | In progress: the exchange between two databases is built, and no screen or network uses it yet; conflicts, what each person may see, equal names, imports and restoring a backup are to come |
-| M8 Sync network | In progress: two Macs can be paired and unpaired by commands; the app's key store, the sync loop and the screens are to come |
+| M8 Sync network | In progress: two Macs can be paired and unpaired by commands, and a connection between them is served, so far only with a stand-in engine in tests; the app's key store, the Macs finding each other to sync, joining the household and the screens are to come |
 | M9 Hardening and release | In progress: encrypted backup and restore with a reminder, CSV export, the `.dmg` build, the translations and most of the accessibility pass are merged; encryption at rest is to come |
 | Design alignment | In progress: the docs, the design system and every page but Importar were brought into line and checked; the fixes from that check, Importar's own check and two checks by the owner are to come |
 
@@ -176,6 +176,9 @@ As of 2026-12-30, on `dev`. Details and open follow-ups are under each milestone
 ### M8 · Sync network
 - mDNS discovery, SPAKE2 pairing (typed code), Noise XX transport (`snow`), live push while connected, unpair/revoke.
 - **Done when:** two Macs edited offline for a week converge after one sync, with zero lost edits and duplicates flagged.
+- Merged: the messages of a session and their rules, in `mrk-net` (#179). ✅
+- Built, REQ-807 and REQ-808 in part: the core serves a connection from the paired Mac, sends and takes batches, and says how it goes in `sync_status`. It is tested against a stand-in engine; no shell gives it a real one, so the app syncs nothing.
+- Next: the Macs look for each other and connect by themselves, with "Sync now" and the events for the screens.
 
 ### M9 · Hardening & release
 - Encrypted backups/restore, CSV export, optional SQLCipher at rest, Touch ID app lock.

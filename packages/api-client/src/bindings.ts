@@ -2537,23 +2537,50 @@ export type SuggestionIgnoreInput = {
 	categoryId: string,
 };
 
+/**  In the order in which they are shown when there are several. */
 export type SyncProblem = 
-/**  A backup was restored, or the database came from another Mac. There is no paired Mac then. */
-"pairAgain" | 
+/**
+ *  A backup was restored, the database came from another Mac, or it went back to an earlier
+ *  copy. Only in the last case is there still a paired Mac.
+ */
+"pairAgain" | "unpairedByOther" | "updateThisMac" | "updateOtherMac" | "otherHousehold" | "otherMustPairAgain" | 
+/**  The other Mac's changes are dated over a day ahead of this Mac's clock. */
+"clocksApart" | "tooLarge" | 
+/**  What the other Mac sent, or its answers didn't move. */
+"unreadable" | 
+/**  It couldn't be read or saved, or the two Macs' changes can't be merged yet. */
+"thisMacsData" | 
+/**  On the other Mac, which knows why. */
+"stoppedThere" | 
+/**  The key store didn't give the key. */
+"keyRefused" | 
 /**
  *  The key store has no key, or an entry that isn't one; or the other Mac's saved key can't be
  *  read.
  */
 "keyMissing" | 
-/**  The key store didn't give the key. */
-"keyRefused" | 
 /**  The key store hasn't answered yet: it may be asking the person. */
 "readingKey";
+
+export type SyncState = 
+/**  Connected, and neither Mac has anything left to send. */
+"upToDate" | "syncing" | 
+/**  Not connected with the other Mac. */
+"unreachable" | 
+/**  Something waits for a person: see `problem`. */
+"needsYou";
 
 /**  Whether this Mac is paired, and what stops it from syncing. */
 export type SyncStatusDto = {
 	pairedMac: PairedMacDto | null,
+	/**  `None` when there is nothing to say of syncing: this Mac isn't paired. */
+	state: SyncState | null,
+	/**  The first in the order of the list. It holds until what failed works. */
 	problem: SyncProblem | null,
+	/**  Goes with the problem `tooLarge`, when it is a transaction. */
+	tooLarge: TooLargeDto | null,
+	/**  When the two were last brought up to date, in UTC. `None` until the first time. */
+	lastSyncAt: string | null,
 };
 
 export type TemplateCategoryDto = {
@@ -2581,6 +2608,13 @@ export type TemplateTransferInput = {
 };
 
 export type TextEncoding = "utf8" | "windows1252";
+
+/**  A transaction of this Mac that can't be sent. */
+export type TooLargeDto = {
+	/**  Or its category's name, when it has none. */
+	description: string,
+	date: string,
+};
 
 /**
  *  Money moved between two of the household's accounts in the same currency.
