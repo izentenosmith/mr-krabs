@@ -87,8 +87,8 @@ fn lock_the_key_is_in_no_log_error_debug_or_answer() {
     let air = Air::new();
     let mut mac = Mac::of_two("lock-log", "Mac Cerrado", &air);
     // Keys that no other test uses: the log is the whole process's.
-    let key: [u8; 32] = std::array::from_fn(|n| 0xa1 ^ (n as u8 * 7));
-    let other: [u8; 32] = std::array::from_fn(|n| 0x5c ^ (n as u8 * 11));
+    let key: [u8; 32] = std::array::from_fn(|n| 0xa1 ^ (n as u8).wrapping_mul(7));
+    let other: [u8; 32] = std::array::from_fn(|n| 0x5c ^ (n as u8).wrapping_mul(11));
     let (chip, desk) = (chip(key), desk());
     let (lock, _) = mac.restart_locked(chip.clone(), desk.clone());
 
