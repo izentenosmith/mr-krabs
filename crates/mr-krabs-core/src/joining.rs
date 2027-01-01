@@ -302,7 +302,10 @@ mod tests {
 
     /// Writes over the first page of each part of `table` in the open database of `app`.
     fn damage(app: &App, live: &Path, table: &str) {
+        // `PRAGMA wal_checkpoint(TRUNCATE)`: a page that is still in the log would be read from there.
         app.store.empty_log().unwrap();
+        let log = fs::metadata(live.with_extension("sqlite-wal")).unwrap();
+        assert_eq!(log.len(), 0);
         let connection = app.store.connection();
         let size: i64 = connection
             .query_row("PRAGMA page_size", [], |r| r.get(0))
@@ -322,9 +325,8 @@ mod tests {
             file.write_all(&vec![0xa5; usize::try_from(size).unwrap()])
                 .unwrap();
         }
-        // A change through another connection makes the open one read the file again.
-        let other = Store::open(live).unwrap();
-        other.write(|w| w.set_local_setting("k", "1")).unwrap();
+        // The open connection would answer from the pages it has in memory.
+        connection.execute_batch("PRAGMA shrink_memory").unwrap();
     }
 
     /// X-741. What the open app knows still counts: what is changed next is later than what was lost.
@@ -346,8 +348,10 @@ mod tests {
         .unwrap();
         let lost = last(&live);
         damage(&live, &dir.join("mrkrabs.sqlite"), "change_log");
-        let read = live.store.connection();
-        assert!(read.query_row(max, [], |r| r.get::<_, i64>(0)).is_err());
+        let connection = live.store.connection();
+        let read = connection.query_row(max, [], |r| r.get::<_, i64>(0));
+        let error = read.expect_err("the log can still be read").to_string();
+        assert!(error.contains("malformed"), "{error}");
 
         let mut copy = App::open_in_memory().unwrap();
         copy.set_now_ms(Some(NOW));
