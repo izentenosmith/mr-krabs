@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Hlc, MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_HELLO_BYTES, Position, Stamp, SyncError};
 
 /// Grows when these shapes change without a migration.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 /// A column's value, as SQLite stores it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +55,9 @@ pub struct State {
     /// `None` before the Mac has one.
     pub household: Option<String>,
     pub position: Position,
+    /// The latest change of the receiver's that ever came here, also one past the position: a batch
+    /// that is cut short brings more than it claims.
+    pub yours: Option<Hlc>,
 }
 
 /// The content of a batch.
@@ -71,6 +74,8 @@ pub struct Payload {
     /// What the sender holds of other devices' changes, as in its hello: a change of the receiver
     /// past this is one the sender didn't know of.
     pub held: Position,
+    /// As in the sender's hello.
+    pub yours: Option<Hlc>,
     /// The household, members, accounts and categories the receiver lacks, all of them.
     pub catalogue: Vec<Row>,
     pub groups: Vec<Group>,
@@ -224,6 +229,7 @@ mod tests {
             from: position("a", 5),
             to: position("a", 7),
             held: position("b", 3),
+            yours: Some(Hlc::from_u64(4)),
             catalogue: vec![],
             groups: vec![Group {
                 seen: position("a", 7),
@@ -238,7 +244,8 @@ mod tests {
         assert_eq!(Payload::decode(&bytes, SCHEMA), Ok(payload()));
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
-            r#"{"format":2,"schema":11,"household":"h1","from":{"a":5},"to":{"a":7},"held":{"b":3},"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
+            r#"{"format":FORMAT,"schema":11,"household":"h1","from":{"a":5},"to":{"a":7},"held":{"b":3},"yours":4,"catalogue":[],"groups":[{"seen":{"a":7},"rows":[{"table":"posting","id":"p1","fields":{"account_id":[null,7,"a"],"amount_minor":[-1000,7,"a"],"leg":["hidden",7,"a"],"memo":[null]}}]}]}"#
+                .replace("FORMAT", &FORMAT.to_string())
         );
     }
 
@@ -248,6 +255,7 @@ mod tests {
             schema: SCHEMA,
             household: None,
             position: position("a", 5),
+            yours: None,
         }
     }
 

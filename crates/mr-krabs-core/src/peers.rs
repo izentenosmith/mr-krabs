@@ -226,7 +226,7 @@ fn was_paired(store: &Store) -> Result<bool, ApiError> {
 }
 
 fn must_pair_again(store: &Store) -> Result<(), ApiError> {
-    store.write(|w| end_pairings(w))
+    store.write(end_pairings)
 }
 
 fn end_pairings(w: &Write<'_>) -> Result<(), ApiError> {

@@ -112,7 +112,7 @@ impl SyncHandle {
 
 impl SyncEngine for SyncHandle {
     fn hello(&self, peer: &PeerId) -> Result<Vec<u8>, SyncError> {
-        self.call(peer, |app, _| app.sync_state()?.encode())
+        self.call(peer, |app, _| app.sync_state(peer)?.encode())
     }
 
     fn next_batch(&self, peer: &PeerId, peer_state: &[u8]) -> Result<Option<Batch>, SyncError> {
@@ -127,7 +127,7 @@ impl SyncEngine for SyncHandle {
             {
                 return Err(SyncError::OtherHousehold);
             }
-            if app.store.has_lost_changes(&theirs.position)? {
+            if app.store.has_lost_changes(&theirs.position, theirs.yours)? {
                 return Err(SyncError::IdentityReset);
             }
             let Some(household) = mine else {
@@ -159,12 +159,20 @@ impl SyncEngine for SyncHandle {
             if mine.as_ref().is_some_and(|h| h.id != payload.household) {
                 return Err(SyncError::OtherHousehold);
             }
+            // Before anything else of it is looked at: it may use what this database lost.
+            if app
+                .store
+                .has_lost_changes(&Position::default(), payload.yours)?
+            {
+                return Err(SyncError::IdentityReset);
+            }
             let mut changed = 0;
             // A batch made for a Mac that holds more than this one would leave a gap.
             if app.store.held()?.covers(&payload.from) {
                 if !payload.rows().all(is_valid) {
                     return Err(SyncError::Malformed);
                 }
+                w.note_came(&payload, peer.as_str())?;
                 let merged = w.merge(&payload, peer.as_str())?;
                 for entry in &merged.entries {
                     app.check_entry(entry)?;
@@ -179,7 +187,7 @@ impl SyncEngine for SyncHandle {
                 changed = merged.changed;
             }
             Ok(Applied {
-                receipt: app.sync_state()?.encode()?,
+                receipt: app.sync_state(peer)?.encode()?,
                 changed,
                 conflicts: 0,
             })
@@ -192,12 +200,13 @@ impl SyncEngine for SyncHandle {
 }
 
 impl App {
-    fn sync_state(&self) -> Result<State, SyncError> {
+    fn sync_state(&self, peer: &PeerId) -> Result<State, SyncError> {
         Ok(State {
             format: FORMAT,
             schema: self.store.schema_version()?,
             household: self.store.household()?.map(|h| h.id),
             position: self.store.held()?,
+            yours: self.store.last_came(peer.as_str())?,
         })
     }
 
@@ -504,6 +513,7 @@ mod tests {
             schema: app.store.schema_version().unwrap(),
             household: None,
             position: Position::default(),
+            yours: None,
         };
         let (engine, peer) = paired(app);
         let is_on = |name: &str| pragma(&engine.app.lock().unwrap(), name);

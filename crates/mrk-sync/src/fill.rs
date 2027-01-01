@@ -220,6 +220,7 @@ mod tests {
             from,
             to: Position::default(),
             held: Position::default(),
+            yours: None,
             catalogue,
             groups: Vec::new(),
         }

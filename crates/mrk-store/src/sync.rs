@@ -126,6 +126,8 @@ const JOINED: &str = "sync.join_final.";
 /// `local_setting` key of the latest change of a device of this Mac's that it ever sent, by that
 /// device's id: a Mac with a new id has sent nothing yet.
 const SENT: &str = "sync.sent.";
+/// The latest change of another device that ever came from it.
+const CAME: &str = "sync.came.";
 
 /// Who gets a row: the member a Mac belongs to, `None` while it has none. Always read from this
 /// Mac's list of devices, never from what the other one sends.
@@ -251,18 +253,27 @@ impl Store {
         Ok(row.is_none_or(|r| knows(peer, held, &[r])))
     }
 
-    /// `held`, of another Mac, names a change of this one later than any it sent: the database was
-    /// put back. It is told only from what the other one knows already, so no answer says when
+    /// Another Mac, which holds `held` and to which `came` from this one, names a change of this Mac
+    /// later than any it sent: the database was put back. It is told only from what the other one knows already, so no answer says when
     /// something private changed (DEC-772).
-    pub fn has_lost_changes(&self, held: &Position) -> Result<bool> {
+    pub fn has_lost_changes(&self, held: &Position, came: Option<Hlc>) -> Result<bool> {
         let me = self.local_device_id().ok_or(StoreError::NoLocalDevice)?;
-        Ok(held.get(me) > self.last_sent(me)?)
+        Ok(held.get(me).max(came) > self.last_sent(me)?)
     }
 
     /// The latest change of `me`, this Mac, that ever went in a row. `None` before the first.
     fn last_sent(&self, me: &str) -> Result<Option<Hlc>> {
-        let sent = self.local_setting(&format!("{SENT}{me}"))?;
-        Ok(sent.and_then(|s| s.parse().ok()).map(Hlc::from_u64))
+        self.kept_hlc(&format!("{SENT}{me}"))
+    }
+
+    /// The latest change of `peer` that ever came from it, taken or not. Only it is told.
+    pub fn last_came(&self, peer: &str) -> Result<Option<Hlc>> {
+        self.kept_hlc(&format!("{CAME}{peer}"))
+    }
+
+    fn kept_hlc(&self, key: &str) -> Result<Option<Hlc>> {
+        let kept = self.local_setting(key)?;
+        Ok(kept.and_then(|s| s.parse().ok()).map(Hlc::from_u64))
     }
 
     /// The ids that either member's Mac had before.
@@ -297,6 +308,7 @@ impl Store {
             from,
             to: Position::default(),
             held: self.held()?,
+            yours: self.last_came(peer)?,
             catalogue: Vec::new(),
             groups: Vec::new(),
         };
@@ -1156,6 +1168,18 @@ impl Write<'_> {
             let mut sent = Position::default();
             sent.raise(old, hlc);
             self.hold(&sent, "")?;
+        }
+        Ok(())
+    }
+
+    /// Notes the latest change of `peer` in a batch of its own, also when this Mac leaves it out.
+    pub fn note_came(&self, payload: &Payload, peer: &str) -> Result<()> {
+        let stamps = payload.rows().flat_map(Row::stamps);
+        let last = stamps.filter(|s| s.device == peer).map(|s| s.hlc).max();
+        if last > self.store().last_came(peer)?
+            && let Some(last) = last
+        {
+            self.set_local_setting(&format!("{CAME}{peer}"), &last.as_u64().to_string())?;
         }
         Ok(())
     }
