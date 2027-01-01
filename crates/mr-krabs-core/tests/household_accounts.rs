@@ -1030,6 +1030,8 @@ fn c23_catalogue_tx_commands_are_implemented_and_malformed_args_are_validation()
             "sync_pairing",
             "sync_pair_cancel",
             "sync_unpair",
+            "lock_status",
+            "lock_unlock",
         ]
         .contains(name)
         {
