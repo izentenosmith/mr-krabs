@@ -478,7 +478,8 @@ impl Mac {
         self.lines(&sql).pop()
     }
 
-    /// The entry that a posting was deleted with; `None` when it was gone before its entry.
+    /// The deleted entry that a posting went with; `None` when its entry lives, or when it was gone
+    /// before that.
     pub fn died_with(&self, posting: &str) -> Option<String> {
         let sql = format!(
             "SELECT p.entry_id FROM posting p \
@@ -486,6 +487,7 @@ impl Mac {
                  AND c.field = 'deleted' \
              JOIN field_clock e ON e.entity = 'journal_entry' AND e.entity_id = p.entry_id \
                  AND e.field = 'deleted' \
+             JOIN journal_entry j ON j.id = p.entry_id AND j.deleted = 1 \
              WHERE p.id = '{posting}' AND p.deleted = 1 \
                  AND (c.hlc, c.device_id) > (e.hlc, e.device_id)"
         );

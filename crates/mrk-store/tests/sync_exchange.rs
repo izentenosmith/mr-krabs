@@ -365,10 +365,12 @@ fn a_hidden_part_deleted_after_a_batch_cut_short_is_deleted_there() {
 #[test]
 fn what_was_told_of_a_hidden_part_still_counts_as_seen_once_the_other_mac_deletes_it() {
     let (a, b) = pair();
-    a.expense("e", "open");
-    a.leg("e-x", "e", Some("closed"), 1);
+    // As the app gives them: the id of a conflict comes from the one of its entry.
+    let e = "0190d000-0000-7000-8000-0000000000e1";
+    a.expense(e, "open");
+    a.leg("e-x", e, Some("closed"), 1);
     // A payment, which either Mac can delete.
-    a.set("journal_entry", "e", "kind = 'settlement'");
+    a.set("journal_entry", e, "kind = 'settlement'");
     a.set("posting", "e-x", &format!("amount_minor = {SECRET}"));
     let told = Hlc::from_u64(a.int("SELECT max(hlc) FROM change_log") as u64);
     b.merge(&a.payload(&b)).unwrap();
