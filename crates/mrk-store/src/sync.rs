@@ -1268,9 +1268,11 @@ impl Write<'_> {
                 let told = mine.as_ref().zip(shown.as_ref());
                 let told = told.map(|(mine, shown)| only_told(mine, shown, theirs, me));
                 let mut won = winners(told.as_ref(), theirs, me, self.store().now_ms())?;
-                if (mine.is_some() && has_had_link(conn, theirs)?)
-                    || !may_link(conn, payload, theirs, viewer)?
-                {
+                let is_repeated = mine.is_some() && has_had_link(conn, theirs)?;
+                if is_repeated || !may_link(conn, payload, theirs, viewer)? {
+                    if !is_repeated && won.contains(&"linked_account_id") {
+                        tracing::warn!("a card's link to an account that its sender may not see");
+                    }
                     won.retain(|f| *f != "linked_account_id");
                 }
                 let is_moved = mine

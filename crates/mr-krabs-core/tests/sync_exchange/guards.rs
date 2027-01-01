@@ -3428,9 +3428,15 @@ fn what_is_not_sent_yet_an_expense_moved_while_its_account_was_private() {
 
 // ── What no honest app sends ──
 
-/// X-767, F135. Each change adds up and reads well, so nothing else would stop it.
+/// X-767, F135. The log says which rule refused each one: another would stop some of them too.
 #[test]
 fn a_change_of_a_field_that_no_command_changes_is_malformed() {
+    let log = super::info_log("sync-fixed-fields", change_each_fixed_field);
+    let refused = log.matches("a field that no command changes").count();
+    assert_eq!(refused, 14, "{log}");
+}
+
+fn change_each_fixed_field() {
     let (a, b) = home("x767");
     let open = b.account("De Beto", "shared_full");
     let halves = split_expense(&b, &open, "9000", &b.halves());
@@ -3604,6 +3610,26 @@ fn a_link_to_an_account_its_sender_may_not_see_is_left_out() {
         assert_eq!(answers[2], answers[0]);
         assert_eq!(ask(of, &seen).1, json!(seen));
     }
+}
+
+/// F144. Both people see another card then, so the log says why.
+#[test]
+fn a_link_that_is_left_out_is_logged_without_its_id() {
+    let nowhere = "0190d000-0000-7000-8000-00000000dead";
+    let log = super::info_log("sync-link-left-out", || {
+        let (a, mut b) = home("f144");
+        let card = joint_card(&a, "Tarjeta", json!({}));
+        exchange(&a, &b);
+        b.tick();
+        change(&b, &card, json!({ "name": "Visa" })).unwrap();
+        let answer = craft(&b, &a, |batch, late| {
+            row(batch, &card)["fields"]["linked_account_id"] = json!([nowhere, late, b.device]);
+        });
+        assert_eq!(answer, Ok(1));
+    });
+    let said = "a card's link to an account that its sender may not see";
+    assert_eq!(log.matches(said).count(), 1, "{log}");
+    assert!(!log.contains(nowhere), "{log}");
 }
 
 /// F137. Deleted, it was taken whatever its amount. Restored, it counts again.
