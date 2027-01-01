@@ -2006,7 +2006,11 @@ fn a_forged_part_waits(a: &Mac, b: &Mac, entry: &str, is_dropped: bool) {
     let now = tx(b, entry);
     let details = json!({ "id": entry, "date": now["date"], "description": "corregida",
                           "memo": now["memo"], "categoryId": now["categoryId"] });
-    b.ok("tx_edit_details", json!({ "input": details }));
+    if now["accountId"].as_str().is_none_or(str::is_empty) {
+        b.ok("tx_edit_details", json!({ "input": details }));
+    } else {
+        b.edit(entry, json!({ "description": "corregida" }));
+    }
     let good = b.batch_for(a, &a.hello_for(b)).unwrap().bytes;
     let mut batch: Value = serde_json::from_slice(&good).unwrap();
     let groups = batch["groups"].as_array_mut().unwrap().iter_mut();

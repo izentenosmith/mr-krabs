@@ -543,6 +543,9 @@ impl Write<'_> {
         let when = |r: &Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
         let theirs = met.theirs.as_ref().and_then(|t| t.rows.first());
         let is_restored = theirs.and_then(when) > met.mine.first().and_then(when);
+        if is_restored && met.mine.first().is_some_and(is_dead) {
+            return self.stamp_deletion(met.entry, &met.mine, after);
+        }
         let field = if is_restored { "deleted" } else { "kind" };
         let fields = [field];
         self.store()
@@ -566,20 +569,27 @@ impl Write<'_> {
             .restamp(self.tx(), table, id, &[field], Hlc::new(0, 0))
     }
 
+    /// The deletion of an entry once more, later than `after`: the entry before its postings, as the
+    /// app deletes one, since `shared_rows` reads that order. A posting that was gone before stays
+    /// before.
+    fn stamp_deletion(&self, entry: &str, rows: &[Row], after: Hlc) -> Result<()> {
+        let died = |r: &Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
+        self.store()
+            .restamp(self.tx(), "journal_entry", entry, &["deleted"], after)?;
+        for p in rows.iter().filter(|r| r.table == "posting" && is_dead(r)) {
+            if died(p) > died(&rows[0]) {
+                self.stamp_again("posting", &p.id, "deleted")?;
+            }
+        }
+        Ok(())
+    }
+
     /// Answers a conflict with the version in force: the same values, as a new change.
     pub fn keep_version(&self, conflict: &EntryConflictRow) -> Result<()> {
         let entry = &conflict.entry_id;
         let rows = entry_rows(self.tx(), entry)?;
-        let died = |r: &Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
         if rows.first().is_some_and(is_dead) {
-            // The entry before its postings, as the app deletes one: `shared_rows` reads that order.
-            // A posting that was gone before stays before.
-            self.stamp_again("journal_entry", entry, "deleted")?;
-            for p in rows.iter().filter(|r| r.table == "posting" && is_dead(r)) {
-                if died(p) > died(&rows[0]) {
-                    self.stamp_again("posting", &p.id, "deleted")?;
-                }
-            }
+            self.stamp_deletion(entry, &rows, Hlc::new(0, 0))?;
         } else {
             // Against a deletion it has to be a later restore, not only later money.
             let field = if conflict.lost.is_deleted {
@@ -782,8 +792,12 @@ fn entry_rows(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
 
 /// The change that made this version of an entry: the last one that gave its money another value.
 /// Keeping it against the other Mac only stamps it again, and there, over a deletion, that looks like
-/// a restore: a real one is told by the postings, which come back with their entry.
+/// a restore: a real one is told by the postings, which come back with their entry. A deletion that
+/// is kept against a restore looks there like a new one, so both say when it was last stamped.
 fn made(conn: &Connection, rows: &[Row]) -> Result<Option<Stamp>> {
+    if rows.first().is_some_and(is_dead) {
+        return Ok(last_change(rows).cloned());
+    }
     let mut stmt = conn.prepare_cached(
         "SELECT fields_json FROM change_log \
          WHERE entity = ?1 AND entity_id = ?2 AND hlc = ?3 AND device_id = ?4",
