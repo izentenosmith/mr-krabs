@@ -3,10 +3,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use mrk_store::{Store, StoreError};
+use mrk_store::{Store, StoreError, Write};
 
 use crate::backup::{TempFile, open_copy, snapshot_into};
-use crate::peers::{conflict, give_new_id};
+use crate::peers::{conflict, end_pairing_in_copy};
 use crate::{ApiError, App};
 
 impl App {
@@ -117,12 +117,56 @@ impl App {
             if self.store.is_join_final(id)? {
                 return Err(conflict("that Mac has joined"));
             }
+            w.forget_came(id)?;
             Ok::<_, ApiError>(w.delete_other_device(id)?)
         })?;
         self.reload_peers();
         tracing::info!("a Mac that cancelled was forgotten");
         Ok(())
     }
+}
+
+/// Makes a restored `copy` ready to take the place of `live`, as another device: `id`. The other Mac
+/// may hold changes that the copy lacks: under a new id they come back.
+///
+/// A live database that can't be read stops nothing. It may have been paired, so the copy asks to
+/// pair again.
+pub(crate) fn take_place_of(copy: &mut Store, live: &Store, id: &str) -> Result<(), ApiError> {
+    copy.stamp_after(live)?;
+    if end_pairing_in_copy(copy, live).is_err() {
+        copy.write(end_pairings)?;
+    }
+    copy.write(|w| {
+        w.keep_final_marks(live)?;
+        // It may have been made while this Mac was joining.
+        w.set_joined_from(None)
+    })?;
+    give_new_id(copy, id)
+}
+
+/// Ends the pairings of `store`, if it has any, and gives it the device id `id`. All or nothing.
+fn give_new_id(store: &mut Store, id: &str) -> Result<(), ApiError> {
+    // As `end_pairing_in_copy` tells it, which is M8's: a restore looks at two databases, this at one.
+    let mut others = store.other_devices()?.into_iter();
+    let was_paired = store.must_pair_again()? || others.any(|d| d.revoked_at.is_none());
+    store.write(|w| {
+        if was_paired {
+            end_pairings(w)?;
+        }
+        w.retire_local_device(id, &now())
+    })?;
+    store.ensure_local_device()?;
+    Ok(())
+}
+
+/// Trusts nobody until it is paired again, as `end_pairing_in_copy` leaves a copy.
+fn end_pairings(w: &Write<'_>) -> Result<(), StoreError> {
+    w.revoke_other_devices(&now())?;
+    w.set_must_pair_again(true)
+}
+
+fn now() -> String {
+    format!("{:.6}", jiff::Timestamp::now())
 }
 
 /// A new name beside the live database, for a file that will take its place.
@@ -247,6 +291,22 @@ mod tests {
         assert!(app.store.local_member_id().unwrap().is_none());
         drop(app);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// X-741: which Macs it trusted can't be read.
+    #[test]
+    fn a_copy_that_replaces_an_unreadable_database_asks_to_pair_again() {
+        for is_readable in [true, false] {
+            let live = App::open_in_memory().unwrap().store;
+            if !is_readable {
+                let sql = "ALTER TABLE device RENAME TO device_lost";
+                live.connection().execute_batch(sql).unwrap();
+            }
+            let mut copy = App::open_in_memory().unwrap().store;
+            take_place_of(&mut copy, &live, ID).unwrap();
+            assert_eq!(copy.must_pair_again().unwrap(), !is_readable);
+            assert_eq!(copy.local_device().unwrap().unwrap().id, ID);
+        }
     }
 
     #[test]

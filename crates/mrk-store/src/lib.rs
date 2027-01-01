@@ -19,6 +19,7 @@ mod devices;
 mod entries;
 mod fx_rates;
 mod households;
+mod identity;
 mod import_commit;
 mod import_match;
 mod import_profiles;

@@ -1196,7 +1196,7 @@ impl Write<'_> {
     }
 
     /// Undoes [`Write::note_came`].
-    pub(crate) fn forget_came(&self, peer: &str) -> Result<()> {
+    pub fn forget_came(&self, peer: &str) -> Result<()> {
         self.remove_local_setting(&format!("{CAME}{peer}"))
     }
 

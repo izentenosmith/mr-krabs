@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::FieldReason;
 use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, BackupStatusDto, RestoreDto};
-use crate::peers::{end_pairing_in_copy, give_new_id};
+use crate::joining::take_place_of;
 use crate::support::command;
 use crate::{ApiError, App, ErrorCode, VERSION};
 
@@ -335,7 +335,8 @@ impl App {
     /// Closes the live store, renames `candidate` over `live` and reopens. Should the reopen
     /// fail, the pre-restore copy is put back and reopened.
     ///
-    /// Both files are on the disk before the live one is replaced: a power cut leaves one of them.
+    /// Both files are on the disk before the live one is replaced, so a power cut can't leave an
+    /// empty database. Whoever changes how they are written keeps that order.
     pub(crate) fn swap_in(
         &mut self,
         live: &Path,
@@ -597,15 +598,7 @@ fn check_and_migrate(
     store
         .migrate()
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;
-    store.stamp_after(live)?;
-    end_pairing_in_copy(&store, live)?;
-    store.write(|w| {
-        w.keep_final_marks(live)?;
-        // It may have been made while this Mac was joining.
-        w.set_joined_from(None)
-    })?;
-    // The other Mac may hold changes that this copy lacks: under a new id they come back.
-    give_new_id(&mut store, id)?;
+    take_place_of(&mut store, live, id)?;
     store
         .close()
         .map_err(|_| invalid("the backup database cannot be closed"))?;
