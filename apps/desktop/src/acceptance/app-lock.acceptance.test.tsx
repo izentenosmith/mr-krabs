@@ -3,6 +3,7 @@
 // a dialog and that the button doesn't move are also checked in a real browser, and native lists on a Mac.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
+import type { TxRowDto } from "@mr-krabs/api-client";
 
 import { setShownMonth } from "@/features/period/usePeriod";
 import { launchBanner } from "@/features/recurring/bannerState";
@@ -277,9 +278,13 @@ describe("a save under way when the app locks", () => {
     await waitFor(() => expect(asked("tx_create")).toHaveLength(1)); // sent before it locks
     await lock();
     await lockScreen();
+    const [old] = (back.answers.tx_list!(undefined) as { items: TxRowDto[] }).items;
+    back.answers.tx_list = () => ({ items: [{ ...old!, id: "t2", description: "Recién guardada" }, old], nextCursor: null });
     await act(async () => saved.resolve({ id: "t2", kind: "expense" }));
+    act(() => void toast.success("Corriente Prueba guardada")); // as some saves say
     await pass(1_000);
     await unlock();
+    await waitFor(() => expect(screen.getByRole("row", { name: /Recién guardada/ })).toHaveFocus()); // MASTER §7.3 R6
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(toasts()).toEqual([]);

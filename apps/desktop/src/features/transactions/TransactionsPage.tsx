@@ -23,6 +23,7 @@ import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
 import { NotAvailable } from "@/components/NotAvailable";
 import { PageTitle } from "@/components/PageTitle";
 import { Button } from "@/components/ui/button";
+import { whenUncovered } from "@/lib/cover";
 import { isNotImplemented } from "@/lib/api-errors";
 import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
@@ -229,12 +230,13 @@ export function TransactionsPage({
     // After the press that closed it, and only if nothing took focus meanwhile (R10): a toast doesn't
     // count, the one whose action opened the dialog is leaving. The list may be scrolled: it keeps
     // its place.
-    setTimeout(() => {
+    const rest = () => {
       const held = document.activeElement;
       if (held !== document.body && !held?.closest("[data-sonner-toast]")) return;
       const to = target();
       (to?.isConnected ? to : nuevoOrTitle())?.focus({ preventScroll: true });
-    }, 0);
+    };
+    setTimeout(() => whenUncovered(rest), 0);
   });
   /** `wrote`: a save or delete, which then arms `focusAfter` to move focus once the list refetches (R6). */
   const close = (key: number, wrote = false) => {
