@@ -38,6 +38,7 @@ export function whenUncovered(moveFocus: () => void) {
  * ⌘N and ⌘1–3 act from anywhere. The button's own Enter and Space are the browser's, and still work.
  */
 const HELD = ["keydown", "keyup", "focusin", "focusout"];
+const openDialogs = () => [...document.querySelectorAll<HTMLElement>("[role=dialog][data-state=open], [role=alertdialog][data-state=open]")];
 /** These do reach `over`, but not the dialogs, which close on a press outside. */
 const PRESSES = ["pointerdown", "mousedown", "touchstart"];
 
@@ -55,6 +56,7 @@ const stop = (e: Event) => e.stopPropagation();
 export function coverPage(over: HTMLElement): () => void {
   const focused = document.activeElement;
   const { scrollX, scrollY } = window;
+  const wereOpen = openDialogs();
   const hidden = new Set<HTMLElement>();
   const hide = () => {
     for (const el of document.body.children) {
@@ -67,12 +69,20 @@ export function coverPage(over: HTMLElement): () => void {
   // An open dialog takes the pointer from the whole body.
   over.style.pointerEvents = "auto";
   document.body.append(over);
-  for (const type of HELD) window.addEventListener(type, hold, true);
+  // A dialog that comes meanwhile focuses itself, before or after it is hidden.
+  const keepFocus = () => {
+    if (!over.contains(document.activeElement)) over.querySelector("button")?.focus();
+  };
+  window.addEventListener("focusin", keepFocus, true);
+  for (const type of HELD) window.addEventListener(type, hold, true); // after it: nobody hears what these hold
   for (const type of PRESSES) over.addEventListener(type, stop);
   // The browser closes an open native list or calendar when its field loses focus.
   if (focused instanceof HTMLElement) focused.blur();
   hide();
-  const late = new MutationObserver(hide); // a toast or a dialog that comes meanwhile
+  const late = new MutationObserver(() => {
+    hide(); // a toast or a dialog that comes meanwhile
+    keepFocus();
+  });
   late.observe(document.body, { childList: true });
   // That dialog also hides the rest of the page from screen readers, `over` with it, and marks what it hid.
   const stayHeard = () => {
@@ -90,13 +100,16 @@ export function coverPage(over: HTMLElement): () => void {
   return () => {
     late.disconnect();
     silenced.disconnect();
+    window.removeEventListener("focusin", keepFocus, true);
     over.remove();
     for (const el of hidden) {
       el.hidden = false;
       el.toggleAttribute("inert", false);
     }
     window.scrollTo(scrollX, scrollY);
-    if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true });
+    // A dialog that came meanwhile is over whatever had the focus.
+    const back = openDialogs().filter((d) => !wereOpen.includes(d)).at(-1) ?? focused;
+    if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
     isCovered = false;
     for (const moveFocus of waiting.splice(0)) moveFocus();
     if (document.activeElement === document.body) focusPageTitle({ preventScroll: true });

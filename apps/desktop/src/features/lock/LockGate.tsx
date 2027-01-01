@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { api, ApiError, type LockStatusDto } from "@mr-krabs/api-client";
+import { api, type LockStatusDto } from "@mr-krabs/api-client";
 
 import { Toaster } from "@/components/ui/sonner";
 import { StatusScreen } from "@/features/shell/StatusScreen";
+import { isRefusedByLock } from "@/lib/api-errors";
 import { rereadAll } from "@/lib/query-client";
 
 import { LockScreen } from "./LockScreen";
@@ -54,12 +55,13 @@ export function LockGate({ children }: { children: ReactNode }) {
 
   const unlock = async () => {
     setStatus({ state: "asking", problem: null });
-    let heard = timesHeard.current;
-    let answer = await api.lock.unlock().catch((): LockStatusDto => ({ state: "locked", problem: "notAnswering" }));
-    // What was heard meanwhile may be newer, such as a lock right after the approval: this asks which holds.
-    while (heard !== timesHeard.current) {
+    const failed = (): LockStatusDto => ({ state: "locked", problem: "notAnswering" });
+    let answer = await api.lock.unlock().catch(failed);
+    // It may have locked again since: the page waits for an answer that nothing newer was heard after.
+    let heard: number | undefined;
+    while (answer.state === "unlocked" && heard !== timesHeard.current) {
       heard = timesHeard.current;
-      answer = await api.lock.status().catch(() => answer);
+      answer = await api.lock.status().catch(failed);
     }
     setStatus(answer);
   };
@@ -89,7 +91,7 @@ function dropToasts() {
 /** A read refused by the lock didn't fail: it goes back to what it had, to be read again after unlocking. */
 function forgetRefusals(qc: QueryClient) {
   const forget = (query: Query) => {
-    if (!query.state.error || ApiError.from(query.state.error).code !== "APP_LOCKED") return;
+    if (!query.state.error || !isRefusedByLock(query.state.error)) return;
     // With nothing to go back to, reading it again is enough.
     if (query.state.data !== undefined) query.setState({ status: "success", error: null });
   };

@@ -8,6 +8,7 @@ import { ApiError, type LockStatusDto } from "@mr-krabs/api-client";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import "@/i18n";
 import { createAppQueryClient } from "@/lib/query-client";
+import { useFocusAfterRefetch } from "@/lib/focusAfterRefetch";
 
 import { LockGate } from "./LockGate";
 
@@ -80,15 +81,23 @@ it("a dialog that opens behind the lock leaves the lock screen to a screen reade
       </Dialog>
     );
   }
-  renderGate(<Import />);
+  renderGate(
+    <>
+      <button>Una fila</button>
+      <Import />
+    </>,
+  );
   await hears(unlocked);
+  act(() => screen.getByRole("button", { name: "Una fila" }).focus());
   await hears(locked);
   await act(async () => ask());
   await settle();
   expect(title()).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Desbloquear" })).toHaveAccessibleDescription(/Touch ID/);
+  expect(screen.getByRole("button", { name: "Desbloquear" })).toHaveFocus();
   await hears(unlocked);
-  expect(await screen.findByRole("dialog", { name: "Contraseña del archivo" })).toBeInTheDocument();
+  // And then the keyboard is in it, not on the page behind it.
+  expect(await screen.findByRole("dialog", { name: "Contraseña del archivo" })).toHaveFocus();
 });
 
 it("an unlock that fails for a reason nobody knows says it couldn't be unlocked", async () => {
@@ -131,4 +140,69 @@ it("a reread refused while locked shows no error, not even while it is read agai
   expect(screen.getByText("lo de antes")).toBeInTheDocument();
   await act(async () => answer("lo de ahora"));
   expect(await screen.findByText("lo de ahora")).toBeInTheDocument();
+});
+
+describe("before an approval shows the page, it is asked whether it still holds", () => {
+  const hidden = () => {
+    expect(title()).toBeInTheDocument();
+    expect(screen.queryByText("Cuenta inventada")?.closest("[hidden]")).not.toBeNull();
+  };
+  async function approved() {
+    lock.unlock.mockResolvedValue(unlocked);
+    renderGate(<p>Cuenta inventada</p>);
+    await hears(unlocked);
+    await hears(locked);
+  }
+
+  it("if it locked again and nobody has said so yet, the page stays hidden", async () => {
+    await approved();
+    lock.status.mockResolvedValue(locked);
+    await press();
+    hidden();
+  });
+
+  it("if that can't be had, the page stays hidden and it can be tried again", async () => {
+    await approved();
+    lock.status.mockRejectedValue(new Error("gone"));
+    await press();
+    hidden();
+    expect(screen.getByRole("alert")).toHaveTextContent("No se pudo desbloquear.");
+  });
+
+  it("if it locks while that is asked, it is asked again", async () => {
+    await approved();
+    let first!: (status: LockStatusDto) => void;
+    lock.status.mockReturnValueOnce(new Promise((resolve) => (first = resolve))).mockResolvedValue(locked);
+    await press();
+    await hears(locked);
+    await act(async () => first(unlocked));
+    hidden();
+  });
+});
+
+it("a dialog that closes behind the lock gives focus back to what opened it", async () => {
+  let close!: () => void;
+  function Page() {
+    const [isOpen, setOpen] = useState(false);
+    const focus = useFocusAfterRefetch([], 0, () => false);
+    close = () => (setOpen(false), focus.closed());
+    return (
+      <main>
+        <h1>Cuentas</h1>
+        <button onClick={() => (focus.opened(), setOpen(true))}>Nueva cuenta</button>
+        {isOpen && <input aria-label="Nombre" />}
+      </main>
+    );
+  }
+  renderGate(<Page />);
+  await hears(unlocked);
+  const opener = screen.getByRole("button", { name: "Nueva cuenta" });
+  act(() => opener.focus());
+  fireEvent.click(opener);
+  act(() => screen.getByLabelText("Nombre").focus());
+  await hears(locked);
+  await act(async () => close());
+  await settle();
+  await hears(unlocked);
+  expect(opener).toHaveFocus();
 });

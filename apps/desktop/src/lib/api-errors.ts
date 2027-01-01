@@ -11,6 +11,9 @@ export function isNotImplemented(error: unknown): boolean {
   return ApiError.from(error).code === "NOT_IMPLEMENTED";
 }
 
+/** A read that the lock refused didn't fail: it says nothing, and is read again after unlocking (pages/lock.md). */
+export const isRefusedByLock = (error: unknown) => ApiError.from(error).code === "APP_LOCKED";
+
 /**
  * Whether the UI has copy for a dotted i18n key. Read from the bundled catalogue, not the
  * i18n instance (S6 N2): every language has the same keys, as `en.ts`'s type enforces.
