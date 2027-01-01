@@ -42,7 +42,8 @@ export function LockGate({ children }: { children: ReactNode }) {
     if (isLocked) {
       wasLocked.current = true;
       dropToasts();
-      qc.removeQueries({ type: "inactive" });
+      // One that is being asked by hand (a transaction to open) goes on: dropped, it would end as an error.
+      qc.removeQueries({ type: "inactive", fetchStatus: "idle" });
       return forgetRefusals(qc);
     }
     if (!wasLocked.current) return;

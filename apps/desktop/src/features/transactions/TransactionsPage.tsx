@@ -201,7 +201,7 @@ export function TransactionsPage({
 
   // Failures of actions outside a form (MASTER §7.2): an error toast with the code's copy.
   const txDelete = useTxDelete();
-  const toastError = txDelete.toastError;
+  const { toastReadError } = txDelete;
 
   // Where focus goes once a save or delete shows in the list (DEC-112, transactions.md Focus):
   // the saved row, else the next row, else the previous, else "Nuevo" (R11 a, c).
@@ -273,7 +273,7 @@ export function TransactionsPage({
         setDialog((d) => (d?.key === key ? null : d));
         onEntryDone?.();
         if (ApiError.from(raw).code === "NOT_FOUND") toast.error(t("settleUp.entryNotFound"));
-        else toastError(raw);
+        else toastReadError(raw);
       }
     })();
     return () => void (live = false);
@@ -316,14 +316,14 @@ export function TransactionsPage({
       ]);
       if (key === lastOpen.current) setDialog({ mode: "edit", detail, key });
     } catch (raw) {
-      if (key === lastOpen.current) toastError(raw); // an abandoned opening stays silent (F44)
+      if (key === lastOpen.current) toastReadError(raw); // an abandoned opening stays silent (F44)
     }
   };
 
   // A failed next page is reported once; paging stops until the list is refetched.
   const loadMore = async () => {
     const result = await list.fetchNextPage();
-    if (result.isError) toastError(result.error);
+    if (result.isError) toastReadError(result.error);
   };
 
   // Only M1's types are editable (DEC-109), so an edit is always a `NewTxInput`.

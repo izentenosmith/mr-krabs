@@ -132,7 +132,7 @@ export function CardPage({ accountId }: { accountId: string }) {
   };
   const refresh = () => refreshAfterTxWrite(qc);
   const txDelete = useTxDelete();
-  const toastError = txDelete.toastError;
+  const { toastReadError } = txDelete;
 
   const view = async (plan: CardPlanDto) => {
     const mine = ++latest.current;
@@ -144,7 +144,7 @@ export function CardPage({ accountId }: { accountId: string }) {
       ]);
       if (latest.current === mine) setDialog({ kind: "view", detail: tx });
     } catch (raw) {
-      if (latest.current === mine) toastError(raw);
+      if (latest.current === mine) toastReadError(raw);
     }
   };
 

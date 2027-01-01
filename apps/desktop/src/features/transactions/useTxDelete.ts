@@ -20,6 +20,10 @@ export function useTxDelete() {
   const queryClient = useQueryClient();
   const refresh = () => refreshAfterTxWrite(queryClient);
   const toastError = (raw: unknown) => toast.error(t(errorCopyKey(ApiError.from(raw).code)));
+  /** A read that the lock refused didn't fail, and says nothing (pages/lock.md). */
+  const toastReadError = (raw: unknown) => {
+    if (ApiError.from(raw).code !== "APP_LOCKED") toastError(raw);
+  };
 
   const restore = async (id: string) => {
     try {
@@ -47,5 +51,5 @@ export function useTxDelete() {
     else undoToast(t("tx.deleted"), t("tx.undo"), () => void restore(id));
   };
 
-  return { remove, toastError };
+  return { remove, toastReadError };
 }

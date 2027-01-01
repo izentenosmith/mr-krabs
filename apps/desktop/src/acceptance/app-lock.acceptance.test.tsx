@@ -219,6 +219,37 @@ it("a read refused while locked leaves no error, Reintentar or toast after unloc
   expect(toasts()).toEqual([]);
 });
 
+describe("a transaction being opened when the app locks leaves no toast", () => {
+  it("refused by the lock, it can be opened again", async () => {
+    await transactions();
+    back.status = { state: "locked", problem: null };
+    fireEvent.click(screen.getByRole("row", { name: /Feria Inventada/ }));
+    await pass(2_000);
+    await lockScreen();
+    expect(asked("tx_get")).toHaveLength(1);
+    await unlock();
+    expect(toasts()).toEqual([]);
+    fireEvent.click(screen.getByRole("row", { name: /Feria Inventada/ }));
+    expect(await screen.findByRole("dialog", { name: "Editar transacción" })).toBeInTheDocument();
+  });
+
+  it("answered behind the lock, it is open after unlocking", async () => {
+    const read = deferred<unknown>();
+    const answer = back.answers.tx_get!(undefined);
+    back.answers.tx_get = () => read.promise;
+    await transactions();
+    fireEvent.click(screen.getByRole("row", { name: /Feria Inventada/ }));
+    await lock();
+    await lockScreen();
+    await act(async () => read.resolve(answer));
+    await pass(1_000);
+    expect(drawnText()).not.toContain("Feria Inventada");
+    await unlock();
+    expect(toasts()).toEqual([]);
+    expect(screen.getByRole("dialog", { name: "Editar transacción" })).toBeInTheDocument();
+  });
+});
+
 describe("a save under way when the app locks", () => {
   it("refused by the lock, its dialog says so after unlocking, with what was typed", async () => {
     const { d, text, save } = await halfWritten();
