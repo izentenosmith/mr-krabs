@@ -153,7 +153,12 @@ pub(crate) fn check_sum(field: &str, sum: Money) -> Result<(), ApiError> {
 
 /// `input` where the person edited it since the form opened, else what is stored (REQ-720).
 pub(crate) fn keep<T: PartialEq>(input: T, opened: &T, stored: T) -> T {
-    if input == *opened { stored } else { input }
+    pick(input != *opened, input, stored)
+}
+
+/// [`keep`] for a value that others bring with them: `is_edited` also counts those.
+pub(crate) fn pick<T>(is_edited: bool, input: T, stored: T) -> T {
+    if is_edited { input } else { stored }
 }
 
 /// Writes typed money as Rust shows it, so that two texts of one amount are equal, whichever minus

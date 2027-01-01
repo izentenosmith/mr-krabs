@@ -5,7 +5,7 @@ use crate::api::{
     CategoryTxInput, MoneyInput, NewTxInput, RecurringLinkPatch, RefundInput, ShareDto, ShareMode,
     SharePartInput, SplitDto, SplitInput, TransferInput, TxDetailDto, TxEditDetailsInput, TxKind,
 };
-use crate::support::{as_shown, keep, text_as_shown};
+use crate::support::{as_shown, keep, pick, text_as_shown};
 
 /// Any transaction an edit can save, its type aside. Cuotas and exchanges are never edited.
 struct Tx {
@@ -211,14 +211,13 @@ fn resolved(input: Tx, opened: &Tx, stored: Tx) -> Tx {
         has_money |= has_parts;
         has_parts = has_money;
     }
-    let pick = |is_input: bool, input, stored| if is_input { input } else { stored };
     Tx {
-        kind: if has_kind { input.kind } else { stored.kind },
-        account: if is_account_edited || has_kind || has_money {
-            input.account
-        } else {
-            stored.account
-        },
+        kind: pick(has_kind, input.kind, stored.kind),
+        account: pick(
+            is_account_edited || has_kind || has_money,
+            input.account,
+            stored.account,
+        ),
         to_account: pick(
             is_to_edited || has_kind || has_money,
             input.to_account,
@@ -229,16 +228,16 @@ fn resolved(input: Tx, opened: &Tx, stored: Tx) -> Tx {
             input.category,
             stored.category,
         ),
-        amount: if is_amount_edited || has_kind || has_money || has_parts {
-            input.amount
-        } else {
-            stored.amount
-        },
-        sharing: if is_sharing_edited || has_kind || has_parts {
-            input.sharing
-        } else {
-            stored.sharing
-        },
+        amount: pick(
+            is_amount_edited || has_kind || has_money || has_parts,
+            input.amount,
+            stored.amount,
+        ),
+        sharing: pick(
+            is_sharing_edited || has_kind || has_parts,
+            input.sharing,
+            stored.sharing,
+        ),
         date: keep(input.date, &opened.date, stored.date),
         description: keep(input.description, &opened.description, stored.description),
         memo: keep(input.memo, &opened.memo, stored.memo),

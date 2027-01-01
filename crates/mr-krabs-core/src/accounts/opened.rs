@@ -3,7 +3,7 @@
 
 use crate::MoneyDto;
 use crate::api::{AccountDto, AccountInput, AccountScope, MoneyInput, OpeningBalanceInput};
-use crate::support::{as_shown, keep};
+use crate::support::{as_shown, keep, pick};
 
 /// The input that saves what was edited and leaves the rest as it is stored; `None` when nothing
 /// was edited.
@@ -87,10 +87,6 @@ pub(super) fn with_only_edits(
         ),
         owner_member_id,
     })
-}
-
-fn pick<T>(is_input: bool, input: T, stored: T) -> T {
-    if is_input { input } else { stored }
 }
 
 /// The stored account as the form sends it: Rust reads its own text back to the same amount.
