@@ -301,6 +301,11 @@ struct World {
     coins: Vec<String>,
     retyped: BTreeSet<String>,
     recategorized: BTreeSet<String>,
+    /// The copy that last gave an entry a friend's part or a private account, by what it did and not
+    /// by what a batch left. Money there is its owner's to change (DEC-775). Two copies can both do it
+    /// before syncing, once one moved the expense to an open account of its own: no ruling says yet
+    /// whose it is then, and this has the last one of the run.
+    owners: BTreeMap<String, usize>,
 }
 
 /// Per kind of edit, how many were asked for and how many changed something.
@@ -309,6 +314,11 @@ type Tally = BTreeMap<String, (u32, u32)>;
 /// Accounts that take new entries.
 const ACCOUNTS: &str = "SELECT id FROM account WHERE deleted = 0 AND visibility = 'shared_full' \
      AND scope = 'personal' AND kind <> 'credit_card' AND name NOT LIKE 'Moneda%' ORDER BY id";
+
+/// Live entries with a part on an account that no other copy sees.
+const WITH_HIDDEN: &str = "SELECT DISTINCT e.id FROM journal_entry e \
+     JOIN posting p ON p.entry_id = e.id AND p.deleted = 0 JOIN account a ON a.id = p.account_id \
+     WHERE e.deleted = 0 AND (a.visibility <> 'shared_full' OR a.system_role IS NOT NULL)";
 
 impl World {
     /// `test` names the folders, which no other test may share.
@@ -366,6 +376,7 @@ impl World {
             coins: Vec::new(),
             retyped: BTreeSet::new(),
             recategorized: BTreeSet::new(),
+            owners: BTreeMap::new(),
             macs,
             accounts,
             names: 0,
@@ -394,7 +405,7 @@ impl World {
             for split in [false, true] {
                 world.edit(on, &Edit::Spend { split, amount: 900 });
             }
-            world.edit(on, &Edit::SpendWithFriend { amount: 900 });
+            world.has_changed(on, &Edit::SpendWithFriend { amount: 900 });
         }
         // An open conflict on the first two.
         let entry = world.expenses(0, true).remove(0);
@@ -459,12 +470,19 @@ impl World {
         self.macs.len() == 3 && (of_two || (of_the_first && on != 0))
     }
 
-    /// Makes an edit, and says whether it changed something.
+    /// Makes an edit, and says whether it changed something. Notes whose the entry is from now on; a
+    /// deleted one goes on being what it was.
     fn has_changed(&mut self, on: usize, edit: &Edit) -> bool {
         let logged = |w: &Self| w.macs[on].int("SELECT count(*) FROM change_log");
-        let before = logged(self);
+        let hidden = |w: &Self| BTreeSet::from_iter(w.macs[on].lines(WITH_HIDDEN));
+        let (logged_before, before) = (logged(self), hidden(self));
         self.edit(on, edit);
-        logged(self) > before
+        let (mac, after) = (&self.macs[on], hidden(self));
+        self.owners
+            .retain(|id, _| !before.contains(id) || after.contains(id) || is_dead(mac, id));
+        let new = after.difference(&before).cloned();
+        self.owners.extend(new.map(|id| (id, on)));
+        logged(self) > logged_before
     }
 
     fn exchange(&mut self, from: usize, to: usize, deliveries: &[Delivery]) {
@@ -833,11 +851,7 @@ impl World {
                 if let Some(id) = pick(mac.lines(&sql), at)
                     && let Err(e) = mac.call("tx_restore", json!({ "id": id }))
                 {
-                    let archived = mac.int(&format!(
-                        "SELECT count(*) FROM posting p JOIN category c ON c.id = p.category_id \
-                         WHERE p.entry_id = '{id}' AND c.is_archived = 1"
-                    ));
-                    assert!(e.code == ErrorCode::Validation && archived > 0, "{e:?}");
+                    assert_archived(mac, &id, &e);
                 }
             }
             Edit::Answer { conflict, other } => {
@@ -889,6 +903,58 @@ impl World {
             }
             Edit::Private { amount } => {
                 mac.spend(&private, &food(), &amount.to_string(), "RESERVADO");
+            }
+        }
+    }
+
+    /// Brings every deleted entry back with the app. One with a friend's part or a private account only
+    /// its owner does (DEC-775, DEC-790): another copy is refused, or its restore waits for them. Not
+    /// a friend's reimbursement, which is recorded again (DEC-244): two parts, one on a "Por cobrar".
+    fn restore_all(&self) {
+        let all = |sql: &str| -> BTreeSet<String> {
+            self.macs.iter().flat_map(|m| m.lines(sql)).collect()
+        };
+        let mut dead = all("SELECT id FROM journal_entry \
+             WHERE deleted = 1 AND kind IN ('regular', 'settlement')");
+        let reimbursements = all("SELECT p.entry_id FROM posting p \
+             JOIN account a ON a.id = p.account_id AND a.system_role = 'receivable' \
+             WHERE (SELECT count(*) FROM posting o WHERE o.entry_id = p.entry_id) = 2");
+        dead.retain(|id| !reimbursements.contains(id));
+        for is_owners_turn in [false, true] {
+            let mut done = Vec::new();
+            for (at, id) in dead.iter().enumerate() {
+                let owner = self.owners.get(id).copied();
+                let n = self.macs.len();
+                let mut turns: Vec<usize> = (0..n).map(|i| (at + i) % n).collect();
+                turns.retain(|on| {
+                    is_dead(&self.macs[*on], id) && (owner == Some(*on)) == is_owners_turn
+                });
+                // Of what anybody may bring back, one does.
+                turns.truncate(if owner.is_none() { 1 } else { n });
+                for on in turns {
+                    let may = owner.is_none_or(|o| o == on);
+                    match self.macs[on].call("tx_restore", json!({ "id": id })) {
+                        Ok(_) => done.push((id, owner.filter(|_| !may))),
+                        Err(e) if may => assert_archived(&self.macs[on], id, &e),
+                        Err(e) => assert_hidden(&self.macs[on], id, &e),
+                    }
+                }
+            }
+            self.settle();
+            for (id, waits_for) in done {
+                let Some(owner) = waits_for.map(|o| &self.macs[o]) else {
+                    assert!(
+                        !self.macs.iter().any(|m| is_dead(m, id)),
+                        "{id} is not back"
+                    );
+                    continue;
+                };
+                let open = owner.app.lock().unwrap().open_conflicts().unwrap();
+                let is_told = open.iter().any(|c| c.entry_id == *id);
+                assert!(
+                    is_dead(owner, id) && is_told,
+                    "{id} didn't wait for its owner"
+                );
             }
         }
     }
@@ -1162,8 +1228,109 @@ pub fn every_kind_of_edit_counts() {
     assert_eq!(idle, Vec::<String>::new());
 }
 
+fn is_dead(mac: &Mac, id: &str) -> bool {
+    mac.int(&format!(
+        "SELECT count(*) FROM journal_entry WHERE id = '{id}' AND deleted = 1"
+    )) == 1
+}
+
+/// The only reason not to bring back an entry of one's own.
+fn assert_archived(mac: &Mac, id: &str, e: &ApiError) {
+    let archived = mac.int(&format!(
+        "SELECT count(*) FROM posting p JOIN category c ON c.id = p.category_id \
+         WHERE p.entry_id = '{id}' AND c.is_archived = 1"
+    ));
+    assert!(e.code == ErrorCode::Validation && archived > 0, "{e:?}");
+}
+
+/// The only reason not to bring back somebody else's: this copy lacks an account it has a part on.
+fn assert_hidden(mac: &Mac, id: &str, e: &ApiError) {
+    let hidden = format!("SELECT count(*) FROM posting WHERE entry_id = '{id}' AND leg = 'hidden'");
+    let why = "the transaction uses an account this Mac doesn't have";
+    let is_it = (e.code, e.message.as_str()) == (ErrorCode::Conflict, why);
+    assert!(is_it && mac.int(&hidden) > 0, "{e:?}");
+}
+
 fn pick(mut ids: Vec<String>, at: &Index) -> Option<String> {
     (!ids.is_empty()).then(|| ids.swap_remove(at.index(ids.len())))
+}
+
+/// Every copy holds the same, and adds up.
+fn compare(world: &World) -> Result<(), TestCaseError> {
+    let (first, others) = world.macs.split_first().unwrap();
+    let out: BTreeSet<String> = world
+        .macs
+        .iter()
+        .flat_map(Mac::deleted_out_of_sight)
+        .collect();
+    let hidden: BTreeSet<String> = world.macs.iter().flat_map(Mac::hidden_postings).collect();
+    let mut missing = BTreeSet::new();
+    for id in &out {
+        let count = format!("SELECT count(*) FROM journal_entry WHERE id = '{id}'");
+        let mut having = Vec::new();
+        for (mac, got) in world.macs.iter().zip(&world.got) {
+            prop_assert_eq!(mac.int(&format!("{count} AND deleted = 0")), 0);
+            if mac.int(&count) == 1 {
+                having.push(mac.deleted_entry(id, &hidden));
+            } else {
+                // A copy that never had it ignores its deletion (docs/05). One that was
+                // sent it alive lost it.
+                prop_assert!(!got.contains(id), "{} lost {}", mac.device, id);
+                missing.insert(id.clone());
+            }
+        }
+        for pair in having.windows(2) {
+            prop_assert_eq!(&pair[0], &pair[1]);
+        }
+    }
+    // The same rule for a part, of any entry: who never had it ignores its deletion, and
+    // the others say the same of it.
+    for id in &hidden {
+        let told: BTreeSet<String> = world
+            .macs
+            .iter()
+            .filter_map(|m| m.hidden_part(id))
+            .collect();
+        prop_assert_eq!(told.len(), 1, "{}: {:?}", id, told);
+        // One that went with its entry is on every copy that has the entry (DEC-790).
+        let entry = world.macs.iter().find_map(|m| m.died_with(id));
+        if entry.is_some_and(|entry| !missing.contains(&entry)) {
+            prop_assert!(
+                world.macs.iter().all(|m| m.hidden_part(id).is_some()),
+                "{}",
+                id
+            );
+        }
+    }
+    // A part is hidden because the copy that has its account keeps it.
+    for mac in &world.macs {
+        for id in mac.lines("SELECT id FROM posting WHERE leg = 'hidden'") {
+            prop_assert!(hidden.contains(&id), "{} hides {}", mac.device, id);
+        }
+    }
+    let seen = |mac: &Mac| {
+        let mut lines = mac.shared();
+        lines.retain(|line| !line.split(['|', ' ']).any(|word| out.contains(word)));
+        lines
+    };
+    let expected = seen(first);
+    for other in others {
+        prop_assert_eq!(&seen(other), &expected);
+    }
+    let expected_open = open_to_all(first, &missing);
+    // One per entry and Mac whose version lost.
+    let of: BTreeSet<(&String, &String)> = expected_open
+        .iter()
+        .map(|c| (&c.entry_id, &c.lost_device))
+        .collect();
+    prop_assert_eq!(of.len(), expected_open.len());
+    for other in others {
+        prop_assert_eq!(&open_to_all(other, &missing), &expected_open);
+    }
+    for mac in &world.macs {
+        prop_assert_eq!(mac.broken(), Vec::<String>::new());
+    }
+    Ok(())
 }
 
 pub fn run(copies: usize, cases: u32) {
@@ -1180,79 +1347,10 @@ pub fn run(copies: usize, cases: u32) {
                 world.step(step, &mut tally.borrow_mut());
             }
             world.settle();
-            let (first, others) = world.macs.split_first().unwrap();
-            let out: BTreeSet<String> = world
-                .macs
-                .iter()
-                .flat_map(Mac::deleted_out_of_sight)
-                .collect();
-            let hidden: BTreeSet<String> =
-                world.macs.iter().flat_map(Mac::hidden_postings).collect();
-            let mut missing = BTreeSet::new();
-            for id in &out {
-                let count = format!("SELECT count(*) FROM journal_entry WHERE id = '{id}'");
-                let mut having = Vec::new();
-                for (mac, got) in world.macs.iter().zip(&world.got) {
-                    prop_assert_eq!(mac.int(&format!("{count} AND deleted = 0")), 0);
-                    if mac.int(&count) == 1 {
-                        having.push(mac.deleted_entry(id, &hidden));
-                    } else {
-                        // A copy that never had it ignores its deletion (docs/05). One that was
-                        // sent it alive lost it.
-                        prop_assert!(!got.contains(id), "{} lost {}", mac.device, id);
-                        missing.insert(id.clone());
-                    }
-                }
-                for pair in having.windows(2) {
-                    prop_assert_eq!(&pair[0], &pair[1]);
-                }
-            }
-            // The same rule for a part, of any entry: who never had it ignores its deletion, and
-            // the others say the same of it.
-            for id in &hidden {
-                let told: BTreeSet<String> = world
-                    .macs
-                    .iter()
-                    .filter_map(|m| m.hidden_part(id))
-                    .collect();
-                prop_assert_eq!(told.len(), 1, "{}: {:?}", id, told);
-                // One that went with its entry is on every copy that has the entry (DEC-790).
-                let entry = world.macs.iter().find_map(|m| m.died_with(id));
-                if entry.is_some_and(|entry| !missing.contains(&entry)) {
-                    prop_assert!(
-                        world.macs.iter().all(|m| m.hidden_part(id).is_some()),
-                        "{}",
-                        id
-                    );
-                }
-            }
-            // A part is hidden because the copy that has its account keeps it.
-            for mac in &world.macs {
-                for id in mac.lines("SELECT id FROM posting WHERE leg = 'hidden'") {
-                    prop_assert!(hidden.contains(&id), "{} hides {}", mac.device, id);
-                }
-            }
-            let seen = |mac: &Mac| {
-                let mut lines = mac.shared();
-                lines.retain(|line| !line.split(['|', ' ']).any(|word| out.contains(word)));
-                lines
-            };
-            let expected = seen(first);
-            for other in others {
-                prop_assert_eq!(&seen(other), &expected);
-            }
-            let expected_open = open_to_all(first, &missing);
-            // One per entry and Mac whose version lost.
-            let of: BTreeSet<(&String, &String)> = expected_open
-                .iter()
-                .map(|c| (&c.entry_id, &c.lost_device))
-                .collect();
-            prop_assert_eq!(of.len(), expected_open.len());
-            for other in others {
-                prop_assert_eq!(&open_to_all(other, &missing), &expected_open);
-            }
+            compare(&world)?;
+            world.restore_all();
+            compare(&world)?;
             for (i, mac) in world.macs.iter().enumerate() {
-                prop_assert_eq!(mac.broken(), Vec::<String>::new());
                 // Nothing private arrived, and every private entry is still where it was made.
                 let foreign = format!(
                     "SELECT count(*) FROM account WHERE (name LIKE 'RESERVADA%' \
