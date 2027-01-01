@@ -243,6 +243,7 @@ describe("a save under way when the app locks", () => {
     back.answers.tx_create = () => saved.promise;
     const { save } = await halfWritten();
     save();
+    await waitFor(() => expect(asked("tx_create")).toHaveLength(1)); // sent before it locks
     await lock();
     await lockScreen();
     await act(async () => saved.resolve({ id: "t2", kind: "expense" }));
