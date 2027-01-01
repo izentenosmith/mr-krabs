@@ -86,11 +86,14 @@ pub(super) fn in_the_forms_places(
                 (at, sent.conditions.len())
             }
             "actions" => {
-                let kind = saved.actions.get(n).map(discriminant);
-                let at = sent
-                    .actions
-                    .iter()
-                    .position(|a| Some(discriminant(a)) == kind);
+                let refused = saved.actions.get(n).map(discriminant);
+                // A kind given twice is refused on the second one.
+                let at = if sent.actions.get(n).map(discriminant) == refused {
+                    Some(n)
+                } else {
+                    let mut kinds = sent.actions.iter().map(discriminant);
+                    kinds.position(|kind| Some(kind) == refused)
+                };
                 (at, sent.actions.len())
             }
             _ => return path,
@@ -219,5 +222,10 @@ mod tests {
         for same in ["name", "conditions", "actions"] {
             assert_eq!(places(same), same);
         }
+        let twice = rule(&["FERIA"], json!([category("c"), category("c2")]));
+        let mut e = ApiError::new(ErrorCode::Validation, "refused");
+        e.fields = Some([("actions.1".to_owned(), "x".to_owned())].into());
+        let fields = in_the_forms_places(e, &twice, &twice).fields.unwrap();
+        assert!(fields.contains_key("actions.1"), "{fields:?}");
     }
 }

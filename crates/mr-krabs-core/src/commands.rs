@@ -185,12 +185,6 @@ struct Id {
 }
 
 #[derive(serde::Deserialize)]
-struct IdInput<T> {
-    id: String,
-    input: T,
-}
-
-#[derive(serde::Deserialize)]
 struct Query<T> {
     query: T,
 }
