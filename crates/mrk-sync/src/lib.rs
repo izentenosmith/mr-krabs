@@ -13,5 +13,5 @@ pub use engine::{
     Applied, Batch, MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_HELLO_BYTES, MAX_RECEIPT_BYTES, PeerId,
     SyncEngine, SyncError,
 };
-pub use hlc::{Hlc, HlcClock, HlcError};
+pub use hlc::{Hlc, HlcClock, HlcError, MAX_DRIFT_MS};
 pub use position::{Position, Stamp};

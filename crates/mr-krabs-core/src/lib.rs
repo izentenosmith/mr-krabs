@@ -33,6 +33,7 @@ mod import_split;
 mod import_undo;
 mod import_workbook;
 mod imports;
+mod joining;
 mod key_store;
 mod members;
 mod one_copy;

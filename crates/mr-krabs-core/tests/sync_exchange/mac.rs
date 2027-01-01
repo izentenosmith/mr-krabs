@@ -306,15 +306,6 @@ impl Mac {
             json!({ "input": { "path": file, "passphrase": PASSPHRASE } }),
         );
     }
-    /// A restore ends the pairing (REQ-813). This makes it again, until C2 pairs for real.
-    pub fn pair_again(&self, other: &Mac) {
-        assert_eq!(
-            self.engine.hello(&other.peer()).err(),
-            Some(SyncError::UnknownPeer)
-        );
-        let sql = "UPDATE device SET revoked_at = NULL WHERE id";
-        self.exec(&format!("{sql} = '{}'", other.device));
-    }
     pub fn rate(&self, date: &str, rate: &str) -> String {
         self.id_of(
             "fx_rate_upsert",

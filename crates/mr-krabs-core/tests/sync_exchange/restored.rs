@@ -31,7 +31,7 @@ fn local_id(mac: &Mac) -> String {
     mac.text("SELECT id FROM device WHERE is_local = 1")
 }
 
-fn restore(mac: &mut Mac, file: &Path) {
+pub fn restore(mac: &mut Mac, file: &Path) {
     mac.restore(file);
     mac.device = local_id(mac);
 }
@@ -66,7 +66,7 @@ fn trust(mac: &Mac, other: &Mac, member: Option<&str>) {
 }
 
 /// Pairs two Macs that both have the household, as M8 does: each unpairs whom it had.
-fn pair_anew(a: &Mac, b: &Mac) {
+pub fn pair_anew(a: &Mac, b: &Mac) {
     trust(a, b, Some(&b.me()));
     trust(b, a, Some(&a.me()));
 }

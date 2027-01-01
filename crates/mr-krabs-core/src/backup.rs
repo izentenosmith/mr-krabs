@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::FieldReason;
 use crate::api::{BackupCreateInput, BackupDto, BackupRestoreInput, BackupStatusDto, RestoreDto};
-use crate::peers::end_pairing_in_copy;
+use crate::peers::{end_pairing_in_copy, give_new_id};
 use crate::support::command;
 use crate::{ApiError, App, ErrorCode, VERSION};
 
@@ -576,6 +576,9 @@ fn check_and_migrate(candidate: &Path, header: &Header, live: &Store) -> Result<
         .map_err(|_| invalid("the backup database cannot be brought up to date"))?;
     store.stamp_after(live)?;
     end_pairing_in_copy(&store, live)?;
+    store.write(|w| w.keep_final_marks(live))?;
+    // The other Mac may hold changes that this copy lacks: under a new id they come back.
+    give_new_id(&mut store, &uuid::Uuid::now_v7().to_string())?;
     store
         .close()
         .map_err(|_| invalid("the backup database cannot be closed"))?;

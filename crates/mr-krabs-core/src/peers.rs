@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use mrk_net::{OtherMac, PublicKey};
-use mrk_store::{DeviceRow, Store};
+use mrk_store::{DeviceRow, Store, Write};
 use uuid::Uuid;
 
 use crate::api::{AccountChangeDto, WhatStays};
@@ -213,22 +213,40 @@ impl App {
 /// Ends the pairing in a restored `copy` that will take the place of `live`: the keys and the device
 /// it names may no longer be this Mac's (REQ-813).
 pub(crate) fn end_pairing_in_copy(copy: &Store, live: &Store) -> Result<(), ApiError> {
-    let was_paired = |store: &Store| -> Result<bool, ApiError> {
-        let mut others = store.other_devices()?.into_iter();
-        Ok(store.must_pair_again()? || others.any(|d| d.revoked_at.is_none()))
-    };
-    if was_paired(live)? || was_paired(copy)? {
+    // One that can't be read may have been paired.
+    if was_paired(live).unwrap_or(true) || was_paired(copy)? {
         must_pair_again(copy)?;
     }
     Ok(())
 }
 
+fn was_paired(store: &Store) -> Result<bool, ApiError> {
+    let mut others = store.other_devices()?.into_iter();
+    Ok(store.must_pair_again()? || others.any(|d| d.revoked_at.is_none()))
+}
+
 fn must_pair_again(store: &Store) -> Result<(), ApiError> {
+    store.write(|w| end_pairings(w))
+}
+
+fn end_pairings(w: &Write<'_>) -> Result<(), ApiError> {
+    w.revoke_other_devices(&now())?;
+    w.set_must_pair_again(true)?;
+    Ok(())
+}
+
+/// Ends the pairings of `store`, if it has any, and gives it the device id `id`. All or nothing.
+pub(crate) fn give_new_id(store: &mut Store, id: &str) -> Result<(), ApiError> {
+    let was_paired = was_paired(store)?;
     store.write(|w| {
-        w.revoke_other_devices(&now())?;
-        w.set_must_pair_again(true)?;
-        Ok(())
-    })
+        if was_paired {
+            end_pairings(w)?;
+        }
+        w.retire_local_device(id, &now())?;
+        Ok::<_, ApiError>(())
+    })?;
+    store.ensure_local_device()?;
+    Ok(())
 }
 
 fn read_known(store: &Store) -> Result<Known, ApiError> {

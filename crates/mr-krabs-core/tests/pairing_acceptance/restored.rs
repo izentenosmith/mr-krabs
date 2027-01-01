@@ -169,9 +169,19 @@ fn ac15_a_restore_while_a_code_is_shown_saves_no_mac() {
     let _ = new.call("sync_join_confirm", json!({}));
     assert_eq!(first.at("ended")["why"], "failed");
     new.at("ended");
-    for mac in [&first, &new] {
-        assert_eq!(mac.others(), Vec::<String>::new());
-    }
+    assert_eq!(new.others(), Vec::<String>::new());
+    // Only the id that the backup had, revoked, with its member, and no key or day of a pairing.
+    let others = first.others();
+    let [only] = &others[..] else {
+        panic!("not one Mac: {others:?}");
+    };
+    let cells: Vec<&str> = only.split('|').collect();
+    let member = source.text("SELECT member_id FROM device WHERE is_local = 1");
+    assert_eq!((cells[0], cells[3]), (&*source.device(), &*member));
+    assert_eq!((cells[2], cells[4]), ("", "-"), "a key or a pairing");
+    assert!(cells[5] != "-", "it is trusted");
+    // The Mac being paired isn't there.
+    assert!(!others.iter().any(|o| o.contains(&new.device())));
     // The contrast: with a new window, they pair.
     pair(&first, &new);
 }

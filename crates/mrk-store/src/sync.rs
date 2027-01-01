@@ -265,6 +265,16 @@ impl Store {
         Ok(sent.and_then(|s| s.parse().ok()).map(Hlc::from_u64))
     }
 
+    /// The ids that either member's Mac had before.
+    fn retired_ids(&self, mine: Viewer<'_>, theirs: Viewer<'_>) -> Result<HashSet<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM device WHERE is_local = 0 AND revoked_at IS NOT NULL \
+             AND member_id IN (?1, ?2)",
+        )?;
+        let ids = stmt.query_map([mine, theirs], |r| r.get(0))?;
+        Ok(ids.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// The next batch for `peer`, which holds `from`. One that `is_joining` has no household yet and
     /// gets the whole catalogue with the first: nobody logged the defaults, so no change names them.
     ///
@@ -296,7 +306,9 @@ impl Store {
         let member = self.member_of(peer)?;
         let viewer = member.as_deref();
         let held = payload.held.clone();
-        let can_claim = |s: &Stamp| s.device == me || held.holds(s);
+        let retired = self.retired_ids(self.local_member_id()?.as_deref(), viewer)?;
+        // Nobody makes another change under a retired id: who has one of its changes may pass it on.
+        let can_claim = |s: &Stamp| s.device == me || held.holds(s) || retired.contains(&s.device);
         let mut lacks = Vec::new();
         let mut pending = Vec::new();
         let mut openings = Vec::new();
@@ -1138,6 +1150,33 @@ struct Kept<'p> {
 }
 
 impl Write<'_> {
+    /// This Mac had the id `old` until now: it holds what it sent under it.
+    pub(crate) fn hold_as_sent(&self, old: &str) -> Result<()> {
+        if let Some(hlc) = self.store().last_sent(old)? {
+            let mut sent = Position::default();
+            sent.raise(old, hlc);
+            self.hold(&sent, "")?;
+        }
+        Ok(())
+    }
+
+    /// Brings the final marks of `old`, which this database takes the place of: the other Mac's
+    /// member decides about their own accounts for good (DEC-747). None if it can't be read.
+    pub fn keep_final_marks(&self, old: &Store) -> Result<()> {
+        let marks = || -> Result<Vec<(String, String)>> {
+            let sql = "SELECT key, value FROM local_setting WHERE substr(key, 1, ?1) = ?2";
+            let mut stmt = old.conn.prepare(sql)?;
+            let rows = stmt.query_map(params![JOINED.len() as i64, JOINED], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+            Ok(rows.collect::<std::result::Result<_, _>>()?)
+        };
+        for (key, value) in marks().unwrap_or_default() {
+            self.set_local_setting(&key, &value)?;
+        }
+        Ok(())
+    }
+
     /// Merges a batch of `peer` that leaves no gap, and moves what this Mac holds. The caller checks
     /// who sent it and for which household.
     pub fn merge(&self, payload: &Payload, peer: &str) -> SyncResult<Merged> {

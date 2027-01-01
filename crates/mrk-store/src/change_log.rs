@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mrk_sync::{Hlc, HlcClock};
+use mrk_sync::{Hlc, HlcClock, MAX_DRIFT_MS};
 use rusqlite::types::Value;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value as Json, json};
@@ -151,13 +151,16 @@ impl Store {
         self.position.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Keeps the last stamp `old` gave in this store, which will take its place with an older log:
-    /// the other Mac may hold changes with the stamps in between.
+    /// Keeps the last stamp `old` gave in this store, which will take its place with an older log, so
+    /// that what is changed next is later than what was lost. Not one over a day ahead: the other
+    /// Mac would refuse every change until then. An old log that can't be read gives none.
     pub fn stamp_after(&self, old: &Store) -> Result<()> {
         let given = old.local.as_ref().map_or(Hlc::default(), |l| l.last.get());
-        let last = given
-            .max(max_logged_hlc(&old.conn)?)
-            .max(self.kept_stamp()?);
+        let logged = max_logged_hlc(&old.conn).unwrap_or_default();
+        let limit = old.now_ms().saturating_add(MAX_DRIFT_MS);
+        let stamps = [given, logged, self.kept_stamp()?].into_iter();
+        let last = stamps.filter(|s| s.millis() <= limit).max();
+        let last = last.unwrap_or_default();
         self.write(|w| w.set_local_setting(LAST_STAMP, &last.as_u64().to_string()))
     }
 
@@ -173,11 +176,12 @@ impl Store {
         self.local.as_ref().map(|l| l.device.as_str())
     }
 
-    /// When this device logged its first change, in milliseconds since 1970; `None` before one.
+    /// When this Mac logged its first change, under this id or an earlier one, in milliseconds since 1970; `None` before one.
     pub fn first_own_change_ms(&self) -> Result<Option<u64>> {
         let first: Option<i64> = self.conn.query_row(
-            "SELECT min(hlc) FROM change_log WHERE device_id = ?1",
-            [self.local_device_id()],
+            "SELECT min(hlc) FROM change_log WHERE device_id IN (SELECT id FROM device \
+             WHERE member_id IS (SELECT member_id FROM device WHERE is_local = 1))",
+            [],
             |r| r.get(0),
         )?;
         Ok(first

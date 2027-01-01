@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::mac::{Mac, food, link_partner, pair};
 use super::measure::spend_many;
+use super::restored::{pair_anew, restore};
 use super::seed_id;
 use super::visibility::*;
 
@@ -2808,7 +2809,7 @@ fn the_opening_balances_of_ones_own_accounts_are_cut_like_any_entry() {
 #[test]
 fn an_account_made_for_the_partner_arrives_with_its_opening_balance_after_over_1000_rows() {
     for is_restored in [false, true] {
-        let (mut a, b) = home(&format!("f87-linked-{is_restored}"));
+        let (mut a, mut b) = home(&format!("f87-linked-{is_restored}"));
         let hers = a.account("Corriente", "shared_full");
         exchange(&a, &b);
         let backup = is_restored.then(|| b.backup());
@@ -2824,8 +2825,8 @@ fn an_account_made_for_the_partner_arrives_with_its_opening_balance_after_over_1
         );
         a.spend(&theirs, &food(), "1000", "pan");
         if let Some(file) = backup {
-            b.restore(&file);
-            b.pair_again(&a);
+            restore(&mut b, &file);
+            pair_anew(&a, &b);
         }
         assert!(take_one(&a, &b), "it takes several batches");
         assert_eq!(has_opened(&b, &theirs), (1, 1), "{is_restored}");

@@ -21,12 +21,15 @@ mod guards;
 mod mac;
 #[path = "sync_exchange/measure.rs"]
 mod measure;
+#[path = "sync_exchange/restored.rs"]
+mod restored;
 #[path = "sync_exchange/simulation.rs"]
 mod simulation;
 #[path = "sync_exchange/visibility.rs"]
 mod visibility;
 
-use mac::{Mac, T0, couple, delivery, food, link_partner, offer, pair, push, sync};
+use mac::{Mac, T0, couple, delivery, food, known_couple, link_partner, offer, pair, push, sync};
+use restored::{pair_anew, restore};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -767,7 +770,7 @@ fn a_database_put_back_by_hand_is_noticed_by_that_mac_only() {
 /// changes after a restore must not get the stamps of what the restore lost.
 #[test]
 fn a_restore_never_gives_a_stamp_twice() {
-    let (a, mut b) = couple("stamps-again");
+    let (mut a, mut b) = known_couple("stamps-again");
     let account = a.account("Corriente", "shared_full");
     sync(&a, &b);
     b.set_now(b.now() + 600_000);
@@ -776,65 +779,60 @@ fn a_restore_never_gives_a_stamp_twice() {
     let file = a.backup();
     let lost = a.spend(&account, &food(), "2000", "se pierde");
     push(&a, &b);
-    a.restore(&file);
-    a.pair_again(&b);
-    a.spend(&account, &food(), "3000", "nuevo");
-    assert_eq!(
-        b.lines(&format!(
-            "SELECT count(*) FROM journal_entry WHERE id = '{lost}'"
-        )),
-        ["1"]
-    );
-    assert_eq!(
-        a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err(),
-        Some(SyncError::IdentityReset)
-    );
+    restore(&mut a, &file);
+    let new = a.spend(&account, &food(), "3000", "nuevo");
+    let stamp =
+        |mac: &Mac, id: &str| mac.int(&format!("SELECT hlc FROM journal_entry WHERE id = '{id}'"));
+    assert!(stamp(&a, &new) > stamp(&b, &lost));
+    pair_anew(&a, &b);
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
+    assert_eq!(stamp(&a, &lost), stamp(&b, &lost));
 }
 
 /// The log of the backup is all that is read when the app opens again.
 #[test]
 fn a_restore_gives_no_stamp_twice_when_the_app_closes_before_the_next_change() {
-    let (mut a, mut b) = couple("stamps-closed");
+    let (mut a, mut b) = known_couple("stamps-closed");
     let account = a.account("Corriente", "shared_full");
     sync(&a, &b);
     b.set_now(b.now() + 600_000);
     b.category("Con el reloj adelantado");
     sync(&a, &b);
     let file = a.backup();
-    a.spend(&account, &food(), "2000", "se pierde");
+    let lost = a.spend(&account, &food(), "2000", "se pierde");
     push(&a, &b);
-    a.restore(&file);
-    a.pair_again(&b);
+    restore(&mut a, &file);
     a = a.reopened(|_| {});
-    a.spend(&account, &food(), "3000", "nuevo");
-    assert_eq!(
-        a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err(),
-        Some(SyncError::IdentityReset)
-    );
+    let new = a.spend(&account, &food(), "3000", "nuevo");
+    let stamp =
+        |mac: &Mac, id: &str| mac.int(&format!("SELECT hlc FROM journal_entry WHERE id = '{id}'"));
+    assert!(stamp(&a, &new) > stamp(&b, &lost));
+    pair_anew(&a, &b);
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
 }
 
 #[test]
 fn an_open_engine_goes_on_after_the_app_restores_a_backup() {
-    let (a, b) = couple("restore-open");
+    let (mut a, b) = known_couple("restore-open");
     let account = a.account("Corriente", "shared_full");
     sync(&a, &b);
     let file = a.backup();
     let before = a.engine.position();
-    a.restore(&file);
+    restore(&mut a, &file);
     assert_ne!(a.engine.position(), before, "the restore itself");
-    a.pair_again(&b);
+    pair_anew(&a, &b);
     // Nothing was lost, so the exchange goes on.
     a.spend(&account, &food(), "1000", "pan");
     b.spend(&account, &food(), "2000", "queso");
     sync(&a, &b);
     assert_eq!(a.shared(), b.shared());
     // The two entries are not in the backup.
-    a.restore(&file);
-    a.pair_again(&b);
-    assert_eq!(
-        a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err(),
-        Some(SyncError::IdentityReset)
-    );
+    restore(&mut a, &file);
+    pair_anew(&a, &b);
+    sync(&a, &b);
+    assert_eq!(a.shared(), b.shared());
 }
 
 #[test]

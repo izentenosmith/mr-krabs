@@ -52,6 +52,14 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Whether this database names the device `id` anywhere.
+    pub fn knows_device(&self, id: &str) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM device WHERE id = ?1) \
+                   OR EXISTS (SELECT 1 FROM peer_state WHERE origin_device_id = ?1) \
+                   OR EXISTS (SELECT 1 FROM change_log WHERE device_id = ?1)";
+        Ok(self.conn.query_row(sql, [id], |r| r.get(0))?)
+    }
+
     pub fn must_pair_again(&self) -> Result<bool> {
         Ok(self.local_setting(PAIR_AGAIN)?.is_some())
     }
@@ -89,6 +97,26 @@ impl Write<'_> {
         let sql = "DELETE FROM device WHERE id = ?1 AND is_local = 0";
         self.tx().execute(sql, [id])?;
         Ok(())
+    }
+
+    /// Gives this Mac the device id `id`. The old one stays in the list, revoked at `now` and with its
+    /// member: it says whose its changes are. What this Mac holds of it is what it is known to have
+    /// sent: the log may lack a later change that did go, or have a private one.
+    ///
+    /// The open store goes on with the old id until [`Store::ensure_local_device`].
+    pub fn retire_local_device(&self, id: &str, now: &str) -> Result<()> {
+        let Some(old) = self.store().local_device()? else {
+            return Ok(());
+        };
+        let sql = "UPDATE device SET id = ?1, public_key = NULL WHERE is_local = 1";
+        self.tx().execute(sql, [id])?;
+        self.hold_as_sent(&old.id)?;
+        self.put_other_device(&DeviceRow {
+            public_key: None,
+            paired_at: None,
+            revoked_at: Some(now.to_owned()),
+            ..old
+        })
     }
 
     /// Trusts no other Mac from `now` on.
