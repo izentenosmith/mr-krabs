@@ -394,7 +394,15 @@ pub fn merge_filled<'a>(
     };
     EntryMerge {
         is_held,
-        ..merge_to(holder, mine, copy, theirs, is_owners, is_retyped, answers)
+        ..merge_to(
+            holder,
+            (mine, told),
+            copy,
+            theirs,
+            is_owners,
+            is_retyped,
+            answers,
+        )
     }
 }
 
@@ -424,7 +432,15 @@ pub fn merge<'a>(
         takes_own: false,
     };
     let holder = holder(mine.rows, theirs.rows);
-    merge_to(holder, mine, theirs, &nothing, false, is_retyped, answers)
+    merge_to(
+        holder,
+        (mine, mine.rows),
+        theirs,
+        &nothing,
+        false,
+        is_retyped,
+        answers,
+    )
 }
 
 fn holder(mine: &[Row], theirs: &[Row]) -> Holder {
@@ -435,10 +451,11 @@ fn holder(mine: &[Row], theirs: &[Row]) -> Holder {
     }
 }
 
-/// `filled`: which parts of `theirs` were hidden. `is_owners`: only this Mac changes its money.
+/// `told`: `mine` as the other member may see it. `filled`: which parts of `theirs` were hidden.
+/// `is_owners`: only this Mac changes its money.
 fn merge_to<'a>(
     holder: Holder,
-    mine: Copy<'a>,
+    (mine, told): (Copy<'a>, &[Row]),
     theirs: Copy<'a>,
     filled: &Filled,
     is_owners: bool,
@@ -460,6 +477,8 @@ fn merge_to<'a>(
         let is_moving = !is_filled && !is_only_a_deletion(row) && is_hidden(row) != is_hidden(mine);
         // An account that only its owner saw was opened since, and nothing is later than that.
         let is_opened = is_hidden(mine) && !is_hidden(row) && moved_at(row) >= moved_at(mine);
+        let told = told.iter().find(|t| is_same(t, row));
+        let is_told = |name: &str| told.is_none_or(|t| t.fields.get(name) == mine.fields.get(name));
         let taken = row.fields.iter().filter(|(name, field)| {
             let name = name.as_str();
             let my = mine.fields.get(name);
@@ -485,6 +504,11 @@ fn merge_to<'a>(
             match nature(row, name) {
                 // The note of a part that its author doesn't see isn't theirs either.
                 Nature::Free if is_filled && is_owners => false,
+                // What they aren't told never loses to the date of theirs: one date after another
+                // would tell when it changed. It only goes with the money, when theirs holds.
+                Nature::Free | Nature::OfItsType if !is_told(name) => {
+                    holder == Holder::Theirs && !is_owners && is_other
+                }
                 Nature::OfItsType if !is_retyped => my.is_none_or(|my| field.stamp > my.stamp),
                 Nature::Free => my.is_none_or(|my| field.stamp > my.stamp),
                 _ if is_only_gone && name != "deleted" => false,
@@ -571,6 +595,15 @@ fn nature(row: &Row, field: &str) -> Nature {
         ("posting", "category_id" | "status") => Nature::OfItsType,
         ("entry_share", "settled_entry_id") => Nature::Reimbursement,
         _ => Nature::Money,
+    }
+}
+
+/// The field merges by itself, whichever version of the money holds.
+pub fn is_apart(row: &Row, field: &str, is_retyped: bool) -> bool {
+    match nature(row, field) {
+        Nature::Free => true,
+        Nature::OfItsType => !is_retyped,
+        Nature::Money | Nature::Reimbursement => false,
     }
 }
 
@@ -1162,6 +1195,26 @@ mod tests {
             (Holder::Both, false, None)
         );
     }
+    /// What they made up about it, with a date before or after the real one, never counts: taken once
+    /// and not the other time, it would tell when the real one was made.
+    #[test]
+    fn the_status_of_a_part_they_are_not_told_of_never_loses_to_theirs() {
+        let nothing = Position::default();
+        let mut mine = expense();
+        set(&mut mine, "p1", "status", text("cleared"), "a5");
+        let told = hide(&mine);
+        for change in ["b1", "b4", "b6", "b9"] {
+            let mut theirs = mine.clone();
+            set(&mut theirs, "p1", "status", Value::Null, change);
+            let filled = fill(&theirs, &mine, &["p1"]).unwrap();
+            for owner in [HIDDEN, Owner::default()] {
+                let mine = copy(&mine, &nothing);
+                let merged = merge_filled(mine, &told, &filled, &nothing, owner, false, &[]);
+                assert_eq!(result(mine.rows, &merged), mine.rows, "{change}");
+            }
+        }
+    }
+
     #[test]
     fn the_category_and_the_notes_arrive_though_the_amount_waits() {
         let nothing = Position::default();

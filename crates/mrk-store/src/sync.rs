@@ -1268,8 +1268,8 @@ impl Write<'_> {
             }
             let group = payload.groups.iter().find(|g| g.rows[0].id == rows[0].id);
             if let Some(group) = group.filter(|_| is_entry)
-                && let Some(meeting) = Meeting::of(conn, payload, group, (member, viewer))?
-                && let Some(taken) = meeting.merge(conn, me)?
+                && let Some(meeting) = Meeting::of(conn, payload, group, me, (member, viewer))?
+                && let Some(taken) = meeting.merge()?
             {
                 met.push((group, meeting, taken));
             }

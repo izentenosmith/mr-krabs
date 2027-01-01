@@ -2,8 +2,8 @@
 //! version that lost, and its answer. Which version holds is [`mrk_sync::entry::merge`]'s to say.
 
 use mrk_sync::entry::{
-    Copy, EntryMerge, EntryVersion, Filled, Holder, Lost, Owner, VersionPart, fill, last_change,
-    merge_filled, money_changes,
+    Copy, EntryMerge, EntryVersion, Filled, Holder, Lost, Owner, VersionPart, fill, is_apart,
+    last_change, merge_filled, money_changes,
 };
 
 use super::*;
@@ -29,7 +29,8 @@ pub struct EntryConflictRow {
 /// An entry of a batch beside this Mac's copy of it, as they were before the batch.
 pub(super) struct Meeting<'p> {
     entry: &'p str,
-    /// `None` when a hidden part is in another currency than here: nothing of it is taken.
+    /// `None` when a hidden part is in another currency than here, or the money has a change that
+    /// this Mac never made: nothing of it is taken.
     theirs: Option<Filled>,
     their_seen: &'p Position,
     mine: Vec<Row>,
@@ -61,6 +62,7 @@ impl<'p> Meeting<'p> {
         conn: &Connection,
         payload: &'p Payload,
         group: &'p Group,
+        me: &str,
         (member, viewer): (Viewer<'_>, Viewer<'_>),
     ) -> Result<Option<Self>> {
         let Some(entry) = group.rows.first().filter(|r| r.table == "journal_entry") else {
@@ -108,6 +110,13 @@ impl<'p> Meeting<'p> {
         } else {
             fill(&theirs, &mine, &own)
         };
+        let theirs = match theirs {
+            Some(theirs) => without_made_up(conn, me, theirs, &mine, is_retyped)?,
+            None => {
+                tracing::warn!("a hidden part in another currency");
+                None
+            }
+        };
         let answers = had.iter().chain(&their_conflicts);
         let answers = answers.filter_map(|c| change(c, "answered")).collect();
         Ok(Some(Self {
@@ -137,31 +146,32 @@ impl<'p> Meeting<'p> {
             .find(|m| m.table == row.table && m.id == row.id)
     }
 
+    /// They bring a deleted entry back with another amount under the very change that gave it the
+    /// one it has here. A change has one value, so one of the two was made up (F109). Told from what
+    /// the other member may see.
+    fn restores_another_amount(&self, theirs: &[Row]) -> bool {
+        let is_back =
+            self.told.first().is_some_and(is_dead) && !theirs.first().is_some_and(is_dead);
+        let amount = |r: &Row| r.fields.get("amount_minor").cloned();
+        is_back
+            && theirs.iter().any(|row| {
+                let mut told = self.told.iter();
+                let told = told.find(|t| t.table == row.table && t.id == row.id);
+                let amounts = told.and_then(amount).zip(amount(row));
+                amounts.is_some_and(|(told, their)| {
+                    told.stamp.is_some() && told.stamp == their.stamp && told.value != their.value
+                })
+            })
+    }
+
     /// What this batch changes in the entry; `None` when it is left out, with no word to the other
-    /// Mac. So is one with a change of this Mac (`me`) that its log lacks: it was made up, and one
-    /// that is there may come from any copy, also after it lost here.
-    pub(super) fn merge(&self, conn: &Connection, me: &str) -> SyncResult<Option<Taken>> {
+    /// Mac.
+    pub(super) fn merge(&self) -> SyncResult<Option<Taken>> {
         let Some(theirs) = &self.theirs else {
-            tracing::warn!("a hidden part in another currency");
             return Ok(None);
         };
-        let mut logged = conn
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM change_log \
-                 WHERE device_id = ?1 AND hlc = ?2 AND entity = ?3 AND entity_id = ?4)",
-            )
-            .map_err(StoreError::from)?;
-        for row in &theirs.rows {
-            for stamp in row.stamps().filter(|s| s.device == me) {
-                let change = params![me, column_hlc(stamp.hlc), row.table, row.id];
-                let is_logged: bool = logged
-                    .query_row(change, |r| r.get(0))
-                    .map_err(StoreError::from)?;
-                if !is_logged {
-                    tracing::warn!("a change that this Mac never made");
-                    return Ok(None);
-                }
-            }
+        if self.restores_another_amount(&theirs.rows) {
+            return Err(SyncError::Malformed);
         }
         let mine = Copy {
             rows: &self.mine,
@@ -203,6 +213,43 @@ impl<'p> Meeting<'p> {
             lost,
         }))
     }
+}
+
+/// `theirs` without what it says that this Mac (`me`) changed and its log lacks: that was made up. A
+/// change that is there may come from any copy, also after it lost here. A field that merges by
+/// itself stays as it is here; the money is taken whole or not at all, and then `None`.
+fn without_made_up(
+    conn: &Connection,
+    me: &str,
+    mut theirs: Filled,
+    mine: &[Row],
+    is_retyped: bool,
+) -> Result<Option<Filled>> {
+    let mut logged = conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM change_log \
+         WHERE device_id = ?1 AND hlc = ?2 AND entity = ?3 AND entity_id = ?4)",
+    )?;
+    for row in &mut theirs.rows {
+        let here = mine.iter().find(|m| m.table == row.table && m.id == row.id);
+        let mut kept = Vec::new();
+        for (name, field) in &row.fields {
+            let Some(stamp) = field.stamp.as_ref().filter(|s| s.device == me) else {
+                continue;
+            };
+            let change = params![me, column_hlc(stamp.hlc), row.table, row.id];
+            if logged.query_row(change, |r| r.get(0))? {
+                continue;
+            }
+            tracing::warn!("a change that this Mac never made");
+            let here = here.and_then(|m| m.fields.get(name));
+            match here.filter(|_| is_apart(row, name, is_retyped)) {
+                Some(here) => kept.push((name.clone(), here.clone())),
+                None => return Ok(None),
+            }
+        }
+        row.fields.extend(kept);
+    }
+    Ok(Some(theirs))
 }
 
 /// Leaves out of a conflict the accounts that `viewer` may not see; whether they get it at all: they
