@@ -327,8 +327,29 @@ fn owner_only_ac06_a_workbook_that_changes_what_is_there_is_refused() {
         let chosen = json!({ "choice": { "type": choice, "entryId": entry } });
         env.patch(&book, &row, chosen);
         env.paired(&partner);
+        // The review says so before, with the row, and it can't be chosen again.
+        assert!(!env.can_commit(&book), "{choice}");
+        let warnings = env.owner_only(&book);
+        assert_eq!(warnings.len(), 1, "{choice}");
+        assert_eq!(
+            json!([warnings[0]["accountIds"], warnings[0]["rowIds"]]),
+            json!([[env.accounts["theirs"]], [row["id"]]]),
+            "{choice}"
+        );
         let error = env.stopped(&book);
         assert_eq!(json!(error.fields), theirs_only(&env), "{choice}");
+        if choice == "convert" {
+            let error = env.refused(
+                "import_rows_update",
+                json!({ "input": { "batchId": book["batch"]["id"],
+                    "rows": { "type": "ids", "ids": [row["id"]] },
+                    "patch": { "choice": { "type": choice, "entryId": entry } } } }),
+            );
+            let why = json!({ "choice.entryId": "errors.field.ownerOnly" });
+            assert_eq!(json!(error.fields), why);
+            env.patch(&book, &row, json!({ "choice": { "type": "create" } }));
+            assert!(env.can_commit(&book));
+        }
     }
 }
 
@@ -532,6 +553,34 @@ fn owner_only_ac08_a_hidden_default_account_stops_it_without_a_name() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0]["accountIds"], json!([]));
     let error = env.stopped(&book);
+    assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
+}
+
+/// Its rows can't be changed until it is another, so it is said apart from theirs.
+#[test]
+fn owner_only_ac08_a_hidden_default_account_is_said_apart_from_the_rows() {
+    let mut env = Env::new("oo-08-both");
+    let partner = env.partners();
+    env.segunda(&partner);
+    let book = env.book_in("theirs");
+    let row = env.first_of(&book, MARKET);
+    let to = json!({ "accountId": env.accounts["segunda"], "choice": { "type": "create" } });
+    env.patch(&book, &row, to);
+    env.paired(&partner);
+    env.hide("theirs", true);
+    env.hide("segunda", true);
+    let warnings: Vec<_> = env
+        .owner_only(&book)
+        .iter()
+        .map(|w| json!([w["accountIds"], w["rowIds"]]))
+        .collect();
+    assert_eq!(warnings, [json!([[], []]), json!([[], [row["id"]]])]);
+    let error = env.refused(
+        "import_rows_update",
+        json!({ "input": { "batchId": book["batch"]["id"],
+            "rows": { "type": "ids", "ids": [row["id"]] },
+            "patch": { "choice": { "type": "skip" } } } }),
+    );
     assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
 }
 

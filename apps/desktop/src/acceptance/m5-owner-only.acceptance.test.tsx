@@ -168,6 +168,55 @@ describe("in the review", () => {
   });
 });
 
+describe("with accounts that this Mac doesn't have any more", () => {
+  it("a row that goes to one is offered the others", async () => {
+    loadBook({ isPrepared: true }, {}, [row(9, "Feria", { accountId: HIDDEN })]);
+    await openTable();
+    const d = await openRow("Feria");
+    expect(optionsOf(combo(d, "Cuenta"))).toContain("Cuenta propia");
+  });
+
+  it("the workbook's own one and the rows' are two notices, and the primary goes to the first", async () => {
+    const both = [warning("account_owner_only", {}), warning("account_owner_only", { rowIds: ["r-9"], rowCount: 1 })];
+    loadBook({ isPrepared: true }, { accountId: HIDDEN, warnings: both }, [row(9, "Feria", { accountId: HIDDEN })]);
+    await openTable();
+    const said = ["La cuenta por defecto no se comparte completa contigo. Elige otra en «Ver planilla».", "Hay filas que van a una cuenta que no se comparte completa contigo. Elige otra cuenta en esas filas."];
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    alerts.forEach((alert, i) => expect(alert).toHaveTextContent(said[i]!));
+    expect(new Set(alerts.map((alert) => alert.id)).size).toBe(2);
+    await expectLocked(/^Importar 1/, said.join(" "));
+    await press(/^Importar 1/);
+    await focused(() => screen.getByRole("button", { name: "Ver planilla" }));
+  });
+
+  it("a row refused for the workbook's own one says where to change it", async () => {
+    loadBook({ isPrepared: true }, { accountId: HIDDEN }, [row(9, "Feria")]);
+    await openTable();
+    const d = await openRow("Feria");
+    api.import.updateRows.mockRejectedValueOnce(closed());
+    fireEvent.change(d.getByLabelText("Nota"), { target: { value: "a medias" } });
+    click(d, "Guardar");
+    expect(await d.findByRole("alert")).toHaveTextContent("La cuenta por defecto no se comparte completa contigo. Elige otra en «Ver planilla».");
+  });
+
+  it("the workbook's page still offers the user's own, of its currency", async () => {
+    const dollars = { ...mine, account: { ...mine.account, id: "a-usd", name: "Cuenta dólares", currency: "USD" } };
+    accounts.push(dollars);
+    try {
+      loadBook({ labels: [label("Perro")] }, { accountId: HIDDEN });
+      await openBook();
+      expect(optionsOf(await control("Cuenta de Perro"))).toContain("Cuenta propia");
+      await action("Cambiar cuenta…");
+      const offered = optionsOf(accountIn(await dialog("Cuenta por defecto")));
+      expect(offered).toContain("Cuenta propia");
+      expect(offered).not.toContain("Cuenta dólares");
+    } finally {
+      accounts.splice(accounts.indexOf(dollars), 1);
+    }
+  });
+});
+
 describe("a recording refused", () => {
   const NAMED = "No se importó nada. Cambiaría el saldo inicial de Cuenta pareja, que no se comparte completa contigo.";
   const UNNAMED = "No se importó nada. Cambiaría el saldo inicial de una cuenta que no se comparte completa contigo.";

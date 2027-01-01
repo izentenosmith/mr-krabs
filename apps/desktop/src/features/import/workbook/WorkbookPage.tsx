@@ -139,7 +139,9 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
   };
 
   const account = accounts.find((a) => a.id === batch?.accountId);
-  const offered = rowAccounts(accounts, account?.currency);
+  // Its months say it too, when this Mac doesn't have the default account any more.
+  const currency = account?.currency ?? ready?.months[0]?.rowsTotal.currency;
+  const offered = rowAccounts(accounts, currency);
   const reasons = [lock["aria-describedby"], missing > 0 && `${id}-missing`, !ready && `${id}-waits`];
   const cards = () => {
     if (isOwn) return <ProgressBlock progress={running.shown!} fileName={batch?.fileName} onCancel={running.cancel} />;
@@ -262,7 +264,7 @@ export function WorkbookPage({ batchId }: { batchId: string }) {
       {dialog === "account" && batch && (
         <DefaultAccountDialog
           accountId={batch.accountId ?? ""}
-          currency={account?.currency}
+          currency={currency}
           warns={batch.hasChoices || isChoosing}
           onCancel={() => setDialog(null)}
           onSave={async (accountId) => {

@@ -655,6 +655,11 @@ impl Editor<'_> {
             }
             Choice::Convert { entry_id } => {
                 find(&[Kind::Convertible], entry, entry_id, "choice.entryId")?;
+                // Commit would refuse a workbook; a statement gets its row back then (DEC-593).
+                let is_workbook = self.review.batch.workbook_year.is_some();
+                if is_workbook && self.app.owner_only_of_entry(entry_id)?.is_some() {
+                    return Err(refused("choice.entryId", FieldReason::OwnerOnly));
+                }
                 entry_id
             }
             Choice::InstallmentKnown { installment_id: id } => {

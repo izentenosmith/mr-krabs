@@ -17,6 +17,7 @@ import { addMonths, currentMonth, monthOf } from "@/lib/period";
 
 import type { Lock } from "../ImportProvider";
 import { inLine } from "../inLine";
+import { ownerOnlyOf } from "../ownerOnly";
 import { rowAccounts } from "../workbook/labels";
 import { CellFields } from "./CellFields";
 import { Group, Hint, Option } from "./RadioList";
@@ -169,7 +170,9 @@ function RowFields({
       const shown = fieldsOf(row, form);
       const named = Object.entries(ApiError.from(raw).fields ?? {}).map(([path, key]) => [FIELD_OF[path], fieldMessage(t, key)] as const);
       const under = named.filter(([field]) => field && shown.includes(field));
-      if (under.length === 0 || under.length < named.length) setFormError(failureOf(raw));
+      // Of the workbook's own account, hidden since: no row can be changed until it is another.
+      if (ownerOnlyOf(raw)) setFormError({ ...failureOf(raw), messageKey: "import.ownerOnly.bookUnnamed" as "errors.code.INTERNAL" });
+      else if (under.length === 0 || under.length < named.length) setFormError(failureOf(raw));
       if (under.length > 0) refuse(Object.fromEntries(under));
     } finally {
       setSaving(null);
@@ -179,7 +182,9 @@ function RowFields({
   const answers = answersOf(row);
   const account = accounts.find((a) => a.id === row.accountId);
   const isPayment = row.mayBePayment || (account?.kind === "credit_card" && isIncoming);
-  const ownAccounts = rowAccounts(accounts, account?.currency).map((a) => ({ value: a.id, label: a.name }));
+  // The row's own account may be one that this Mac doesn't have any more.
+  const currency = row.amount?.currency ?? account?.currency ?? "";
+  const ownAccounts = rowAccounts(accounts, currency).map((a) => ({ value: a.id, label: a.name }));
   const cuota = row.installment;
   const words = useAnswerWords(row, names, isPayment);
   const { labelOf, describe, takenBy } = words;
@@ -243,7 +248,7 @@ function RowFields({
             label={labelOf(a)}
             accountLabel={t(isPayment ? "import.review.row.payingAccount" : "import.review.row.otherAccount")}
             group={`${id}-side`}
-            currency={account?.currency}
+            currency={currency}
             isWorkbook={isWorkbook}
             words={words}
             set={set}
@@ -280,7 +285,6 @@ function RowFields({
   const checkPrice = asked?.checkCashPrice ? t("import.review.row.checkPrice") : undefined;
   const lost = asked?.dropped.filter((d) => d !== "choice").map((d) => t(d === "first_due_month" && later ? "import.review.row.lost.later_due_month" : `import.review.row.lost.${d}`)) ?? [];
   const takenName = (c: ImportCandidateDto) => (c.kind === "installment" ? labelOf({ key: "", is: "installment_known", candidate: c }) : describe(c));
-  const currency = row.amount?.currency ?? account?.currency ?? "";
   const isLocked = isSaving || lock.locked;
   return (
     <>

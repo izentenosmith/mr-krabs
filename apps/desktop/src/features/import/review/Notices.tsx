@@ -41,7 +41,7 @@ const closedIn = ({ code, accountIds, rowIds }: ImportWarningDto, batch: ImportB
 export const closedAccounts = (batch: ImportBatchDto) => batch.warnings.flatMap((w) => closedIn(w, batch));
 
 /** The id of such an account's notice, a reason the primary can't be used. */
-export const closedNotice = (prefix: string, { accountId }: Closed) => `${prefix}-${accountId ?? "unnamed"}`;
+export const closedNotice = (prefix: string, { accountId, isOwn }: Closed) => `${prefix}-${accountId ?? (isOwn ? "own" : "unnamed")}`;
 
 /** Of an account that isn't fully shared: the review's own, or one that rows go to. */
 const saidOf = (isOwn: boolean) => (isOwn ? "book" : "rows");

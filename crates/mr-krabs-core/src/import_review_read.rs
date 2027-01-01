@@ -15,6 +15,7 @@ use mrk_store::{
 };
 
 use crate::FieldReason;
+use crate::accounts::OwnerOnly;
 use crate::api::{
     CategorySource, ImportBatchDto, ImportCandidateDto, ImportCheckDto, ImportCheckKind,
     ImportClosingDto, ImportCountsDto, ImportDecision, ImportField, ImportFilter, ImportIssueDto,
@@ -465,14 +466,14 @@ impl App {
     }
 
     /// The accounts that Commit waits for: archived ones and, of a workbook, those that only their
-    /// owner corrects. The review's own has no rows.
+    /// owner corrects, with the rows that go there or convert a transaction of theirs. The
+    /// review's own comes without rows, except for those that reach it as another account.
     fn blocked_accounts(
         &self,
         batch: &ImportBatchRow,
         context: &Context,
         rows: &[Shown<'_>],
     ) -> Result<Vec<ImportWarningDto>, ApiError> {
-        let mut going = accounts_written(context, rows);
         let about = |code, account_ids, row_ids: Vec<String>| {
             Ok::<_, ApiError>(ImportWarningDto {
                 row_count: u32::try_from(row_ids.len()).map_err(ApiError::internal)?,
@@ -482,6 +483,19 @@ impl App {
             })
         };
         let is_workbook = batch.workbook_year.is_some();
+        let converted = if is_workbook {
+            self.closed_converted(rows)?
+        } else {
+            Vec::new()
+        };
+        let mut going = accounts_written(context, rows);
+        let mut hidden = BTreeSet::new();
+        for (row_id, closed) in &converted {
+            match &closed.account_id {
+                Some(id) => going.entry(id).or_default().push((*row_id).to_owned()),
+                None => _ = hidden.insert((*row_id).to_owned()),
+            }
+        }
         let mut warnings = Vec::new();
         for account in self.store.accounts()? {
             let Some(row_ids) = going.remove(account.id.as_str()) else {
@@ -498,12 +512,49 @@ impl App {
             warnings.push(about(code, vec![account.id], row_ids)?);
         }
         // What is left goes to accounts that this Mac doesn't have any more.
-        if is_workbook && !going.is_empty() {
-            let row_ids: BTreeSet<String> = going.into_values().flatten().collect();
+        if is_workbook {
             let code = ImportWarningCode::AccountOwnerOnly;
-            warnings.push(about(code, Vec::new(), row_ids.into_iter().collect())?);
+            // Apart from the rest: until it is another, no row can be changed.
+            let own = context.places.default_account();
+            if own.and_then(|id| going.remove(id)).is_some() {
+                warnings.push(about(code, Vec::new(), Vec::new())?);
+            }
+            hidden.extend(going.into_values().flatten());
+            if !hidden.is_empty() {
+                warnings.push(about(code, Vec::new(), hidden.into_iter().collect())?);
+            }
         }
         Ok(warnings)
+    }
+
+    /// The rows that convert a transaction of an account that only its owner corrects.
+    fn closed_converted<'a>(
+        &self,
+        rows: &[Shown<'a>],
+    ) -> Result<Vec<(&'a str, OwnerOnly)>, ApiError> {
+        let mut closed = Vec::new();
+        for shown in rows
+            .iter()
+            .filter(|s| s.decision == ImportDecision::Convert)
+        {
+            let Some(entry_id) = &shown.row.outcome.matched_entry_id else {
+                continue;
+            };
+            if let Some(account) = self.owner_only_of_entry(entry_id)? {
+                closed.push((shown.row.id.as_str(), account));
+            }
+        }
+        Ok(closed)
+    }
+
+    /// Of a transaction's accounts, one that only its owner corrects.
+    pub(crate) fn owner_only_of_entry(
+        &self,
+        entry_id: &str,
+    ) -> Result<Option<OwnerOnly>, ApiError> {
+        let postings = self.store.entry_postings(entry_id)?;
+        let live = postings.iter().filter(|p| !p.deleted);
+        self.owner_only_among(live.filter_map(|p| p.account_id.as_deref()))
     }
 
     /// Every row of a review, with what it takes to show them. A workbook has none until it is
@@ -921,8 +972,8 @@ impl CandidateFacts {
     }
 }
 
-/// The accounts that Commit would write to, each with the rows that go there on their own: the
-/// review's own is always one, without them.
+/// The accounts that the rows go to, whose opening balance a workbook may move: each with the rows
+/// that say so themselves. The review's own is always one.
 pub(crate) fn accounts_written<'a>(
     context: &'a Context,
     rows: &[Shown<'a>],
