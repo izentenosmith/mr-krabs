@@ -149,25 +149,36 @@ export function createPollImportProgress(invoke: Invoke): OnImportProgress {
  */
 export type OnLockStatus = (callback: (status: LockStatusDto | null) => void) => () => void;
 
-/** Inside the Tauri app: `lock:changed` carries nothing, so each one asks for the status. */
+const LOCK_POLL_MS = 1000;
+
+/**
+ * Inside the Tauri app: `lock:changed` carries nothing, so each one asks for the status. Without the event, or
+ * after a question that failed, it asks again every second: the page would stay in sight of whoever passes by.
+ */
 export const tauriOnLockStatus: OnLockStatus = (callback) => {
   let stopped = false;
+  let listens = true;
   let asked = 0;
+  let again: ReturnType<typeof setTimeout> | undefined;
   const ask = async () => {
     const turn = ++asked;
+    clearTimeout(again);
     const status = await tauriInvoke<LockStatusDto>("lock_status").catch(() => null);
-    if (!stopped && turn === asked) callback(status); // else a later question knows better
+    if (stopped || turn !== asked) return; // a later question knows better
+    if (!status || !listens) again = setTimeout(() => void ask(), LOCK_POLL_MS);
+    callback(status);
   };
   const event = listenTo("lock:changed", () => void ask());
-  // Even if it can't listen: Rust refuses whatever is asked while locked, heard or not.
-  void event.listening.then(ask);
+  void event.listening.then((can) => {
+    listens = can;
+    return ask();
+  });
   return () => {
     stopped = true;
+    clearTimeout(again);
     event.stop();
   };
 };
-
-const LOCK_POLL_MS = 1000;
 
 export function createPollLockStatus(invoke: Invoke): OnLockStatus {
   return (callback) => askEvery(LOCK_POLL_MS, () => invoke<LockStatusDto>("lock_status").catch(() => null), callback);
