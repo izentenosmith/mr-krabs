@@ -275,8 +275,8 @@ async fn jrn_501_a_workbook_year_goes_in_and_comes_back_out() {
 
     // ── 2. The review says how each opening balance moves; nothing is recorded yet ──
     let said = |account: &str| {
-        let all = list(&book["balances"]).iter();
-        let found = all.filter(|b| b["accountId"] == account).last();
+        let mut all = list(&book["balances"]).iter();
+        let found = all.rfind(|b| b["accountId"] == account);
         let b = found.unwrap_or_else(|| panic!("no balance of {account}"));
         let after = json!([minor(&b["openingAfter"]), b["openingAfterDate"]]);
         (after, minor(&b["today"]))
