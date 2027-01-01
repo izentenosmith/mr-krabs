@@ -204,11 +204,15 @@ fn check_whole(path: &Path) -> Result<(), ApiError> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Seek, SeekFrom, Write as _};
+
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::ErrorCode;
-    use crate::api::{BackupCreateInput, BackupRestoreInput, HouseholdInput};
+    use crate::api::{
+        BackupCreateInput, BackupRestoreInput, HouseholdInput, MemberColor, MemberInput,
+    };
 
     const ID: &str = "0190d000-0000-7000-8000-0000000000c1";
 
@@ -217,6 +221,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mrk-joining-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut app = App::open(&dir.join("mrkrabs.sqlite")).unwrap();
+        create_household(&mut app);
+        (dir, app)
+    }
+    fn create_household(app: &mut App) {
         app.household_create(HouseholdInput {
             name: "Casa".into(),
             my_name: "Ana".into(),
@@ -224,7 +232,6 @@ mod tests {
             locale: None,
         })
         .unwrap();
-        (dir, app)
     }
     fn device(app: &App) -> String {
         app.store.local_device().unwrap().unwrap().id
@@ -290,6 +297,65 @@ mod tests {
         app.put_back().unwrap();
         assert!(app.store.local_member_id().unwrap().is_none());
         drop(app);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Writes over the first page of each part of `table` in the open database of `app`.
+    fn damage(app: &App, live: &Path, table: &str) {
+        app.store.empty_log().unwrap();
+        let connection = app.store.connection();
+        let size: i64 = connection
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .unwrap();
+        let sql = "SELECT rootpage FROM sqlite_master WHERE tbl_name = ?1 AND rootpage > 0";
+        let mut parts = connection.prepare(sql).unwrap();
+        let pages: Vec<i64> = parts
+            .query_map([table], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(!pages.is_empty());
+        let mut file = fs::File::options().write(true).open(live).unwrap();
+        for page in pages {
+            let at = u64::try_from((page - 1) * size).unwrap();
+            file.seek(SeekFrom::Start(at)).unwrap();
+            file.write_all(&vec![0xa5; usize::try_from(size).unwrap()])
+                .unwrap();
+        }
+        // A change through another connection makes the open one read the file again.
+        let other = Store::open(live).unwrap();
+        other.write(|w| w.set_local_setting("k", "1")).unwrap();
+    }
+
+    /// X-741. What the open app knows still counts: what is changed next is later than what was lost.
+    /// A whole restore over such a file stops later, at the copy it makes of it first.
+    #[test]
+    fn a_copy_takes_the_place_of_a_database_with_a_damaged_log() {
+        const NOW: u64 = 1_800_000_000_000;
+        let max = "SELECT max(hlc) FROM change_log";
+        let last = |app: &App| -> i64 {
+            let connection = app.store.connection();
+            connection.query_row(max, [], |r| r.get(0)).unwrap()
+        };
+        let (dir, mut live) = app_in("damaged-log");
+        live.set_now_ms(Some(NOW + 3_600_000));
+        live.member_add(MemberInput {
+            display_name: "Beto".into(),
+            color: MemberColor::MemberB,
+        })
+        .unwrap();
+        let lost = last(&live);
+        damage(&live, &dir.join("mrkrabs.sqlite"), "change_log");
+        let read = live.store.connection();
+        assert!(read.query_row(max, [], |r| r.get::<_, i64>(0)).is_err());
+
+        let mut copy = App::open_in_memory().unwrap();
+        copy.set_now_ms(Some(NOW));
+        take_place_of(&mut copy.store, &live.store, ID).unwrap();
+        assert_eq!(device(&copy), ID);
+        create_household(&mut copy);
+        assert!(last(&copy) > lost);
+        drop(live);
         let _ = fs::remove_dir_all(&dir);
     }
 
