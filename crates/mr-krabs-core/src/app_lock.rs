@@ -93,6 +93,8 @@ pub struct MacReading {
     pub elapsed: Duration,
 }
 
+/// Read with the lock's state held, each time a command asks: it must answer at once, and never wait
+/// for the main thread or ask the lock.
 pub trait MacState: Send + Sync {
     fn read(&self) -> MacReading;
 }
