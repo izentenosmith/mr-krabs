@@ -489,12 +489,8 @@ impl App {
             Vec::new()
         };
         let mut going = accounts_written(context, rows);
-        let mut hidden = BTreeSet::new();
-        for (row_id, closed) in &converted {
-            match &closed.account_id {
-                Some(id) => going.entry(id).or_default().push((*row_id).to_owned()),
-                None => _ = hidden.insert((*row_id).to_owned()),
-            }
+        for (row_id, account_id) in &converted {
+            going.entry(account_id).or_default().push(row_id.clone());
         }
         let mut warnings = Vec::new();
         for account in self.store.accounts()? {
@@ -519,7 +515,7 @@ impl App {
             if own.and_then(|id| going.remove(id)).is_some() {
                 warnings.push(about(code, Vec::new(), Vec::new())?);
             }
-            hidden.extend(going.into_values().flatten());
+            let hidden: BTreeSet<String> = going.into_values().flatten().collect();
             if !hidden.is_empty() {
                 warnings.push(about(code, Vec::new(), hidden.into_iter().collect())?);
             }
@@ -527,24 +523,30 @@ impl App {
         Ok(warnings)
     }
 
-    /// The rows that convert a transaction of an account that only its owner corrects.
-    fn closed_converted<'a>(
-        &self,
-        rows: &[Shown<'a>],
-    ) -> Result<Vec<(&'a str, OwnerOnly)>, ApiError> {
-        let mut closed = Vec::new();
-        for shown in rows
+    /// The rows that convert a transaction of an account that only its owner corrects, each with
+    /// that account.
+    fn closed_converted(&self, rows: &[Shown<'_>]) -> Result<Vec<(String, String)>, ApiError> {
+        let converting = rows
             .iter()
-            .filter(|s| s.decision == ImportDecision::Convert)
-        {
-            let Some(entry_id) = &shown.row.outcome.matched_entry_id else {
-                continue;
-            };
-            if let Some(account) = self.owner_only_of_entry(entry_id)? {
-                closed.push((shown.row.id.as_str(), account));
-            }
+            .filter(|s| s.decision == ImportDecision::Convert);
+        let converting: HashMap<&str, &str> = converting
+            .filter_map(|s| {
+                let entry_id = s.row.outcome.matched_entry_id.as_deref()?;
+                Some((entry_id, s.row.id.as_str()))
+            })
+            .collect();
+        if converting.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(closed)
+        let open = self.accounts_open_to_me()?;
+        let ids: Vec<String> = converting.keys().map(|id| (*id).to_owned()).collect();
+        let postings = self.store.postings_of(&ids)?.into_iter();
+        let closed = postings.filter(|p| !p.deleted).filter_map(|p| {
+            let row_id = converting.get(p.entry_id.as_str())?;
+            let account_id = p.account_id.filter(|id| !open.contains(id))?;
+            Some(((*row_id).to_owned(), account_id))
+        });
+        Ok(closed.collect())
     }
 
     /// Of a transaction's accounts, one that only its owner corrects.

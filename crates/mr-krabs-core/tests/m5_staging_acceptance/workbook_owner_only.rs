@@ -666,3 +666,103 @@ fn owner_only_ac10_a_new_transaction_and_a_statement_still_go_in() {
     );
     env.record(&batch);
 }
+
+/// DEC-593: as with an archived account, the app doesn't send a workbook's row there by itself.
+#[test]
+fn owner_only_ac02_the_app_does_not_pair_a_row_with_one_there() {
+    let mut env = Env::new("oo-02-pair");
+    let partner = env.partners();
+    let book = env.book_in("checking");
+    let rows = env.rows_of(&book, MARKET);
+    let (row, another) = (rows[0].clone(), rows[1].clone());
+    let (date, amount) = (text(&row["date"]), -minor(&row["amount"]));
+    let day = format!("{}/{}/2026", &date[8..], &date[5..7]);
+    let csv = format!("Fecha;Detalle;Monto\n{day};Abono inventado;{amount}\n");
+    let statement = env.stage_csv("suya.csv", "theirs", &csv);
+    let both = |env: &mut Env, memo: &str| {
+        // Any change matches every review again.
+        env.patch(&book, &another, json!({ "memo": memo }));
+        [env.line(&book, &row), env.rows(&statement)[0].clone()]
+            .map(|r| json!([r["decision"], r["pendingReason"]]))
+    };
+    let transfer = json!(["transfer", null]);
+    let waits = json!(["pending", "account_missing"]);
+    assert_eq!(both(&mut env, "uno"), [transfer.clone(), transfer.clone()]);
+    env.paired(&partner);
+    assert_eq!(both(&mut env, "dos"), [waits.clone(), waits]);
+    assert_eq!(env.owner_only(&book), Vec::<Value>::new());
+    env.sees("shared_full");
+    assert_eq!(both(&mut env, "tres"), [transfer.clone(), transfer]);
+}
+
+/// Two bank files still are: new transactions go in (DEC-759).
+#[test]
+fn owner_only_ac10_two_statements_are_still_paired_there() {
+    let mut env = Env::new("oo-10-pair");
+    let partner = env.partners();
+    env.paired(&partner);
+    let mine = env.stage_csv("mia.csv", "checking", PAN);
+    let deposit = "Fecha;Detalle;Monto\n10/11/2026;ABONO;5.000\n";
+    let theirs = env.stage_csv("suya.csv", "theirs", deposit);
+    for batch in [&mine, &theirs] {
+        assert_eq!(env.rows(batch)[0]["decision"], "transfer");
+    }
+    env.record(&mine);
+}
+
+/// F265, known and older than DEC-593: what a friend owes the partner is on their "Por cobrar",
+/// which only they correct. So this can be recorded and not taken back, by hand or by a file.
+#[test]
+fn owner_only_a_friends_part_of_the_partners_expense_cannot_be_taken_back() {
+    for from in ["workbook", "statement", "hand"] {
+        let mut env = Env::new(&format!("oo-friend-{from}"));
+        let partner = env.partners();
+        env.sees("shared_full");
+        env.paired(&partner);
+        let split = json!({ "mode": "equal",
+            "parts": [{ "memberId": partner }, { "newParticipantName": "Amistad Inventada" }] });
+        let batch = match from {
+            "workbook" => {
+                let (book, row) = env.book_with_a_row_in("theirs");
+                let input = json!({ "batchId": book["batch"]["id"], "split": split,
+                    "rows": { "type": "ids", "ids": [row["id"]] } });
+                env.ok("import_rows_share", json!({ "input": input }));
+                assert!(env.can_commit(&book));
+                env.record(&book["batch"]);
+                Some(book["batch"].clone())
+            }
+            "statement" => {
+                let batch = env.stage_csv("suya.csv", "theirs", PAN);
+                let id = env.rows(&batch)[0]["id"].clone();
+                let rows = json!({ "type": "ids", "ids": [id] });
+                let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
+                let input = json!({ "batchId": batch["id"], "rows": rows, "patch": patch });
+                env.ok("import_rows_update", json!({ "input": input }));
+                let input = json!({ "batchId": batch["id"], "rows": rows, "split": split });
+                env.ok("import_rows_share", json!({ "input": input }));
+                env.record(&batch);
+                Some(batch)
+            }
+            _ => None,
+        };
+        if let Some(batch) = batch {
+            let owed = env.lines("SELECT id FROM account WHERE system_role = 'receivable'");
+            let preview = env.ok("import_undo_preview", json!({ "id": batch["id"] }));
+            let blockers = array(&preview["blockers"]);
+            let said: Vec<_> = blockers
+                .iter()
+                .map(|b| json!([b["reason"], b["accountId"]]))
+                .collect();
+            assert_eq!(said, [json!(["owner_only", owed[0]])], "{from}");
+            let error = env.refused("import_undo", with(&preview));
+            assert_eq!(error.code, ErrorCode::Conflict, "{from}");
+        } else {
+            let input = json!({ "type": "expense", "accountId": env.accounts["theirs"],
+                "categoryId": food(), "amount": clp(5_000), "date": "2026-11-10",
+                "description": "Kiosco", "split": split });
+            let entry = env.ok("tx_create", json!({ "input": input }))["id"].clone();
+            let error = env.refused("tx_delete", json!({ "id": entry }));
+            assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
+        }
+    }
+}

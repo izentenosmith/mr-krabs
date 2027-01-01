@@ -3,7 +3,7 @@
 //! `opening_balance` entry (DEC-4, ADR-0011), kept for the account's whole life: removing it
 //! soft-deletes the entry, adding it back restores the same entry and posting ids.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use mrk_domain::card;
 use mrk_domain::{
@@ -230,6 +230,17 @@ impl App {
             && account.visibility != "shared_full"
             && self.store.local_member_id()?.is_some_and(|me| me != *owner)
             && self.store.has_joined(owner)?)
+    }
+
+    /// The accounts that this Mac has and this member corrects, archived ones too.
+    pub(crate) fn accounts_open_to_me(&self) -> Result<HashSet<String>, ApiError> {
+        let mut open = HashSet::new();
+        for account in self.store.accounts()? {
+            if !self.is_closed_to_me(&account)? {
+                open.insert(account.id);
+            }
+        }
+        Ok(open)
     }
 
     /// Every command that changes an account, or the money or existence of an entry already on it,

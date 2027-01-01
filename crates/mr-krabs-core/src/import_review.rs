@@ -270,14 +270,24 @@ impl App {
         let mut before = HashMap::new();
         let accounts = self.store.accounts()?.into_iter();
         let archived: HashSet<String> = accounts.filter(|a| a.is_archived).map(|a| a.id).collect();
+        // A workbook doesn't take the others, as if they were archived (DEC-593).
+        let open_to_me = self.accounts_open_to_me()?;
+        let mut of_a_workbook = HashSet::new();
         for batch in open {
             let places = self.places(&batch)?;
-            let is_archived = |r: &ImportRowRow| {
+            let closed_in = |r: &ImportRowRow| {
                 let account = places.account_of(r);
-                account.is_some_and(|id| archived.contains(id))
+                let is_archived = account.is_some_and(|id| archived.contains(id));
+                (
+                    is_archived,
+                    account.is_some_and(|id| !open_to_me.contains(id)),
+                )
             };
-            let rows = self.store.import_rows(&batch.id)?.into_iter();
-            before.extend(rows.map(|r| (r.id.clone(), (is_archived(&r), r))));
+            let rows = self.store.import_rows(&batch.id)?;
+            if batch.workbook_year.is_some() {
+                of_a_workbook.extend(rows.iter().map(|r| r.id.clone()));
+            }
+            before.extend(rows.into_iter().map(|r| (r.id.clone(), (closed_in(&r), r))));
         }
         let matches = self.import_match()?;
         let ids: Vec<String> = matches.iter().map(|m| m.row_id.clone()).collect();
@@ -294,7 +304,7 @@ impl App {
             if let Some(run) = run {
                 run.advance(done)?;
             }
-            let (is_archived, row) = before
+            let ((is_archived, is_owner_only), row) = before
                 .remove(&m.row_id)
                 .ok_or_else(|| ApiError::internal("a match for a row of no open review"))?;
             let candidates = candidate_rows(&m);
@@ -308,10 +318,19 @@ impl App {
                 ..outcome(m.proposal, &row.outcome)
             };
             let other = new.transfer_account_id.as_ref();
-            let is_closed = is_archived || other.is_some_and(|id| archived.contains(id));
+            // Whichever of the two is the workbook's.
+            let is_in_workbook = of_a_workbook.contains(&m.row_id)
+                || new
+                    .paired_row_id
+                    .as_ref()
+                    .is_some_and(|id| of_a_workbook.contains(id));
+            let is_closed = is_archived
+                || other.is_some_and(|id| archived.contains(id))
+                || is_in_workbook
+                    && (is_owner_only || other.is_some_and(|id| !open_to_me.contains(id)));
             if is_closed && new.paired_row_id.is_some() && new.decided_by.as_deref() == Some("auto")
             {
-                // No transfer can be recorded there until the account is back.
+                // No transfer can be recorded there until the account is back, or shared whole.
                 new = ImportOutcome {
                     line_key: new.line_key,
                     seen_before: new.seen_before,
