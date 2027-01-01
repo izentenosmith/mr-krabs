@@ -3603,7 +3603,9 @@ fn restoring_an_amount_over_the_limit_is_refused() {
         let answer = craft(&b, &a, |batch, late| {
             row(batch, &paid)["fields"]["amount_minor"][0] = json!(-amount);
             row(batch, &category)["fields"]["amount_minor"][0] = json!(amount);
-            row(batch, &entry)["fields"]["deleted"] = json!([1, late, b.device]);
+            for id in [&entry, &paid, &category] {
+                row(batch, id)["fields"]["deleted"] = json!([1, late, b.device]);
+            }
         });
         assert_eq!(answer.err(), None);
         let is_refused = refusal.is_some();
