@@ -5,7 +5,7 @@ use mrk_fixtures::household_mixed;
 use pretty_assertions::assert_eq;
 
 use super::undo::with;
-use super::workbook::{MARKET, SALARY, all_labels, label_of};
+use super::workbook::{MARKET, SALARY, all_labels, label_of, minor};
 use super::*;
 
 /// The description of an expense of the partner's.
