@@ -535,11 +535,11 @@ describe("C2–C9: what the first tests left out", () => {
     expect(screen.getByRole("main")).toHaveTextContent(/cartola-dic\.csv·Visa HogarCambiar· 1 – 31 dic 2026/);
   });
 
-  it("never asks for more than 500 rows, which Rust refuses", async () => {
+  it("asks for 500 rows to open, and Rust refuses more than 20,000", async () => {
     load([row(9, "CINE")]);
     await openTable();
     for (const [query] of api.import.rows.mock.calls as [{ limit?: number }][]) expect(query.limit).toBeLessThanOrEqual(500);
-    await expect(api.import.rows({ batchId: ID, filter: "all", limit: 501 })).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(api.import.rows({ batchId: ID, filter: "all", limit: 20_001 })).rejects.toMatchObject({ code: "VALIDATION" });
   });
 
   it.each<[Parameters<typeof row>[2], boolean]>([

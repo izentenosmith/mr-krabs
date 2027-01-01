@@ -273,7 +273,7 @@ export function resetReview(reject: (code: string, fields?: Record<string, strin
   load([]);
   api.import.rows.mockImplementation(({ filter, cursor, limit }: ImportRowsQuery) => {
     const size = limit ?? 100;
-    if (size > 500) return Promise.reject(reject("VALIDATION"));
+    if (size > 20_000) return Promise.reject(reject("VALIDATION"));
     // The last line of the page before, as in Rust: rows that leave the filter meanwhile shift nothing.
     const left = review.rows.filter((r) => FITS[filter](r) && r.line > Number(cursor ?? 0));
     const items = left.slice(0, size);
