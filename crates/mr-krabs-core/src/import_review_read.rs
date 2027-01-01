@@ -15,13 +15,13 @@ use mrk_store::{
 };
 
 use crate::FieldReason;
-use crate::accounts::OwnerOnly;
 use crate::api::{
-    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCheckDto, ImportCheckKind,
-    ImportClosingDto, ImportCountsDto, ImportDecision, ImportField, ImportFilter, ImportIssueDto,
-    ImportKind, ImportPendingReason, ImportRowDto, ImportRowSelection, ImportRowsQuery,
-    ImportStatus, ImportTransferKind, ImportWarningCode, ImportWarningDto, InstallmentRefDto,
-    LegStatus, MoneyDto, Page, SharePartInput, SplitInput, TxKind,
+    CategorySource, ImportBatchDto, ImportCandidateDto, ImportCandidateKind, ImportCheckDto,
+    ImportCheckKind, ImportClosingDto, ImportCountsDto, ImportDecision, ImportField, ImportFilter,
+    ImportIssueDto, ImportKind, ImportNotConvertible, ImportPendingReason, ImportRowDto,
+    ImportRowSelection, ImportRowsQuery, ImportStatus, ImportTransferKind, ImportWarningCode,
+    ImportWarningDto, InstallmentRefDto, LegStatus, MoneyDto, Page, SharePartInput, SplitInput,
+    TxKind,
 };
 use crate::import_checks::stored_checks;
 use crate::import_edit::OpenReview;
@@ -466,8 +466,8 @@ impl App {
     }
 
     /// The accounts that Commit waits for: archived ones and, of a workbook, those that only their
-    /// owner corrects, with the rows that go there or convert a transaction of theirs. The
-    /// review's own comes without rows, except for those that reach it as another account.
+    /// owner corrects, with the rows that go there and, apart, those that convert a transaction of
+    /// theirs. The review's own comes without rows, except for those that reach it as another account.
     fn blocked_accounts(
         &self,
         batch: &ImportBatchRow,
@@ -483,15 +483,7 @@ impl App {
             })
         };
         let is_workbook = batch.workbook_year.is_some();
-        let converted = if is_workbook {
-            self.closed_converted(rows)?
-        } else {
-            Vec::new()
-        };
         let mut going = accounts_written(context, rows);
-        for (row_id, account_id) in &converted {
-            going.entry(account_id).or_default().push(row_id.clone());
-        }
         let mut warnings = Vec::new();
         for account in self.store.accounts()? {
             let Some(row_ids) = going.remove(account.id.as_str()) else {
@@ -519,13 +511,20 @@ impl App {
             if !hidden.is_empty() {
                 warnings.push(about(code, Vec::new(), hidden.into_iter().collect())?);
             }
+            let code = ImportWarningCode::ConvertsOwnerOnly;
+            for (account_id, row_ids) in self.closed_converted(rows)? {
+                warnings.push(about(code, account_id.into_iter().collect(), row_ids)?);
+            }
         }
         Ok(warnings)
     }
 
-    /// The rows that convert a transaction of an account that only its owner corrects, each with
-    /// that account.
-    fn closed_converted(&self, rows: &[Shown<'_>]) -> Result<Vec<(String, String)>, ApiError> {
+    /// The rows that convert a transaction of an account that only its owner corrects, by account;
+    /// by none, those of accounts that this Mac doesn't have any more.
+    fn closed_converted(
+        &self,
+        rows: &[Shown<'_>],
+    ) -> Result<BTreeMap<Option<String>, Vec<String>>, ApiError> {
         let converting = rows
             .iter()
             .filter(|s| s.decision == ImportDecision::Convert);
@@ -535,28 +534,39 @@ impl App {
                 Some((entry_id, s.row.id.as_str()))
             })
             .collect();
+        let mut closed: BTreeMap<Option<String>, Vec<String>> = BTreeMap::new();
         if converting.is_empty() {
-            return Ok(Vec::new());
+            return Ok(closed);
         }
-        let open = self.accounts_open_to_me()?;
+        let accounts = self.accounts_open_to_me()?;
         let ids: Vec<String> = converting.keys().map(|id| (*id).to_owned()).collect();
-        let postings = self.store.postings_of(&ids)?.into_iter();
-        let closed = postings.filter(|p| !p.deleted).filter_map(|p| {
-            let row_id = converting.get(p.entry_id.as_str())?;
-            let account_id = p.account_id.filter(|id| !open.contains(id))?;
-            Some(((*row_id).to_owned(), account_id))
-        });
-        Ok(closed.collect())
+        for posting in self.store.postings_of(&ids)? {
+            let (Some(row_id), Some(account_id), false) = (
+                converting.get(posting.entry_id.as_str()),
+                posting.account_id,
+                posting.deleted,
+            ) else {
+                continue;
+            };
+            let account = match accounts.get(&account_id) {
+                Some(true) => continue,
+                Some(false) => Some(account_id),
+                None => None,
+            };
+            closed
+                .entry(account)
+                .or_default()
+                .push((*row_id).to_owned());
+        }
+        Ok(closed)
     }
 
-    /// Of a transaction's accounts, one that only its owner corrects.
-    pub(crate) fn owner_only_of_entry(
-        &self,
-        entry_id: &str,
-    ) -> Result<Option<OwnerOnly>, ApiError> {
+    /// Whether a workbook can't change a transaction: only its owner corrects one of its accounts.
+    pub(crate) fn is_owner_only_entry(&self, entry_id: &str) -> Result<bool, ApiError> {
         let postings = self.store.entry_postings(entry_id)?;
         let live = postings.iter().filter(|p| !p.deleted);
-        self.owner_only_among(live.filter_map(|p| p.account_id.as_deref()))
+        let accounts = live.filter_map(|p| p.account_id.as_deref());
+        Ok(self.owner_only_among(accounts)?.is_some())
     }
 
     /// Every row of a review, with what it takes to show them. A workbook has none until it is
@@ -710,7 +720,8 @@ impl App {
         let accounts = rows.iter().filter_map(|s| context.places.account_of(s.row));
         let accounts: BTreeSet<String> = accounts.map(str::to_owned).collect();
         let accounts: Vec<String> = accounts.into_iter().collect();
-        let facts = self.candidate_facts(&accounts, self.store.import_candidates(&ids)?)?;
+        let candidates = self.store.import_candidates(&ids)?;
+        let facts = self.candidate_facts(batch, &accounts, candidates)?;
         rows.iter()
             .map(|s| row_dto(s, batch, context, &facts))
             .collect()
@@ -743,6 +754,7 @@ impl App {
     /// The candidates of some rows of a review, with what each one is.
     fn candidate_facts(
         &self,
+        batch: &ImportBatchRow,
         accounts: &[String],
         candidates: Vec<ImportCandidateRow>,
     ) -> Result<CandidateFacts, ApiError> {
@@ -787,7 +799,11 @@ impl App {
         for c in candidates {
             by_row.entry(c.row_id.clone()).or_default().push(c);
         }
+        let is_workbook = batch.workbook_year.is_some();
         Ok(CandidateFacts {
+            open_to_me: is_workbook
+                .then(|| self.accounts_open_to_me())
+                .transpose()?,
             by_row,
             entries: entries
                 .into_iter()
@@ -810,6 +826,9 @@ impl App {
 
 /// What the candidates of a page point at.
 struct CandidateFacts {
+    /// Of a workbook, which can't change what only its owner corrects (DEC-593): the accounts that
+    /// this Mac has, and whether this member corrects each.
+    open_to_me: Option<HashMap<String, bool>>,
     by_row: HashMap<String, Vec<ImportCandidateRow>>,
     entries: HashMap<String, EntryRow>,
     legs: HashMap<String, Vec<PostingRow>>,
@@ -839,7 +858,8 @@ impl CandidateFacts {
         }
     }
 
-    /// `None` when what it points at was deleted meanwhile.
+    /// `None` when what it points at was deleted meanwhile, or a workbook would convert what is in
+    /// an account that this Mac doesn't have any more.
     fn dto(
         &self,
         c: &ImportCandidateRow,
@@ -869,6 +889,21 @@ impl CandidateFacts {
                 .map(from_wire)
                 .transpose()?,
         };
+        if let (ImportCandidateKind::Convertible, Some(entry_id), Some(accounts)) =
+            (dto.kind, &c.entry_id, &self.open_to_me)
+        {
+            let legs = self.legs.get(entry_id).into_iter().flatten();
+            for account_id in legs.filter_map(|l| l.account_id.as_ref()) {
+                match accounts.get(account_id) {
+                    Some(true) => {}
+                    Some(false) => {
+                        dto.kind = ImportCandidateKind::NotConvertible;
+                        dto.not_convertible_reason = Some(ImportNotConvertible::OwnerOnly);
+                    }
+                    None => return Ok(None),
+                }
+            }
+        }
         if let Some(taker) = c.taken_by_row_id.as_ref().and_then(|id| self.rows.get(id)) {
             if taker.batch_id == batch.id {
                 dto.taken_by_date = taker.txn_date.clone();

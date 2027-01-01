@@ -8,6 +8,8 @@ use super::undo::with;
 use super::workbook::{MARKET, SALARY, all_labels, label_of};
 use super::*;
 
+/// The description of an expense of the partner's.
+const INVENTED: &str = "Regalo inventado";
 const PAN: &str = "Fecha;Detalle;Monto\n10/11/2026;KIOSCO;-5.000\n";
 
 impl Env {
@@ -65,10 +67,23 @@ impl Env {
         self.patch(&book, &row, to);
         (book, row)
     }
+    /// An opened workbook with a row that converts an expense of the partner's, and that expense.
+    fn book_that_converts_theirs(&mut self) -> (Value, Value, Value) {
+        let year = household_mixed(3);
+        let first = year.rows.iter().find(|r| r.label == SALARY).unwrap();
+        let date = format!("2026-{:02}-{:02}", first.month, first.day);
+        let entry = json!(self.spend("theirs", &date, INVENTED, first.amount_minor));
+        let book = self.opened_whole(&year, all_labels());
+        let row = self.first_of(&book, SALARY);
+        let to = json!({ "choice": { "type": "convert", "entryId": entry } });
+        self.patch(&book, &row, to);
+        (book, row, entry)
+    }
     /// The review's warnings of accounts that only their owner corrects.
     fn owner_only(&mut self, book: &Value) -> Vec<Value> {
         let mut warnings = array(&self.get(&book["batch"])["warnings"]);
-        warnings.retain(|w| w["code"] == "account_owner_only");
+        let codes = ["account_owner_only", "converts_owner_only"];
+        warnings.retain(|w| codes.iter().any(|c| w["code"] == *c));
         warnings
     }
     fn can_commit(&mut self, book: &Value) -> bool {
@@ -313,9 +328,9 @@ fn owner_only_ac06_a_workbook_that_changes_what_is_there_is_refused() {
         let mut env = Env::new(&format!("oo-06-{choice}"));
         let partner = env.partners();
         let year = household_mixed(3);
-        let (label, account) = match choice {
-            "merge" => (MARKET, "theirs"),
-            _ => (SALARY, "savings"),
+        let (label, account, code) = match choice {
+            "merge" => (MARKET, "theirs", "account_owner_only"),
+            _ => (SALARY, "savings", "converts_owner_only"),
         };
         let first = year.rows.iter().find(|r| r.label == label).unwrap();
         let date = format!("2026-{:02}-{:02}", first.month, first.day);
@@ -326,14 +341,34 @@ fn owner_only_ac06_a_workbook_that_changes_what_is_there_is_refused() {
         env.patch(&book, &row, json!({ "accountId": env.accounts[account] }));
         let chosen = json!({ "choice": { "type": choice, "entryId": entry } });
         env.patch(&book, &row, chosen);
+        // What the row says about that transaction, and whether it still can be chosen.
+        let said = |env: &mut Env| {
+            let row = env.line(&book, &row);
+            let of_it = |c: &&Value| c["entryId"] == json!(entry);
+            let found = array(&row["candidates"]);
+            let found = found.iter().find(of_it).expect("the candidate");
+            let is_option = array(&row["options"]).contains(&json!(choice));
+            json!([found["kind"], found["notConvertibleReason"], is_option])
+        };
+        if choice == "convert" {
+            assert_eq!(said(&mut env), json!(["convertible", null, true]));
+        }
         env.paired(&partner);
+        if choice == "convert" {
+            let why = json!(["not_convertible", "owner_only", false]);
+            assert_eq!(said(&mut env), why);
+        }
         // The review says so before, with the row, and it can't be chosen again.
         assert!(!env.can_commit(&book), "{choice}");
         let warnings = env.owner_only(&book);
         assert_eq!(warnings.len(), 1, "{choice}");
         assert_eq!(
-            json!([warnings[0]["accountIds"], warnings[0]["rowIds"]]),
-            json!([[env.accounts["theirs"]], [row["id"]]]),
+            json!([
+                warnings[0]["code"],
+                warnings[0]["accountIds"],
+                warnings[0]["rowIds"]
+            ]),
+            json!([code, [env.accounts["theirs"]], [row["id"]]]),
             "{choice}"
         );
         let error = env.stopped(&book);
@@ -351,6 +386,62 @@ fn owner_only_ac06_a_workbook_that_changes_what_is_there_is_refused() {
             assert!(env.can_commit(&book));
         }
     }
+}
+
+/// Another account on the row helps in one and another choice in the other, so they are two.
+#[test]
+fn owner_only_ac04_rows_that_convert_are_said_apart_from_those_that_go_there() {
+    let mut env = Env::new("oo-04-both");
+    let partner = env.partners();
+    let (book, converts, entry) = env.book_that_converts_theirs();
+    let goes = env.first_of(&book, MARKET);
+    let to = json!({ "accountId": env.accounts["theirs"], "choice": { "type": "create" } });
+    env.patch(&book, &goes, to);
+    env.paired(&partner);
+    let said = |env: &mut Env| -> Vec<Value> {
+        let warnings = env.owner_only(&book).into_iter();
+        warnings
+            .map(|w| json!([w["code"], w["accountIds"], w["rowIds"]]))
+            .collect()
+    };
+    let theirs = json!([env.accounts["theirs"]]);
+    let both = |accounts: &Value| {
+        [
+            json!(["account_owner_only", accounts, [goes["id"]]]),
+            json!(["converts_owner_only", accounts, [converts["id"]]]),
+        ]
+    };
+    assert_eq!(said(&mut env), both(&theirs));
+    env.hide("theirs", true);
+    assert_eq!(said(&mut env), both(&json!([])));
+    // Nor does the row tell what it was.
+    let row = env.line(&book, &converts);
+    assert!(!array(&row["options"]).contains(&json!("convert")));
+    let row = row.to_string();
+    for word in [INVENTED, &text(&entry)] {
+        assert_eq!(row.contains(word), word != INVENTED, "{word}");
+    }
+}
+
+/// As when its owner's Mac takes the transaction back with the account.
+#[test]
+fn owner_only_ac08_a_row_does_not_tell_of_a_transaction_that_is_gone() {
+    let mut env = Env::new("oo-08-gone");
+    let partner = env.partners();
+    let (book, row, entry) = env.book_that_converts_theirs();
+    let tells = |env: &mut Env| env.line(&book, &row).to_string().contains(INVENTED);
+    env.paired(&partner);
+    assert!(tells(&mut env));
+    env.hide("theirs", true);
+    let id = text(&entry);
+    env.sql(&format!(
+        "UPDATE posting SET deleted = 1 WHERE entry_id = '{id}';
+         UPDATE journal_entry SET deleted = 1 WHERE id = '{id}'"
+    ));
+    assert!(!tells(&mut env));
+    // And it can't be recorded: the row goes back.
+    assert_eq!(env.sent_back(&book["batch"]), [row["line"].clone()]);
+    assert!(!tells(&mut env));
 }
 
 /// Commit asks about the accounts it writes to, and `openings_to_record` asserts that no other one's
@@ -711,58 +802,66 @@ fn owner_only_ac10_two_statements_are_still_paired_there() {
 }
 
 /// F265, known and older than DEC-593: what a friend owes the partner is on their "Por cobrar",
-/// which only they correct. So this can be recorded and not taken back, by hand or by a file.
+/// which only they correct once their Mac has joined. From then on this can be recorded and not
+/// taken back, by hand or by a file.
 #[test]
 fn owner_only_a_friends_part_of_the_partners_expense_cannot_be_taken_back() {
     for from in ["workbook", "statement", "hand"] {
-        let mut env = Env::new(&format!("oo-friend-{from}"));
-        let partner = env.partners();
-        env.sees("shared_full");
-        env.paired(&partner);
-        let split = json!({ "mode": "equal",
-            "parts": [{ "memberId": partner }, { "newParticipantName": "Amistad Inventada" }] });
-        let batch = match from {
-            "workbook" => {
-                let (book, row) = env.book_with_a_row_in("theirs");
-                let input = json!({ "batchId": book["batch"]["id"], "split": split,
-                    "rows": { "type": "ids", "ids": [row["id"]] } });
-                env.ok("import_rows_share", json!({ "input": input }));
-                assert!(env.can_commit(&book));
-                env.record(&book["batch"]);
-                Some(book["batch"].clone())
+        for has_joined in [false, true] {
+            let case = format!("{from}-{has_joined}");
+            let mut env = Env::new(&format!("oo-friend-{case}"));
+            let partner = env.partners();
+            env.sees("shared_full");
+            if has_joined {
+                env.paired(&partner);
             }
-            "statement" => {
+            let split = json!({ "mode": "equal", "parts": [
+                { "memberId": partner }, { "newParticipantName": "Amistad Inventada" }] });
+            if from == "hand" {
+                let input = json!({ "type": "expense", "accountId": env.accounts["theirs"],
+                    "categoryId": food(), "amount": clp(5_000), "date": "2026-11-10",
+                    "description": "Kiosco", "split": split });
+                let entry = env.ok("tx_create", json!({ "input": input }))["id"].clone();
+                let id = json!({ "id": entry });
+                if has_joined {
+                    let error = env.refused("tx_delete", id);
+                    assert_eq!(error.code, ErrorCode::Conflict, "{case}");
+                } else {
+                    env.ok("tx_delete", id);
+                }
+                continue;
+            }
+            let (batch, id) = if from == "workbook" {
+                let (book, row) = env.book_with_a_row_in("theirs");
+                (book["batch"].clone(), row["id"].clone())
+            } else {
                 let batch = env.stage_csv("suya.csv", "theirs", PAN);
                 let id = env.rows(&batch)[0]["id"].clone();
-                let rows = json!({ "type": "ids", "ids": [id] });
-                let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
-                let input = json!({ "batchId": batch["id"], "rows": rows, "patch": patch });
-                env.ok("import_rows_update", json!({ "input": input }));
-                let input = json!({ "batchId": batch["id"], "rows": rows, "split": split });
-                env.ok("import_rows_share", json!({ "input": input }));
-                env.record(&batch);
-                Some(batch)
-            }
-            _ => None,
-        };
-        if let Some(batch) = batch {
+                (batch, id)
+            };
+            let rows = json!({ "type": "ids", "ids": [id] });
+            let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
+            let input = json!({ "batchId": batch["id"], "rows": rows, "patch": patch });
+            env.ok("import_rows_update", json!({ "input": input }));
+            let input = json!({ "batchId": batch["id"], "rows": rows, "split": split });
+            env.ok("import_rows_share", json!({ "input": input }));
+            env.record(&batch);
+
             let owed = env.lines("SELECT id FROM account WHERE system_role = 'receivable'");
+            assert_eq!(owed.len(), 1, "{case}");
             let preview = env.ok("import_undo_preview", json!({ "id": batch["id"] }));
-            let blockers = array(&preview["blockers"]);
-            let said: Vec<_> = blockers
-                .iter()
+            let blockers = array(&preview["blockers"]).into_iter();
+            let blockers: Vec<_> = blockers
                 .map(|b| json!([b["reason"], b["accountId"]]))
                 .collect();
-            assert_eq!(said, [json!(["owner_only", owed[0]])], "{from}");
-            let error = env.refused("import_undo", with(&preview));
-            assert_eq!(error.code, ErrorCode::Conflict, "{from}");
-        } else {
-            let input = json!({ "type": "expense", "accountId": env.accounts["theirs"],
-                "categoryId": food(), "amount": clp(5_000), "date": "2026-11-10",
-                "description": "Kiosco", "split": split });
-            let entry = env.ok("tx_create", json!({ "input": input }))["id"].clone();
-            let error = env.refused("tx_delete", json!({ "id": entry }));
-            assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
+            if has_joined {
+                assert_eq!(blockers, [json!(["owner_only", owed[0]])], "{case}");
+                let error = env.refused("import_undo", with(&preview));
+                assert_eq!(error.code, ErrorCode::Conflict, "{case}");
+            } else {
+                assert_eq!(blockers, Vec::<Value>::new(), "{case}");
+                env.ok("import_undo", with(&preview));
+            }
         }
     }
 }

@@ -8,7 +8,7 @@ import i18n from "@/i18n";
 
 import { undoPreview } from "./m5-import-fixtures";
 import { openRow, openTable, option, rowOf } from "./m5-review-screen";
-import { load as loadStatement } from "./m5-review-fixtures";
+import { candidate, load as loadStatement } from "./m5-review-fixtures";
 import { accounts } from "./m5-rules-fixtures";
 import { api, book, committed, db, FILE, label, loadBook, resetBook, row, warning } from "./m5-workbook-fixtures";
 import {
@@ -143,6 +143,44 @@ describe("in the review", () => {
     await press(/^Importar 1/);
     await focused(() => screen.getByRole("button", { name: "Ver planilla" }));
     expect(api.import.commit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [["a-theirs"], "Hay filas que convierten en transferencias movimientos de Cuenta pareja, que no se comparte completa contigo. Elige otra opción en esas filas."],
+    [[], "Hay filas que convierten en transferencias movimientos de una cuenta que no se comparte completa contigo. Elige otra opción en esas filas."],
+  ])("rows that convert a transaction of %j block it, with the way to them", async (accountIds, line) => {
+    opened({ warnings: [warning("converts_owner_only", { accountIds, rowIds: ["r-10"], rowCount: 1 })] }, [row(9, "Feria"), row(10, "Abono")]);
+    await openTable();
+    expect(await screen.findByRole("alert")).toHaveTextContent(line);
+    await expectLocked(/^Importar 2/, line);
+    await press(/^Importar 2/);
+    await focused(() => screen.getByRole("button", { name: "Ver" }));
+    await press("Ver");
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Seleccionar Abono" })).toBeChecked());
+    expect(screen.getByRole("checkbox", { name: "Seleccionar Feria" })).not.toBeChecked();
+  });
+
+  it("with both kinds of row there are two notices, and the primary goes to the first", async () => {
+    const of = (code: "account_owner_only" | "converts_owner_only", rowId: string) => warning(code, { accountIds: ["a-theirs"], rowIds: [rowId], rowCount: 1 });
+    opened({ warnings: [of("account_owner_only", "r-9"), of("converts_owner_only", "r-10")] }, [row(9, "Feria"), row(10, "Abono")]);
+    await openTable();
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((a) => within(a).getByRole("button", { name: "Ver" }))).toHaveLength(2);
+    expect(alerts[0]).toHaveTextContent("Hay filas que van a Cuenta pareja");
+    expect(alerts[1]).toHaveTextContent("Hay filas que convierten en transferencias");
+    expect(new Set(alerts.map((a) => a.id)).size).toBe(2);
+    await press(/^Importar 2/);
+    await focused(() => within(alerts[0]!).getByRole("button", { name: "Ver" }));
+  });
+
+  it("a conversion that can't be made any more isn't chosen, and says why without naming the account", async () => {
+    const was = candidate({ kind: "not_convertible", entryId: "e-7", notConvertibleReason: "owner_only" });
+    opened({}, [row(9, "Abono", { decision: "convert", matchedEntryId: "e-7", options: ["create", "transfer", "skip"], candidates: [was] })]);
+    await openTable();
+    const d = await openRow("Abono");
+    expect(d.getByText("No se puede convertir en transferencia: está en una cuenta que no se comparte completa contigo.")).toBeInTheDocument();
+    expect(d.queryByRole("radio", { name: "Convertir en transferencia" })).not.toBeInTheDocument();
+    expect(d.queryByRole("radio", { checked: true })).not.toBeInTheDocument();
   });
 
   it("a transfer there still names the account, and says so under it", async () => {

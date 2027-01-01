@@ -271,17 +271,15 @@ impl App {
         let accounts = self.store.accounts()?.into_iter();
         let archived: HashSet<String> = accounts.filter(|a| a.is_archived).map(|a| a.id).collect();
         // A workbook doesn't take the others, as if they were archived (DEC-593).
-        let open_to_me = self.accounts_open_to_me()?;
+        let accounts = self.accounts_open_to_me()?;
+        let is_open_to_me = |id: &str| accounts.get(id) == Some(&true);
         let mut of_a_workbook = HashSet::new();
         for batch in open {
             let places = self.places(&batch)?;
             let closed_in = |r: &ImportRowRow| {
                 let account = places.account_of(r);
                 let is_archived = account.is_some_and(|id| archived.contains(id));
-                (
-                    is_archived,
-                    account.is_some_and(|id| !open_to_me.contains(id)),
-                )
+                (is_archived, account.is_some_and(|id| !is_open_to_me(id)))
             };
             let rows = self.store.import_rows(&batch.id)?;
             if batch.workbook_year.is_some() {
@@ -326,8 +324,7 @@ impl App {
                     .is_some_and(|id| of_a_workbook.contains(id));
             let is_closed = is_archived
                 || other.is_some_and(|id| archived.contains(id))
-                || is_in_workbook
-                    && (is_owner_only || other.is_some_and(|id| !open_to_me.contains(id)));
+                || is_in_workbook && (is_owner_only || other.is_some_and(|id| !is_open_to_me(id)));
             if is_closed && new.paired_row_id.is_some() && new.decided_by.as_deref() == Some("auto")
             {
                 // No transfer can be recorded there until the account is back, or shared whole.

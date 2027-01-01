@@ -585,6 +585,9 @@ pub enum ImportWarningCode {
     /// corrects it (DEC-593). `accountIds` is empty when this Mac doesn't have it now: one
     /// warning for all of those, so that it doesn't say how many they are.
     AccountOwnerOnly,
+    /// `rowIds` convert transactions of such an account: another account on those rows doesn't
+    /// help, another choice does. Its `accountIds` are as above.
+    ConvertsOwnerOnly,
     /// A workbook moves the opening balances of `accountIds`.
     OpeningBalanceChanges,
 }
@@ -788,6 +791,8 @@ pub enum ImportNotConvertible {
     InstallmentPurchase,
     Reconciled,
     PaysRecurring,
+    /// Of a workbook: it is in an account that only its owner corrects (DEC-593).
+    OwnerOnly,
 }
 
 /// Something a row may already be. Only its kind's id is set.

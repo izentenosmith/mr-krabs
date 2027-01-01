@@ -537,7 +537,8 @@ movimiento nuevo"; they are drawn here to place them.
 - The other side was saved as an expense or income: "Convertir en transferencia", never chosen on arrival, with
   "«{descripción}» del {fecha} deja de ser un {gasto|ingreso}. Si deshaces la importación, vuelve a como estaba."
 - One that can't be converted is listed `aria-disabled` with the reason, "No se puede convertir en transferencia: es un gasto
-  compartido.", and the row waits for the user *(DEC-524, DEC-551)*.
+  compartido.", and the row waits for the user *(DEC-524, DEC-551)*. In a workbook, so is one in an account that isn't
+  fully shared with the user, which the reason doesn't name *(DEC-593, proposed)*.
 - Several matches: the user chooses. Two currencies are never proposed. A transfer to the partner's account is
   a plain transfer: "No salda cuentas entre ustedes; para eso está Liquidar cuentas." shows when Otra cuenta is
   the other member's.
@@ -899,7 +900,7 @@ Strings already given in both languages above are not repeated.
 | taken by another review | Ya lo usa otra revisión abierta. | Already used by another open review. |
 | taken by an earlier import | Ya lo usa una importación anterior. | Already used by an earlier import. |
 | can't convert | No se puede convertir en transferencia: {motivo} | It can't be turned into a transfer: {reason} |
-| can't convert, reasons | es un gasto compartido. / es una devolución. / es una compra en cuotas. / está conciliado. / paga un recurrente. | it is a shared expense. / it is a refund. / it is a purchase in installments. / it is reconciled. / it pays a recurring item. |
+| can't convert, reasons | es un gasto compartido. / es una devolución. / es una compra en cuotas. / está conciliado. / paga un recurrente. / está en una cuenta que no se comparte completa contigo. *(proposed, a workbook's)* | it is a shared expense. / it is a refund. / it is a purchase in installments. / it is reconciled. / it pays a recurring item. / it is in an account that isn't fully shared with you. |
 | note / status | Nota / Estado | Note / Status |
 | refund group | Devolución de un gasto | Refund of an expense |
 | refund hint | Se registra como devolución. | It is recorded as a refund. |

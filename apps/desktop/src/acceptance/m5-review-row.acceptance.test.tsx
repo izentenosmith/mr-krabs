@@ -268,6 +268,7 @@ describe("C18: transfers", () => {
     ["installment_purchase", "es una compra en cuotas."],
     ["reconciled", "está conciliado."],
     ["pays_recurring", "paga un recurrente."],
+    ["owner_only", "está en una cuenta que no se comparte completa contigo."],
   ] as const)("says why one can't be converted: %s", async (reason, text) => {
     const d = await opened({ decision: "pending", pendingReason: "choose_match", candidates: [candidate({ kind: "not_convertible", notConvertibleReason: reason })] });
     reads(d, `No se puede convertir en transferencia: ${text}`);
