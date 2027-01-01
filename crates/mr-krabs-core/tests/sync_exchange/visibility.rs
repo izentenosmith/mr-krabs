@@ -8,6 +8,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::mac::{Mac, food, known_couple, pair};
+pub use super::mac::{commit, stage};
 use super::{assert_refused, delivery, seed_id};
 
 /// Two Macs in sync, each knowing whose the other is, as pairing leaves them.
@@ -133,34 +134,6 @@ pub fn friends(mac: &Mac) -> Vec<String> {
 }
 pub fn code(answer: Result<Value, ApiError>) -> Option<ErrorCode> {
     answer.err().map(|e| e.code)
-}
-
-/// Stages a bank's file with these lines on an account.
-pub fn stage(mac: &Mac, account: &str, lines: &str) -> Value {
-    let file = mac.dir.join("cartola.csv");
-    std::fs::write(&file, format!("Fecha;Detalle;Monto\n{lines}\n")).unwrap();
-    let mapping = json!({
-        "format": "csv", "sheet": null, "encoding": "utf8", "delimiter": ";", "headerRow": 1,
-        "dateColumn": 0, "dateFormat": "dd/mm/yyyy", "descriptionColumn": 1,
-        "amount": { "type": "single", "column": 2, "charges": "negative" },
-        "decimalSeparator": ",", "categoryColumn": null, "installmentColumn": null,
-        "balanceColumn": null
-    });
-    mac.ok(
-        "import_stage",
-        json!({ "input": { "path": file.to_str().unwrap(), "accountId": account,
-            "profile": { "type": "new", "name": "Banco", "scope": "device",
-                         "mapping": mapping } } }),
-    )
-}
-/// Gives every line of a review the same answer, and commits it.
-pub fn commit(mac: &Mac, batch: &Value, patch: Value) -> Value {
-    let rows = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
-    mac.ok(
-        "import_rows_update",
-        json!({ "input": { "batchId": batch["id"], "rows": rows, "patch": patch } }),
-    );
-    mac.ok("import_commit", json!({ "id": batch["id"] }))
 }
 
 // ── Hidden parts, both ways ──

@@ -20,7 +20,7 @@ mod mac;
 
 use ConflictAnswer::{Keep, UseOther};
 use ConflictKind::{EditVsDelete, EntryMoney};
-use mac::{Mac, couple, delivery, food, offer, pair, push};
+use mac::{Mac, commit, couple, delivery, food, offer, pair, push, stage};
 
 // ── Helpers ──
 
@@ -509,6 +509,254 @@ fn a_conflict_of_an_entry_deleted_on_both_names_the_same_deletion_on_both() {
             for mac in [&a, &b] {
                 assert!(is_deleted(mac, &entry));
                 assert_eq!(the_conflict(mac).in_force_device, last.device);
+            }
+        }
+    }
+}
+
+/// Two Macs in sync, and the entry, or the account whose opening balance it is.
+type Given = fn(&str) -> (Mac, Mac, String);
+type Act = fn(&Mac, &str);
+
+/// A way to change an entry's money, whose it is or its deletion, through the app.
+struct Change {
+    name: &'static str,
+    given: Given,
+    /// What the other Mac did a little before.
+    loses: Act,
+    made: Act,
+    /// An import is changed on the Mac that made it.
+    is_only_on_first: bool,
+}
+
+/// A conflict says who made the version in force and when by the parts and the people of the entry,
+/// since keeping a version stamps only the entry itself. So every command that makes one has to
+/// change those too. Left out: `reimbursement_create`, which closes a share and no money, and what
+/// only writes a new entry.
+#[test]
+fn every_command_that_makes_a_version_is_named_as_its_author_on_both_macs() {
+    fn settled(made: (Mac, Mac, String)) -> (Mac, Mac, String) {
+        let (mut a, mut b, id) = made;
+        later(&mut a, &mut b);
+        exchange(&a, &b, Order::FirstSends);
+        later(&mut a, &mut b);
+        (a, b, id)
+    }
+    fn expense(test: &str) -> (Mac, Mac, String) {
+        settled(at_home(test))
+    }
+    fn deleted(test: &str) -> (Mac, Mac, String) {
+        let (a, b, entry) = expense(test);
+        a.delete(&entry);
+        settled((a, b, entry))
+    }
+    fn purchase(test: &str) -> (Mac, Mac, String) {
+        let (a, b, _) = expense(test);
+        let card = json!({ "name": "Tarjeta", "kind": "credit_card", "currency": "CLP",
+            "scope": "personal", "visibility": "shared_full", "statementDay": 20, "dueDay": 5 });
+        let card = a.ok("account_create", json!({ "input": card }))["id"].clone();
+        let input = json!({ "type": "installment_purchase", "accountId": card,
+            "categoryId": food(), "price": clp("90000")["amount"], "installments": 3,
+            "installmentAmount": clp("30000")["amount"], "date": "2026-11-02",
+            "description": "refrigerador" });
+        let made = a.ok("tx_create", json!({ "input": input }));
+        settled((a, b, made["id"].as_str().unwrap().to_owned()))
+    }
+    fn settlement(test: &str) -> (Mac, Mac, String) {
+        let (a, b, entry) = expense(test);
+        let theirs = b.account("De Beto", "shared_full");
+        push(&b, &a);
+        let input = json!({ "fromAccountId": account_of(&a, &entry), "toAccountId": theirs,
+                            "amount": clp("4000")["amount"], "date": "2026-11-20" });
+        let paid = a.ok("settlement_create", json!({ "input": input }));
+        settled((a, b, paid["id"].as_str().unwrap().to_owned()))
+    }
+    /// Of the household, so that both may change it.
+    fn open_with(mac: &Mac, id: &str, amount: Option<&str>) -> String {
+        let mut input = json!({ "name": "Común", "kind": "checking", "currency": "CLP",
+                                "scope": "household" });
+        if let Some(amount) = amount {
+            input["openingBalance"] = clp(amount);
+            input["openingBalance"]["date"] = json!("2026-11-01");
+        }
+        let made = if id.is_empty() {
+            mac.ok("account_create", json!({ "input": input }))
+        } else {
+            mac.ok("account_update", json!({ "id": id, "input": input }))
+        };
+        made["id"].as_str().unwrap().to_owned()
+    }
+    fn opening(test: &str) -> (Mac, Mac, String) {
+        let (a, b, _) = expense(test);
+        let account = open_with(&a, "", Some("1000"));
+        settled((a, b, account))
+    }
+    fn no_opening(test: &str) -> (Mac, Mac, String) {
+        let (a, b, account) = opening(test);
+        open_with(&a, &account, None);
+        settled((a, b, account))
+    }
+    fn to_import(test: &str) -> (Mac, Mac, String) {
+        let (a, b, entry) = expense(test);
+        a.account("Ahorro propio", "shared_full");
+        settled((a, b, entry))
+    }
+    fn convert(mac: &Mac, entry: &str) {
+        let savings = mac.text("SELECT id FROM account WHERE name = 'Ahorro propio'");
+        let batch = stage(mac, &savings, "06/11/2026;ABONO;6.000");
+        let choice = json!({ "choice": { "type": "convert", "entryId": entry } });
+        assert_eq!(commit(mac, &batch, choice)["type"], "committed");
+    }
+    fn converted(test: &str) -> (Mac, Mac, String) {
+        let (a, b, entry) = to_import(test);
+        convert(&a, &entry);
+        settled((a, b, entry))
+    }
+    fn imported(test: &str) -> (Mac, Mac, String) {
+        let (a, b, entry) = expense(test);
+        let batch = stage(&a, &account_of(&a, &entry), "20/11/2026;COMPRA;-3.000");
+        let patch = json!({ "choice": { "type": "create" }, "categoryId": food() });
+        assert_eq!(commit(&a, &batch, patch)["type"], "committed");
+        let made = a.text("SELECT id FROM journal_entry WHERE import_batch_id IS NOT NULL");
+        settled((a, b, made))
+    }
+    fn undo(mac: &Mac, _: &str) {
+        let batch = mac.text("SELECT id FROM import_batch");
+        let token = mac.ok("import_undo_preview", json!({ "id": batch }))["token"].clone();
+        let input = json!({ "batchId": batch, "token": token });
+        let undone = mac.ok("import_undo", json!({ "input": input }));
+        assert_eq!(undone["type"], "undone");
+    }
+    fn other_amount(mac: &Mac, entry: &str) {
+        mac.edit(entry, clp("8000"));
+    }
+    fn other_words(mac: &Mac, entry: &str) {
+        let sql = "UPDATE journal_entry SET description = 'otra' WHERE id = ";
+        mac.forge("journal_entry", entry, &format!("{sql}'{entry}'"));
+    }
+    fn restore(mac: &Mac, entry: &str) {
+        mac.ok("tx_restore", json!({ "id": entry }));
+    }
+    fn restore_with_another(mac: &Mac, entry: &str) {
+        restore(mac, entry);
+        other_amount(mac, entry);
+    }
+    fn to_own_account(mac: &Mac, entry: &str) {
+        let account = mac.account("Otra", "shared_full");
+        mac.edit(entry, json!({ "accountId": account }));
+    }
+    fn as_refund(mac: &Mac, entry: &str) {
+        let input = json!({ "type": "refund", "accountId": account_of(mac, entry),
+            "categoryId": food(), "amount": clp("6000")["amount"], "date": "2026-11-05" });
+        mac.ok("tx_update", json!({ "id": entry, "input": input }));
+    }
+    fn another_transfer(mac: &Mac, entry: &str) {
+        let now = tx(mac, entry);
+        let input = json!({ "type": "transfer", "fromAccountId": now["accountId"],
+            "toAccountId": now["toAccountId"], "amount": clp("8000")["amount"],
+            "date": "2026-11-05" });
+        mac.ok("tx_update", json!({ "id": entry, "input": input }));
+    }
+    fn on_either(name: &'static str, given: Given, loses: Act, made: Act) -> Change {
+        Change {
+            name,
+            given,
+            loses,
+            made,
+            is_only_on_first: false,
+        }
+    }
+    fn on_first(name: &'static str, given: Given, loses: Act, made: Act) -> Change {
+        Change {
+            is_only_on_first: true,
+            ..on_either(name, given, loses, made)
+        }
+    }
+    let all = [
+        on_either("amount", expense, other_amount, |mac, e| {
+            mac.edit(e, clp("7000"));
+        }),
+        on_either("account", expense, other_amount, to_own_account),
+        on_either("split", expense, other_amount, |mac, e| {
+            mac.edit(e, json!({ "split": mac.halves() }));
+        }),
+        on_either("no-split", with_a_shared_expense, other_amount, |mac, e| {
+            mac.edit(e, json!({ "split": null }));
+        }),
+        on_either("payer", with_a_shared_expense, other_amount, to_own_account),
+        on_either("whose", expense, other_amount, |mac, e| {
+            mac.edit(e, json!({ "attributedMemberId": mac.me() }));
+        }),
+        on_either("income", expense, other_amount, |mac, e| {
+            retype(mac, e, "income");
+        }),
+        on_either("transfer", expense, other_amount, |mac, e| {
+            retype(mac, e, "transfer");
+        }),
+        on_either("refund", expense, other_amount, as_refund),
+        on_either("delete", expense, other_amount, Mac::delete),
+        on_either("restore", deleted, restore_with_another, restore),
+        // The two cases that the simulation found: the other Mac never heard that it was deleted.
+        on_either("delete-and-restore", expense, other_amount, |mac, e| {
+            mac.delete(e);
+            restore(mac, e);
+        }),
+        on_either("purchase", purchase, other_words, Mac::delete),
+        on_either("settlement", settlement, other_words, Mac::delete),
+        on_either(
+            "opening",
+            opening,
+            |mac, id| drop(open_with(mac, id, Some("3000"))),
+            |mac, id| drop(open_with(mac, id, Some("2000"))),
+        ),
+        on_either(
+            "opening-removed",
+            opening,
+            |mac, id| drop(open_with(mac, id, Some("3000"))),
+            |mac, id| drop(open_with(mac, id, None)),
+        ),
+        on_either(
+            "opening-back",
+            no_opening,
+            |mac, id| drop(open_with(mac, id, Some("3000"))),
+            |mac, id| drop(open_with(mac, id, Some("1000"))),
+        ),
+        on_either(
+            "answer",
+            with_a_money_conflict,
+            |mac, e| mac.edit(e, clp("9000")),
+            |mac, _| answer(mac, UseOther),
+        ),
+        on_first("import-converts", to_import, other_amount, convert),
+        on_first("undo-of-conversion", converted, another_transfer, undo),
+        on_first("undo-of-import", imported, other_amount, undo),
+    ];
+    for change in all {
+        for order in [Order::FirstSends, Order::SecondSends] {
+            for is_on_first in [true, false] {
+                if change.is_only_on_first && !is_on_first {
+                    continue;
+                }
+                let test = format!("author-{}-{order:?}-{is_on_first}", change.name);
+                let (mut a, mut b, id) = (change.given)(&test);
+                let (author, other) = if is_on_first {
+                    (&mut a, &mut b)
+                } else {
+                    (&mut b, &mut a)
+                };
+                other.tick();
+                (change.loses)(other, &id);
+                author.set_now(other.now() + 5_000);
+                (change.made)(author, &id);
+                let made = (author.device.clone(), author.now());
+                let loser = other.device.clone();
+                exchange(&a, &b, order);
+                for mac in [&a, &b] {
+                    let found = the_conflict(mac);
+                    let in_force = (found.in_force_device, found.in_force_at_ms);
+                    assert_eq!(in_force, made, "{test}");
+                    assert_eq!(found.lost_device, loser, "{test}");
+                }
             }
         }
     }
