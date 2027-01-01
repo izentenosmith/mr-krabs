@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 
+import { whenUncovered } from "@/lib/cover";
+
 /**
  * Focus around a page's dialogs (MASTER §7.3 R6, M4/DEC-112):
  * - `opened()` when a dialog opens remembers its opener (the focused element, or the one given: a
@@ -45,7 +47,9 @@ export function useFocusAfterRefetch(
     // After the dialog unmounts and after the press that closed it (a click outside could
     // still move focus to the body on mousedown).
     setTimeout(() => {
-      if (el instanceof HTMLElement && el.isConnected && !userMoved(el)) el.focus();
+      whenUncovered(() => {
+        if (el instanceof HTMLElement && el.isConnected && !userMoved(el)) el.focus();
+      });
     }, 0);
   }, []);
 

@@ -16,6 +16,7 @@ import type {
 } from "@mr-krabs/api-client";
 
 import App from "@/App";
+import "@/acceptance/harness"; // an app that never locks
 import { Toaster } from "@/components/ui/sonner";
 import i18n from "@/i18n";
 

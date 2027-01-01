@@ -10,6 +10,9 @@ export const LANGUAGES = ["es-CL", "en"] as const satisfies readonly Locale[];
 
 const KEY = "mrk.uiLanguage";
 
+/** The language last shown here, for the lock screen: it comes before the household is known. */
+const SHOWN_KEY = "mrk.shownLanguage";
+
 const isLanguage = (v: unknown): v is Locale => LANGUAGES.includes(v as Locale);
 
 // The choice for this run. Held in memory too, so storage that can't be written doesn't
@@ -25,6 +28,24 @@ export function loadLanguagePreference(): Locale | null {
     choice = null;
   }
   return choice;
+}
+
+/** The language last shown on this Mac. It is no choice: the household's locale still applies (MASTER §5.3). */
+export function loadShownLanguage(): Locale | null {
+  try {
+    const shown = localStorage.getItem(SHOWN_KEY);
+    return isLanguage(shown) ? shown : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberShownLanguage(lng: string): void {
+  try {
+    localStorage.setItem(SHOWN_KEY, lng);
+  } catch {
+    // The lock screen then starts in Spanish.
+  }
 }
 
 /** The user picked a language on this device: switch at once and keep it. */

@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { ApiError } from "@mr-krabs/api-client";
 
 import App from "@/App";
+import "@/acceptance/harness"; // an app that never locks
 
 const api = vi.hoisted(() => ({
   app: { health: vi.fn(), bootstrap: vi.fn() },

@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, render } from "@testing-library/react";
+import { api } from "@mr-krabs/api-client";
 import type {
   AccountDetailDto,
   AccountDto,
@@ -10,9 +11,20 @@ import type {
   AccountSummaryDto,
   BootstrapDto,
   HouseholdDto,
+  LockStatusDto,
 } from "@mr-krabs/api-client";
 
 import App from "@/App";
+
+/** An app that never locks, for a mocked `api` that says nothing of the lock. */
+export const noLock = {
+  onStatus: (tell: (status: LockStatusDto | null) => void) => {
+    tell({ state: "unlocked", problem: null });
+    return () => {};
+  },
+};
+// Not enumerable: some suites go through every function of their `api` and expect a mock.
+if (!("lock" in api)) Object.defineProperty(api, "lock", { value: noLock, configurable: true, writable: true });
 
 export const household: HouseholdDto = {
   id: "00000000-0000-7000-8000-000000000001",

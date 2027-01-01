@@ -19,6 +19,7 @@ import type {
 } from "@mr-krabs/api-client";
 
 import App from "@/App";
+import "@/acceptance/harness"; // an app that never locks
 import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 import { leafWith, stubCut } from "@/test/cutText";

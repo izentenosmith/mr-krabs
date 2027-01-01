@@ -268,6 +268,18 @@ export const en: Messages<typeof esCL> = {
     empty: "No balances to show yet. Create an account with its opening balance.",
     newAccount: "New account",
   },
+  // pages/lock.md
+  lock: {
+    title: "Mr Krabs is locked",
+    line: "Open it with Touch ID or this Mac's password.",
+    unlock: "Unlock",
+    asking: "Confirm in the macOS window.",
+    opening: "Opening your data…",
+    cancelled: "Still locked. Try again whenever you like.",
+    notAnswering: "It couldn't be unlocked. Try again; if nothing changes, restart the Mac.",
+    tooNew: "Your data is protected by a newer version of Mr Krabs. Install it to open your data. Nothing was changed.",
+    cannotOpen: "This Mac couldn't open your data. Nothing was deleted.",
+  },
   onboarding: {
     title: "Welcome to Mr Krabs",
     description: "Create your household to begin. Everything stays on this device.",
@@ -502,6 +514,7 @@ export const en: Messages<typeof esCL> = {
       TRANSPORT: "We couldn't reach the core. Try again.",
       IMPORT_PARSE: "We couldn't read this file.",
       IMPORT_CANCELLED: "Import cancelled.",
+      APP_LOCKED: "Mr Krabs locked before finishing. Try again.",
     },
   },
   tx: {

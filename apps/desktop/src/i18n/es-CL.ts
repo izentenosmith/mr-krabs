@@ -271,6 +271,18 @@ export const esCL = {
     empty: "Aún no hay saldos para mostrar. Crea una cuenta con su saldo inicial.",
     newAccount: "Nueva cuenta",
   },
+  // pages/lock.md
+  lock: {
+    title: "Mr Krabs está bloqueado",
+    line: "Ábrelo con Touch ID o con la contraseña de este Mac.",
+    unlock: "Desbloquear",
+    asking: "Confirma en la ventana de macOS.",
+    opening: "Abriendo tus datos…",
+    cancelled: "Sigue bloqueado. Intenta de nuevo cuando quieras.",
+    notAnswering: "No se pudo desbloquear. Intenta de nuevo; si sigue igual, reinicia el Mac.",
+    tooNew: "Tus datos están protegidos por una versión más nueva de Mr Krabs. Instálala para abrirlos. No se cambió nada.",
+    cannotOpen: "Este Mac no pudo abrir tus datos. No se borró nada.",
+  },
   onboarding: {
     title: "Te damos la bienvenida a Mr Krabs",
     description: "Crea tu hogar para empezar. Todo queda en este dispositivo.",
@@ -505,6 +517,7 @@ export const esCL = {
       TRANSPORT: "No pudimos conectar con el núcleo. Intenta de nuevo.",
       IMPORT_PARSE: "No pudimos leer este archivo.",
       IMPORT_CANCELLED: "Importación cancelada.",
+      APP_LOCKED: "Mr Krabs se bloqueó antes de terminar. Intenta de nuevo.",
     },
   },
   tx: {

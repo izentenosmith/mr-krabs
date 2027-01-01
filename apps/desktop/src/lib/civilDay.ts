@@ -1,7 +1,9 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { isPageCovered } from "@/lib/cover";
 import { today } from "@/lib/period";
+import { rereadAll } from "@/lib/query-client";
 
 /** Timers stop while the Mac sleeps, and a window that kept focus is told nothing on waking. */
 const LONGEST_WAIT = 60_000;
@@ -52,19 +54,15 @@ export function useToday(): string {
   return useSyncExternalStore(watchDay, today);
 }
 
-/**
- * Reads everything again on a new day; what is not on screen waits until it is. A read its screen
- * froze (`staleTime: Infinity`) stays: the user is deciding on that very list. Mounted once, in the shell.
- */
+/** Reads everything again on a new day, or after unlocking if it came meanwhile. Mounted once, in the shell. */
 export function useNewDayRefetch() {
   const qc = useQueryClient();
   useEffect(
     () =>
       watchDay(
-        () =>
-          void qc.invalidateQueries({
-            predicate: (q) => !q.observers.some((o) => o.options.staleTime === Infinity),
-          }),
+        () => {
+          if (!isPageCovered()) rereadAll(qc);
+        },
       ),
     [qc],
   );

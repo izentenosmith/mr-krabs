@@ -21,6 +21,12 @@ vi.mock("@mr-krabs/api-client", async (importOriginal) => {
         }),
       },
       account: { list: vi.fn().mockResolvedValue([]) },
+      lock: {
+        onStatus: (tell: (status: { state: "unlocked"; problem: null }) => void) => {
+          tell({ state: "unlocked", problem: null });
+          return () => {};
+        },
+      },
       report: { cashFlow: vi.fn(notYet), spending: vi.fn(notYet) },
     },
   };
