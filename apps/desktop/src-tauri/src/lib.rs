@@ -726,8 +726,6 @@ fn sync_unpair(sync: State<'_, SyncService>) -> Result<SyncStatusDto, ApiError> 
     sync.unpair()
 }
 
-// The rest of pairing never waits for the app, the network or the key store.
-
 #[tauri::command(async)]
 fn lock_status(lock: State<'_, AppLock>) -> LockStatusDto {
     lock.status()
@@ -738,6 +736,8 @@ fn lock_status(lock: State<'_, AppLock>) -> LockStatusDto {
 fn lock_unlock(lock: State<'_, AppLock>) -> LockStatusDto {
     lock.unlock(|_| {})
 }
+
+// The rest of pairing never waits for the app, the network or the key store.
 
 #[tauri::command]
 fn sync_status(sync: State<'_, SyncService>) -> SyncStatusDto {

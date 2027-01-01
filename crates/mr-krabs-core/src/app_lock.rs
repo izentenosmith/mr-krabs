@@ -302,27 +302,32 @@ impl State {
         let awake = now.awake.saturating_sub(self.seen.awake);
         let has_slept = passed > awake + CLOCKS_APART;
         self.seen = now;
-        let has_left = now.is_locked || has_slept;
-
-        if !self.is_locked {
-            // Before counting this use: whoever is back after too long finds it locked.
-            let why = if now.is_locked {
-                "mac_locked"
-            } else if has_slept {
-                "mac_slept"
-            } else if now.awake.saturating_sub(self.last_use) >= UNUSED {
-                "unused"
-            } else {
-                if now.is_in_front {
-                    let used = now.awake.saturating_sub(now.since_input);
-                    self.last_use = self.last_use.max(used);
-                }
-                return;
-            };
+        if self.is_locked {
+            self.follow_attempt(now.is_locked || has_slept);
+        } else if let Some(why) = self.why_lock(has_slept) {
             self.is_locked = true;
             tracing::info!(why, "locked");
-            return;
+        } else if now.is_in_front {
+            // Only now: whoever is back after too long finds it locked.
+            let used = now.awake.saturating_sub(now.since_input);
+            self.last_use = self.last_use.max(used);
         }
+    }
+
+    fn why_lock(&self, has_slept: bool) -> Option<&'static str> {
+        if self.seen.is_locked {
+            Some("mac_locked")
+        } else if has_slept {
+            Some("mac_slept")
+        } else if self.seen.awake.saturating_sub(self.last_use) >= UNUSED {
+            Some("unused")
+        } else {
+            None
+        }
+    }
+
+    /// `has_left`: the Mac locked or slept since the last look.
+    fn follow_attempt(&mut self, has_left: bool) {
         let Some(attempt) = &mut self.attempt else {
             return;
         };
@@ -330,7 +335,7 @@ impl State {
             attempt.is_void |= has_left;
         } else if has_left {
             self.attempt = None;
-        } else if now.awake.saturating_sub(attempt.since) >= TO_ANSWER {
+        } else if self.seen.awake.saturating_sub(attempt.since) >= TO_ANSWER {
             self.refuse("no_answer", LockProblem::NotAnswering);
         }
     }
