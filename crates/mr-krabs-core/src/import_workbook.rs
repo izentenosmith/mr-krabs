@@ -658,7 +658,8 @@ impl App {
     pub(crate) fn close_workbooks(&self) {
         let closed = self.store.write(|w| {
             let mut open = Vec::new();
-            for batch in self.store.open_import_batches()? {
+            let batches = self.store.open_import_batches()?.into_iter();
+            for batch in batches.filter(|b| b.workbook_year.is_some()) {
                 let rows = self.store.import_rows(&batch.id)?;
                 open.push((batch, rows));
             }
