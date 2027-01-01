@@ -471,7 +471,7 @@ mod tests {
     }
 
     /// Text that isn't text, in a Mac that is revoked: read, it would say that nobody is paired.
-    fn damage(app: &App) {
+    fn garble(app: &App) {
         let sql = "UPDATE device SET name = CAST(x'FF' AS TEXT) WHERE is_local = 0";
         assert_eq!(app.store.connection().execute(sql, []).unwrap(), 1);
         assert!(app.store.other_devices().is_err());
@@ -491,17 +491,66 @@ mod tests {
         end_pairing_in_copy(&copy.store, &live.store).unwrap();
         assert!(!copy.store.must_pair_again().unwrap());
 
-        damage(&live);
+        garble(&live);
         end_pairing_in_copy(&copy.store, &live.store).unwrap();
         assert!(copy.store.must_pair_again().unwrap());
 
         let (live, copy) = (app(), app());
-        damage(&copy);
+        garble(&copy);
         assert!(end_pairing_in_copy(&copy.store, &live.store).is_err());
     }
 
-    /// When a restore is needed most. Only what says whom it trusted is damaged here: the rest of a
-    /// restore reads the live database too.
+    /// Overwrites in the file the page where `what`, a small table or index, begins.
+    fn damage_page(app: &App, what: &str) {
+        use std::io::{Seek, SeekFrom, Write};
+        let db = app.store.connection();
+        let number = |sql: &str| db.query_row(sql, [], |r| r.get::<_, u32>(0)).unwrap();
+        let sql = format!("SELECT rootpage FROM sqlite_schema WHERE name = '{what}'");
+        let (page, size) = (number(&sql), number("PRAGMA page_size"));
+        // All of it in the one file, and none of it left in memory.
+        assert_eq!(number("PRAGMA wal_checkpoint(TRUNCATE)"), 0);
+        let path = app.store.path().unwrap();
+        let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        let start = u64::from(page - 1) * u64::from(size);
+        file.seek(SeekFrom::Start(start)).unwrap();
+        file.write_all(&vec![0xFF; size.try_into().unwrap()])
+            .unwrap();
+        db.execute_batch("PRAGMA shrink_memory").unwrap();
+    }
+
+    /// The index alone answers for a setting that isn't there, so the table's own page counts only
+    /// when "pair again" is in it.
+    #[test]
+    fn a_damaged_page_of_what_says_whom_it_trusted_counts_as_paired() {
+        for (i, (what, must_pair)) in [
+            ("device", false),
+            ("local_setting", true),
+            ("sqlite_autoindex_local_setting_1", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!("mrk-damaged-page-{i}-{}", std::process::id());
+            let dir = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&dir);
+            let live = unpaired(App::open(&dir.join("mrkrabs.sqlite")).unwrap());
+            if must_pair {
+                live.store.write(end_pairings).unwrap();
+            }
+            assert_eq!(was_paired(&live.store).unwrap(), must_pair, "{what}");
+            damage_page(&live, what);
+            assert!(was_paired(&live.store).is_err(), "{what} can still be read");
+
+            let copy = unpaired(App::open_in_memory().unwrap());
+            end_pairing_in_copy(&copy.store, &live.store).unwrap();
+            assert!(copy.store.must_pair_again().unwrap(), "{what}");
+            drop(live);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// When a restore is needed most. A damaged page would also stop the copy that is kept of the
+    /// live database, so here only a name can't be read, and the restore gets to its end.
     #[test]
     fn a_restore_over_a_database_whose_pairing_cannot_be_read_asks_to_pair_again() {
         let name = format!("mrk-unread-pairing-{}", std::process::id());
@@ -516,7 +565,7 @@ mod tests {
             passphrase: passphrase.clone(),
         };
         let made = app.backup_create(input).unwrap();
-        damage(&app);
+        garble(&app);
 
         let input = BackupRestoreInput {
             path: folder.join(made.file_name).display().to_string(),
