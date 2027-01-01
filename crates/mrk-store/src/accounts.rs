@@ -152,6 +152,27 @@ impl Store {
             |r| r.get(0),
         )?)
     }
+
+    /// Whether the account has a transaction other than `except` that is there or can come back:
+    /// a deleted one counts, unless its import was undone. So does an import that still stands and
+    /// moved the opening balance: its undo takes back what it moved, whatever the balance is by then.
+    pub fn account_has_transactions_outside(
+        &self,
+        account_id: &str,
+        except: Option<&str>,
+    ) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM posting p
+                 JOIN journal_entry e ON e.id = p.entry_id
+                 LEFT JOIN import_batch b ON b.id = e.import_batch_id AND b.deleted = 0
+             WHERE p.account_id = ?1 AND p.entry_id IS NOT ?2
+                 AND NOT (e.deleted = 1 AND b.status IS 'reverted'))
+             OR EXISTS (SELECT 1 FROM import_change c JOIN import_batch b ON b.id = c.batch_id
+             WHERE c.entity = 'account' AND c.entity_id = ?1 AND b.status = 'committed')",
+            rusqlite::params![account_id, except],
+            |r| r.get(0),
+        )?)
+    }
 }
 
 impl Write<'_> {

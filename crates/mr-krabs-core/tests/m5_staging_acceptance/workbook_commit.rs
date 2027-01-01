@@ -775,9 +775,12 @@ impl Env {
     /// A workbook whose first salary goes to "savings", as the other side of an expense recorded in
     /// "checking": the workbook and the expense.
     pub(super) fn converting(&mut self, recorded: &str, date: &str) -> (Value, String) {
+        let entry = self.spend("checking", recorded, "A mi otra cuenta", first_salary());
+        (self.converting_one(&entry, date), entry)
+    }
+    /// The same workbook, with an expense that is there already.
+    pub(super) fn converting_one(&mut self, entry: &str, date: &str) -> Value {
         let year = household_mixed(3);
-        let first = year.rows.iter().find(|r| r.label == SALARY).unwrap();
-        let entry = self.spend("checking", recorded, "A mi otra cuenta", first.amount_minor);
         let book = self.stage_workbook(&year);
         self.sql(&format!(
             "UPDATE import_row SET txn_date = '{date}' WHERE id = (SELECT id FROM import_row
@@ -794,8 +797,15 @@ impl Env {
         );
         let choice = json!({ "type": "convert", "entryId": entry });
         self.patch(&book, &row, json!({ "choice": choice }));
-        (book, entry)
+        book
     }
+}
+
+/// Of the workbook that `converting` stages.
+pub(super) fn first_salary() -> i64 {
+    let year = household_mixed(3);
+    let first = year.rows.iter().find(|r| r.label == SALARY);
+    first.unwrap().amount_minor
 }
 
 /// A closed review keeps the rows of others among its candidates.
