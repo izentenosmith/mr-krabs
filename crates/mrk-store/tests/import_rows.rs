@@ -18,6 +18,7 @@ fn review(rows: i64) -> Store {
                ('sav','Ahorro','savings','CLP','household','shared_full',1,'a');
     INSERT INTO category (id,kind,name,name_key,hlc,hlc_device)
         VALUES ('one','expense','Uno','uno',1,'a'), ('two','expense','Dos','dos',1,'a');
+    INSERT INTO rule (id,name,scope,hlc,hlc_device) VALUES ('rule','Regla','device',1,'a');
     INSERT INTO import_batch (id,account_id,file_name,file_sha256,extractor,status,created_at,hlc,hlc_device)
         VALUES ('b','chk','banco.csv','01','mapping','staged','2026-12-01',0,'');
     INSERT INTO import_batch_local (batch_id) VALUES ('b');
@@ -41,6 +42,8 @@ fn changed(s: &Store) -> Vec<ImportRowRow> {
             2 => row.account_id = Some("sav".into()),
             3 => row.memo = Some("nota".into()),
             4 => {}
+            5 => row.rule_id = Some("rule".into()),
+            6 => row.interest_category_id = Some("two".into()),
             _ => {
                 row.category_id = Some("one".into());
                 row.category_source = Some("user".into());

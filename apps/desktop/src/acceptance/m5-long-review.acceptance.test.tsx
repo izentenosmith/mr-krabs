@@ -1,4 +1,4 @@
-// REQ-516, X-1502, criteria 1 to 6 of `.workflow/brief.md`: a long review shows an edit within a second (DEC-505), because its rows are read again in one request.
+// REQ-516, X-1502: a long review shows an edit within a second (DEC-505), because its rows are read again in one request.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { ApiError } from "@mr-krabs/api-client";
@@ -73,8 +73,11 @@ it("C2: with part of them read, that part is read again and scrolling goes on fr
   expect(reads().map((q) => q.limit)).toEqual([1_000]);
   await goTo(1_001);
   await rowOf("COMPRA 1000");
+  await goTo(1_195);
+  await quiet();
   expect(reads().slice(1)).toEqual([expect.objectContaining({ cursor: "1000", limit: 500 })]);
-  expect((await grid()).getAttribute("aria-rowcount")).toMatch(/^120[01]$/);
+  // With nothing left to read it counts the rows there are, and the header.
+  expect(await grid()).toHaveAttribute("aria-rowcount", "1201");
 });
 
 it("C3: rows that leave the filter leave no gap and no row twice", async () => {
@@ -89,8 +92,8 @@ it("C3: rows that leave the filter leave no gap and no row twice", async () => {
   await dialogGone();
   await waitFor(() => expect(within(screen.getByRole("treegrid")).queryByText("COMPRA 1195")).not.toBeInTheDocument());
   await quiet();
-  expect(reads().filter((q) => q.limit !== 500)).toHaveLength(1);
-  expect((await grid()).getAttribute("aria-rowcount")).toMatch(/^119[89]$/);
+  expect(reads().map((q) => q.limit)).toEqual([1_500]);
+  expect(await grid()).toHaveAttribute("aria-rowcount", "1199");
   for (const line of [1_194, 1_196]) expect(within(await grid()).getAllByText(`COMPRA ${line}`)).toHaveLength(1);
 });
 
@@ -114,7 +117,7 @@ it("C4: when it fails with part of them read, the rest keep their place and can 
   api.import.rows.mockRejectedValueOnce(new ApiError("INTERNAL", "developer message"));
   await toClothes("COMPRA 700");
   const again = await button("Reintentar");
-  expect((await grid()).getAttribute("aria-rowcount")).toMatch(/^120[01]$/);
+  expect(await grid()).toHaveAttribute("aria-rowcount", "1201");
   fireEvent.click(again);
   await isClothes("COMPRA 700");
   await goTo(1_195);
