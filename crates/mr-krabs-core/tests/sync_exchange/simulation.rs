@@ -230,7 +230,8 @@ fn edits() -> impl Strategy<Value = Edit> {
         1 => at().prop_map(Edit::ArchiveCategory),
         5 => (any::<bool>(), amount()).prop_map(|(split, amount)| Edit::Spend { split, amount }),
         2 => amount().prop_map(|amount| Edit::SpendWithFriend { amount }),
-        1 => at().prop_map(Edit::AddFriend),
+        // An entry that changes after it was sent and is then deleted is what `died_with` needs.
+        30 => at().prop_map(Edit::AddFriend),
         3 => at().prop_map(Edit::DropFriend),
         1 => amount().prop_map(|amount| Edit::Transfer { amount }),
         1 => amount().prop_map(|amount| Edit::TransferHidden { amount }),
@@ -250,7 +251,7 @@ fn edits() -> impl Strategy<Value = Edit> {
         2 => (at(), any::<u8>()).prop_map(|(entry, text)| Edit::Remark { entry, text }),
         2 => (at(), 1..29_u8).prop_map(|(entry, day)| Edit::Redate { entry, day }),
         2 => (at(), at()).prop_map(|(entry, category)| Edit::Recategorize { entry, category }),
-        2 => at().prop_map(Edit::Delete),
+        30 => at().prop_map(Edit::Delete),
         2 => at().prop_map(Edit::Restore),
         3 => (at(), any::<bool>())
             .prop_map(|(conflict, other)| Edit::Answer { conflict, other }),
