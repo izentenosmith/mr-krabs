@@ -426,6 +426,7 @@ impl Mac {
              SELECT id FROM gone UNION SELECT plan FROM gone WHERE plan IS NOT NULL \
              UNION SELECT id FROM posting WHERE entry_id IN (SELECT id FROM gone) \
              UNION SELECT id FROM entry_share WHERE entry_id IN (SELECT id FROM gone) \
+             UNION SELECT id FROM sync_conflict WHERE entry_id IN (SELECT id FROM gone) \
              UNION SELECT id FROM installment WHERE plan_id IN (SELECT plan FROM gone)",
         )
     }
@@ -457,6 +458,7 @@ impl Mac {
                 format!("entry_id = '{id}' AND id NOT IN ({hidden})"),
             ),
             ("entry_share", format!("entry_id = '{id}'")),
+            ("sync_conflict", format!("entry_id = '{id}'")),
             ("installment_plan", format!("id = {plan}")),
             ("installment", format!("plan_id = {plan}")),
             ("external_participant", format!("id IN {friends}")),
@@ -489,7 +491,7 @@ impl Mac {
                  AND e.field = 'deleted' \
              JOIN journal_entry j ON j.id = p.entry_id AND j.deleted = 1 \
              WHERE p.id = '{posting}' AND p.deleted = 1 \
-                 AND (c.hlc, c.device_id) > (e.hlc, e.device_id)"
+                 AND c.device_id = e.device_id AND c.hlc > e.hlc"
         );
         self.lines(&sql).pop()
     }
