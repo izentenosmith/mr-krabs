@@ -94,25 +94,34 @@ export const tauriOnImportProgress: OnImportProgress = (callback) => {
 
 const PROGRESS_POLL_MS = 500;
 
-/** Over HTTP there are no events: it asks `import_progress`, one question at a time. */
-export function createPollImportProgress(invoke: Invoke): OnImportProgress {
-  return (callback) => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const ask = async () => {
-      // A question that fails is asked again: the import's own call reports real failures.
-      const progress = await invoke<ImportProgressDto | null>("import_progress").catch(() => undefined);
-      if (stopped) return;
-      // Before the callback: it may stop this, or throw.
-      timer = setTimeout(() => void ask(), PROGRESS_POLL_MS);
-      if (progress !== undefined) callback(progress);
-    };
-    void ask();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+/** Over HTTP there are no events: asks at once and then every `ms`, one question at a time. Returns how to stop. */
+function askEvery<T>(ms: number, question: () => Promise<T>, tell: (answer: T) => void): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ask = async () => {
+    const answer = await question();
+    if (stopped) return;
+    // Before telling: that may stop this, or throw.
+    timer = setTimeout(() => void ask(), ms);
+    tell(answer);
   };
+  void ask();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+export function createPollImportProgress(invoke: Invoke): OnImportProgress {
+  return (callback) =>
+    askEvery(
+      PROGRESS_POLL_MS,
+      // A question that fails is asked again: the import's own call reports real failures.
+      () => invoke<ImportProgressDto | null>("import_progress").catch(() => undefined),
+      (progress) => {
+        if (progress !== undefined) callback(progress);
+      },
+    );
 }
 
 /**
@@ -151,23 +160,8 @@ export const tauriOnLockStatus: OnLockStatus = (callback) => {
 
 const LOCK_POLL_MS = 1000;
 
-/** Over HTTP there are no events: it asks `lock_status`, one question at a time. */
 export function createPollLockStatus(invoke: Invoke): OnLockStatus {
-  return (callback) => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const ask = async () => {
-      const status = await invoke<LockStatusDto>("lock_status").catch(() => null);
-      if (stopped) return;
-      timer = setTimeout(() => void ask(), LOCK_POLL_MS);
-      callback(status);
-    };
-    void ask();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  };
+  return (callback) => askEvery(LOCK_POLL_MS, () => invoke<LockStatusDto>("lock_status").catch(() => null), callback);
 }
 
 /** A filter for the shell's file dialog, e.g. `{ name: "CSV", extensions: ["csv", "txt"] }`. */
