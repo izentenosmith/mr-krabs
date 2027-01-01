@@ -3727,7 +3727,7 @@ fn the_log_names_the_rule_and_no_id() {
         let refused = a.engine.next_batch(&b.peer(), &b.hello_for(&a)).err();
         assert!(matches!(refused, Some(SyncError::TooLarge { .. })));
 
-        let (a, b) = home("log-name");
+        let (a, b) = home("log-same-name");
         a.category("Mascotas");
         b.category("Mascotas");
         assert_eq!(try_push(&b, &a), Err(SyncError::Storage));
