@@ -573,13 +573,10 @@ impl Write<'_> {
     /// app deletes one, since `shared_rows` reads that order. A posting that was gone before stays
     /// before.
     fn stamp_deletion(&self, entry: &str, rows: &[Row], after: Hlc) -> Result<()> {
-        let died = |r: &Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
         self.store()
             .restamp(self.tx(), "journal_entry", entry, &["deleted"], after)?;
-        for p in rows.iter().filter(|r| r.table == "posting" && is_dead(r)) {
-            if died(p) > died(&rows[0]) {
-                self.stamp_again("posting", &p.id, "deleted")?;
-            }
+        for p in rows.iter().filter(|r| is_gone_with(&rows[0], r)) {
+            self.stamp_again("posting", &p.id, "deleted")?;
         }
         Ok(())
     }
@@ -793,13 +790,18 @@ fn entry_rows(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
 /// The change that made this version of an entry. Keeping one against the other Mac only stamps the
 /// entry's kind or its deletion again, which tell nothing by themselves: whoever edits, deletes or
 /// restores an entry changes its parts or its people too. Told from the rows, which are the same on
-/// both Macs, and not from the log: that says only what each one saw.
+/// both Macs, and not from the log: that says only what each one saw. A part that was gone before
+/// its deleted entry says nothing of the deletion either, and the other Mac may never have had it.
 fn made(rows: &[Row]) -> Option<Stamp> {
     let is_kept = |row: &Row, field: &str| {
         row.table == "journal_entry" && ["kind", "deleted"].contains(&field)
     };
+    let was_gone = |row: &Row| {
+        let mut entry = rows.first().into_iter().filter(|e| is_dead(e));
+        row.table == "posting" && entry.any(|e| !is_gone_with(e, row))
+    };
     let mut changes = money_changes(rows).into_iter();
-    let made = changes.find(|(row, field, _)| !is_kept(row, field));
+    let made = changes.find(|(row, field, _)| !is_kept(row, field) && !was_gone(row));
     made.map(|(_, _, stamp)| stamp)
         .or_else(|| last_change(rows))
         .cloned()

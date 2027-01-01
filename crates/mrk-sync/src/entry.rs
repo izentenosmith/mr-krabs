@@ -255,13 +255,10 @@ pub fn fill(theirs: &[Row], mine: &[Row], own: &[&str]) -> Option<Filled> {
 /// (DEC-790). Of two such parts it can't tell which has how much. A part that was gone before its
 /// entry adds nothing to it, and stays as it came.
 fn add_up(rows: &mut [Row], mine: &[Row]) {
-    let died = |r: &Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
     if !is_dead(rows) {
         return;
     }
-    let entry_died = rows.first().and_then(died);
-    let is_of_it =
-        |r: &Row| r.table == "posting" && int(r, "deleted") == Some(1) && died(r) > entry_died;
+    let is_of_it = |r: &Row| rows.first().is_some_and(|entry| is_gone_with(entry, r));
     let mut lacks: BTreeMap<String, i64> = BTreeMap::new();
     for part in rows.iter().filter(|r| is_of_it(r)) {
         if let Some((currency, amount)) = text(part, "currency_code").zip(int(part, "amount_minor"))
@@ -328,6 +325,16 @@ fn add_up(rows: &mut [Row], mine: &[Row]) {
             rows[i].fields.insert(name.into(), field);
         }
     }
+}
+
+/// A posting that was deleted with its entry. The app deletes the entry and then its postings, so one
+/// that was gone before says an earlier change, or one of another Mac, which didn't know.
+pub fn is_gone_with(entry: &Row, part: &Row) -> bool {
+    let died = |r: &'_ Row| r.fields.get("deleted").and_then(|f| f.stamp.clone());
+    let is_later = |(e, p): (Stamp, Stamp)| p.device == e.device && p > e;
+    part.table == "posting"
+        && int(part, "deleted") == Some(1)
+        && died(entry).zip(died(part)).is_some_and(is_later)
 }
 
 /// A posting whose account the Mac that has it as so doesn't know.
@@ -412,6 +419,35 @@ fn is_same_money(mine: &[Row], theirs: &[Row], told: &[Row]) -> bool {
     let versions = EntryVersion::of(mine).zip(EntryVersion::of(theirs));
     versions.is_some_and(|(mine, theirs)| mine.has_same_money(&theirs, false))
         && version(theirs)[0] <= version(told)[0]
+        && (!is_dead(mine) || has_same_under_deletion(mine, theirs))
+}
+
+/// Whether two deleted copies would come back with the same money. A hidden part comes without its
+/// amount, so of that one only that it is there.
+fn has_same_under_deletion(mine: &[Row], theirs: &[Row]) -> bool {
+    let (mine, theirs) = (went_with(mine), went_with(theirs));
+    let says_the_same = |m: &Row, t: &Row| {
+        m.fields.iter().all(|(name, field)| {
+            name == "deleted"
+                || nature(m, name) != Nature::Money
+                || t.fields.get(name).map(|f| &f.value) == Some(&field.value)
+        })
+    };
+    mine.len() == theirs.len()
+        && mine.iter().all(|m| {
+            let t = theirs.iter().find(|t| is_same(m, t));
+            t.is_some_and(|t| is_only_a_deletion(t) || says_the_same(m, t))
+        })
+}
+
+/// A deleted entry with the parts and the shares it was deleted with.
+fn went_with(rows: &[Row]) -> Vec<&Row> {
+    let went = |r: &&Row| match r.table.as_str() {
+        "posting" => rows.first().is_some_and(|entry| is_gone_with(entry, r)),
+        "entry_share" => int(r, "deleted") == Some(0),
+        _ => true,
+    };
+    rows.iter().filter(went).collect()
 }
 
 /// Merges two copies of one entry (ADR-0024). The money is one value: the later version is taken

@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mrk_money::is_within_limit;
+use mrk_sync::entry::is_gone_with;
 use mrk_sync::fill::Filling;
 use mrk_sync::merge::{is_clock_ahead, winners};
 use mrk_sync::wire::{FORMAT, Field, Group, Payload, Row, Value};
@@ -1890,7 +1891,11 @@ fn was_claimed_here(conn: &Connection, mine: &Row, me: &str) -> Result<bool> {
 
 /// A posting that counts: of a deleted entry, those it was deleted with.
 fn is_leg_of(entry: &Row, part: &Row) -> bool {
-    part.table == "posting" && (is_dead(entry) || !is_dead(part))
+    if is_dead(entry) {
+        is_gone_with(entry, part)
+    } else {
+        part.table == "posting" && !is_dead(part)
+    }
 }
 
 /// A transfer from the private account of one member to the other's (DEC-768). Until part 2 this Mac

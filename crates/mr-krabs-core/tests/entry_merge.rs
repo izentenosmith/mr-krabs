@@ -2187,6 +2187,77 @@ fn an_expense_deleted_with_what_the_other_mac_never_had_is_restored_only_by_its_
     }
 }
 
+/// "a" added a friend to an expense and deleted it, and "b" deleted it too, without knowing. What is
+/// under the two deletions is what the owner of the money deleted, on both.
+#[test]
+fn what_is_under_two_deletions_is_what_the_owner_of_the_money_deleted() {
+    for order in ORDERS {
+        for is_owner_later in [true, false] {
+            let test = format!("under-two-{order:?}-{is_owner_later}");
+            let (mut a, mut b, entry) = with_a_shared_expense(&test);
+            share_with_a_friend(&a, &entry);
+            if is_owner_later { &mut a } else { &mut b }.tick();
+            a.delete(&entry);
+            b.delete(&entry);
+            exchange(&a, &b, order);
+            let money = format!(
+                "SELECT id, amount_minor, currency_code, deleted FROM posting \
+                 WHERE entry_id = '{entry}' ORDER BY id"
+            );
+            assert_eq!(b.lines(&money), a.lines(&money), "{test}");
+            for mac in [&a, &b] {
+                assert!(is_deleted(mac, &entry));
+                assert_eq!(open(mac), []);
+            }
+
+            later(&mut a, &mut b);
+            a.ok("tx_restore", json!({ "id": entry }));
+            exchange(&a, &b, order);
+            for mac in [&a, &b] {
+                assert!(!is_deleted(mac, &entry));
+                let found = (amount(mac, &entry), owed(mac));
+                assert_eq!(found, ("6000".to_owned(), 3000), "{test}");
+            }
+        }
+    }
+}
+
+/// "a" added a friend and took them out again after "b" had deleted the expense, without knowing:
+/// the friend's part was gone before the deletion got here, and is no reason to keep "b" from
+/// bringing the expense back.
+#[test]
+fn a_friend_taken_out_without_knowing_of_a_deletion_did_not_go_with_it() {
+    for is_a_first in [true, false] {
+        let (mut a, mut b, entry) = with_a_shared_expense(&format!("taken-out-{is_a_first}"));
+        b.delete(&entry);
+        a.tick();
+        share_with_a_friend(&a, &entry);
+        a.edit(&entry, json!({ "split": a.halves() }));
+        // "b" ignores the deletion of a part it never had, so the rows of the two differ in that.
+        if !is_a_first {
+            push(&b, &a);
+        }
+        for _ in 0..3 {
+            push(&a, &b);
+            push(&b, &a);
+        }
+        for mac in [&a, &b] {
+            assert!(is_deleted(mac, &entry));
+            assert_eq!(the_conflict(mac).in_force_device, b.device);
+        }
+        later(&mut a, &mut b);
+        b.ok("tx_restore", json!({ "id": entry }));
+        for _ in 0..3 {
+            push(&b, &a);
+            push(&a, &b);
+        }
+        for mac in [&a, &b] {
+            assert!(!is_deleted(mac, &entry), "{is_a_first}");
+            assert_eq!((amount(mac, &entry).as_str(), owed(mac)), ("6000", 0));
+        }
+    }
+}
+
 /// "b" doesn't know yet that the account was hidden, and brings the expense back: that waits for who
 /// has the account, like any change of its money.
 #[test]
