@@ -90,8 +90,8 @@ function dropToasts() {
 function forgetRefusals(qc: QueryClient) {
   const forget = (query: Query) => {
     if (!query.state.error || ApiError.from(query.state.error).code !== "APP_LOCKED") return;
-    if (query.state.data === undefined) query.reset();
-    else query.setState({ status: "success", error: null });
+    // With nothing to go back to, reading it again is enough.
+    if (query.state.data !== undefined) query.setState({ status: "success", error: null });
   };
   const cache = qc.getQueryCache();
   cache.getAll().forEach(forget);

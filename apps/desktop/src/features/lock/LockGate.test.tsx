@@ -90,3 +90,45 @@ it("a dialog that opens behind the lock leaves the lock screen to a screen reade
   await hears(unlocked);
   expect(await screen.findByRole("dialog", { name: "Contraseña del archivo" })).toBeInTheDocument();
 });
+
+it("an unlock that fails for a reason nobody knows says it couldn't be unlocked", async () => {
+  lock.unlock.mockRejectedValue(new Error("gone"));
+  renderGate(<p>Cuenta inventada</p>);
+  await hears(locked);
+  await press();
+  expect(screen.getByRole("alert")).toHaveTextContent("No se pudo desbloquear.");
+  expect(screen.getByRole("button", { name: "Desbloquear" })).not.toHaveAttribute("aria-disabled", "true");
+});
+
+it("a status that can't be had opens the app at the start, and leaves it locked once it was", async () => {
+  renderGate(<p>Cuenta inventada</p>);
+  expect(screen.queryByText("Cuenta inventada")).not.toBeInTheDocument();
+  await hears(null);
+  expect(screen.getByText("Cuenta inventada")).toBeInTheDocument();
+  await hears(locked);
+  await hears(null);
+  expect(title()).toBeInTheDocument();
+});
+
+it("a reread refused while locked shows no error, not even while it is read again", async () => {
+  let answer!: (text: string) => void;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce("lo de antes")
+    .mockRejectedValueOnce(new ApiError("APP_LOCKED", "x"))
+    .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  function List() {
+    const { data, isError, refetch } = useQuery({ queryKey: ["list"], queryFn: read });
+    return <button onClick={() => void refetch()}>{isError ? "Reintentar" : data}</button>;
+  }
+  renderGate(<List />);
+  await hears(unlocked);
+  await settle();
+  await act(async () => void fireEvent.click(screen.getByText("lo de antes"))); // Rust has locked
+  await settle();
+  await hears(locked);
+  await hears(unlocked);
+  expect(screen.getByText("lo de antes")).toBeInTheDocument();
+  await act(async () => answer("lo de ahora"));
+  expect(await screen.findByText("lo de ahora")).toBeInTheDocument();
+});

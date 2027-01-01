@@ -213,7 +213,14 @@ it("a read refused while locked leaves no error, Reintentar or toast after unloc
   await pass(2_000);
   await lockScreen();
   expect(asked("report_month_calendar").length).toBeGreaterThan(0); // it was refused
+  const read = deferred<void>();
+  const answer = back.answers.report_month_calendar!;
+  back.answers.report_month_calendar = (args) => read.promise.then(() => answer(args));
   await unlock();
+  // Not even while it is read again.
+  expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await act(async () => read.resolve());
   expect(await screen.findByRole("treegrid", { name: "Calendario de noviembre 2026" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -380,6 +387,8 @@ describe("the lock screen's states", () => {
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
         for (const other of [text.line, text.asking, text.opening, text.cancelled]) if (other !== now) expect(screen.queryByText(other)).not.toBeInTheDocument();
         expect(unlockButton(text.button)).toBe(button);
+        // Room for two lines in every state, so the button stays where it is. Measured in a browser: 408 px.
+        expect(screen.getByText(now).closest(".min-h-10")).not.toBeNull();
         await expectNoAxeViolations();
       };
       await said(text.asking);
@@ -440,6 +449,9 @@ describe("with something open over the page when it locks, Desbloquear can be re
     act(() => button.focus());
     await pass(100);
     expect(button).toHaveFocus(); // nothing behind takes it back
+    // A real press starts here, and outside a dialog this closes it.
+    fireEvent.pointerDown(button);
+    fireEvent.mouseDown(button);
     await unlock();
   }
 
@@ -482,7 +494,13 @@ describe("the shortcuts on the lock screen change nothing behind it", () => {
     const before = lens();
     await lock();
     await lockScreen();
+    const heard = vi.fn();
+    document.addEventListener("keydown", heard);
     for (const key of ["z", "n", "1", "2", "3"]) press(key, true);
+    // Nor by the browser itself: WebKit would undo what was typed in a hidden field.
+    expect(press("z", true)).toBe(false);
+    document.removeEventListener("keydown", heard);
+    expect(heard).not.toHaveBeenCalled();
     await pass(500);
     await unlock();
     expect(asked("tx_restore")).toEqual([]);
