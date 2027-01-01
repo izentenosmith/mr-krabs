@@ -60,35 +60,54 @@ export const tauriInvoke: Invoke = async <T>(command: string, args?: Record<stri
  */
 export type OnImportProgress = (callback: (progress: ImportProgressDto | null) => void) => () => void;
 
+/** Listens to one of the shell's events. `listening` says whether it could; `stop` may be called before that. */
+function listenTo<T>(event: string, heard: (payload: T) => void) {
+  let stopped = false;
+  let unlisten: (() => void) | undefined;
+  // Tauri's function to stop listening is async, and may fail: nobody could do anything about it.
+  const quietly = (stop: () => unknown) => void (async () => stop())().catch(() => {});
+  const start = async () => {
+    try {
+      const { listen } = await import("@tauri-apps/api/event");
+      const stop = await listen<T>(event, ({ payload }) => {
+        if (!stopped) heard(payload);
+      });
+      if (stopped) quietly(stop);
+      else unlisten = () => quietly(stop);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    listening: start(),
+    stop: () => {
+      stopped = true;
+      unlisten?.();
+      unlisten = undefined;
+    },
+  };
+}
+
 /** Inside the Tauri app: the shell's `import:progress` event; once it listens, it asks where the import is. */
 export const tauriOnImportProgress: OnImportProgress = (callback) => {
   let stopped = false;
   let heard = false;
-  let unlisten: (() => void) | undefined;
-  // Tauri's function to stop listening is async, and may fail: nobody could do anything about it.
-  const quietly = (stop: () => unknown) => void (async () => stop())().catch(() => {});
-  const follow = async () => {
-    try {
-      const { listen } = await import("@tauri-apps/api/event");
-      const stop = await listen<ImportProgressDto | null>("import:progress", (event) => {
-        heard = true;
-        if (!stopped) callback(event.payload);
-      });
-      if (stopped) return quietly(stop);
-      unlisten = () => quietly(stop);
-    } catch {
-      // The import still runs and answers. Nothing is told: without the event, neither is its end.
-      return;
-    }
+  const event = listenTo<ImportProgressDto | null>("import:progress", (progress) => {
+    heard = true;
+    callback(progress);
+  });
+  const askOnce = async () => {
+    // The import still runs and answers. Nothing is told: without the event, neither is its end.
+    if (!(await event.listening) || stopped) return;
     const now = await tauriInvoke<ImportProgressDto | null>("import_progress").catch(() => undefined);
-    // An event heard meanwhile is newer. Outside the catch: an error of the callback is the page's.
+    // An event heard meanwhile is newer.
     if (now !== undefined && !stopped && !heard) callback(now);
   };
-  void follow();
+  void askOnce();
   return () => {
     stopped = true;
-    unlisten?.();
-    unlisten = undefined;
+    event.stop();
   };
 };
 
@@ -134,27 +153,17 @@ export type OnLockStatus = (callback: (status: LockStatusDto | null) => void) =>
 export const tauriOnLockStatus: OnLockStatus = (callback) => {
   let stopped = false;
   let asked = 0;
-  let unlisten: (() => void) | undefined;
   const ask = async () => {
     const turn = ++asked;
     const status = await tauriInvoke<LockStatusDto>("lock_status").catch(() => null);
     if (!stopped && turn === asked) callback(status); // else a later question knows better
   };
-  const follow = async () => {
-    try {
-      const { listen } = await import("@tauri-apps/api/event");
-      const stop = await listen("lock:changed", () => void ask());
-      unlisten = () => void (async () => stop())().catch(() => {});
-      if (stopped) unlisten();
-    } catch {
-      // Rust refuses whatever is asked while locked, heard or not.
-    }
-    void ask();
-  };
-  void follow();
+  const event = listenTo("lock:changed", () => void ask());
+  // Even if it can't listen: Rust refuses whatever is asked while locked, heard or not.
+  void event.listening.then(ask);
   return () => {
     stopped = true;
-    unlisten?.();
+    event.stop();
   };
 };
 
