@@ -307,13 +307,16 @@ impl State {
         self.seen = now;
         if self.is_locked {
             self.follow_attempt(now.is_locked || has_slept);
-        } else if let Some(why) = self.why_lock(has_slept) {
+            return;
+        }
+        let used = now.awake.saturating_sub(now.since_input);
+        // Whoever is back after too long finds it locked.
+        if now.is_in_front && used.saturating_sub(self.last_use) < UNUSED {
+            self.last_use = self.last_use.max(used);
+        }
+        if let Some(why) = self.why_lock(has_slept) {
             self.is_locked = true;
             tracing::info!(why, "locked");
-        } else if now.is_in_front {
-            // Only now: whoever is back after too long finds it locked.
-            let used = now.awake.saturating_sub(now.since_input);
-            self.last_use = self.last_use.max(used);
         }
     }
 
@@ -516,6 +519,28 @@ mod tests {
             assert_eq!(old.join().unwrap().state, LockState::Asking);
             assert_eq!(s.lock.status().problem, None);
         });
+    }
+
+    #[test]
+    fn a_use_nobody_has_looked_at_yet_counts_unless_it_came_too_late() {
+        let s = scene("unseen-use");
+        s.answer.send(Ok(key())).unwrap();
+        s.lock.unlock(drop);
+        let pass = |time: Duration, since_input| {
+            let mut now = lock(&s.desk.0);
+            now.awake += time;
+            now.elapsed += time;
+            now.since_input = since_input;
+        };
+        // Nobody looked for 15 minutes, and a key was pressed one second ago.
+        pass(UNUSED, Duration::from_secs(1));
+        assert_eq!(s.lock.status().state, LockState::Unlocked);
+        // Counted from that key.
+        pass(UNUSED - Duration::from_secs(2), UNUSED);
+        assert_eq!(s.lock.status().state, LockState::Unlocked);
+        // Pressed too late: whoever is back finds it locked.
+        pass(Duration::from_secs(1), Duration::ZERO);
+        assert_eq!(s.lock.status().state, LockState::Locked);
     }
 
     #[test]
