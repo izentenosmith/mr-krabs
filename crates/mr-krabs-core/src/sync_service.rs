@@ -213,10 +213,8 @@ impl SyncService {
     /// This Mac shows a code. Ends the window before.
     pub fn pair_start(&self) -> Result<PairingDto, ApiError> {
         command("sync_pair_start", || {
-            self.0.with_app(|app| {
-                app.app_lock.check("sync_pair_start")?; // it may have locked while this waited
-                app.check_has_partner()
-            })?;
+            self.0
+                .in_turn("sync_pair_start", |app| app.check_has_partner())?;
             self.0.open_window(Role::ShowsCode)
         })
     }
@@ -282,6 +280,18 @@ impl Shared {
             Ok(mut app) => f(&mut app),
             Err(_) => Err(ApiError::internal("core lock poisoned")),
         }
+    }
+
+    /// For a command: the app may have locked while it waited.
+    fn in_turn<T>(
+        &self,
+        command: &str,
+        f: impl FnOnce(&mut App) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        self.with_app(|app| {
+            app.app_lock.check(command)?;
+            f(app)
+        })
     }
 
     fn status(&self) -> SyncStatusDto {
@@ -510,10 +520,7 @@ impl Shared {
         drop(state);
 
         // It may wait for an import to end; the other Mac is cut off already.
-        let saved = self.with_app(|app| {
-            app.app_lock.check("sync_unpair")?; // it may have locked while this waited
-            app.revoke_peers()
-        });
+        let saved = self.in_turn("sync_unpair", App::revoke_peers);
         let mut state = lock(&self.state);
         state.cuts -= 1;
         if let Err(e) = saved {
