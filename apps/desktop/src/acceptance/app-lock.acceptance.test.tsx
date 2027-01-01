@@ -227,7 +227,37 @@ it("a read refused while locked leaves no error, Reintentar or toast after unloc
   expect(toasts()).toEqual([]);
 });
 
+describe("on Recurrentes, a read refused before the page heard of the lock leaves no toast", () => {
+  it.each(["reread", "search"])("a %s", async (read) => {
+    const qc = testQueryClient();
+    renderApp("/recurring", qc);
+    const detect = await screen.findByRole("button", { name: "Buscar patrones" });
+    await pass(500);
+    back.status = { state: "locked", problem: null };
+    if (read === "reread") act(() => void qc.invalidateQueries());
+    else fireEvent.click(detect);
+    await pass(2_000);
+    await lockScreen();
+    await unlock();
+    expect(toasts()).toEqual([]);
+  });
+});
+
 describe("a transaction being opened when the app locks leaves no toast", () => {
+  it("nor does one opened from a link", async () => {
+    back.answers.tx_get = () => {
+      back.status = { state: "locked", problem: null };
+      return Promise.reject({ code: "APP_LOCKED", message: "x" });
+    };
+    renderApp("/transactions?entryId=t1");
+    await waitFor(() => expect(asked("tx_get")).toHaveLength(1));
+    await pass(2_000);
+    await lockScreen();
+    await unlock();
+    expect(asked("tx_get")).toHaveLength(1);
+    expect(toasts()).toEqual([]);
+  });
+
   it("refused by the lock, it can be opened again", async () => {
     await transactions();
     back.status = { state: "locked", problem: null };

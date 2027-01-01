@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { usePeriodNames } from "@/features/period/usePeriodNames";
 import { refreshAfterTxWrite } from "@/features/transactions/refresh";
 import { useTxDialogData } from "@/features/transactions/useTxDialogData";
-import { answerCopyKey, errorCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { answerCopyKey, errorCopyKey, isNotImplemented, isRefusedByLock } from "@/lib/api-errors";
 import { focusPageTitle, takeTitleFocusRequest } from "@/lib/page-focus";
 
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -69,7 +69,7 @@ function useRefetchFailureToast(qs: UseQueryResult[], quiet: boolean) {
   useEffect(() => {
     if (!settled) return;
     const now = latest.current;
-    const failed = now.filter((q, i) => q.errorUpdatedAt !== seen.current[i] && q.isError && q.data !== undefined);
+    const failed = now.filter((q, i) => q.errorUpdatedAt !== seen.current[i] && q.isError && q.data !== undefined && !isRefusedByLock(q.error));
     seen.current = now.map((q) => q.errorUpdatedAt);
     if (failed[0]) toast.error(t(errorCopyKey(ApiError.from(failed[0].error).code)));
   }, [settled, stamps, t]);
@@ -191,7 +191,7 @@ export function RecurringPage() {
       if (hadFocus) requestFocus(() => detectButton.current, null);
     } catch (raw) {
       if (!mounted.current) return;
-      actionErrorToast(t, raw);
+      if (!isRefusedByLock(raw)) actionErrorToast(t, raw);
     } finally {
       if (mounted.current) setDetecting(false);
     }

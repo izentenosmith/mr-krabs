@@ -1038,6 +1038,16 @@ describe("U1 card page — iteration 2 remediation", () => {
     expect(screen.queryByText("Algo salió mal. Intenta de nuevo.")).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Nueva transacción" })).toBeInTheDocument();
   });
+
+  it("REQ-909: a Ver compra that the lock refused shows no error toast", async () => {
+    api.tx.get.mockRejectedValueOnce(new ApiError("APP_LOCKED", "x"));
+    renderAt("/cards/k1");
+    await title();
+    fireEvent.click(await screen.findByRole("button", { name: /Ver compra Refrigerador/ }));
+    await pause(50);
+    expect(api.tx.get).toHaveBeenCalled();
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  });
 });
 
 describe("X-214: a cut card name in the page title shows a tooltip (DEC-247, DEC-273)", () => {

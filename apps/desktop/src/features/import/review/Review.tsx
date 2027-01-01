@@ -16,7 +16,7 @@ import { isNegative } from "@/components/report/ReportAmount";
 import { rulesQuery, useRuleData } from "@/features/rules/queries";
 import { ruleStartOf, type RuleStart } from "@/features/rules/ruleForm";
 import { SaveRuleDialog } from "@/features/rules/SaveRuleDialog";
-import { answerCopyKey, isNotImplemented } from "@/lib/api-errors";
+import { answerCopyKey, isNotImplemented, isRefusedByLock } from "@/lib/api-errors";
 import { focusPressed } from "@/lib/focusPressed";
 
 import { commitRefusalText, useRunningImport, type CommitRefusal } from "../ImportProvider";
@@ -145,7 +145,7 @@ export function Review({ batch, review, filter, primarySlot, isCovered }: { batc
   const stayed = (count: number) => count > 0 && t("import.review.stayed", { count });
   const failedToast = (raw: unknown) => (isNotImplemented(raw) ? notAvailableToast(t) : toast.error(t(answerCopyKey(raw))));
   const failedToRead = async (raw: unknown) => {
-    if (!(await isGone(raw))) failedToast(raw);
+    if (!isRefusedByLock(raw) && !(await isGone(raw))) failedToast(raw);
   };
 
   const returnTo = useRef<Target | null>(null);

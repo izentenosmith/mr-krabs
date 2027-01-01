@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { api, ApiError, type TxDetailDto } from "@mr-krabs/api-client";
 
-import { errorCopyKey } from "@/lib/api-errors";
+import { errorCopyKey, isRefusedByLock } from "@/lib/api-errors";
 import { UNDO_MS, undoToast } from "@/lib/undoToast";
 
 import { hasHiddenAccount } from "./hiddenEntry";
@@ -20,9 +20,8 @@ export function useTxDelete() {
   const queryClient = useQueryClient();
   const refresh = () => refreshAfterTxWrite(queryClient);
   const toastError = (raw: unknown) => toast.error(t(errorCopyKey(ApiError.from(raw).code)));
-  /** A read that the lock refused didn't fail, and says nothing (pages/lock.md). */
   const toastReadError = (raw: unknown) => {
-    if (ApiError.from(raw).code !== "APP_LOCKED") toastError(raw);
+    if (!isRefusedByLock(raw)) toastError(raw);
   };
 
   const restore = async (id: string) => {
