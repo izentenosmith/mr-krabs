@@ -771,6 +771,66 @@ fn c22_fields_change_on_one_row_or_on_a_whole_filter_with_exceptions() {
     }
 }
 
+/// X-1502: rows are saved together, and one that doesn't take the change is left as it was.
+#[test]
+fn a_category_for_many_rows_is_as_given_one_row_at_a_time() {
+    let mut csv = "Fecha;Detalle;Monto\n".to_owned();
+    for n in 1..=24 {
+        let sign = if n % 6 == 0 { "" } else { "-" };
+        csv += &format!("{n:02}/11/2026;COMPRA INVENTADA {n};{sign}{}\n", 1_000 + n);
+    }
+    let edited = |name: &str, is_together: bool| {
+        let mut env = Env::new(name);
+        let batch = env.stage_csv("nov.csv", "checking", &csv);
+        let savings = env.accounts["savings"].clone();
+        for line in [3, 9] {
+            env.choose(&batch, line, json!({ "type": "skip" }));
+        }
+        for line in [5, 14] {
+            env.choose(
+                &batch,
+                line,
+                json!({ "type": "transfer", "accountId": savings }),
+            );
+        }
+        let own = env.ids_at(&batch, &[8]);
+        let set = |rows: Value, category: Value| json!({ "input": { "batchId": batch["id"], "rows": rows, "patch": { "categoryId": category } } });
+        env.ok(
+            "import_rows_update",
+            set(json!({ "type": "ids", "ids": own }), food()),
+        );
+        let mut sums = [0, 0];
+        if is_together {
+            let every = json!({ "type": "filter", "filter": "all", "exceptIds": [] });
+            let change = env.ok("import_rows_update", set(every, pharmacy()));
+            sums = [&change["changed"], &change["skipped"]].map(|n| n.as_u64().unwrap());
+        } else {
+            for row in env.rows(&batch) {
+                let one = json!({ "type": "ids", "ids": [row["id"]] });
+                match env.call("import_rows_update", set(one, pharmacy())) {
+                    Ok(change) => sums[0] += change["changed"].as_u64().unwrap(),
+                    Err(_) => sums[1] += 1,
+                }
+            }
+        }
+        let rows = env.rows(&batch).into_iter().map(|mut row| {
+            // The two databases name these their own way.
+            for id in ["id", "accountId", "transferAccountId"] {
+                row[id] = json!(row[id].is_null());
+            }
+            row
+        });
+        (
+            sums,
+            rows.collect::<Vec<_>>(),
+            env.get(&batch)["counts"].clone(),
+        )
+    };
+    let together = edited("together", true);
+    assert_eq!(together, edited("apart", false));
+    assert!(together.0.iter().all(|n| *n > 0), "{:?}", together.0);
+}
+
 #[test]
 fn c23_a_correction_starts_the_row_again_and_says_what_was_lost() {
     let mut env = Env::new("c23");

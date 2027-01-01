@@ -174,7 +174,7 @@ impl App {
             ));
         }
         let account = self.importable_account("accountId", &input.account_id)?;
-        let rows = self.store.import_rows(&batch.id)?;
+        let mut rows = self.store.import_rows(&batch.id)?;
         // The stored amounts are in the first account's (N-544).
         if rows
             .iter()
@@ -198,11 +198,11 @@ impl App {
             {
                 w.set_local_setting(&last_account_key(id), &account.id)?;
             }
-            for mut row in rows {
-                preparer.prepare(&mut row)?;
-                self.share_as_usual(&mut row, &account, usual.as_ref())?;
-                w.update_import_row(&row)?;
+            for row in &mut rows {
+                preparer.prepare(row)?;
+                self.share_as_usual(row, &account, usual.as_ref())?;
             }
+            w.update_import_rows(&rows)?;
             self.match_reviews(w, None)
         })?;
         self.import_batch_dto(&batch.id)

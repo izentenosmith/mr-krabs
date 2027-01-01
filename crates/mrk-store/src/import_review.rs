@@ -3,8 +3,11 @@
 //!
 //! No `Debug` on the rows: they hold the text of a file (DEC-504).
 
-use rusqlite::{OptionalExtension, Row, params};
+use std::collections::BTreeMap;
 
+use rusqlite::{OptionalExtension, Row, params, params_from_iter};
+
+use crate::entries::IDS_PER_STATEMENT;
 use crate::{Result, Store, Write};
 
 /// An import. The fields of a Commit are zero or `None` until there is one.
@@ -475,50 +478,75 @@ impl Write<'_> {
         Ok(())
     }
 
-    /// Writes everything of a row that can change after it is read. Local-only: not logged.
+    /// [`Write::update_import_rows`] of one.
     pub fn update_import_row(&self, r: &ImportRowRow) -> Result<()> {
-        self.tx()
-            .prepare_cached(
-                "UPDATE import_row SET category_source = ?2, memo = ?3, status = ?4, \
-                     edited_description = ?5, first_due_month = ?6, cash_price_minor = ?7, \
-                     share_mode = ?8, is_share_edited = ?9, txn_date = ?10, amount_minor = ?11, \
-                     is_flipped = ?12, installment_no = ?13, installment_total = ?14, \
-                     issues_json = ?15, item_json = ?16 WHERE id = ?1",
-            )?
-            .execute(params![
-                r.id,
-                r.category_source,
-                r.memo,
-                r.status,
-                r.edited_description,
-                r.first_due_month,
-                r.cash_price_minor,
-                r.share_mode,
-                r.is_share_edited,
-                r.txn_date,
-                r.amount_minor,
-                r.is_flipped,
-                r.installment_no,
-                r.installment_total,
-                r.issues_json,
-                r.item_json
-            ])?;
-        // Apart, for the reason in `update_import_outcome`.
-        self.tx()
-            .prepare_cached(
-                "UPDATE import_row SET category_id = ?2, rule_id = ?3, interest_category_id = ?4, \
-                     account_id = ?5 \
-                 WHERE id = ?1 AND (category_id, rule_id, interest_category_id, account_id) \
-                     IS NOT (?2, ?3, ?4, ?5)",
-            )?
-            .execute(params![
-                r.id,
-                r.category_id,
-                r.rule_id,
-                r.interest_category_id,
-                r.account_id
-            ])?;
-        self.update_import_outcome(&r.id, &r.outcome)
+        self.update_import_rows([r])
+    }
+
+    /// Writes everything of these rows that can change after they are read. Local-only: not
+    /// logged.
+    pub fn update_import_rows<'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a ImportRowRow>,
+    ) -> Result<()> {
+        let mut linked: BTreeMap<_, Vec<&str>> = BTreeMap::new();
+        for r in rows {
+            self.tx()
+                .prepare_cached(
+                    "UPDATE import_row SET category_source = ?2, memo = ?3, status = ?4, \
+                         edited_description = ?5, first_due_month = ?6, cash_price_minor = ?7, \
+                         share_mode = ?8, is_share_edited = ?9, txn_date = ?10, \
+                         amount_minor = ?11, is_flipped = ?12, installment_no = ?13, \
+                         installment_total = ?14, issues_json = ?15, item_json = ?16 \
+                     WHERE id = ?1",
+                )?
+                .execute(params![
+                    r.id,
+                    r.category_source,
+                    r.memo,
+                    r.status,
+                    r.edited_description,
+                    r.first_due_month,
+                    r.cash_price_minor,
+                    r.share_mode,
+                    r.is_share_edited,
+                    r.txn_date,
+                    r.amount_minor,
+                    r.is_flipped,
+                    r.installment_no,
+                    r.installment_total,
+                    r.issues_json,
+                    r.item_json
+                ])?;
+            self.update_import_outcome(&r.id, &r.outcome)?;
+            let links = [
+                &r.category_id,
+                &r.rule_id,
+                &r.interest_category_id,
+                &r.account_id,
+            ];
+            linked.entry(links).or_default().push(&r.id);
+        }
+        // Apart, for the reason in `update_import_outcome`, and the rows with the same links
+        // together: the copy is made once for each statement.
+        for (links, ids) in &linked {
+            for chunk in ids.chunks(IDS_PER_STATEMENT) {
+                let marks: Vec<String> = (5..).take(chunk.len()).map(|i| format!("?{i}")).collect();
+                let sql = format!(
+                    "UPDATE import_row SET category_id = ?1, rule_id = ?2, \
+                         interest_category_id = ?3, account_id = ?4 \
+                     WHERE id IN ({}) AND (category_id, rule_id, interest_category_id, account_id) \
+                         IS NOT (?1, ?2, ?3, ?4)",
+                    marks.join(", ")
+                );
+                let links = links.iter().map(|link| link.as_deref());
+                let ids = chunk.iter().map(|id| Some(*id));
+                self.tx()
+                    .prepare_cached(&sql)?
+                    .execute(params_from_iter(links.chain(ids)))?;
+            }
+        }
+        Ok(())
     }
 
     /// Local-only: not logged.

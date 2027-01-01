@@ -2246,6 +2246,32 @@ fn timed(
     answer
 }
 
+/// What the user waits for with every row of a review on screen: an edit, and the rows read again
+/// (X-1502). Notes it as late when both take over the second an edit may (DEC-505).
+fn edited_and_read(
+    time: &mut impl FnMut(&str, Value, u128) -> Value,
+    late: &mut Vec<String>,
+    batch: &Value,
+    (command, args): (&str, Value),
+) -> Value {
+    let query = json!({ "batchId": batch["id"], "filter": "all", "limit": 20_000 });
+    let what = args.to_string();
+    let start = Instant::now();
+    let answer = time(command, args, 1_000);
+    let read = time("import_rows", json!({ "query": query }), 1_000);
+    let took = start.elapsed().as_millis();
+    assert_eq!(
+        read["items"].as_array().map(Vec::len),
+        batch["counts"]["all"].as_u64().map(|n| n as usize)
+    );
+    let said = format!("edited and read: {took} ms, {what}");
+    println!("{said}");
+    if took > 1_000 {
+        late.push(said);
+    }
+    answer
+}
+
 /// Criterion 35, for what PR 1 adds. A debug time says nothing.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time counts only with --release")]
@@ -2257,6 +2283,7 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
     split["parts"] = json!([shares[0], shares[1], { "newParticipantName": "Amistad Inventada" }]);
     let mine = env.accounts["mine"].clone();
     let mut slow = Vec::new();
+    let mut late = Vec::new();
     env.record_many();
     for (rows, most) in [(500, 1_000), (20_000, 10_000)] {
         let file = sized::csv_of_movements(7, rows);
@@ -2279,25 +2306,20 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
         let query = json!({ "batchId": batch["id"], "filter": "all", "limit": 1 });
         let one = time("import_rows", json!({ "query": query }), 1_000);
         let one = json!({ "type": "ids", "ids": [one["items"][0]["id"]] });
-        let skip = json!({ "choice": { "type": "skip" } });
-        // What the user waits for with every row on screen: the edit, and its rows again (X-1502).
-        let whole = json!({ "batchId": batch["id"], "filter": "all", "limit": 20_000 });
-        for (which, patch) in [(&one, json!({ "memo": "x" })), (&every, skip)] {
-            let start = Instant::now();
-            time("import_rows_update", edit(which, patch), 1_000);
-            let read = time("import_rows", json!({ "query": whole }), 1_000);
-            let took = start.elapsed().as_millis();
-            println!("edited and read, {rows} rows: {took} ms");
-            assert!(took < 1_000, "edited and read, {rows} rows: {took} ms");
-            assert_eq!(array(&read["items"]).len(), rows);
+        let edits = [
+            (&one, json!({ "memo": "x" })),
+            (&every, json!({ "choice": { "type": "skip" } })),
+            (
+                &every,
+                json!({ "choice": { "type": "create" }, "categoryId": food }),
+            ),
+            (&every, json!({ "categoryId": pharmacy() })),
+            (&every, json!({ "direction": "credit" })),
+        ];
+        for (which, patch) in edits {
+            let call = ("import_rows_update", edit(which, patch));
+            edited_and_read(&mut time, &mut late, &batch, call);
         }
-        let category = json!({ "choice": { "type": "create" }, "categoryId": food });
-        time("import_rows_update", edit(&every, category), 1_000);
-        time(
-            "import_rows_update",
-            edit(&every, json!({ "direction": "credit" })),
-            1_000,
-        );
         time(
             "import_unknown_categories",
             json!({ "id": batch["id"] }),
@@ -2307,7 +2329,8 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
         let input = json!({ "batchId": batch["id"], "accountId": mine });
         time("import_account_set", json!({ "input": input }), most);
         let input = json!({ "batchId": batch["id"], "rows": every, "split": split });
-        let shared = time("import_rows_share", json!({ "input": input }), 1_000);
+        let call = ("import_rows_share", json!({ "input": input }));
+        let shared = edited_and_read(&mut time, &mut late, &batch, call);
         assert!(
             shared["changed"].as_u64() > Some(rows as u64 / 2),
             "{shared}"
@@ -2329,10 +2352,14 @@ fn c35_a_review_is_prepared_and_read_within_its_budget() {
         let input = json!({ "batchId": batch["id"], "name": "Varios", "appliesTo": "both",
             "target": { "type": "category", "categoryId": food } });
         let resolve = ("import_category_resolve", json!({ "input": input }));
-        let resolved = timed(&mut env, &mut slow, rows, resolve, 1_000);
+        let mut time = |command: &str, args: Value, most: u128| {
+            timed(&mut env, &mut slow, rows, (command, args), most)
+        };
+        let resolved = edited_and_read(&mut time, &mut late, &batch, resolve);
         assert_eq!(resolved["changed"], rows);
         env.ok("import_discard", json!({ "id": batch["id"] }));
         env.sql("UPDATE account SET usual_split_json = NULL");
     }
     assert!(slow.is_empty(), "{slow:#?}");
+    assert!(late.is_empty(), "{late:#?}");
 }

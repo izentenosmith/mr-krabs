@@ -258,12 +258,13 @@ impl App {
             w.set_import_name(&batch.id, &key, &meanings)?;
             let profile_id = batch.profile_id.as_deref();
             let preparer = self.preparer(self.places(batch)?, profile_id, Some(&batch.id))?;
-            for old in &on_sides {
+            let rows = on_sides.iter().map(|old| {
                 let mut row = (*old).clone();
                 row.category_source = None;
                 preparer.refresh(&mut row, old)?;
-                w.update_import_row(&row)?;
-            }
+                Ok(row)
+            });
+            w.update_import_rows(&rows.collect::<Result<Vec<_>, ApiError>>()?)?;
             w.mark_import_choices(&batch.id)?;
             self.match_reviews(w, None)
         })?;

@@ -719,15 +719,14 @@ impl App {
             }
             for row in &mut again {
                 preparer.prepare(row)?;
-                w.update_import_row(row)?;
                 w.set_import_row_shares(&row.id, &[])?;
                 w.set_import_candidates(&row.id, &[])?;
             }
             for row in &mut refreshed {
                 let was = row.clone();
                 preparer.refresh(row, &was)?;
-                w.update_import_row(row)?;
             }
+            w.update_import_rows(again.iter().chain(&refreshed))?;
             if !again.is_empty() {
                 w.release_import_pairs()?;
                 if !has_kept {

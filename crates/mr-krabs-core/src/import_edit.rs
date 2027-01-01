@@ -165,10 +165,9 @@ impl App {
         changes: &[(&ImportRowRow, Change)],
     ) -> Result<(), ApiError> {
         self.store.write(|w| {
+            let changed = changes.iter().filter(|(old, change)| change.row != **old);
+            w.update_import_rows(changed.map(|(_, change)| &change.row))?;
             for (old, change) in changes {
-                if change.row != **old {
-                    w.update_import_row(&change.row)?;
-                }
                 if change.restart.is_some() {
                     w.set_import_row_shares(&old.id, &[])?;
                 }
