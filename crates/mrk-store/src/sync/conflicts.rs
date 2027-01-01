@@ -374,6 +374,7 @@ impl Write<'_> {
             return Ok(());
         };
         for c in conflicts_of(self.tx(), entry)? {
+            // The ids that a restore retired count here too, once the database says them (slice 11).
             let is_own = text(&c, "lost_device") == me;
             let is_unanswered = change(&c, "answered").is_none();
             let lost = lost_version(&c);

@@ -374,7 +374,10 @@ fn what_was_told_of_a_hidden_part_still_counts_as_seen_once_the_other_mac_delete
     a.set("posting", "e-x", &format!("amount_minor = {SECRET}"));
     let told = Hlc::from_u64(a.int("SELECT max(hlc) FROM change_log") as u64);
     b.merge(&a.payload(&b)).unwrap();
-    b.set("posting", "e-x", "deleted = 1");
+    b.set("journal_entry", e, "deleted = 1");
+    for part in [format!("{e}-a"), format!("{e}-c"), "e-x".to_owned()] {
+        b.set("posting", &part, "deleted = 1");
+    }
     a.merge(&b.payload(&a)).unwrap();
 
     let payload = deletion(&a, &Mac::new(3), "e-x");
