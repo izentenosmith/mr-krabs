@@ -2543,3 +2543,31 @@ fn listing_the_conflicts_does_not_move_the_position_and_an_answer_does() {
     push(&a, &b);
     assert_ne!(b.engine.position(), before, "an apply");
 }
+
+/// What a version that lost leaves behind, a friend's part that the other Mac never had, says nothing
+/// of who made the one in force.
+#[test]
+fn a_friend_of_a_version_that_lost_doesnt_name_who_made_the_one_in_force() {
+    for is_a_first in [true, false] {
+        let (mut a, mut b, entry) = at_home(&format!("lost-friend-{is_a_first}"));
+        later(&mut a, &mut b);
+        // A restore counts before any other change of the money, also a later one.
+        b.delete(&entry);
+        b.ok("tx_restore", json!({ "id": entry }));
+        a.tick();
+        share_with_a_friend(&a, &entry);
+        a.edit(
+            &entry,
+            json!({ "split": Value::Null, "amount": clp("7000")["amount"] }),
+        );
+        // Not `exchange`: "b" never has the friend's part, which stays deleted on "a".
+        let (first, second) = if is_a_first { (&a, &b) } else { (&b, &a) };
+        for _ in 0..3 {
+            push(first, second);
+            push(second, first);
+        }
+        for mac in [&a, &b] {
+            assert_eq!(the_conflict(mac).in_force_device, b.device, "{is_a_first}");
+        }
+    }
+}

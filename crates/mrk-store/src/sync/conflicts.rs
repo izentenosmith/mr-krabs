@@ -790,15 +790,15 @@ fn entry_rows(conn: &Connection, entry: &str) -> Result<Vec<Row>> {
 /// The change that made this version of an entry. Keeping one against the other Mac only stamps the
 /// entry's kind or its deletion again, which tell nothing by themselves: whoever edits, deletes or
 /// restores an entry changes its parts or its people too. Told from the rows, which are the same on
-/// both Macs, and not from the log: that says only what each one saw. A part that was gone before
-/// its deleted entry says nothing of the deletion either, and the other Mac may never have had it.
+/// both Macs, and not from the log: that says only what each one saw. A part that is gone, and not with
+/// its entry, says nothing either: the other Mac may never have had it, as a friend's of a version
+/// that lost, and whoever takes one out changes the people or another part too.
 fn made(rows: &[Row]) -> Option<Stamp> {
     let is_kept = |row: &Row, field: &str| {
         row.table == "journal_entry" && ["kind", "deleted"].contains(&field)
     };
     let was_gone = |row: &Row| {
-        let mut entry = rows.first().into_iter().filter(|e| is_dead(e));
-        row.table == "posting" && entry.any(|e| !is_gone_with(e, row))
+        row.table == "posting" && rows.first().is_some_and(|entry| !is_leg_of(entry, row))
     };
     let mut changes = money_changes(rows).into_iter();
     let made = changes.find(|(row, field, _)| !is_kept(row, field) && !was_gone(row));
