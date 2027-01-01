@@ -202,7 +202,7 @@ impl App {
                 preparer.prepare(row)?;
                 self.share_as_usual(row, &account, usual.as_ref())?;
             }
-            w.update_import_rows(&rows)?;
+            w.update_import_rows(rows.iter().map(|row| (None, row)))?;
             self.match_reviews(w, None)
         })?;
         self.import_batch_dto(&batch.id)
@@ -248,18 +248,25 @@ impl App {
         if open.is_empty() {
             return Ok(());
         }
-        self.close_unmatched_workbooks(w, &open)?;
+        let mut of_batch = Vec::new();
+        for batch in open {
+            let rows = self.store.import_rows(&batch.id)?;
+            of_batch.push((batch, rows));
+        }
+        self.close_unmatched_workbooks(w, &of_batch)?;
         let mut before = HashMap::new();
         let accounts = self.store.accounts()?.into_iter();
         let archived: HashSet<String> = accounts.filter(|a| a.is_archived).map(|a| a.id).collect();
-        for batch in open {
+        for (batch, rows) in of_batch {
             let places = self.places(&batch)?;
             let is_archived = |r: &ImportRowRow| {
                 let account = places.account_of(r);
                 account.is_some_and(|id| archived.contains(id))
             };
-            let rows = self.store.import_rows(&batch.id)?.into_iter();
-            before.extend(rows.map(|r| (r.id.clone(), (is_archived(&r), r))));
+            before.extend(
+                rows.into_iter()
+                    .map(|r| (r.id.clone(), (is_archived(&r), r))),
+            );
         }
         let matches = self.import_match()?;
         let ids: Vec<String> = matches.iter().map(|m| m.row_id.clone()).collect();

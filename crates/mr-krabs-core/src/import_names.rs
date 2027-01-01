@@ -264,7 +264,8 @@ impl App {
                 preparer.refresh(&mut row, old)?;
                 Ok(row)
             });
-            w.update_import_rows(&rows.collect::<Result<Vec<_>, ApiError>>()?)?;
+            let rows = rows.collect::<Result<Vec<_>, ApiError>>()?;
+            w.update_import_rows(on_sides.iter().map(|old| Some(*old)).zip(&rows))?;
             w.mark_import_choices(&batch.id)?;
             self.match_reviews(w, None)
         })?;

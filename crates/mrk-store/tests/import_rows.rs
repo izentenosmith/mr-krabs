@@ -54,8 +54,11 @@ fn changed(s: &Store) -> Vec<ImportRowRow> {
 #[test]
 fn rows_saved_together_are_as_saved_one_at_a_time() {
     let (together, apart) = (review(ROWS), review(ROWS));
+    let stored = together.import_rows("b").unwrap();
     let rows = changed(&together);
-    together.write(|w| w.update_import_rows(&rows)).unwrap();
+    together
+        .write(|w| w.update_import_rows(stored.iter().map(Some).zip(&rows)))
+        .unwrap();
     apart
         .write(|w| rows.iter().try_for_each(|row| w.update_import_row(row)))
         .unwrap();
@@ -72,6 +75,7 @@ fn one_that_cannot_be_saved_leaves_every_row_as_it_was() {
     let before = s.import_rows("b").unwrap();
     let mut rows = changed(&s);
     rows[1_101].category_id = Some("nobody".into());
-    assert!(s.write(|w| w.update_import_rows(&rows)).is_err());
+    let save = s.write(|w| w.update_import_rows(before.iter().map(Some).zip(&rows)));
+    assert!(save.is_err());
     assert!(s.import_rows("b").unwrap() == before);
 }

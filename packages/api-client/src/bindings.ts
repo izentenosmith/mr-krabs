@@ -1434,7 +1434,7 @@ export type ImportRowsQuery = {
 	filter: ImportFilter,
 	/**  Opaque: pass back a page's `nextCursor` unchanged. */
 	cursor?: string | null,
-	/**  1–500, default 100. */
+	/**  1–20,000, default 100. */
 	limit?: number | null,
 };
 

@@ -1,6 +1,7 @@
 //! Changing the rows of a review (docs/06, REQ-511). A row takes the whole change or stays as it
 //! was; then every open review is matched again. Nothing here writes to the ledger.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mrk_domain::card::INSTALLMENTS;
@@ -69,7 +70,8 @@ struct Editor<'a> {
     app: &'a App,
     review: &'a OpenReview,
     patch: Patch<'a>,
-    preparer: Preparer,
+    /// Built when a row first needs it: it reads every saved transaction with a category.
+    preparer: OnceCell<Preparer>,
     /// The transactions, cuotas, items and rows that this same change already gave to a row.
     used: HashSet<String>,
 }
@@ -140,12 +142,10 @@ impl App {
             review.context.add_side(account.id, side);
         }
         let chosen = self.select_rows(&review, &input.rows)?;
-        let profile_id = review.batch.profile_id.as_deref();
-        let places = self.places(&review.batch)?;
         let mut editor = Editor {
             app: self,
             patch,
-            preparer: self.preparer(places, profile_id, Some(&review.batch.id))?,
+            preparer: OnceCell::new(),
             review: &review,
             used: HashSet::new(),
         };
@@ -166,7 +166,7 @@ impl App {
     ) -> Result<(), ApiError> {
         self.store.write(|w| {
             let changed = changes.iter().filter(|(old, change)| change.row != **old);
-            w.update_import_rows(changed.map(|(_, change)| &change.row))?;
+            w.update_import_rows(changed.map(|(old, change)| (Some(*old), &change.row)))?;
             for (old, change) in changes {
                 if change.restart.is_some() {
                     w.set_import_row_shares(&old.id, &[])?;
@@ -449,7 +449,7 @@ impl Editor<'_> {
                 decide(&mut row, outcome);
                 // Another one may have missed a rule that was saved meanwhile.
                 if !had_the_rules {
-                    self.preparer.refresh(&mut row, old)?;
+                    self.preparer()?.refresh(&mut row, old)?;
                 }
             }
             // A refund pays no item, and stays the plain one it shows whatever category it takes next.
@@ -481,6 +481,17 @@ impl Editor<'_> {
             row,
             restart,
         })
+    }
+
+    fn preparer(&self) -> Result<&Preparer, ApiError> {
+        if let Some(preparer) = self.preparer.get() {
+            return Ok(preparer);
+        }
+        let batch = &self.review.batch;
+        let places = self.app.places(batch)?;
+        let profile_id = batch.profile_id.as_deref();
+        let preparer = self.app.preparer(places, profile_id, Some(&batch.id))?;
+        Ok(self.preparer.get_or_init(|| preparer))
     }
 
     /// Whether the row goes to another account than it did: what it was compared with is another's.
@@ -600,7 +611,7 @@ impl Editor<'_> {
                 dropped.push(field);
             }
         }
-        self.preparer.refresh(row, old)?;
+        self.preparer()?.refresh(row, old)?;
         let arrived = self.review.context.arrived.as_ref();
         let arrived = arrived.filter(|_| !row.is_share_edited);
         self.app

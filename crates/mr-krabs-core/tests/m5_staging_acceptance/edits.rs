@@ -794,7 +794,7 @@ fn a_category_for_many_rows_is_as_given_one_row_at_a_time() {
             );
         }
         let own = env.ids_at(&batch, &[8]);
-        let set = |rows: Value, category: Value| json!({ "input": { "batchId": batch["id"], "rows": rows, "patch": { "categoryId": category } } });
+        let set = |rows: Value, category: String| json!({ "input": { "batchId": batch["id"], "rows": rows, "patch": { "categoryId": category } } });
         env.ok(
             "import_rows_update",
             set(json!({ "type": "ids", "ids": own }), food()),

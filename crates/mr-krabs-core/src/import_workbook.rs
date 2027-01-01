@@ -629,25 +629,24 @@ impl App {
     }
 
     /// Closes each workbook's review with a label that needs the user again: its category or its
-    /// account was archived, say. What was chosen in the review stays.
+    /// account was archived, say. What was chosen in the review stays. `open` has each review's rows.
     pub(crate) fn close_unmatched_workbooks(
         &self,
         w: &Write<'_>,
-        open: &[ImportBatchRow],
+        open: &[(ImportBatchRow, Vec<ImportRowRow>)],
     ) -> Result<(), ApiError> {
-        let is_opened = |b: &&ImportBatchRow| b.workbook_year.is_some() && b.is_prepared;
+        let is_opened = |(b, _): &&(ImportBatchRow, _)| b.workbook_year.is_some() && b.is_prepared;
         let mut opened = open.iter().filter(is_opened).peekable();
         if opened.peek().is_none() {
             return Ok(());
         }
         let targets = self.targets()?;
-        for batch in opened {
+        for (batch, rows) in opened {
             let prepared = Prepared {
                 labels: self.store.import_labels(&batch.id)?,
                 months: self.store.import_months(&batch.id)?,
             };
-            let rows = self.store.import_rows(&batch.id)?;
-            if !prepared.missing(&rows, &targets)?.is_empty() {
+            if !prepared.missing(rows, &targets)?.is_empty() {
                 w.set_import_prepared(&batch.id, false)?;
             }
         }
@@ -658,7 +657,11 @@ impl App {
     /// keeps it: matching closes them too.
     pub(crate) fn close_workbooks(&self) {
         let closed = self.store.write(|w| {
-            let open = self.store.open_import_batches()?;
+            let mut open = Vec::new();
+            for batch in self.store.open_import_batches()? {
+                let rows = self.store.import_rows(&batch.id)?;
+                open.push((batch, rows));
+            }
             self.close_unmatched_workbooks(w, &open)
         });
         if let Err(e) = closed {
@@ -726,7 +729,7 @@ impl App {
                 let was = row.clone();
                 preparer.refresh(row, &was)?;
             }
-            w.update_import_rows(again.iter().chain(&refreshed))?;
+            w.update_import_rows(again.iter().chain(&refreshed).map(|row| (None, row)))?;
             if !again.is_empty() {
                 w.release_import_pairs()?;
                 if !has_kept {

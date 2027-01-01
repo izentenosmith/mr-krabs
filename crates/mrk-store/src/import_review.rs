@@ -371,6 +371,16 @@ impl Store {
     }
 }
 
+/// What a row refers to, apart from its outcome.
+fn links_of(r: &ImportRowRow) -> [&Option<String>; 4] {
+    [
+        &r.category_id,
+        &r.rule_id,
+        &r.interest_category_id,
+        &r.account_id,
+    ]
+}
+
 impl Write<'_> {
     /// Opens the review of a file. Local-only: not logged.
     pub fn insert_import_batch(&self, b: &ImportBatchRow) -> Result<()> {
@@ -480,17 +490,18 @@ impl Write<'_> {
 
     /// [`Write::update_import_rows`] of one.
     pub fn update_import_row(&self, r: &ImportRowRow) -> Result<()> {
-        self.update_import_rows([r])
+        self.update_import_rows([(None, r)])
     }
 
-    /// Writes everything of these rows that can change after they are read. Local-only: not
-    /// logged.
+    /// Writes everything of these rows that can change after they are read. Each comes with the row
+    /// as it is stored, if the caller has it: an outcome or links that stay are not written again.
+    /// Local-only: not logged.
     pub fn update_import_rows<'a>(
         &self,
-        rows: impl IntoIterator<Item = &'a ImportRowRow>,
+        rows: impl IntoIterator<Item = (Option<&'a ImportRowRow>, &'a ImportRowRow)>,
     ) -> Result<()> {
         let mut linked: BTreeMap<_, Vec<&str>> = BTreeMap::new();
-        for r in rows {
+        for (stored, r) in rows {
             self.tx()
                 .prepare_cached(
                     "UPDATE import_row SET category_source = ?2, memo = ?3, status = ?4, \
@@ -518,14 +529,12 @@ impl Write<'_> {
                     r.issues_json,
                     r.item_json
                 ])?;
-            self.update_import_outcome(&r.id, &r.outcome)?;
-            let links = [
-                &r.category_id,
-                &r.rule_id,
-                &r.interest_category_id,
-                &r.account_id,
-            ];
-            linked.entry(links).or_default().push(&r.id);
+            if stored.is_none_or(|s| s.outcome != r.outcome) {
+                self.update_import_outcome(&r.id, &r.outcome)?;
+            }
+            if stored.is_none_or(|s| links_of(s) != links_of(r)) {
+                linked.entry(links_of(r)).or_default().push(&r.id);
+            }
         }
         // Apart, for the reason in `update_import_outcome`, and the rows with the same links
         // together: the copy is made once for each statement.

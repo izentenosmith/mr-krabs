@@ -71,13 +71,15 @@ impl App {
             let account = review.account_of(row)?;
             split.map_or(Ok(()), |split| self.check_row_split(row, account, split))
         })?;
+        let shared = changes.iter().map(|(row, ())| ImportRowRow {
+            is_share_edited: true,
+            share_mode: split.map(|s| wire(s.mode)),
+            ..(*row).clone()
+        });
+        let shared: Vec<_> = shared.collect();
         self.store.write(|w| {
+            w.update_import_rows(changes.iter().map(|(row, ())| Some(*row)).zip(&shared))?;
             for (row, ()) in &changes {
-                w.update_import_row(&ImportRowRow {
-                    is_share_edited: true,
-                    share_mode: split.map(|s| wire(s.mode)),
-                    ..(*row).clone()
-                })?;
                 let parts = split.map(|s| s.parts.as_slice()).unwrap_or_default();
                 let parts = parts.iter().map(|p| ImportRowShareRow {
                     row_id: row.id.clone(),

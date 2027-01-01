@@ -103,6 +103,22 @@ impl From<MoneyError> for CategoryError {
 /// so "Año" and "Ano" are different names. Both precomposed and combining-mark input give the
 /// same key. Stored as `category.name_key`; import matching uses the same function.
 pub fn normalize_name(name: &str) -> String {
+    if name.is_ascii() {
+        // The same, for a name with no accents: a review asks for each of its rows.
+        let mut out = String::with_capacity(name.len());
+        for word in name.split_whitespace() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(word);
+        }
+        out.make_ascii_lowercase();
+        return out;
+    }
+    normalize_any(name)
+}
+
+fn normalize_any(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut pending_space = false;
     for c in name.chars().flat_map(char::to_lowercase) {
@@ -592,6 +608,11 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn a_name_without_accents_has_the_same_key_either_way(name in "[\\x00-\\x7f]{0,40}") {
+            prop_assert_eq!(normalize_name(&name), normalize_any(&name));
+        }
+
         /// Whatever the parent links (cycles included), every live node is in
         /// `tree_parents` and every walk up it reaches a root.
         #[test]
