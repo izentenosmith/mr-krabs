@@ -309,6 +309,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::api::{BackupCreateInput, BackupRestoreInput};
 
     fn key(n: u8) -> PublicKey {
         StaticKey::from_bytes([n; 32]).unwrap().public()
@@ -432,6 +433,93 @@ mod tests {
             assert_eq!(known.must_pair_again, live_is_paired || copy_is_paired);
             assert!(known.peer.is_none());
         }
+    }
+
+    #[test]
+    fn a_pairing_is_read_and_ended_inside_a_change_that_is_open() {
+        let mut app = App::open_in_memory().unwrap();
+        let me = app.peers().known().device;
+        let is_paired = |app: &App| was_paired(&app.store).unwrap();
+        assert!(!is_paired(&app));
+        app.save_peer(&me, &key(1), &other(2, 2), "Uno").unwrap();
+
+        // What fails later in the same change takes it back.
+        let failed = app.store.write(|w| {
+            assert!(was_paired(&app.store)?);
+            end_pairings(w)?;
+            assert!(app.store.must_pair_again()?);
+            Err::<(), _>(conflict("later"))
+        });
+        assert_eq!(failed.unwrap_err().code, ErrorCode::Conflict);
+        assert_eq!(rows(&app), [("Uno".to_owned(), false)]);
+        assert!(!app.store.must_pair_again().unwrap());
+
+        app.store.write(end_pairings).unwrap();
+        assert_eq!(rows(&app), [("Uno".to_owned(), true)]);
+        // It asks to be paired again, so it was.
+        assert!(app.store.must_pair_again().unwrap() && is_paired(&app));
+        app.revoke_peers().unwrap();
+        assert!(!is_paired(&app), "unpaired by its person");
+    }
+
+    /// Text that isn't text, in a Mac that is revoked: read, it would say that nobody is paired.
+    fn damage(app: &App) {
+        let sql = "UPDATE device SET name = CAST(x'FF' AS TEXT) WHERE is_local = 0";
+        assert_eq!(app.store.connection().execute(sql, []).unwrap(), 1);
+        assert!(app.store.other_devices().is_err());
+    }
+
+    fn unpaired(mut app: App) -> App {
+        let me = app.peers().known().device;
+        app.save_peer(&me, &key(1), &other(2, 2), "Uno").unwrap();
+        app.revoke_peers().unwrap();
+        app
+    }
+
+    #[test]
+    fn a_live_database_that_cannot_be_read_counts_as_paired_and_a_copy_does_not() {
+        let app = || unpaired(App::open_in_memory().unwrap());
+        let (live, copy) = (app(), app());
+        end_pairing_in_copy(&copy.store, &live.store).unwrap();
+        assert!(!copy.store.must_pair_again().unwrap());
+
+        damage(&live);
+        end_pairing_in_copy(&copy.store, &live.store).unwrap();
+        assert!(copy.store.must_pair_again().unwrap());
+
+        let (live, copy) = (app(), app());
+        damage(&copy);
+        assert!(end_pairing_in_copy(&copy.store, &live.store).is_err());
+    }
+
+    /// When a restore is needed most. Only what says whom it trusted is damaged here: the rest of a
+    /// restore reads the live database too.
+    #[test]
+    fn a_restore_over_a_database_whose_pairing_cannot_be_read_asks_to_pair_again() {
+        let name = format!("mrk-unread-pairing-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = unpaired(App::open(&dir.join("mrkrabs.sqlite")).unwrap());
+        let folder = dir.join("respaldos");
+        std::fs::create_dir_all(&folder).unwrap();
+        let passphrase = "correct horse battery".to_owned();
+        let input = BackupCreateInput {
+            folder: folder.display().to_string(),
+            passphrase: passphrase.clone(),
+        };
+        let made = app.backup_create(input).unwrap();
+        damage(&app);
+
+        let input = BackupRestoreInput {
+            path: folder.join(made.file_name).display().to_string(),
+            passphrase,
+        };
+        app.backup_restore(input).unwrap();
+        let known = app.peers().known();
+        assert!(known.must_pair_again && known.peer.is_none());
+        assert_eq!(rows(&app), [("Uno".to_owned(), true)]);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
