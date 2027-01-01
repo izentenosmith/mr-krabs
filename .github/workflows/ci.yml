@@ -123,7 +123,11 @@ jobs:
       - name: Network
         run: cargo test --locked -p mrk-net
       - name: This Mac's key
-        run: cargo test --locked -p mr-krabs-core --test pairing_acceptance -- ::key
+        # A filter that matches no test passes, so the tests are counted.
+        run: |
+          set -o pipefail
+          cargo test --locked -p mr-krabs-core --test pairing_acceptance -- ::key | tee "$RUNNER_TEMP/key.txt"
+          grep -Eq ' [1-9][0-9]* passed;' "$RUNNER_TEMP/key.txt" || { echo "::error::no key test ran"; exit 1; }
       - name: Tauri shell
         run: cargo test --locked -p mr-krabs-desktop --lib
 
