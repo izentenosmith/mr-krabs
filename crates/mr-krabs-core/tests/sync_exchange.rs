@@ -2388,12 +2388,12 @@ fn a_refusal_leaves_a_line_in_the_log() {
 
 #[test]
 fn simulation_two_copies_end_identical() {
-    simulation::run(2, 32);
+    simulation::run(2, 64);
 }
 
 #[test]
 fn simulation_three_copies_end_identical() {
-    simulation::run(3, 24);
+    simulation::run(3, 48);
 }
 
 #[test]
