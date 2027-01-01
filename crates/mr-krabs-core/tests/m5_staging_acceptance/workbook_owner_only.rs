@@ -519,6 +519,22 @@ fn owner_only_ac08_a_hidden_account_is_never_named_nor_counted() {
     assert_eq!(named(&env.owner_only(&book)), both.into());
 }
 
+/// The workbook's own account, hidden while its review was open.
+#[test]
+fn owner_only_ac08_a_hidden_default_account_stops_it_without_a_name() {
+    let mut env = Env::new("oo-08-book");
+    let partner = env.partners();
+    let book = env.book_in("theirs");
+    env.paired(&partner);
+    env.hide("theirs", true);
+    assert!(!env.can_commit(&book));
+    let warnings = env.owner_only(&book);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["accountIds"], json!([]));
+    let error = env.stopped(&book);
+    assert_eq!(json!(error.fields), json!({ "reason": "ownerOnly" }));
+}
+
 #[test]
 fn owner_only_ac08_an_undo_does_not_name_a_hidden_account() {
     for is_deleted in [false, true] {

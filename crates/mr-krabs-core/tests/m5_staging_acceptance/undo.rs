@@ -1032,7 +1032,7 @@ fn c36_a_reconciled_transaction_blocks_the_undo() {
         assert_eq!(
             preview["blockers"],
             json!([{ "entryId": entry, "date": "2026-11-10", "description": tx["description"],
-                     "reason": "reconciled", "participantName": null }])
+                     "reason": "reconciled", "participantName": null, "accountId": null }])
         );
         let error = env.refused("import_undo", with(&preview));
         assert_eq!(error.code, ErrorCode::Conflict);
@@ -1094,7 +1094,8 @@ fn c36_a_share_already_paid_back_blocks_the_undo_until_it_is_deleted() {
     assert_eq!(
         preview["blockers"],
         json!([{ "entryId": entry, "date": "2026-11-10", "description": "KIOSCO",
-                 "reason": "reimbursed", "participantName": "Amistad Inventada" }])
+                 "reason": "reimbursed", "participantName": "Amistad Inventada",
+                 "accountId": null }])
     );
     let error = env.refused("import_undo", with(&preview));
     assert_eq!(error.code, ErrorCode::Conflict);
