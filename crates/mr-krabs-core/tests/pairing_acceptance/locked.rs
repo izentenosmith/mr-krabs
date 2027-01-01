@@ -1,6 +1,7 @@
 //! REQ-909, the app lock, where it meets the other Mac and the log. The rest of its criteria go
 //! over HTTP, in `apps/devserver/src/app_lock_acceptance.rs`.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -149,15 +150,18 @@ fn lock_the_key_is_in_no_log_error_debug_or_answer() {
     told.push(format!("{:?}", DatabaseKey::new(key)));
     told.push(format!("{:?}", DatabaseKey::new(key).as_bytes().len()));
 
-    // Something was logged of each: the search below isn't of an empty text.
+    // Each was logged, in these words and no others: the search below isn't of an empty text.
     let log = logged();
-    let of_the_lock: Vec<&str> = log.lines().filter(|l| l.contains("app_lock")).collect();
-    for said in ["locked", "unlocked", "refused"] {
-        assert!(
-            of_the_lock.iter().any(|line| line.contains(said)),
-            "{said:?} was not logged"
-        );
-    }
+    let said = log.lines().filter_map(|l| l.split_once("app_lock: "));
+    let said: BTreeSet<&str> = said.map(|(_, words)| words).collect();
+    let here = [
+        "locked why=\"start\"",
+        "locked why=\"mac_locked\"",
+        "unlocked",
+        "refused reason=\"other_key\"",
+        "refused reason=\"cancelled\"",
+    ];
+    assert_eq!(said, BTreeSet::from(here));
     // The contrast: a key that was there would be seen.
     assert!(shows(&format!("{key:?}"), &key));
     let all = log + &told.join("\n");

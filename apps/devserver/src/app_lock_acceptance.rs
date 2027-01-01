@@ -161,23 +161,22 @@ async fn lock_nothing_but_use_puts_it_off() {
     shell.ok("sync_join_start", json!({})).await;
     shell.mac.touch();
     shell.is_open().await;
-    // Pressed by something that isn't a person, and never answered.
-    shell.chip.hold(true);
-    let asked = shell.begin("lock_unlock", json!({}));
+    let asked = shell.chip.asked();
 
     for minute in 1..15 {
         shell.mac.pass(minutes(1));
         shell.is_open().await;
         shell.ok("sync_pairing", json!({})).await;
         shell.ok("import_progress", json!({})).await;
+        // By something that isn't a person.
+        shell.ok("lock_unlock", json!({})).await;
         import.advance(minute * 10).unwrap();
     }
     shell.mac.pass(minutes(1));
     shell.refuses("tx_list", list()).await;
     shell.refuses("sync_pairing", json!({})).await;
     shell.refuses("import_progress", json!({})).await;
-    shell.chip.hold(false);
-    asked.await.unwrap();
+    assert_eq!(shell.chip.asked(), asked, "it asked while it was open");
 }
 
 #[tokio::test(flavor = "multi_thread")]
