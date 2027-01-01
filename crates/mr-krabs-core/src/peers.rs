@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use mrk_net::{OtherMac, PublicKey};
-use mrk_store::{DeviceRow, Store};
+use mrk_store::{DeviceRow, Store, Write};
 use uuid::Uuid;
 
 use crate::api::{AccountChangeDto, TooLargeDto, WhatStays};
@@ -204,7 +204,7 @@ impl App {
         if self.peers.known().peer.is_none() {
             return Ok(());
         }
-        must_pair_again(&self.store)?;
+        self.store.write(end_pairings)?;
         self.reload_peers();
         Ok(())
     }
@@ -249,22 +249,30 @@ impl App {
 /// Ends the pairing in a restored `copy` that will take the place of `live`: the keys and the device
 /// it names may no longer be this Mac's (REQ-813).
 pub(crate) fn end_pairing_in_copy(copy: &Store, live: &Store) -> Result<(), ApiError> {
-    let was_paired = |store: &Store| -> Result<bool, ApiError> {
-        let mut others = store.other_devices()?.into_iter();
-        Ok(store.must_pair_again()? || others.any(|d| d.revoked_at.is_none()))
-    };
-    if was_paired(live)? || was_paired(copy)? {
-        must_pair_again(copy)?;
+    // A damaged one may have been, and a restore is how its person gets out of that (X-850).
+    let live_was_paired = was_paired(live).unwrap_or_else(|e| {
+        tracing::warn!(code = ?e.code, "whether this Mac was paired could not be read");
+        true
+    });
+    if live_was_paired || was_paired(copy)? {
+        copy.write(end_pairings)?;
     }
     Ok(())
 }
 
-fn must_pair_again(store: &Store) -> Result<(), ApiError> {
-    store.write(|w| {
-        w.revoke_other_devices(&now())?;
-        w.set_must_pair_again(true)?;
-        Ok(())
-    })
+/// Whether `store` trusts another Mac, or did until a restore. Inside a change of the same store it
+/// sees what that change has done.
+pub(crate) fn was_paired(store: &Store) -> Result<bool, ApiError> {
+    let mut others = store.other_devices()?.into_iter();
+    Ok(store.must_pair_again()? || others.any(|d| d.revoked_at.is_none()))
+}
+
+/// Trusts nobody until it is paired again, as part of the change `w`. Whoever has the app open calls
+/// [`App::reload_peers`] once it is saved.
+pub(crate) fn end_pairings(w: &Write<'_>) -> Result<(), ApiError> {
+    w.revoke_other_devices(&now())?;
+    w.set_must_pair_again(true)?;
+    Ok(())
 }
 
 fn read_known(store: &Store) -> Result<Known, ApiError> {
