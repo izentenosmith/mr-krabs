@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRoute, createRouter } from "@tanstack/react-router";
 import { act, render, screen } from "@testing-library/react";
 
+import "@/acceptance/harness"; // an app that never locks
 import { GridPage, GridRegion } from "@/components/treegrid/GridRegion";
 import { appLayoutRoute, rootRoute } from "@/routes/tree";
 
