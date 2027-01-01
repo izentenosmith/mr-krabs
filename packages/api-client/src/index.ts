@@ -276,8 +276,7 @@ export function createApi(
     },
     recurring: {
       list: () => invoke<RecurringRuleDto[]>("recurring_list"),
-      /** Creates the rule when `input.id` is omitted. */
-      /** An edit's `opened` as in `account.update`. */
+      /** Creates the rule when `input.id` is omitted. An edit's `opened` as in `account.update`. */
       upsert: (input: RecurringRuleInput, opened?: RecurringRuleInput) =>
         invoke<RecurringRuleDto>("recurring_upsert", { input, opened }),
       delete: (id: string) => invoke<null>("recurring_delete", { id }),
@@ -357,8 +356,7 @@ export function createApi(
     },
     rule: {
       list: () => invoke<RuleDto[]>("rule_list"),
-      /** Creates the rule when `input.id` is omitted. */
-      /** An edit's `opened` as in `account.update`. */
+      /** Creates the rule when `input.id` is omitted. An edit's `opened` as in `account.update`. */
       save: (input: RuleInput, opened?: RuleInput) => invoke<RuleSaveDto>("rule_save", { input, opened }),
       move: (input: RuleMoveInput) => invoke<RuleDto[]>("rule_move", { input }),
       delete: (id: string) => invoke<null>("rule_delete", { id }),

@@ -76,6 +76,13 @@ function hasFieldCopy(key: string) {
 }
 
 /**
+ * `fieldMap` without the fields a form isn't showing now: Rust may refuse one the stored item has,
+ * which then reaches the form-level error.
+ */
+export const withoutHidden = <F extends string>(fieldMap: Partial<Record<string, F>>, hidden: readonly F[]): Partial<Record<string, F>> =>
+  Object.fromEntries(Object.entries(fieldMap).map(([path, field]) => [path, field && hidden.includes(field) ? undefined : field]));
+
+/**
  * The form field a wire path names: an exact path first; a dotted path (`description.length`)
  * falls back to its first segment, so the message still lands under its field (#31 F48). A path
  * mapped to `undefined` is a field the form isn't showing now: it falls back to none.

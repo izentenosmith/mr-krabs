@@ -32,7 +32,7 @@ import type { LivePreview } from "@/features/transactions/useLivePreview";
 import { useSplitField } from "@/features/transactions/useSplitField";
 import type { CategoryOption, CategoryOptions, HouseholdState } from "@/features/transactions/TxDialog";
 import { AccountOptions } from "@/features/transactions/TxDialog";
-import { applyServerErrors, fieldMessage } from "@/lib/api-errors";
+import { applyServerErrors, fieldMessage, withoutHidden } from "@/lib/api-errors";
 import { today } from "@/lib/period";
 import { cn } from "@/lib/utils";
 
@@ -126,18 +126,14 @@ const FIELD_MAP: Partial<Record<string, RuleField>> = {
   "amount.max": "max",
 };
 
-/**
- * `FIELD_MAP` for the fields on screen: Rust may refuse one the rule has now and this editor
- * doesn't show, which then reaches the form-level error.
- */
+/** `FIELD_MAP` for the fields on screen. */
 function fieldMapFor(v: RuleFormValues): Partial<Record<string, RuleField>> {
-  const hidden = new Set<RuleField>([
+  return withoutHidden<RuleField>(FIELD_MAP, [
     ...(v.kind === "transfer" ? (["accountId", "categoryId"] as const) : (["fromAccountId", "toAccountId"] as const)),
     ...(v.freq === "weekly" ? (["monthDay"] as const) : []),
     ...(v.mode === "range" ? (["amount"] as const) : (["min", "max"] as const)),
     ...(v.mode === "approximate" ? [] : (["tolerance"] as const)),
   ]);
-  return Object.fromEntries(Object.entries(FIELD_MAP).map(([path, field]) => [path, field && !hidden.has(field) ? field : undefined]));
 }
 
 /** A rule never previews its weights (pages/recurring.md "Split rules"). */

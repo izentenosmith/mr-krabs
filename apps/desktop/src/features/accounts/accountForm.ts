@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AccountDetailDto, AccountInput, AccountKind, AccountScope, Visibility } from "@mr-krabs/api-client";
 
 import { filled, REQUIRED, requiredText } from "@/components/form/required";
+import { withoutHidden } from "@/lib/api-errors";
 
 import { ACCOUNT_KINDS } from "./groups";
 
@@ -59,20 +60,16 @@ export const FIELD_MAP = {
   linkedAccountId: "linkedAccountId",
 } as const;
 
-/**
- * `FIELD_MAP` for the fields on screen: Rust may refuse one the account has now and this form
- * doesn't show, which then reaches the form-level error.
- */
+/** `FIELD_MAP` for the fields on screen. */
 export function fieldMapFor(v: FormValues, shown: { owner: boolean; usdSection: boolean }): Partial<Record<string, keyof FormValues>> {
   const personal = v.scope === "personal";
   const card = v.kind === "credit_card";
-  const hidden = new Set<keyof FormValues>([
+  return withoutHidden<keyof FormValues>(FIELD_MAP, [
     ...(personal ? [] : (["visibility"] as const)),
     ...(personal && shown.owner ? [] : (["ownerMemberId"] as const)),
     ...(card ? [] : CARD_FIELDS),
     ...(shown.usdSection ? [] : (["linkedAccountId"] as const)),
   ]);
-  return Object.fromEntries(Object.entries(FIELD_MAP).map(([path, field]) => [path, hidden.has(field) ? undefined : field]));
 }
 
 /** The card fields, cleared when the account stops being a credit card (cards.md). */
