@@ -1202,7 +1202,9 @@ export type ImportMonthInput = {
 
 export type ImportNotConvertible = "shared" | 
 /**  Money back in an expense category. */
-"refund" | "installment_purchase" | "reconciled" | "pays_recurring";
+"refund" | "installment_purchase" | "reconciled" | "pays_recurring" | 
+/**  Of a workbook: it is in an account that only its owner corrects (DEC-593). */
+"owner_only";
 
 /**  Opens a locked PDF (DEC-548). It only comes in: it is never kept, sent back, logged or shown. */
 export type ImportPassword = string;
@@ -1551,6 +1553,11 @@ export type ImportWarningCode =
  *  warning for all of those, so that it doesn't say how many they are.
  */
 "account_owner_only" | 
+/**
+ *  `rowIds` convert transactions of such an account: another account on those rows doesn't
+ *  help, another choice does. Its `accountIds` are as above.
+ */
+"converts_owner_only" | 
 /**  A workbook moves the opening balances of `accountIds`. */
 "opening_balance_changes";
 
