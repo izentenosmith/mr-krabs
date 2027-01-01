@@ -510,7 +510,10 @@ impl Shared {
         drop(state);
 
         // It may wait for an import to end; the other Mac is cut off already.
-        let saved = self.with_app(App::revoke_peers);
+        let saved = self.with_app(|app| {
+            app.app_lock.check("sync_unpair")?; // it may have locked while this waited
+            app.revoke_peers()
+        });
         let mut state = lock(&self.state);
         state.cuts -= 1;
         if let Err(e) = saved {

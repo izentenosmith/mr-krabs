@@ -5,8 +5,11 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use mr_krabs_core::{AppLock, DatabaseKey, KeyRefusal, KeySource, LockState, MacReading, MacState};
+use mr_krabs_core::{
+    AppLock, DatabaseKey, ErrorCode, KeyRefusal, KeySource, LockState, MacReading, MacState,
+};
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use crate::air::{Air, ms};
 use crate::mac::*;
@@ -79,6 +82,46 @@ fn lock_a_locked_mac_stays_connected_with_the_paired_one() {
     );
     drop(door.knock(&its_key).unwrap());
     assert_eq!(lock.status().state, LockState::Locked);
+}
+
+/// Sends `command` while something else holds the app, and locks before its turn comes.
+fn refused_in_its_turn(mac: &Mac, lock: &AppLock, desk: &Desk, command: &'static str) {
+    let held = mac.app.lock().unwrap();
+    let service = mac.service.clone();
+    let waiting = thread::spawn(move || service.dispatch(command, json!({})));
+    thread::sleep(ms(300));
+    assert!(!waiting.is_finished(), "{command} didn't wait for the app");
+    *desk.0.lock().unwrap() = true;
+    assert_eq!(refusal(lock, command), "\"APP_LOCKED\"");
+    drop(held);
+    let answer = waiting.join().unwrap();
+    let refused = answer.expect_err("it ran while locked");
+    assert_eq!(refused.code, ErrorCode::AppLocked, "{command}");
+    *desk.0.lock().unwrap() = false;
+}
+
+#[test]
+fn lock_a_pairing_or_an_unpairing_that_waited_is_refused_if_it_locked_meanwhile() {
+    let air = Air::new();
+    let (mut first, new) = two("lock-wait", &air);
+    let (desk, mut opened) = (desk(), None);
+    let (lock, _) = first.restart_locked(chip([7; 32]), desk.clone());
+    lock.unlock(|app| opened = Some(app));
+    first.take(opened.expect("the approval opened nothing"));
+    let approve = || lock.unlock(|_| panic!("a second app"));
+
+    refused_in_its_turn(&first, &lock, &desk, "sync_pair_start");
+    assert_eq!(first.call("sync_pairing", json!({})).unwrap(), json!(null));
+    approve();
+    pair(&first, &new);
+
+    let before = first.others();
+    refused_in_its_turn(&first, &lock, &desk, "sync_unpair");
+    assert_eq!(first.others(), before);
+    first.has_status(listed(&new)); // the link it had cut is back
+    approve();
+    first.ok("sync_unpair", json!({}));
+    first.has_status(alone());
 }
 
 #[test]
