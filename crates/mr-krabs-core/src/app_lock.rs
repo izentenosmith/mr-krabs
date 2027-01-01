@@ -8,6 +8,7 @@
 
 use std::fmt;
 use std::fs::File;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -175,7 +176,9 @@ impl AppLock {
         keys: Arc<dyn KeySource>,
         mac: Arc<dyn MacState>,
     ) -> Result<(Self, Option<App>), OpenAloneError> {
-        if !db_path.with_file_name(KEY_FILE).exists() {
+        // Only when it is certain that there is none: a link to nowhere, or a failure, still locks.
+        let key_file = std::fs::symlink_metadata(db_path.with_file_name(KEY_FILE));
+        if key_file.is_err_and(|e| e.kind() == ErrorKind::NotFound) {
             return Ok((Self::off(), Some(App::open_alone(db_path)?)));
         }
         let one_copy = keep_others_out(db_path)?;
@@ -513,6 +516,19 @@ mod tests {
             assert_eq!(old.join().unwrap().state, LockState::Asking);
             assert_eq!(s.lock.status().problem, None);
         });
+    }
+
+    #[test]
+    fn a_key_file_that_cannot_be_read_about_still_locks() {
+        let s = scene("dangling");
+        let folder = s.folder.join("other");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::os::unix::fs::symlink(folder.join("gone"), folder.join(KEY_FILE)).unwrap();
+        let chip = s.lock.0.as_ref().unwrap().keys.clone();
+        let (app_lock, app) =
+            AppLock::start(&folder.join("mrkrabs.sqlite"), chip, s.desk.clone()).unwrap();
+        assert!(app.is_none());
+        assert_eq!(app_lock.status().state, LockState::Locked);
     }
 
     #[test]
