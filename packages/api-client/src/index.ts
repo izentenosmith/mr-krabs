@@ -1,6 +1,7 @@
 import {
   createHttpInvoke,
   createPollImportProgress,
+  createPollLockStatus,
   createPromptOpenFile,
   createPromptOpenFolder,
   createPromptSaveFile,
@@ -10,11 +11,13 @@ import {
   noSaveFile,
   tauriInvoke,
   tauriOnImportProgress,
+  tauriOnLockStatus,
   tauriOpenFile,
   tauriOpenFolder,
   tauriSaveFile,
   type Invoke,
   type OnImportProgress,
+  type OnLockStatus,
   type OpenFile,
   type OpenFolder,
   type SaveFile,
@@ -88,6 +91,7 @@ import type {
   TxRowDto,
   UpcomingDto,
   UpcomingQuery,
+  LockStatusDto,
   MemberDto,
   MemberInput,
   MemberUpdateInput,
@@ -155,9 +159,11 @@ export {
   noOpenFolder,
   noSaveFile,
   tauriOnImportProgress,
+  tauriOnLockStatus,
   type FileFilter,
   type Invoke,
   type OnImportProgress,
+  type OnLockStatus,
   type OpenFile,
   type OpenFolder,
   type SaveFile,
@@ -170,6 +176,7 @@ export function createApi(
   openFolder: OpenFolder = noOpenFolder,
   onImportProgress: OnImportProgress = createPollImportProgress(invoke),
   saveFile: SaveFile = noSaveFile,
+  onLockStatus: OnLockStatus = createPollLockStatus(invoke),
 ) {
   // One method per command in `COMMANDS` (crates/mr-krabs-core/src/commands.rs); argument
   // keys are the Tauri parameter names. A command registered before its slice lands answers
@@ -188,6 +195,13 @@ export function createApi(
       openFolder: openFolder,
       /** `dialog_save_file` (M9 E1): where the CSV export writes, or null when cancelled. */
       saveFile: saveFile,
+    },
+    /** The app lock (REQ-909): the only commands that answer while locked. */
+    lock: {
+      status: () => invoke<LockStatusDto>("lock_status"),
+      /** Asks the person, and answers once they have. */
+      unlock: () => invoke<LockStatusDto>("lock_unlock"),
+      onStatus: onLockStatus,
     },
     /** M9 B1 (REQ-903–905). The passphrase goes only into this one call; it is never stored. */
     backup: {
@@ -391,5 +405,5 @@ export const transport = detectTransport();
 /** Default client: Tauri IPC in the desktop app, HTTP devserver in the browser. */
 export const api: Api =
   transport === "tauri"
-    ? createApi(tauriInvoke, tauriOpenFile, tauriOpenFolder, tauriOnImportProgress, tauriSaveFile)
+    ? createApi(tauriInvoke, tauriOpenFile, tauriOpenFolder, tauriOnImportProgress, tauriSaveFile, tauriOnLockStatus)
     : createApi(createHttpInvoke(baseUrl), createPromptOpenFile(), createPromptOpenFolder(), undefined, createPromptSaveFile());

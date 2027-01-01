@@ -1,4 +1,4 @@
-import type { ImportProgressDto } from "./bindings";
+import type { ImportProgressDto, LockStatusDto } from "./bindings";
 import { ApiError } from "./errors";
 
 /**
@@ -106,6 +106,61 @@ export function createPollImportProgress(invoke: Invoke): OnImportProgress {
       // Before the callback: it may stop this, or throw.
       timer = setTimeout(() => void ask(), PROGRESS_POLL_MS);
       if (progress !== undefined) callback(progress);
+    };
+    void ask();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  };
+}
+
+/**
+ * Follows the app lock (REQ-909): calls back soon with its status, and then each time it changes, or with
+ * `null` when it can't be asked. Returns the function that stops following.
+ */
+export type OnLockStatus = (callback: (status: LockStatusDto | null) => void) => () => void;
+
+/** Inside the Tauri app: `lock:changed` carries nothing, so each one asks for the status. */
+export const tauriOnLockStatus: OnLockStatus = (callback) => {
+  let stopped = false;
+  let asked = 0;
+  let unlisten: (() => void) | undefined;
+  const ask = async () => {
+    const turn = ++asked;
+    const status = await tauriInvoke<LockStatusDto>("lock_status").catch(() => null);
+    if (!stopped && turn === asked) callback(status); // else a later question knows better
+  };
+  const follow = async () => {
+    try {
+      const { listen } = await import("@tauri-apps/api/event");
+      const stop = await listen("lock:changed", () => void ask());
+      unlisten = () => void (async () => stop())().catch(() => {});
+      if (stopped) unlisten();
+    } catch {
+      // Rust refuses whatever is asked while locked, heard or not.
+    }
+    void ask();
+  };
+  void follow();
+  return () => {
+    stopped = true;
+    unlisten?.();
+  };
+};
+
+const LOCK_POLL_MS = 1000;
+
+/** Over HTTP there are no events: it asks `lock_status`, one question at a time. */
+export function createPollLockStatus(invoke: Invoke): OnLockStatus {
+  return (callback) => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const status = await invoke<LockStatusDto>("lock_status").catch(() => null);
+      if (stopped) return;
+      timer = setTimeout(() => void ask(), LOCK_POLL_MS);
+      callback(status);
     };
     void ask();
     return () => {
