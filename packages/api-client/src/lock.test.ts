@@ -33,8 +33,8 @@ describe("in the desktop app", () => {
     const unlisten = vi.fn();
     vi.doMock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise((answer) => asked.push(answer))) }));
     vi.doMock("@tauri-apps/api/event", () => ({
-      listen: vi.fn(async (name: string, tell: () => void) => {
-        if (name === "lock:changed") changed = tell;
+      listen: vi.fn(async (name: string, tell: (event: { payload: null }) => void) => {
+        if (name === "lock:changed") changed = () => tell({ payload: null });
         return unlisten;
       }),
     }));
