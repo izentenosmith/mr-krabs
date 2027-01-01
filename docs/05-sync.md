@@ -37,6 +37,14 @@ flowchart TB
 
 ## Identity & keys
 - For each pairing window the device generates a new **static X25519 keypair** (Noise) and saves it, before a code can be seen or typed, in the shell's key store (the devserver's is in memory; the app has none yet, so it can't pair); the public key goes in `device.public_key`, which is empty until then ([ADR-0010](adr/0010-change-log-from-m1.md)).
+- **The key in a file** (REQ-804, M8/DEC-847). The core has the key store for the desktop app; what asks the security chip itself is still to come, so the app can't pair yet.
+  - **Sealed:** the chip seals the key with a new chip key at each save, and only that Mac's chip opens it. The file is `not-backed-up/device-key` in the app's data folder, never the database.
+  - **Saved whole:** a write that is cut leaves the file of before or the new one.
+  - **Out of Time Machine:** the folder and each new file are marked to be left out. If the mark can't be written, the key isn't saved and nothing is paired. After a full restore the data opens and the key is missing. A local snapshot holds the file all the same, sealed.
+  - **When it can't be opened:** `keyMissing` if that is certain (no file, damaged, sealed for something else, or a newer app's), otherwise `keyRefused`, as when the chip doesn't answer in 10 s. Neither changes the file, and the rest of the app works.
+  - **Deleted** means gone, or emptied where it can't be removed, and on the disk. Until then the service tries again.
+  - **With no chip** a Mac can't pair, and says so before any code or packet (`noChip`, M8/DEC-855). Everything else works.
+- **The computer's name** that the other Mac sees is the one in the system's settings. The app asks for it when it opens, for 1 s at most; with none that can be shown, it is "Mac".
 - Device ID = UUIDv7, given at first launch; the household ID is created by the first device and adopted by the second during pairing.
 
 ## Discovery (mDNS / Bonjour)

@@ -188,7 +188,7 @@ The seed's single source is the catalogue in [`crates/mr-krabs-core/src/seed.rs`
 | NFR-04 | Architecture | No SQL triggers / procedures / views with logic (CI check). No `@tauri-apps/api` imports outside the API client package (ESLint rule). |
 | NFR-05 | Performance | Cold start < 2s; list of 10k transactions scrolls at 60fps (virtualized); monthly report < 200ms on 100k transactions. In a release build: a 500-row page of the Mío list ≤ 1 s with 20 000 transactions, 5 000 of them shared (M3/DEC-236); import within the [time budgets of docs/06](06-statement-ingestion.md#time-budgets-dec-505) (M5/DEC-505). |
 | NFR-06 | Reliability | SQLite in WAL mode; every mutation in a single transaction; crash-safe. |
-| NFR-07 | Security | DB encryption at rest via SQLCipher (key in macOS Keychain) — *S priority*; device keys in Keychain; AI API keys in Keychain. |
+| NFR-07 | Security | DB encryption at rest via SQLCipher — *S priority*; the device key in a file that only this Mac's security chip can open, outside the database and its backups; AI API keys in Keychain. |
 | NFR-08 | Portability | Core crate has no Tauri/macOS dependency; builds and tests on Linux CI. |
 | NFR-09 | Testability | Core ≥ 85% line coverage; golden-file tests for each importer. |
 | NFR-10 | Auditability | Every entity change recorded in the change log with device, HLC timestamp and before/after. |

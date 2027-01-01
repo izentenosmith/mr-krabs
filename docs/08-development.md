@@ -72,6 +72,20 @@ cargo check --locked -p mr-krabs-desktop
 
 Report it with the commit it ran on. It informs the owner's decision; it does not turn the CI job green.
 
+`macos-tests` runs on the same kind of runner and can be lost in the same way. Do the same with it. It isn't required to merge, but a lost run counts as not tested, never as passed.
+
+## Tests that need a Mac
+
+CI's `macos-tests` job runs what Linux can't: `mrk-net` on a Mac's interfaces, the key's tests with a full disk and Time Machine, and the desktop shell's own tests. On a Mac:
+
+```bash
+cargo test --locked -p mrk-net
+cargo test --locked -p mr-krabs-core --test pairing_acceptance -- ::key
+cargo test --locked -p mr-krabs-desktop --lib      # needs no built UI
+```
+
+They use a fake security chip, a small disk image and folders of their own. They never touch the Keychain or the app's data.
+
 ## Changing the UI
 
 Every visual decision is in [MASTER.md](../design-system/mr-krabs/MASTER.md) and the page's own spec in [`pages/`](../design-system/mr-krabs/pages/). Read both first, with the [`patterns/`](../design-system/mr-krabs/patterns/) files they link to, and update them in the same PR.
