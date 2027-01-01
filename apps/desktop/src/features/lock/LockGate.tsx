@@ -20,15 +20,17 @@ export function LockGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [status, setStatus] = useState<LockStatusDto>();
+  const timesHeard = useRef(0);
   useEffect(
     () =>
-      api.lock.onStatus((next) =>
+      api.lock.onStatus((next) => {
+        timesHeard.current++;
         setStatus((now) => {
           // It can't be asked: what follows says why, as without a lock.
           if (!next) return now ?? OPEN;
           return now?.state === next.state && now.problem === next.problem ? now : next;
-        }),
-      ),
+        });
+      }),
     [],
   );
   const isLocked = !!status && status.state !== "unlocked";
@@ -51,7 +53,14 @@ export function LockGate({ children }: { children: ReactNode }) {
 
   const unlock = async () => {
     setStatus({ state: "asking", problem: null });
-    setStatus(await api.lock.unlock().catch((): LockStatusDto => ({ state: "locked", problem: "notAnswering" })));
+    let heard = timesHeard.current;
+    let answer = await api.lock.unlock().catch((): LockStatusDto => ({ state: "locked", problem: "notAnswering" }));
+    // What was heard meanwhile may be newer, such as a lock right after the approval: this asks which holds.
+    while (heard !== timesHeard.current) {
+      heard = timesHeard.current;
+      answer = await api.lock.status().catch(() => answer);
+    }
+    setStatus(answer);
   };
 
   return (
